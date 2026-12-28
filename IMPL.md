@@ -1,20 +1,13 @@
 # IMPL: klepsydra main
 
-## Branch feat/streams-compact (#1187): Compact in Streams is one line a stream (a prototype, for a picture first)
-- **Slice**: a throwaway prototype in the real page (`PROTOTYPE (#1187)` in `calm.js`, `clock.js`, `clock.css`) and the script that takes its pictures on the demo fleet and day:
-  `fleet heavy uv run -q --no-project --with playwright --with pillow python -I docs/mockups/2026-12-28-streams-compact/shots.py OUT --check`.
-- **Settled by the issue**: never stretched; 56 px for the orchestrator, 40 for a live stream, 24 for a finished one; the free room stays at the foot; Comfortable is unchanged; Auto's rule is unchanged.
-- **Measured** at 1920x1080, eight streams: Comfortable 174, 144 and 65 px, 866 in all; Compact 56, 40 and 24, 272 in all (31%). Twenty streams: 592 px, nothing scrolls. On a phone: 364 px against 538.
-- **Chosen in the prototype**, to keep or change once the picture is approved:
-  - The names stand in a column of 152 px (56 before), so the plot starts 96 px further right than in Comfortable. Name and task are 12.5 px (11.5 before).
-  - A finished row has no strip over it, so its water keeps the 24 px that Heer, Kong and Agrawala (CHI 2009) found readable. 24 px is also Carbon's densest [table row](https://carbondesignsystem.com/components/data-table/style) and the least [target](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html) of WCAG 2.2.
-  - The words take the first empty part of the row that holds them whole, else the widest. A live stream with less than 240 px empty, and the orchestrator, wear them in a strip of 16 px over the water.
-  - How it ended comes from the day log alone, in this order: API error, Ended on a question, the latest of PR merged, PR opened and CI red (with that event's own time), Done, Ended. A live row says its state.
-  - A row that takes a finger is 44 px at least, a finished one too, with its words over the water. So a phone saves a third, not half.
-- **Not on the row any more**: "asked you, 8 m" and a tool's name where a row has no strip. The gold stretch stays, and the row's card says both.
-- **Waiting on**: approval of the picture (AJ). No real code before it. The unit test named below fails until then.
-- **Then**: write it test first (the issue's "less than half" at two window sizes); mend `fleet-calm.test.js` ("a row's water never reaches its name") and the wall cases that hold a 56 px strip, no task in Compact and the least share of the window (`calm_streams`, `calm_bar`);
-  one drawing for `.edge` and `.state`; the glide between sizes moves the plot sideways; a real phone (the pictures use a page that only looks served).
+## Branch feat/streams-compact (#1187): Compact in Streams is one line a stream
+- **Slice**: `SIZES.compact`, `lineSeat`, `emptyParts`, `endWord` and `busyTimes` in `calm.js` (pure, `fleet-calm.test.js`); `seatLines`, `speak`, `saysOf` and `addUnsaid` in `clock.js`; `.says` and `.is-lines` in `clock.css`. The picture AJ approved is the spec; its prototype and script are gone.
+- **Decided**: 56, 40 and 24 px, never stretched, the free room at the foot of the stage, where a card may stand. The names' column is 152 px. Words take the first empty part of the row that holds them, else the widest; a live stream with less than 240 px empty wears them in a 16 px strip over its water, with no change of the row's height. On a touch page rows stay 44 px and the words stay in the strip.
+- **How it ended**, from the day log alone: API error, Ended on a question, the latest of PR merged, PR opened and CI red with that event's own time, Done, Ended.
+- **Not on the row any more**: "asked you, 8 m" and a tool's name where there is no strip. The card lists each ask, long tool call and handover, by pointer, keyboard and tap.
+- **Done**: code, `compact_lines`, `compact_card`, `compact_glide`; the older calm, water clock and phone cases moved to the new Compact.
+- **Next**: frame cost against main on the busy day, a look at the real day, pictures and a clip, PR, review rounds until clean.
+- **Verify**: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py compact_lines compact_card compact_glide calm_streams`; `scripts/test_phone_browser.py`.
 
 ## Branch fix/ci-503 (#1138): one case of the root helpers' CI run downloads, the others read the checkout
 - **Slice**: `ci-root.sh checkout|GitHub`, two machines of one matrix job. The checkout half runs the same paste text; `ci-served.sh`, read through `BASH_ENV`, defines bash functions named `/usr/bin/curl` and

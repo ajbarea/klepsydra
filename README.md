@@ -1690,7 +1690,11 @@ portrait, how long it has waited and an **Answer** button that opens its termina
 **Details** opens the rest under the streams, and stays as you left it: time lost to the lock, to long
 tool calls and to waiting on you, what shipped, **Gone still** (the agents on the wall
 quiet for an hour or more), the button that unfolds the headless runs, and what each shape means. The bar's
-[size icons](#density) size the streams too. *Compact* is faces and names. *Comfortable* has taller
+[size icons](#density) size the streams too. *Compact* is one line a stream: the face, the name, the task and
+how it is, or how it ended and when ("PR merged 2 h ago"). It is never stretched: 56 px for the orchestrator, 40 for a
+live stream and 24 for a finished one, so eight streams take a third of the height they have in Comfortable, and the
+room left stays at the foot. What the line has no room for (each ask, each long tool call, who handed over) is in the
+stream's card, under the pointer, on **Tab** or with a tap. *Comfortable* has taller
 streams, with the task beside each live name and its state and time at the now edge. *Auto* is comfortable while every
 stream fits that way, and compact once they would scroll; past that the streams scroll under the hours and the lock.
 The bar leaves out a count of none, the idle count and a chip that is all well while the Timeline shows.

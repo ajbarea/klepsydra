@@ -9841,7 +9841,7 @@ def water_clock_orchestrator_handovers(wall):
 
 # What the headless row says: its name for a reader who cannot see it, and its tag's word and detail.
 HEADLESS_SAID = """() => { const row = document.querySelector('#water-clock .src[data-key="h"]'), top = row.getBoundingClientRect().top;
-  const tag = [...document.querySelectorAll('#wc-band .edge')].find((e) => Math.abs(e.getBoundingClientRect().top - top) < 8);
+  const tag = row.querySelector('.says') ?? [...document.querySelectorAll('#wc-band .edge')].find((e) => Math.abs(e.getBoundingClientRect().top - top) < 8);
   return [row.getAttribute('aria-label'), tag ? [tag.querySelector('.w').textContent, tag.querySelector('.d').textContent] : null]; }"""
 
 
@@ -9934,13 +9934,13 @@ def water_clock_fits(wall):
         minRiver: Math.min(...L.rows.filter((r) => r.kind === 'river').map((r) => r.h)),
         stageBottom: document.getElementById('wc-stage').getBoundingClientRect().bottom, inner: innerHeight }; }"""
     g = page.evaluate(geo)
-    wall.check(g["page"] <= 0 and g["band"] <= 0 and g["minRiver"] >= 30, "1920x1080: no page scroll, and every river shows with no scroll of the band", g)
+    wall.check(g["page"] <= 0 and g["band"] <= 0 and g["minRiver"] >= 24, "1920x1080: no page scroll, and every river shows with no scroll of the band", g)
     wall.check(g["line"] and not g["legend"] and not g["totals"] and g["toggle"] == "false", "a first visit: one line about the shapes, Details shut", g)
     page.click("#wc-newcomer [data-show=details]")
     page.wait_for_timeout(SETTLE_MS)
     wide = page.evaluate(geo)
     held = page.evaluate("document.activeElement.id")
-    wall.check(wide["legend"] and wide["totals"] and not wide["line"] and wide["toggle"] == "true" and wide["page"] <= 0 and wide["VH"] < g["VH"] and held == "wc-legend-toggle",
+    wall.check(wide["legend"] and wide["totals"] and not wide["line"] and wide["toggle"] == "true" and wide["page"] <= 0 and wide["stageBottom"] < g["stageBottom"] and held == "wc-legend-toggle",
                "What the shapes mean opens Details for good, the focus on its button, and the page still fits", [wide, held])
     page.reload()
     page.keyboard.press("t")
@@ -10009,14 +10009,14 @@ def water_clock_fits(wall):
     painted(page, "window.__clockRunLabels().length >= 4")
     pick_density(page, "compact")
     said = page.evaluate(HEADLESS_SAID)
-    wall.check("API jobs not read" in said[0] and said[1] == ["API jobs", "not read"], "an unread job list says so in the row's name and at the now edge, compact too", said)
+    wall.check("API jobs not read" in said[0] and said[1] == ["API jobs", "not read"], "an unread job list says so in the row's name and on the row, compact too", said)
     page.close()
 
     # A short window: past the minimum only the band scrolls; axis and lock stay put.
     page = wall.open(1920, 720, 16, query="&perf")
     page.keyboard.press("t")
     painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
-    painted(page, "document.querySelector('#water-clock .src.is-gate').getBoundingClientRect().height > 40")  # the day has come, and its queue
+    painted(page, "document.querySelector('#water-clock .src.is-gate').getBoundingClientRect().height > 24")  # the day has come, and its queue
     day_drawn(page)
     g = page.evaluate(geo)
     wall.check(g["page"] <= 0 and g["band"] > 0 and g["stageBottom"] <= g["inner"], "1920x720: the river band scrolls inside the window, the page does not", g)
@@ -10154,7 +10154,7 @@ def water_clock_line_under_mouse(wall):
 
 def water_clock_labels(wall):
     """#974: the lock counts the slots in use in its words, and at the edge says only that it cannot know; an ask's label is its whole wait."""
-    lock = """() => { const m = [...document.querySelectorAll('#wc-stage > .edge')].find((e) => e.offsetTop < window.__clockLayout.rows[2].y);
+    lock = """() => { const m = document.querySelector('#water-clock .src.is-gate .says') ?? [...document.querySelectorAll('#wc-stage > .edge')].find((e) => e.offsetTop < window.__clockLayout.rows[2].y);
       return m ? [m.querySelector('.w').textContent.trim(), m.querySelector('.d').textContent] : null; }"""
     fixtures = ROOT / "src-tauri/fleet/tests/fixtures/history"
     base = json.loads((ROOT / "scripts/fixtures/day-demo.json").read_text())
@@ -10238,7 +10238,7 @@ CALM = """() => {
   const labels = [...document.querySelectorAll('#water-clock .src:not(.is-lane)')].map((e) => {
     const r = L.rows.find((x) => x.key === (e.dataset.key ?? 'g')), box = e.getBoundingClientRect(), nm = e.querySelector('.nm'), t = e.querySelector('.txt').getBoundingClientRect();
     return { name: nm.textContent, whole: nm.scrollWidth <= nm.clientWidth + 1, task: e.querySelector('.sub:not([hidden])')?.textContent ?? '',
-      dry: t.bottom <= box.top + L.strip + 1 && t.top >= box.top, face: e.querySelector('.face, .glyph').getBoundingClientRect().toJSON(), h: r.h, kind: r.kind };
+      dry: L.labelW > 56 ? t.right <= plot.left + 1 : t.bottom <= box.top + r.strip + 1 && t.top >= box.top, face: e.querySelector('.face, .glyph').getBoundingClientRect().toJSON(), h: r.h, kind: r.kind };
   });
   labels.sort((a, b) => a.face.top - b.face.top);
   return { share: +(plot.width * (Math.min(plot.bottom, innerHeight) - plot.top - axis) / innerWidth / innerHeight * 100).toFixed(1),
@@ -10247,27 +10247,169 @@ CALM = """() => {
     wet: labels.filter((l) => !l.dry).map((l) => l.name), cut: labels.filter((l) => !l.whole).map((l) => l.name),
     touching: labels.slice(1).filter((l, i) => l.face.top < labels[i].face.bottom).map((l) => l.name),
     tasks: labels.filter((l) => l.kind === 'river' && l.task).length,
+    says: [...document.querySelectorAll('#water-clock .says')].filter((e) => e.checkVisibility()).map((e) => e.innerText.replace(/\\s+/g, ' ').trim()),
     edges: [...document.querySelectorAll('#water-clock .edge')].map((e) => e.innerText.replace(/\\s+/g, ' ').trim()) }; }"""
+
+# Compact's rows (#1187): each one's height and middle, its name, the words on its line and where they stand, in the plot's px.
+LINES = """() => {
+  const L = window.__clockLayout, v = window.__clockView, r = (e) => e.getBoundingClientRect(), plot = r(document.getElementById('wc-plot')), stage = r(document.getElementById('wc-stage'));
+  const seen = (e) => e?.checkVisibility() ? e : null, words = (e) => seen(e)?.innerText.replace(/\\s+/g, ' ').trim() ?? '';
+  const rows = [...document.querySelectorAll('#water-clock .src:not(.is-lane)')].map((s) => {
+    const row = L.rows.find((x) => x.key === (s.dataset.key ?? 'g')), box = r(s), nm = r(s.querySelector('.nm')), line = seen(s.querySelector('.line')), at = line && r(line);
+    return { key: row.key, name: s.querySelector('.nm').textContent, h: Math.round(box.height), strip: row.strip, off: (nm.top + nm.bottom - box.top - box.bottom) / 2, left: Math.round(nm.left),
+      task: words(line?.querySelector('.sub')), says: words(line?.querySelector('.says')), x: at && [at.left - plot.left, at.right - plot.left], inside: !at || (at.top >= box.top - .5 && at.bottom <= box.bottom + .5 && at.right <= plot.right),
+      label: s.getAttribute('aria-label') };
+  });
+  const streams = rows.filter((x) => x.key.startsWith('r:'));
+  return { density: L.density, rows, streams, sum: streams.reduce((a, x) => a + x.h, 0), end: L.VH, foot: Math.round(stage.bottom), inner: innerHeight,
+    page: document.scrollingElement.scrollHeight - innerHeight, side: document.scrollingElement.scrollWidth - innerWidth, band: document.getElementById('wc-scroll').scrollHeight - document.getElementById('wc-scroll').clientHeight,
+    hour: 3600 / (v.t1 - v.t0) * L.plotW, now: L.xs() + 86400 / (v.t1 - v.t0) * L.plotW }; }"""
+
+
+def line_day():
+    """Eight streams: the orchestrator, one live for the whole day, two for nine hours, and four finished ones, each
+    ended its own way. The second one asked twice and made one long tool call."""
+    fleet, day = calm_day(4, 4)
+    end, ids = day["end"], [x["session_id"] for x in fleet["sessions"]]
+    runs = day["sessions"]
+    runs[ids[1]]["states"] = [[end - 90000, "working"]]
+    runs[ids[2]].update(states=[[end - 9 * 3600, "working"], [end - 6 * 3600, "needs_you"], [end - 6 * 3600 + 480, "working"], [end - 3 * 3600, "needs_you"], [end - 3 * 3600 + 660, "working"], [end - 720, "working"]],
+                        tools=[[end - 5 * 3600, end - 5 * 3600 + 1500, "Bash"]])
+    runs[ids[5]]["states"][-1:] = [[end - 5 * 3600 - 60, "error"], [end - 5 * 3600, "ended"]]
+    runs[ids[6]]["states"][-1:] = [[end - 5 * 3600 - 60, "done"], [end - 5 * 3600, "ended"]]
+    day["branch_ships"] = []
+    for n, kinds in ((4, ((5.5, "pr_open"), (5.1, "pr_merge"))), (7, ((5.5, "pr_open"), (5.2, "ci_red")))):
+        x = fleet["sessions"][n]
+        x["where"] = {**(x["where"] or fleet["sessions"][0]["where"]), "branch": f"feat/line-{n}"}
+        day["branch_ships"] += [[int(end - h * 3600), kind, x["where"]["repo"], x["where"]["branch"], 600 + n] for h, kind in kinds]
+    day["branch_ships"].sort()
+    return fleet, day
+
+
+def compact_lines(wall):
+    """#1187: Compact is one line a stream, never stretched: the same eight streams take less than half of
+    Comfortable's height, the free room stays at the foot, and a row's name, task and how it ended stand on one line,
+    clear of its water; over it only where a live stream leaves no room."""
+    data = line_day()
+    for width, height in ((1920, 1080), (958, 1015)):
+        page = open_calm(wall, width, height, data)
+        pick_density(page, "comfortable")
+        wide = page.evaluate(LINES)
+        pick_density(page, "compact")
+        g = page.evaluate(LINES)
+        at = f"{width}x{height}"
+        wall.check(len(g["streams"]) == 8 and g["sum"] < wide["sum"] / 2, f"{at}: the same eight streams take less than half of Comfortable's height", [g["sum"], wide["sum"]])
+        wall.check([x["h"] for x in g["streams"]] == [56, 40, 40, 40, 24, 24, 24, 24], f"{at}: 56 px for the orchestrator, 40 for a live stream, 24 for a finished one", [x["h"] for x in g["streams"]])
+        wall.check(g["page"] <= 0 and g["side"] <= 0 and g["band"] <= 0 and wide["foot"] <= g["foot"] <= g["inner"] and g["end"] < wide["end"] / 2,
+                   f"{at}: the free room stays at the foot of the same ground, and nothing scrolls", {k: [g[k], wide[k]] for k in ("page", "band", "end", "foot")})
+        wall.check(all(abs(x["off"]) <= 1 for x in g["rows"]) and len({x["left"] for x in g["rows"]}) == 1, f"{at}: every name stands on its row's middle, in one column", [[x["name"], x["off"], x["left"]] for x in g["rows"]])
+        merged, done = g["streams"][4], g["streams"][6]  # the live ones first, the latest to change on top
+        wall.check(all(x["inside"] and x["task"] and x["says"] for x in g["streams"]), f"{at}: each says its task and how it is or ended, inside its own row", [[x["name"], x["task"], x["says"], x["inside"]] for x in g["streams"]])
+        says = [re.sub(r" \d.*", "", x["says"]) for x in g["streams"]]
+        wall.check(says[1:] == ["Working"] * 3 + ["PR merged", "API error", "Done", "CI red"], f"{at}: a live stream says its state, a finished one how it ended", [x["says"] for x in g["streams"]])
+        wall.check(merged["says"] == "PR merged 5 h 6 m ago" and done["says"] == "Done 5 h ago", f"{at}: and when: the pull request's own time, else its end", [merged["says"], done["says"]])
+        wall.check([x["strip"] for x in g["streams"]] == [16, 0, 0, 16, 0, 0, 0, 0], f"{at}: only a row with no empty part has its words over its water", [x["strip"] for x in g["streams"]])
+        wet = [x["name"] for x, (a, b) in zip([*g["streams"][1:3], *g["streams"][4:]], [(9, 0)] * 2 + [(8, 5)] * 4) if x["x"][1] > g["now"] - a * g["hour"] - 6 and x["x"][0] < g["now"] - b * g["hour"] + 6]
+        wall.check(not wet, f"{at}: no word stands on its stream's water", [wet, [x["x"] for x in g["streams"]]])
+        unsaid = [x["name"] for x in g["streams"] if not all(w.lower() in x["label"].lower() for w in (x["name"], x["task"], x["says"]))]
+        wall.check(not unsaid, f"{at}: the name a screen reader hears holds every word the row shows (WCAG 2.5.3)", [x["label"] for x in g["streams"]])
+        if width > 1000:
+            # Two hours: every live stream fills the view, so its words go over its water; Day brings them back.
+            page.click("#day-ctl [data-range=recent]")
+            page.wait_for_timeout(SETTLE_MS)
+            near = page.evaluate(LINES)
+            wall.check([x["strip"] for x in near["streams"]] == [16] * 4 + [0] * 4 and [x["h"] for x in near["streams"]] == [x["h"] for x in g["streams"]] and all(x["task"] and x["says"] and x["inside"] for x in near["streams"]),
+                       "the last two hours: the words of a stream that fills them stand over its water, no row changes height", [[x["name"], x["strip"], x["says"]] for x in near["streams"]])
+            page.click("#day-ctl [data-range=day]")
+            page.wait_for_timeout(SETTLE_MS)
+            again = page.evaluate(LINES)
+            wall.check([[x["strip"], x["x"]] for x in again["streams"]] == [[x["strip"], x["x"]] for x in g["streams"]], "and Day has them where they were", [x["x"] for x in again["streams"]])
+        page.close()
+
+
+def compact_card(wall):
+    """#1187: what Compact no longer writes on a row is in its card, on the keyboard as under the pointer: each ask, a long
+    tool call, a handover, how it ended; and the card stands whole, in the free room under the last row too."""
+    card = "(() => { const t = document.getElementById('wc-tip'), r = t.getBoundingClientRect(), s = document.getElementById('wc-stage').getBoundingClientRect(); return t.hidden ? null : { text: t.innerText.replace(/\\s+/g, ' '), whole: r.top >= s.top - 1 && r.bottom <= s.bottom + 1 }; })()"
+    page = open_calm(wall, 1280, 900, line_day())
+    pick_density(page, "compact")
+    keys = page.evaluate("[...document.querySelectorAll('#water-clock .src[data-key]')].map((e) => e.dataset.focus)")
+    page.focus("#settings-open")
+    seen = {}
+    for _ in range(40):
+        page.keyboard.press("Tab")
+        at = page.evaluate("document.activeElement.dataset.focus ?? ''")
+        if at.startswith("src:"):
+            seen[at] = page.evaluate(card)
+        elif seen:
+            break
+    asked, merged, error = (seen.get(keys[n]) for n in (1, 4, 5))
+    wall.check(asked and re.search(r"Asked you \d\d:\d\d, 11 m \d\d:\d\d, 8 m Long tool calls \d\d:\d\d, Bash, 25 m", asked["text"]), "on the keyboard a stream's card lists each ask and long tool call, the latest first", asked)
+    wall.check(merged and "PR merged 5 h 6 m ago" in merged["text"] and "Ended 5 h ago" in merged["text"] and error and "API error 5 h ago" in error["text"], "and how a finished one ended, and when", [merged, error])
+    wall.check(len(seen) == 10 and all(c and c["whole"] for c in seen.values()), "every row's card opens there, whole, over the free room if need be", {k: c and c["whole"] for k, c in seen.items()})
+    page.evaluate("document.activeElement.blur()")
+    page.hover(f"#water-clock .src[data-focus='{keys[1]}']", position={"x": 20, "y": 20})
+    page.wait_for_timeout(150)
+    under = page.evaluate(card)
+    wall.check(under and under["text"] == asked["text"], "the pointer on its face opens the same card", under)
+    page.close()
+
+    page = open_today(wall, 1920, 1080)
+    pick_density(page, "compact")
+    page.hover("#water-clock .src[data-key='r:orchestrator']", position={"x": 20, "y": 20})
+    page.wait_for_timeout(150)
+    got = page.evaluate(card)
+    wall.check(got and re.search(r"Handed over \d\d:\d\d, Athena to Hephaestus", got["text"]), "the orchestrator's card says who handed over, and when", got)
+    page.close()
+
+
+def compact_glide(wall):
+    """#1187: the names' column opens as the rows glide: the plot is drawn wider from now's end and comes to its own width,
+    on the compositor alone; under reduced motion it is there at once. In a narrow window the words give way, never the name."""
+    look = "() => { const c = document.getElementById('wc-gl'), r = c.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right), c.style.scale, c.width]; }"
+    for motion in ("no-preference", "reduce"):
+        page = open_calm(wall, 958, 1015, line_day(), motion=motion)
+        pick_density(page, "comfortable")
+        was = page.evaluate(look)
+        if motion == "reduce":
+            page.evaluate("document.querySelector('#size-switch [data-value=compact]').click()")
+            steps = [page.evaluate(look)]
+        else:
+            page.evaluate(PLAYED)
+            steps = page.evaluate("(() => { document.querySelector('#size-switch [data-value=compact]').click(); return [(%s)(), ...window.__second(60, %s)]; })()" % (look, look))
+        lefts = [x[0] for x in steps]
+        wall.check(steps[-1][0] == was[0] + 96 and steps[-1][2] == "" and all(x[1] == was[1] for x in steps) and lefts == sorted(lefts), f"{motion}: the plot ends beside the names' column, its now line still all the way", [was, steps[0], steps[-1]])
+        wall.check(len({x[3] for x in steps}) == 1 and (abs(lefts[0] - was[0]) <= 1 and len(set(lefts)) > 5 if motion != "reduce" else lefts[0] == was[0] + 96), f"{motion}: {'at once' if motion == 'reduce' else 'from where it stood, drawn at one size'}", lefts[:12])
+        page.close()
+    page = open_calm(wall, 420, 700, line_day())
+    pick_density(page, "compact") if page.locator("#size-switch").is_visible() else page.evaluate("document.querySelector('#size-switch [data-value=compact]').click()")
+    page.wait_for_timeout(SETTLE_MS)
+    rows_rest(page)
+    g = page.evaluate(LINES)
+    cut = page.evaluate("[...document.querySelectorAll('#water-clock .src .nm')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent)")
+    wall.check(g["density"] == "compact" and g["side"] <= 0 and not cut and all(x["inside"] for x in g["rows"]) and sum(bool(x["says"]) for x in g["streams"]) >= 6, "420 px, the app's narrowest: every name whole, the words inside their rows", [cut, [[x["name"], x["task"], x["says"]] for x in g["rows"]]])
+    page.close()
 
 
 def calm_streams(wall):
-    """#1016: Today is the streams. At every size and in both densities they take
-    at least 80% of the window; each name is whole and clear of the water; no
-    face touches the next; the now edge speaks only for an ask, an error, a
-    long queue or a gap in the record, or, comfortable, a live stream's own state."""
+    """#1016: Today is the streams. At every size Comfortable takes at least 80% of
+    the window, and Compact, never stretched, less of it (#1187); in both each name
+    is whole and clear of the water, no face touches the next, and a live stream
+    says its task and its state: at the now edge, or in Compact on its line."""
     day = calm_day(3, 8)
+    day[1]["branch_ships"] = []  # their marks stand all over the day, and take the words' room in a narrow window
     for width, height, least in ((700, 1000, 80), (958, 1015, 84), (1280, 900, 80), (1920, 1000, 84), (2560, 1300, 80)):
         page = open_calm(wall, width, height, day)
         for density in ("compact", "comfortable"):
             pick_density(page, density)
             g = page.evaluate(CALM)
-            ok = g["share"] >= least and g["density"] == density and g["page"] <= 0 and g["side"] <= 0 and g["band"] <= 0
-            wall.check(ok, f"{width}x{height} {density}: the streams take at least {least}% of the window, nothing scrolls", {k: g[k] for k in ("share", "density", "page", "side", "band", "bar")})
-            wall.check(not g["wet"] and not g["cut"] and not g["touching"] and g["left"] == 56, f"{width}x{height} {density}: whole names off the water, faces apart, a 56 px strip", {k: g[k] for k in ("wet", "cut", "touching", "left")})
-            quiet = [e for e in g["edges"] if not e.startswith("Running ")]
-            want = 0 if density == "compact" else 3
-            wall.check(len(quiet) == want and all(e.startswith("Working") for e in quiet), f"{width}x{height} {density}: {want} quiet words at the now edge", g["edges"])
-            wall.check(g["tasks"] == (1 if density == "compact" else 3), f"{width}x{height} {density}: {'only the role' if density == 'compact' else 'each live task'} beside a name", g["tasks"])
+            lines = density == "compact"
+            ok = (lines or g["share"] >= least) and g["density"] == density and g["page"] <= 0 and g["side"] <= 0 and g["band"] <= 0
+            wall.check(ok, f"{width}x{height} {density}: {'nothing scrolls' if lines else f'the streams take at least {least}% of the window, nothing scrolls'}", {k: g[k] for k in ("share", "density", "page", "side", "band", "bar")})
+            wall.check(not g["wet"] and not g["cut"] and not g["touching"] and g["left"] == (152 if lines else 56), f"{width}x{height} {density}: whole names off the water, faces apart, {'a column for the names' if lines else 'a 56 px strip'}", {k: g[k] for k in ("wet", "cut", "touching", "left")})
+            quiet = [e for e in g["says"] if not e.startswith("Running ")]
+            wall.check(sum(e.startswith("Working") for e in quiet) == 3 and len(quiet) == (11 if lines else 3) and bool(g["edges"]) != lines, f"{width}x{height} {density}: each live stream says its state{', each finished one how it ended, none at the now edge' if lines else ', at the now edge, and a finished one nothing'}", g["says"])
+            wall.check(g["tasks"] == (11 if lines else 3), f"{width}x{height} {density}: {'every task' if lines else 'each live task'} is said", g["tasks"])
         page.close()
 
     page = open_calm(wall, 958, 1015, calm_day(13, 3))
@@ -10283,8 +10425,8 @@ def calm_streams(wall):
     page = open_calm(wall, 958, 1015, calm_day(6, 3, **loud))
     pick_density(page, "compact")
     g = page.evaluate(CALM)
-    said = sorted(" ".join(e.split()[:2]) for e in g["edges"])
-    wall.check(said == ["API error", "Asking you", "Queued 45"], "compact: an error, an ask and a queue over 30 minutes speak at the edge; one of 5 minutes does not", g["edges"])
+    said = page.evaluate("[...document.querySelectorAll('#water-clock .says:not(.is-quiet, .is-done)')].map((e) => [e.classList[1], e.innerText.replace(/\\s+/g, ' ').trim()]).sort()")
+    wall.check(said == [["is-error", "API error 4 m"], ["is-needs", "Asking you 9 m"], ["is-queued", "Queued 45 m"]] and "Queued 5 m" in g["says"], "compact: an error, an ask and a queue over 30 minutes speak up; one of 5 minutes is quiet", [said, g["says"]])
     pool = page.evaluate("[document.getElementById('wc-needs').checkVisibility(), document.getElementById('wc-needs').innerText]")
     wall.check(pool[0] and "waited 9 m" in pool[1] and g["page"] <= 0 and not g["wet"], "the amber pool stands over the streams while someone asks", pool)
     page.close()
@@ -10508,13 +10650,14 @@ def calm_moves(wall):
     page.close()
 
     fleet, day = calm_day(3, 3)
+    day["branch_ships"] = []
     fleet["sessions"][2]["face"] = fleet["sessions"][1]["face"]
     page = open_calm(wall, 958, 1015, (fleet, day))
     pick_density(page, "compact")
     subs = page.evaluate("[...document.querySelectorAll('#wc-band .src[data-key^=\"r:\"]')].map((e) => [e.querySelector('.nm').textContent, e.querySelector('.sub:not([hidden])')?.textContent ?? ''])")
     names = [n for n, _ in subs]
     twins = [s for s in subs if names.count(s[0]) > 1]
-    wall.check(len(twins) == 2 and twins[0][1] != twins[1][1] and all(t[1] for t in twins) and not any(t[1] for t in subs if t not in twins), "compact: two streams of one name show their work", subs)
+    wall.check(len(twins) == 2 and twins[0][1] != twins[1][1] and all(t[1] for t in subs), "compact: two streams of one name show their work, as every stream does", subs)
     page.close()
 
 
@@ -11230,19 +11373,21 @@ def calm_ink(wall):
     colour (which its halo carries over any line behind it), in dark and light."""
     for worn in ("gray", "paper", "ocean", "ocean:light"):
         page = open_calm(wall, 958, 1015, calm_day(6, 3, s1=("error", 240), s2=("needs_you", 540), s3=("lock_wait", 2700)), query=f"&palette={worn}", motion="reduce")
-        pick_density(page, "comfortable")
-        got = page.evaluate("""() => {
+        ink = """() => {
           const c = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
           const lum = (v, on) => { c.clearRect(0, 0, 1, 1); if (on) { c.fillStyle = on; c.fillRect(0, 0, 1, 1); } c.fillStyle = v; c.fillRect(0, 0, 1, 1); const [r, g, b] = [...c.getImageData(0, 0, 1, 1).data].map((x) => (x /= 255) <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
           const bg = getComputedStyle(document.documentElement).getPropertyValue('--wall-bg').trim(), out = {};
-          for (const e of document.querySelectorAll('#water-clock .src .nm, #water-clock .src .sub:not([hidden]), #water-clock .edge .w, #water-clock .edge .d, .day-ctl button, #more-open')) {
-            const pill = e.closest('.edge.is-needs'), on = pill ? getComputedStyle(pill).backgroundColor : bg;
+          for (const e of document.querySelectorAll('#water-clock .src .nm, #water-clock .src .sub:not([hidden]), #water-clock .says .w, #water-clock .says .d, .day-ctl button, #more-open')) {
+            const pill = e.closest('.says.is-needs'), on = pill ? getComputedStyle(pill).backgroundColor : bg;
             const [a, b] = [lum(getComputedStyle(e).color, on), lum(on, bg)].sort((x, y) => y - x);
             const k = e.className || e.id || 'range', v = +((a + 0.05) / (b + 0.05)).toFixed(2);
             out[k] = Math.min(out[k] ?? 99, v);
           }
-          return out; }""")
-        wall.check(len(got) >= 5 and min(got.values()) >= 4.5, f"{worn}: every word 4.5:1 or better", got)
+          return out; }"""
+        for density in ("comfortable", "compact"):
+            pick_density(page, density)
+            got = page.evaluate(ink)
+            wall.check(len(got) >= 5 and min(got.values()) >= 4.5, f"{worn}, {density}: every word 4.5:1 or better", got)
         page.close()
 
 
@@ -14440,6 +14585,9 @@ def main() -> int:
             water_clock_line_under_mouse,
             water_clock_labels,
             calm_streams,
+            compact_lines,
+            compact_card,
+            compact_glide,
             calm_card,
             calm_moves,
             size_switch,
