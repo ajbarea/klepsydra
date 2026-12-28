@@ -4,11 +4,11 @@
 - **Slice**: `SIZES.compact`, `lineSeat`, `emptyParts`, `endWord` and `busyTimes` in `calm.js` (pure, `fleet-calm.test.js`); `seatLines`, `speak`, `saysOf` and `addUnsaid` in `clock.js`; `.says` and `.is-lines` in `clock.css`. The picture AJ approved is the spec; its prototype and script are gone.
 - **Decided**: 56, 40 and 24 px, never stretched, the free room at the foot of the stage, where a card may stand. The names' column is 152 px. Words take the first empty part of the row that holds them, else the widest. A strip of 16 px over the water holds them, with no change of the row's height, on a live stream with less than 240 px empty and on any other row where the task or the words would go. On a touch page rows stay 44 px and the words stay in the strip.
 - **How it ended**, from the day log of the session the row names, never one before it: API error, Ended on a question, the latest of PR merged, PR opened and CI red with that event's own time, Done if it ever worked, Ended.
-- **Not on the row any more**: "asked you, 8 m" and a tool's name where there is no strip. The card lists each ask, long tool call and handover, by pointer, keyboard and tap; so does a pinned stream's panel, whose card is shut.
+- **Not on the row any more**: "asked you, 8 m" and a tool's name where there is no strip. The card lists each ask, long tool call and handover, by pointer, keyboard and tap; so does a pinned stream's panel, whose card is shut, from the very switch to Compact.
 - **The switch**: one glide. The plot starts from the width it is drawn at, also halfway through another switch, and is as tall as both sizes need until the rows are in.
 - **Done**: code; `compact_lines`, `compact_card`, `compact_ends`, `compact_glide`; the older calm, water clock and phone cases on the new Compact; frame cost against main; a look at the real day (no data of it kept).
-- **Reviewed**: r1 (fresh Opus, 483a7d46): 8 Should-fix, 5 nits, all fixed with a check that fails on that commit.
-- **Next**: PR, a fresh reviewer each round until clean, green CI; the orchestrator merges and installs.
+- **Reviewed**: r1 (fresh Opus, 483a7d46): 8 Should-fix, 5 nits, all fixed. r2 (fresh Opus, ad9e810c): 3 Should-fix (an empty day's words at the foot of the window, a pinned panel left as the old size wrote it, a merge's diamond in the next row), 3 nits; all fixed, each behaviour with a check that fails without its fix.
+- **Next**: PR #1227: a verify pass by a fresh reviewer, green CI, the speed numbers from a quieter PC in the PR; the orchestrator merges and installs.
 - **Verify**: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py compact_lines compact_card compact_ends compact_glide calm_streams calm_moves`; `scripts/test_phone_browser.py`.
 
 ## Branch fix/chat-agy-tags (#1208): an Antigravity session's own tags and notes are not the person's words

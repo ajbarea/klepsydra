@@ -190,7 +190,7 @@ body[data-view="day"] :is(#wall, #done-strip, #empty, .limits, #queue-file) { di
 #water-clock[data-density="comfortable"] .edge { margin-top: 2px; font-size: 12.5px; line-height: 17px; }
 
 /* Compact, one line a stream (#1187): the face, the name on the row's middle in a column of its own, then the task and
-   how it is or ended in an empty part of the row, or over the water of a live row that has none. */
+   how it is or ended in an empty part of the row, or over its water where none holds them. */
 #water-clock[data-density="compact"] .src :is(.txt, .nm, .sub, .says) { font-size: 12.5px; line-height: 16px; }
 #water-clock.is-lines .src { justify-content: flex-start; gap: 8px; padding-left: 6px; }
 #water-clock.is-lines .src :is(.face, .glyph) { --size: clamp(18px, calc(var(--rh, 24px) * .5 + 6px), 34px); margin-inline: calc((34px - var(--size)) / 2); }

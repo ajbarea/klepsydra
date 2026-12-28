@@ -420,7 +420,10 @@ function layout(trimmed = false, trim = 0) {
   const wore = S.density;
   S.density = streamsDensity(density(), S.density, calmRoom(), { orch: S.rivers.some((r) => r.orch), open: others.length - ended, ended, queued: queuedNow() }, least);
   root.dataset.density = S.density;
-  if (S.density !== wore) onDensity();
+  if (S.density !== wore) {
+    onDensity();
+    if (S.pinned) detail(); // it says what the rows of this size do not, and its height comes out of their room
+  }
   const size = SIZES[S.density];
   // The strip along a row's top, for its name; the water has the rest.
   const strip = size.strip;
@@ -466,7 +469,8 @@ function layout(trimmed = false, trim = 0) {
   // What shows: all of it, as the phone's page scrolls; in the app the window's share, over which the band scrolls.
   const VH = served ? y : Math.min(y, Math.max(room, pinH + LEAST_BAND));
   // Compact never stretches: the room it leaves stays at the foot, on the streams' own ground, and a card may stand in it.
-  const foot = S.density === "compact" ? Math.max(VH, room) : VH;
+  // With no stream the rows end where they end, and the words that say so follow them.
+  const foot = S.density === "compact" && S.rivers.length ? Math.max(VH, room) : VH;
   L = { W, labelW, plotW, H: y, foot, pinH, rows, texRows: tex, base: size.base, strip, lines };
   S.rows = rows;
 
@@ -1653,9 +1657,11 @@ function drawDam(ctx, x, cy, half) {
 }
 /**
  * What a stretch shipped, on its water. `lid(x)` is the highest a mark may stand at `x`: over a row's name or
- * tag a flag stands lower, on the water, and never above its own row.
+ * tag a flag stands lower, on the water, and never above its own row, nor a diamond below its `foot`: in the `tall` px
+ * of water that a finished row's strip leaves it is a smaller one.
  */
-function drawShip(ctx, ship, cy, half, minGap, lid, foot) {
+function drawShip(ctx, ship, cy, half, minGap, lid, foot, tall) {
+  const gem = Math.min(6, tall / 2);
   const last = {};
   for (const e of ship) {
     const x = xOf(e.at);
@@ -1673,9 +1679,9 @@ function drawShip(ctx, ship, cy, half, minGap, lid, foot) {
       ctx.beginPath(); ctx.moveTo(x, cy); ctx.lineTo(x, y0 - 12); ctx.stroke();
       ctx.fillStyle = inks.gold; ctx.beginPath(); ctx.moveTo(x, y0 - 12); ctx.lineTo(x + 9, y0 - 9); ctx.lineTo(x, y0 - 6); ctx.fill();
     } else if (k === "pr_merge") {
-      const y0 = Math.max(cy - half - 8, lid(x) + 7);
+      const y0 = Math.min(Math.max(cy - half - 8, lid(x) + gem + 1), foot - gem);
       ctx.fillStyle = inks.gold; ctx.strokeStyle = inks.sunk; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(x, y0 - 6); ctx.lineTo(x + 5, y0); ctx.lineTo(x, y0 + 6); ctx.lineTo(x - 5, y0); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x, y0 - gem); ctx.lineTo(x + gem - 1, y0); ctx.lineTo(x, y0 + gem); ctx.lineTo(x - gem + 1, y0); ctx.closePath(); ctx.fill(); ctx.stroke();
     } else if (k === "ci_red") {
       const y0 = Math.min(cy + half + 8, foot - 5);
       ctx.strokeStyle = inks.red; ctx.lineWidth = 2.2; ctx.lineCap = "round";
@@ -1736,7 +1742,7 @@ function drawRiver(ctx, row, r) {
     ctx.fillStyle = inks.dim; ctx.fillText(s.note, Math.max(2, xa + 3), row.y + row.h - 5);
   }
   const minGap = (S.view.t1 - S.view.t0) > 6 * 3600 ? 8 : 4;
-  drawShip(ctx, r.ship, cy, Math.max(4, hwAt(row.key, xOf(r.ship[0]?.at ?? 0)) * H2), minGap, lidOf(row), row.y + row.h);
+  drawShip(ctx, r.ship, cy, Math.max(4, hwAt(row.key, xOf(r.ship[0]?.at ?? 0)) * H2), minGap, lidOf(row), row.y + row.h, waterH(row));
   const tagLimit = Math.min(nowEdge(), W - tagSpan(row));
   const textY = row.y + L.base; // in the row's strip, on its name's own line
   // asks: tag each pool that waited on AJ
@@ -1744,7 +1750,7 @@ function drawRiver(ctx, row, r) {
   let lastTag = -1e9;
   const tags = [];
   if (row.strip) for (const s of r.segs) { // with no strip its pool shows it, and its card says when and how long
-    if (s.state !== "waiting_you") continue;
+    if (s.state !== "waiting_you" || (S.density === "compact" && s === r.segs.at(-1))) continue; // the open one is on the line
     const xa = xOf(s.start), xb = xOf(s.end);
     if (xb < 0 || xa > W) continue;
     if (s.end - s.start < 240 && (S.view.t1 - S.view.t0) > 3 * 3600) continue;
@@ -1835,7 +1841,7 @@ function runLabel(run) {
 function drawHeadless(ctx, row) {
   const H = S.headless, cy = midY(row), W = L.plotW;
   ctx.globalAlpha = litKey() && litKey() !== "h" ? .45 : 1;
-  drawShip(ctx, H.ship, cy, Math.max(6, waterH(row) * .3), (S.view.t1 - S.view.t0) > 6 * 3600 ? 6 : 3, lidOf(row), row.y + row.h);
+  drawShip(ctx, H.ship, cy, Math.max(6, waterH(row) * .3), (S.view.t1 - S.view.t0) > 6 * 3600 ? 6 : 3, lidOf(row), row.y + row.h, waterH(row));
   // threads from the queued share of the river up to the gate, one per release
   if (!S.expanded && S.pinned === "h") {
     ctx.strokeStyle = see(inks.gold, .10);

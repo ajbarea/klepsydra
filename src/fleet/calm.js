@@ -15,8 +15,8 @@ import { resolveDensity } from "./density.js";
  *
  * Compact is one line a stream (#1187): one height, never stretched. The names
  * stand in a column of their own, `names` px with the faces, and the words in
- * an empty part of the row; only a row with none has its strip, over what is
- * left of its height.
+ * an empty part of the row; only a row with none that holds them has its
+ * strip, over what is left of its height: 8 px on a finished one.
  */
 export const SIZES = {
   compact: { strip: 16, base: 12, names: 152, orchestrator: [56, 56], river: [40, 40], still: [24, 24], headless: [24, 24] },

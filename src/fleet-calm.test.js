@@ -54,7 +54,7 @@ test("#1187: compact is one line a stream: 56, 40 and 24 px, whatever the window
     assert.equal(mostOf(kind, h, "compact"), h, `${kind}: and never stretches`);
     assert.ok(h >= 24, `${kind}: a target of at least 24 px, and water a small chart still reads well at`);
   }
-  // The rows that may have words over their water keep 24 px of it.
+  // Under its strip a live row keeps 24 px of water; a finished one, its story over, 8.
   for (const kind of ["orchestrator", "river"]) assert.ok(size[kind][0] - size.strip >= 24, kind);
   const day = { orch: true, open: 3, ended: 4, queued: 0 };
   const streams = (density) => streamRows(day, density).filter((r) => ["orchestrator", "river", "still"].includes(r.kind)).reduce((a, r) => a + r.h, 0);
