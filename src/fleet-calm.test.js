@@ -133,13 +133,14 @@ test("a live stream says its state: an ask, an error and a long queue loudly, th
 
 test("#1187: how a finished stream ended comes from the day log alone, in one order", () => {
   const ship = (...kinds) => kinds.map((kind, i) => ({ kind, at: 100 + i }));
-  assert.deepEqual(endWord("done", ship("pr_open", "commit", "pr_merge", "push")), { word: "PR merged", tone: "done", at: 102 });
+  assert.deepEqual(endWord("done", ship("pr_open", "commit", "pr_merge", "push"), true), { word: "PR merged", tone: "done", at: 102 });
   assert.deepEqual(endWord("idle", ship("pr_merge", "pr_open")), { word: "PR opened", tone: "quiet", at: 101 }, "the latest news of a pull request, not the best");
   assert.deepEqual(endWord("working", ship("pr_open", "ci_red")), { word: "CI red", tone: "red", at: 101 });
   assert.deepEqual(endWord("error", ship("pr_merge")), { word: "API error", tone: "error" }, "an error it ended on comes first");
   assert.deepEqual(endWord("waiting_you", ship("pr_open")), { word: "Ended on a question", tone: "quiet" });
-  for (const s of ["idle", "done"]) assert.deepEqual(endWord(s, ship("commit", "push")), { word: "Done", tone: "done" }, s);
-  for (const s of ["working", "tool_wait", "lock_wait", undefined]) assert.deepEqual(endWord(s, []), { word: "Ended", tone: "quiet" }, `${s}: its process went, and the log cannot say more`);
+  for (const s of ["idle", "done"]) assert.deepEqual(endWord(s, ship("commit", "push"), true), { word: "Done", tone: "done" }, s);
+  assert.deepEqual(endWord("idle", [], false), { word: "Ended", tone: "quiet" }, "opened, never prompted, shut: idle all along, and nothing done");
+  for (const s of ["working", "tool_wait", "lock_wait", undefined]) assert.deepEqual(endWord(s, [], true), { word: "Ended", tone: "quiet" }, `${s}: its process went, and the log cannot say more`);
 });
 
 test("#1187: what is drawn along a row, as few spans: touching states are one, and a mark on the water adds none", () => {

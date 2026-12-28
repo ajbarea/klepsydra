@@ -186,7 +186,7 @@ body[data-view="day"] :is(#wall, #done-strip, #empty, .limits, #queue-file) { di
 #water-clock .says.is-needs { padding: 0 7px 0 3px; border-radius: 8px; background: var(--badge-needs, #e69f00); color: #000; text-shadow: none; }
 #water-clock .says.is-needs .d { color: inherit; }
 /* Comfortable has it at the now edge, a small tag in the row's strip. */
-#water-clock .edge { position: absolute; right: 8px; height: auto !important; margin-top: 1px; pointer-events: none; }
+#water-clock .edge { position: absolute; right: 8px; height: auto !important; margin-top: 1px; pointer-events: none; font-variant-numeric: normal; }
 #water-clock[data-density="comfortable"] .edge { margin-top: 2px; font-size: 12.5px; line-height: 17px; }
 
 /* Compact, one line a stream (#1187): the face, the name on the row's middle in a column of its own, then the task and

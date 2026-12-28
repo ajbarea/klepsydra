@@ -500,10 +500,11 @@ test("a cut text that is hidden, with nothing under the pointer, takes its tip a
 }));
 
 test("Tab on a button whose own label is cut says it whole; on anything else with cut text, nothing", timed(() => {
-  for (const [pressed, scrollWidth, want] of [[true, 90, "needs"], [true, 40, null], [false, 90, null]]) {
+  for (const [pressed, scrollWidth, want, card] of [[true, 90, "needs"], [true, 40, null], [false, 90, null], [true, 90, null, "a card of its own says it"]]) {
     const w = page();
     const label = Object.assign(text("label", "Open Mnemosyne's terminal"), { scrollWidth, closest: () => null });
     Object.assign(w.ring[0], { matches: () => pressed, querySelectorAll: () => [label] });
+    if (card) w.ring[0].dataset.ownCard = "";
     w.fire("keydown", { key: "Tab" });
     w.land(w.ring[0]);
     assert.equal(w.drawn(), want);

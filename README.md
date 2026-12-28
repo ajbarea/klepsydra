@@ -1694,7 +1694,7 @@ quiet for an hour or more), the button that unfolds the headless runs, and what 
 how it is, or how it ended and when ("PR merged 2 h ago"). It is never stretched: 56 px for the orchestrator, 40 for a
 live stream and 24 for a finished one, so eight streams take a third of the height they have in Comfortable, and the
 room left stays at the foot. What the line has no room for (each ask, each long tool call, who handed over) is in the
-stream's card, under the pointer, on **Tab** or with a tap. *Comfortable* has taller
+stream's card, under the pointer, on **Tab** or with a tap, and in the panel of a stream you pin. *Comfortable* has taller
 streams, with the task beside each live name and its state and time at the now edge. *Auto* is comfortable while every
 stream fits that way, and compact once they would scroll; past that the streams scroll under the hours and the lock.
 The bar leaves out a count of none, the idle count and a chip that is all well while the Timeline shows.

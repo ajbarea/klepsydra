@@ -15,8 +15,8 @@ import { resolveDensity } from "./density.js";
  *
  * Compact is one line a stream (#1187): one height, never stretched. The names
  * stand in a column of their own, `names` px with the faces, and the words in
- * an empty part of the row; only a row with none has its strip, over 24 px of
- * water.
+ * an empty part of the row; only a row with none has its strip, over what is
+ * left of its height.
  */
 export const SIZES = {
   compact: { strip: 16, base: 12, names: 152, orchestrator: [56, 56], river: [40, 40], still: [24, 24], headless: [24, 24] },
@@ -177,16 +177,17 @@ export function lineSeat(parts, wide, state) {
 
 const PR_NEWS = { pr_open: { word: "PR opened", tone: "quiet" }, pr_merge: { word: "PR merged", tone: "done" }, ci_red: { word: "CI red", tone: "red" } };
 /**
- * How a finished stream ended, from its last state before it (`last`) and what
- * it shipped: { word, tone }, and `at`, the time of a pull request's own news.
- * Never more than the day log says. A turn reported done is idle there.
+ * How a finished session ended, from its last state before it (`last`), what
+ * it shipped and whether it ever `worked`: { word, tone }, and `at`, the time
+ * of a pull request's own news. Never more than the day log says. A turn
+ * reported done is idle there, and so is a session that got no prompt.
  */
-export function endWord(last, ship) {
+export function endWord(last, ship, worked) {
   if (last === "error") return { ...LOUD.error };
   if (last === "waiting_you") return { word: "Ended on a question", tone: "quiet" };
   const pr = ship.findLast((e) => PR_NEWS[e.kind]);
   if (pr) return { ...PR_NEWS[pr.kind], at: pr.at };
-  return last === "idle" || last === "done" ? { word: "Done", tone: "done" } : { word: "Ended", tone: "quiet" };
+  return worked && (last === "idle" || last === "done") ? { word: "Done", tone: "done" } : { word: "Ended", tone: "quiet" };
 }
 
 /** A wait on the heavy lock longer than this speaks up. */

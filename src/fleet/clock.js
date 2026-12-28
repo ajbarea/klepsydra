@@ -467,19 +467,19 @@ function layout(trimmed = false, trim = 0) {
   const VH = served ? y : Math.min(y, Math.max(room, pinH + LEAST_BAND));
   // Compact never stretches: the room it leaves stays at the foot, on the streams' own ground, and a card may stand in it.
   const foot = S.density === "compact" ? Math.max(VH, room) : VH;
-  L = { W, labelW, plotW, H: y, VH, foot, pinH, rows, texRows: tex, base: size.base, strip, lines };
+  L = { W, labelW, plotW, H: y, foot, pinH, rows, texRows: tex, base: size.base, strip, lines };
   S.rows = rows;
 
   stage.style.height = foot + "px";
   const dpr = Math.min(2, devicePixelRatio || 1);
   L.dpr = dpr;
   for (const c of [unc, glc, ovc]) {
-    c.style.left = labelW + "px"; c.style.width = plotW + "px"; c.style.height = VH + "px";
-    c.width = Math.round(plotW * dpr); c.height = Math.round(VH * dpr);
+    c.style.left = labelW + "px"; c.style.width = plotW + "px";
+    c.width = Math.round(plotW * dpr);
   }
-  plot.style.left = labelW + "px"; plot.style.width = plotW + "px"; plot.style.height = VH + "px";
-  $("#wc-cross").style.height = VH + "px";
-  scroller.style.top = pinH + "px"; scroller.style.height = (VH - pinH) + "px";
+  plot.style.left = labelW + "px"; plot.style.width = plotW + "px";
+  scroller.style.top = pinH + "px";
+  reach(VH);
   scroller.classList.toggle("is-scrolling", y > VH);
   band.style.height = (y - pinH) + "px";
   // Anything the measure missed (a sibling under the clock) shows as page scroll: take it
@@ -502,16 +502,25 @@ function layout(trimmed = false, trim = 0) {
 // density or a session's end is seen to move the same streams: one short move
 // (Heer and Robertson 2007), none under reduced motion or a resize.
 const GLIDE_MS = 420;
-let glide = null; // { from, moves, wide } while rows are on their way
+let drawn = 1; // how much wider than its own width the plot is drawn now
+let glide = null; // { from, moves, wide, tall, rest, floor } while rows are on their way
+/** The plot `h` px tall: its canvases, the band that scrolls in it, and `floor`, where its lines end. */
+function reach(h) {
+  L.VH = L.floor = h;
+  for (const c of [unc, glc, ovc]) { c.style.height = h + "px"; c.height = Math.round(h * L.dpr); }
+  plot.style.height = $("#wc-cross").style.height = h + "px";
+  scroller.style.height = (h - L.pinH) + "px";
+}
 /** The plot drawn `k` times as wide, from now's end: a change of the names' column is a move of it, not a jump. */
 function squeeze(k) {
+  drawn = k;
   for (const c of [unc, glc, ovc]) c.style.scale = k === 1 ? "" : `${k} 1`;
 }
 /** Make `change` (which lays the rows out again), each row gliding from where it was. */
 function glideTo(change) {
   const still = !L.rows || reduceMQ.matches || idle() || root.hidden;
   const top = stage.getBoundingClientRect().top;
-  const plotWas = L.plotW, stood = L.labelW;
+  const plotWas = L.plotW * drawn, stood = drawn === 1 ? L.labelW : null, tallWas = L.VH, floorWas = L.floor;
   const was = still ? null : new Map(L.rows.filter((r) => r.key).map((r) => [r.key, { y: vy(r), h: r.h }]));
   change();
   if (glide) for (const m of glide.moves) { m.row.y = m.y1; m.row.h = m.h1; } // a glide inside this one: from the first place, to the last
@@ -527,7 +536,10 @@ function glideTo(change) {
   }
   const wide = stood === L.labelW ? 1 : plotWas / L.plotW;
   if (!moves.length && wide === 1) return;
-  glide = { from: performance.now(), moves, wide };
+  // Rows on their way up to a lower plot are cut at its foot: it keeps its height, as far as the ground goes, till they are there.
+  const rest = L.VH, tall = Math.max(rest, Math.min(tallWas, L.foot));
+  if (tall > rest) reach(tall);
+  glide = { from: performance.now(), moves, wide, tall, rest, floor: Math.min(floorWas, L.VH) };
   glideStep(glide.from);
 }
 /** The rows' places at `ts` (the page's clock, ms): one step of the glide, over in time however slow the frames. */
@@ -538,10 +550,12 @@ function glideStep(ts) {
     m.row.h = m.h0 + (m.h1 - m.h0) * e;
   }
   if (glide.wide !== 1) squeeze(glide.wide + (1 - glide.wide) * e);
+  L.floor = glide.floor + (glide.rest - glide.floor) * e;
   for (const put of seats) put();
   followCard();
   S.dirtyOv = true;
   if (k < 1) return;
+  if (glide.tall > glide.rest) reach(glide.rest);
   glide = null;
   rehover(); // another stream may have come to rest under a still pointer
 }
@@ -732,7 +746,7 @@ function rowWords(row, says) {
   const r = row.ref;
   if (row.kind === "headless") {
     const edge = runsEdge(runsLive());
-    return [r.name, `${r.runs.length} today`, edge && `running ${edge.strong}, ${edge.detail}`, r.jobsRead ? null : "API jobs not read"].filter(Boolean).join(", ");
+    return [r.name, `${r.runs.length} today`, edge && `running${S.density === "compact" ? "" : ":"} ${edge.strong}, ${edge.detail}`, r.jobsRead ? null : "API jobs not read"].filter(Boolean).join(", ");
   }
   const { state, since } = nowState(r);
   const age = `${WORD[state].toLowerCase()} ${ageWords(state, S.win.end - since)}`;
@@ -755,8 +769,9 @@ function saysOf(row) {
 }
 /** How a stream that is over ended, or that it reported done, and how long ago. */
 function endOf(r) {
-  const { state, since } = nowState(r);
-  const end = state === "ended" ? endWord(r.segs.findLast((s) => s.state !== "ended")?.state, r.ship) : { word: WORD[state], tone: "done" };
+  const { state, since } = nowState(r), it = r.members.find((m) => m.id === r.current); // a river holds the sessions before this one too
+  const segs = it?.segments ?? r.segs, ship = it?.events.filter((e) => SHIPPED.has(e.kind)) ?? r.ship;
+  const end = state === "ended" ? endWord(segs.findLast((s) => s.state !== "ended")?.state, ship, worked({ segs })) : { word: WORD[state], tone: "done" };
   return { ...end, detail: `${dur(S.win.end - (end.at ?? since))} ago` };
 }
 /** `t`, a row's word on its state, drawn: its icon, its word and its time or count. */
@@ -835,7 +850,7 @@ function fitWords() {
   // What a row's marks keep clear of: its name on the left, its tag on the right. Read after every write, so a drag lays the page out once a frame.
   for (const row of moved) row.nameW = row.words.offsetLeft + row.words.offsetWidth - L.labelW + 6;
 }
-/** Compact's words where the view stands now (calm.js `lineSeat`): in an empty part of the row, or over the water of a live one that has none. */
+/** Compact's words where the view stands now (calm.js `lineSeat`): in an empty part of the row, or in a strip over its water where none holds them (a finished stream's only if its task would go). */
 function seatLines() {
   const lined = L.rows.filter((row) => row.line);
   // Each line's whole width, read once and before any write, so the page is laid out once.
@@ -849,11 +864,16 @@ function seatLines() {
     const { e, box, task, wide, state } = row.line;
     const start = row.kind === "headless" && S.expanded ? from + FOLD_W : from;
     let parts = emptyParts((row.ref.busy ?? []).map(([a, b]) => [xOf(a), xOf(b)]), start, to);
-    if (row.kind === "river" && !row.pin && stateNow(row.ref) !== "ended") {
-      row.strip = parts.some(([a, b]) => b - a >= Math.min(wide, LEAST_WORDS)) ? 0 : L.strip;
+    let spot = lineSeat(parts, wide, state);
+    if (!row.pin) {
+      const live = row.kind === "river" && stateNow(row.ref) !== "ended";
+      const beside = live ? parts.some(([a, b]) => b - a >= Math.min(wide, LEAST_WORDS)) : spot && (spot.task || !task);
+      row.strip = beside ? 0 : L.strip;
     }
-    if (row.strip) parts = emptyParts([], start, to);
-    const spot = lineSeat(parts, wide, state);
+    if (row.strip) {
+      parts = emptyParts([], start, to);
+      spot = lineSeat(parts, wide, state);
+    }
     row.span = spot && [spot.x, spot.x + spot.wide];
     row.nameW = row.strip && spot ? row.span[1] + 6 : 0;
     const at = `${spot?.x} ${spot?.wide} ${spot?.task} ${row.strip}`;
@@ -864,7 +884,7 @@ function seatLines() {
     if (!spot) continue;
     if (task) task.hidden = !spot.task;
     e.style.translate = `${spot.x}px 0`;
-    e.style.maxWidth = `${spot.wide}px`;
+    e.style.maxWidth = spot.wide < wide ? `${spot.wide}px` : ""; // whole, it needs none, and the page no second layout
   }
 }
 /** No dry bed under a row's words: a line through them would read as struck out. */
@@ -1478,9 +1498,9 @@ function drawOverlay() {
   const xs = xOf(S.win.start);
   if (xs > 0) {
     ctx.save();
-    ctx.fillStyle = see(inks.sunk, .7); ctx.fillRect(0, axis.h, xs, L.VH - axis.h);
+    ctx.fillStyle = see(inks.sunk, .7); ctx.fillRect(0, axis.h, xs, L.floor - axis.h);
     // The hatch's diagonals run a plot height to the right: kept inside the strip they shade.
-    ctx.beginPath(); ctx.rect(0, axis.h, xs, L.VH - axis.h); ctx.clip();
+    ctx.beginPath(); ctx.rect(0, axis.h, xs, L.floor - axis.h); ctx.clip();
     ctx.strokeStyle = see(inks.faint, .22); ctx.lineWidth = 1;
     for (let x = -L.VH; x < xs; x += 9) { ctx.beginPath(); ctx.moveTo(x, L.VH); ctx.lineTo(x + L.VH, axis.h); ctx.stroke(); }
     ctx.restore();
@@ -1503,7 +1523,7 @@ function drawOverlay() {
     const midnight = (tk + off) % 86400 === 0;
     ticks.push({ x, midnight, time: hm(tk), day: fmtDay.format(new Date(tk * 1000)) });
     ctx.strokeStyle = see(inks.text, midnight ? .2 : .07);
-    ctx.beginPath(); ctx.moveTo(x, axis.h - 6); ctx.lineTo(x, L.VH); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x, axis.h - 6); ctx.lineTo(x, L.floor); ctx.stroke();
   }
   // Midnight in the plain bright ink: the accent along the hours is now's alone.
   const labels = axisLabels(ticks, W, nowShows ? { left: nowX, right: nowX + nowW } : null, (t) => ctx.measureText(t).width);
@@ -1530,7 +1550,7 @@ function drawOverlay() {
   if (nowShows) {
     const x = Math.min(W - 1, Math.round(nx)) + .5;
     ctx.strokeStyle = inks.gold; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(x, axis.h - 2); ctx.lineTo(x, L.VH); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x, axis.h - 2); ctx.lineTo(x, L.floor); ctx.stroke();
     ctx.lineWidth = 1;
     ctx.font = `600 12px ${FONT}`;
     ctx.fillStyle = inks.gold; roundRect(ctx, nowX, 5, nowW, 21, 4); ctx.fill();
@@ -2020,6 +2040,7 @@ function fillDetail() {
   if (!served && r.kind !== "headless") {
     const { state, since } = nowState(r);
     mid.append(el("div", "nowline", `${WORD[state]} ${ageWords(state, S.win.end - since)}`));
+    if (S.density === "compact") addUnsaid(mid, r);
   }
   if (r.kind === "headless" && r.runs.length) {
     const ul = el("ul", "runs"), last = r.runs.toReversed(); // the latest to start first
@@ -2073,10 +2094,10 @@ let card = null; // { key, x, by } while one is open; x is where it was hung, in
 let shutKey = null; // the row whose card Escape shut under the pointer: it stays shut until the pointer is elsewhere
 let shutFocus = null; // the same for the row the keyboard is on: until the focus moves
 const CARD_REACH = 130; // px along the row before the card follows
-const LABEL_X = -12; // hung from the faces, a card starts under the name
+const LABEL_X = -12; // hung from the faces, a card starts at the plot's edge: under the name, or in Compact under the row's words
 function openCard(row, t, x, by) {
   if (row?.key !== shutKey) shutKey = null;
-  // From its face, a pinned stream opens none: all of it and more stands under the rows.
+  // From its face, a pinned stream opens none: all of it and more stands under the rows (fillDetail).
   const none = !row?.key || (!shutKey && !tell(row, t));
   if (none && by === "pointer") { leaveCard(); return; }
   if (none || shutKey || (by !== "pointer" && S.pinned === row.key)) { tip.hidden = true; hang(null); return; }
@@ -2137,6 +2158,7 @@ function refreshCard() {
 }
 /** Open `row`'s card from its face, `s`. */
 function wireCard(s, row) {
+  s.dataset.ownCard = ""; // which says what its line cuts, so no tooltip over it (tips.js)
   s.addEventListener("pointerenter", (e) => { if (e.pointerType !== "touch") openCard(row, S.win.end, LABEL_X, "label"); });
   s.addEventListener("pointerleave", (e) => { if (!tip.contains(e.relatedTarget) && !plot.contains(e.relatedTarget)) leaveCard(); });
   s.addEventListener("focus", () => { if (!rebuilding && s.matches(":focus-visible")) { shutKey = shutFocus = null; openCard(row, S.win.end, LABEL_X, "focus"); } });

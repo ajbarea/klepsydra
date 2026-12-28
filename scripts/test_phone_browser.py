@@ -305,7 +305,7 @@ STREAMS = """() => {
     left: Math.round(Math.min(...rows.map((e) => r(e.querySelector('.face')).left))), now: Math.round(plot.right),
     line: Math.round(line), past: words.filter((e) => r(e).left < line - .5 && r(e).right > line + .5).map((e) => e.textContent),
     small: [...clock.querySelectorAll('button')].filter(shown).filter((b) => r(b).width < 44 || r(b).height < 44).map((b) => b.className || b.textContent),
-    over: rows.concat(...clock.querySelectorAll('.src.is-gate')).filter((e) => [...clock.querySelectorAll('.edge')].some((t) => Math.abs(r(t).top - r(e.querySelector('.txt')).top) < 8 && r(e.querySelector('.txt')).right > r(t).left && r(e.querySelector('.txt')).left < r(t).right)).map((e) => e.textContent),
+    over: [...clock.querySelectorAll('.src .nm')].filter(shown).filter((n) => [...clock.querySelectorAll('.says')].filter(shown).some((t) => r(t).top < r(n).bottom - 2 && r(t).bottom > r(n).top + 2 && r(t).left < r(n).right && r(t).right > r(n).left)).map((e) => e.textContent),
     tags: [...clock.querySelectorAll('.says')].filter(shown).length, short: clock.querySelectorAll('.says.is-short').length,
     at: (line - plot.left) / plot.width,
     side: document.scrollingElement.scrollWidth - document.documentElement.clientWidth,
