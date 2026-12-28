@@ -137,22 +137,15 @@ fn claude(v: &Value) -> Vec<Said> {
         return Vec::new();
     }
     let at = str_of(v, "timestamp");
-    let you = |text: String| match text.is_empty() {
-        true => Vec::new(),
-        false => vec![Said::You {
-            text,
-            at: at.clone(),
-        }],
-    };
     match v.get("type").and_then(Value::as_str) {
-        Some("user") if by_a_human(v) => you(typed(v.pointer("/message/content"))),
+        Some("user") if by_a_human(v) => asked(typed(v.pointer("/message/content")), at),
         // Typed while a turn ran.
         Some("attachment") => match v.get("attachment") {
             Some(a)
                 if a.get("type").and_then(Value::as_str) == Some("queued_command")
                     && by_a_human(a) =>
             {
-                you(typed(a.get("prompt")))
+                asked(typed(a.get("prompt")), at)
             }
             _ => Vec::new(),
         },
@@ -171,18 +164,76 @@ fn claude(v: &Value) -> Vec<Said> {
     }
 }
 
+/// The notes Antigravity writes after what the person typed: the time, what a
+/// mention or a command stands for, an upload, a changed setting. Its docs name
+/// neither these tags nor the one round the words; every message of 491
+/// sessions had them.
+const AGY_NOTES: [&str; 2] = ["ADDITIONAL_METADATA", "USER_SETTINGS_CHANGE"];
+
+/// What the person typed, out of the tags Antigravity puts round it and without
+/// its notes, as Claude Code's are left out. The words may hold such tags too,
+/// so they end at the last closing one. Notes of another kind stay, and so does
+/// a text that is not in this shape.
+fn typed_agy(text: String) -> String {
+    let inside = text.strip_prefix("<USER_REQUEST>");
+    let Some((typed, mut notes)) = inside
+        .and_then(|rest| rest.rsplit_once("\n</USER_REQUEST>"))
+        .filter(|(_, notes)| notes.is_empty() || notes.starts_with('\n'))
+    else {
+        return text;
+    };
+    let mut unknown = Vec::new();
+    while !notes.is_empty() {
+        if let Some(after) = AGY_NOTES.iter().find_map(|tag| past(notes, tag)) {
+            notes = after;
+            continue;
+        }
+        let (line, after) = notes.split_once('\n').unwrap_or((notes, ""));
+        unknown.push(line);
+        notes = after;
+    }
+    let said = [typed.trim(), unknown.join("\n").trim()].join("\n\n");
+    said.trim().to_owned()
+}
+
+/// What follows the block `tag` that `text` starts with.
+fn past<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
+    let inside = text.strip_prefix(&format!("<{tag}>"))?;
+    let close = format!("\n</{tag}>");
+    inside.match_indices(&close).find_map(|(at, _)| {
+        let after = &inside[at + close.len()..];
+        if after.is_empty() {
+            return Some(after);
+        }
+        after.strip_prefix('\n')
+    })
+}
+
 fn agy(v: &Value) -> Vec<Said> {
     let at = str_of(v, "created_at");
     let is = |k: &str, want: &str| v.get(k).and_then(Value::as_str) == Some(want);
     let text = words(v.get("content"));
-    if is("type", "USER_INPUT") && is("source", "USER_EXPLICIT") && !text.is_empty() {
-        return vec![Said::You { text, at }];
+    if is("type", "USER_INPUT") && is("source", "USER_EXPLICIT") {
+        let mut text = typed_agy(text);
+        let media = v.get("media").and_then(Value::as_array);
+        if text.is_empty() && media.is_some_and(|m| !m.is_empty()) {
+            text = "(attached media)".into(); // Antigravity's own words for it (its 1.6.1 release notes)
+        }
+        return asked(text, at);
     }
     if is("type", "PLANNER_RESPONSE") {
         let runs = v.get("tool_calls").and_then(Value::as_array);
         return answered(text, at, runs.map_or(0, Vec::len));
     }
     Vec::new()
+}
+
+/// What the person said, unless nothing is left of it.
+fn asked(text: String, at: Option<String>) -> Vec<Said> {
+    match text.is_empty() {
+        true => Vec::new(),
+        false => vec![Said::You { text, at }],
+    }
 }
 
 /// An answer, then the tools it ran.
@@ -371,6 +422,16 @@ mod tests {
             at: Some("T".into()),
         }
     }
+    /// A `USER_INPUT` line of Antigravity's.
+    fn asked_agy(content: &str) -> String {
+        serde_json::json!({"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"T","content":content}).to_string()
+    }
+    /// `words` as Antigravity writes them down, with its own `notes` after them.
+    fn wrapped(words: &str, notes: &str) -> String {
+        format!("<USER_REQUEST>\n{words}\n</USER_REQUEST>\n{notes}")
+    }
+    const TIME: &str = "<ADDITIONAL_METADATA>\nThe current local time is: 2026-01-02T03:04:05-05:00.\n</ADDITIONAL_METADATA>";
+    const MODEL: &str = "<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from None to A Model.\n</USER_SETTINGS_CHANGE>";
     fn it(text: &str) -> Said {
         Said::Agent {
             text: text.into(),
@@ -454,7 +515,7 @@ mod tests {
     fn antigravitys_file_reads_too_and_an_unknown_engine_does_not() {
         let dir = Scratch::new("chat-agy");
         let lines = [
-            r#"{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"T","content":"Look"}"#.into(),
+            asked_agy(&wrapped("Look", TIME)),
             r#"{"type":"PLANNER_RESPONSE","source":"MODEL","created_at":"T","tool_calls":[{"name":"a"},{"name":"b"}]}"#.into(),
             r#"{"type":"GENERIC","source":"MODEL","content":"PLANNER_RESPONSE in a tool's output"}"#.into(),
             r#"{"type":"PLANNER_RESPONSE","source":"MODEL","created_at":"T","content":"Seen"}"#.into(),
@@ -466,6 +527,97 @@ mod tests {
         );
         assert_eq!(Shape::of(None), Some(Shape::Claude));
         assert_eq!(Shape::of(Some("copilot")), None);
+    }
+
+    /// What the view shows of a message Antigravity wrote down as `content`.
+    fn view_of(content: &str) -> String {
+        match &Shape::Agy.read(asked_agy(content).as_bytes())[..] {
+            [Said::You { text, .. }] => text.clone(),
+            other => panic!("{content:?} reads as {other:?}"),
+        }
+    }
+
+    #[test]
+    fn antigravitys_tags_and_notes_are_not_the_persons_words() {
+        let mentions = "<ADDITIONAL_METADATA>\nThe current local time is: T.\n\n/plan is a [Slash Command]:\n<PLAN>Think first.\n\n<b>Then</b> act.\n</PLAN>\n</ADDITIONAL_METADATA>";
+        for notes in [
+            TIME.to_owned(),
+            format!("{TIME}\n{MODEL}"),
+            format!("{MODEL}\n{TIME}"),
+            format!("{mentions}\n{MODEL}"),
+            format!("<ADDITIONAL_METADATA>\nIt says\n</ADDITIONAL_METADATA> here.\n</ADDITIONAL_METADATA>\n{MODEL}"),
+            String::new(),
+        ] {
+            assert_eq!(view_of(&wrapped("Fix it", &notes)), "Fix it", "{notes}");
+        }
+        assert_eq!(view_of("<USER_REQUEST>\nFix it\n</USER_REQUEST>"), "Fix it");
+    }
+
+    #[test]
+    fn words_that_look_like_antigravitys_tags_stay() {
+        let notes = format!("{TIME}\n{MODEL}");
+        let pasted = wrapped("An older one", &notes);
+        for words in [
+            "Why does </USER_REQUEST> show?",
+            "one\n</USER_REQUEST>\ntwo",
+            "one\n</USER_REQUEST>\n<b>two</b>",
+            "ends with it\n</USER_REQUEST>",
+            "<USER_REQUEST>\nmine\n</USER_REQUEST>",
+            "<ADDITIONAL_METADATA>\nmine\n</ADDITIONAL_METADATA>",
+            "<config>\n  <a b=\"c\"/>\n\n</config>\nif a < b && c > d {}",
+            "<pasted_content>\nmine\n</pasted_content>",
+            &pasted,
+            &format!("{pasted}\nWhat is this?"),
+        ] {
+            assert_eq!(view_of(&wrapped(words, &notes)), words);
+            // With none of Antigravity's own round it, every message stays whole.
+            let bare = format!("See: {words}");
+            assert_eq!(view_of(&bare), bare);
+        }
+        for bare in [
+            "<USER_REQUEST> is a tag",
+            "<USER_REQUEST>\nnever ends",
+            "<USER_REQUEST>\nmine\n</USER_REQUEST> goes on",
+            TIME,
+        ] {
+            assert_eq!(view_of(bare), bare);
+        }
+    }
+
+    #[test]
+    fn what_antigravity_may_add_one_day_is_seen() {
+        let new = "<NEW_NOTE>\nA thing nobody knows.\n</NEW_NOTE>";
+        let seen = format!("Fix it\n\n{new}");
+        for notes in [
+            new.to_owned(),
+            format!("{TIME}\n{new}"),
+            format!("{new}\n{TIME}"),
+            format!("{TIME}\n{new}\n{MODEL}"),
+        ] {
+            assert_eq!(view_of(&wrapped("Fix it", &notes)), seen, "{notes}");
+        }
+        let cut = "<ADDITIONAL_METADATA>\nno end";
+        assert_eq!(view_of(&wrapped("Fix it", cut)), format!("Fix it\n\n{cut}"));
+    }
+
+    #[test]
+    fn a_message_that_is_only_an_attachment_is_still_a_message() {
+        let notes =
+            "<ADDITIONAL_METADATA>\nThe user has uploaded 1 image(s):\n</ADDITIONAL_METADATA>";
+        let read = |content: &str, media: Value| {
+            let line = serde_json::json!({"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"T","content":content,"media":media});
+            Shape::Agy.read(line.to_string().as_bytes())
+        };
+        let picture = || serde_json::json!([{"mime_type":"image/png","uri":"file:///x.png"}]);
+        assert_eq!(
+            read(&wrapped("", notes), picture()),
+            [you("(attached media)")]
+        );
+        assert_eq!(
+            read(&wrapped("See this", notes), picture()),
+            [you("See this")]
+        );
+        assert!(read(&wrapped("", notes), serde_json::json!([])).is_empty());
     }
 
     #[test]
