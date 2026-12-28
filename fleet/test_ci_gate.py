@@ -1504,25 +1504,47 @@ class Harness(unittest.TestCase):
                 self.assertEqual(p.returncode, rc, f"{job} {result}")
 
     def test_the_shell_lint_of_the_fast_tier_reads_the_changed_files(self):
-        """The changed files make shellcheck reads, and only those; none is a pass."""
-        root = HERE.parent
+        """The changed files make shellcheck reads and the ones that source them, and only those;
+        none is a pass. A finding in either half of them fails."""
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
             checker = t / "checker"
-            checker.write_text('#!/bin/sh\necho "checked: $*"\n')
+            checker.write_text('#!/bin/sh\necho "checked: $*"\ncase "$*" in *"$BAD"*) exit 1 ;; esac\n')
             checker.chmod(0o755)
+            r = t / "repo"
+            for f, text in {
+                "a.sh": "echo a\n",
+                "b.sh": '# shellcheck source=fleet/a.sh\n. "$here/a.sh"\n',
+                "ab.sh": '# shellcheck source=fleet/b.sh\n. "$here/b.sh"\n',
+                "d.sh": "if true; then\n  source fleet/a.sh\nfi\n",
+                "e.sh": "# fleet/a.sh and fleet/gone.sh are named here, not sourced\n",
+                "f.sh": '. "$here/gone.sh" # shellcheck source=fleet/gone.sh\n',
+                "aa.sh": "# shellcheck source=fleet/a.sh.old\n. fleet/xa.sh\n",
+            }.items():
+                (r / "fleet").mkdir(parents=True, exist_ok=True)
+                (r / "fleet" / f).write_text(text)
+            (r / "scripts").mkdir()
+            for f in ("ci-gate-shellcheck.sh", "ci-gate-changed.sh", "shellcheck.sh"):
+                shutil.copy(HERE.parent / "scripts" / f, r / "scripts")
+            (r / "Makefile").write_text("shell-files:\n\t@printf '%s\\n' $(wildcard fleet/*.sh)\n")
             env = {k: v for k, v in os.environ.items() if k not in ("CI", "GITHUB_ACTIONS")}
             env |= {"SHELLCHECK_BIN": str(checker), "CI_GATE_CHANGED_FILE": str(t / "changed")}
 
-            def lint(*changed):
+            def lint(*changed, bad="none", rc=0):
                 (t / "changed").write_text("".join(f + "\n" for f in changed))
-                return sh("bash", "scripts/ci-gate-shellcheck.sh", cwd=root, env=env).stdout
+                p = sh("bash", "scripts/ci-gate-shellcheck.sh", cwd=r, env={**env, "BAD": bad}, check=False)
+                self.assertEqual(p.returncode, rc, p.stdout + p.stderr)
+                runs = [line.split(" -- ")[1].split() for line in p.stdout.split("\n") if line.startswith("checked:")]
+                return sorted(f[6:-3] for run in runs for f in run)
 
-            out = lint("README.md", "fleet/lib.sh", "fleet/gone.sh", "fleet/guard/test_all.sh", "x/fleet/fleet")
-            linted = [f for line in out.split("\n") if line.startswith("checked:") for f in line.split(" -- ")[1].split()]
-            self.assertEqual(sorted(linted), ["fleet/guard/test_all.sh", "fleet/lib.sh"])
-            for none in ((), ("README.md", "fleet/guard/test_guard.py")):
-                self.assertNotIn("checked", lint(*none))
+            self.assertEqual(lint("README.md", "fleet/a.sh", "x/fleet/e.sh"), ["a", "ab", "b", "d"])
+            self.assertEqual(lint("fleet/ab.sh"), ["ab"])
+            lint("fleet/ab.sh", bad="fleet/ab.sh", rc=1)
+            self.assertEqual(lint("fleet/gone.sh"), ["f"])
+            for none in ((), ("README.md", "fleet/test_a.py")):
+                self.assertEqual(lint(*none), [])
+            for bad in ("a", "ab", "b", "d"):
+                lint("fleet/a.sh", bad=f"fleet/{bad}.sh", rc=1)
 
     def test_a_rerun_by_hand_lists_the_changed_files_itself(self):
         """The rerun command a failed check prints runs with no list from the gate: each script
