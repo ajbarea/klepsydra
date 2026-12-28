@@ -26,7 +26,8 @@
 - r4 (fresh Opus, 89b8e33f): 1 Should-fix (a message that comes while the words are hidden was given a place measured on hidden words), 4 nits: two fixed (a message drawn nowhere, reads after a failed first one), a question that goes with no new message lets the text close up (meant so), and a PC clock set back holds the message until the clock has caught up or the view is opened again (left: rare, and it mends itself). Now `note` keeps the current message's own spot while it is in sight, and nothing hidden is measured.
 - r5 (fresh Opus, 043bdd6e and 79da2597): 1 Should-fix (the character alone and back put the first line 24 px lower), 2 nits (words hidden while the first piece loads came back on the oldest message; a message went up 8 px, since the gap over the current one was wider than between two entries); all fixed. `keep` picks the first line only when the words are in sight, and the place is taken from the opening on.
 - **Mutation check**: 35 ways to break the view, each caught by `chat_keeps_its_place`, `chat_in_the_view` or `fleet-chat.test.js`; the browser cases steady over six runs, three at once.
-- **Next**: a fresh review until clean, the PR.
+- **CI**: PR #1207. The first run failed on Windows alone: a test gave the reader a `C:` path, which it refuses as it should, since the hook names a path of Linux on every PC. The test names one now.
+- **Next**: CI green, the merge, an app build.
 - **Verify**: `node --test src/fleet-chat.test.js src/guards.test.js`; `cargo test -p klepsydra-fleet chat`; `scripts/test_wall_browser.py chat_in_the_view chat_keeps_its_place session_view`.
 
 ## Branch fix/figures-1186 (#1186, #1188, #1199): the orchestrator at the workers' scale, a working figure to the waist, a glow behind it

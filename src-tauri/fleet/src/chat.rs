@@ -573,23 +573,29 @@ mod tests {
         let dir = Scratch::new("chat-place");
         std::fs::create_dir_all(dir.0.join("fleet")).unwrap();
         let path = file(&dir, &[human("a")]);
+        // The hook names a path of Linux on every PC; where that opens is the caller's to say.
+        let named = "/home/a/.claude/projects/p/t.jsonl";
         let says = |v: Value| {
             let own = dir.0.join("fleet").join(format!("{A}.json"));
             std::fs::write(own, v.to_string()).unwrap();
         };
-        let ask = |after| piece(&dir.0, A, |p, _| Some(p.into()), None, after);
+        let opened = |p: &str, _: Option<&str>| {
+            assert_eq!(p, named);
+            Some(path.clone())
+        };
+        let ask = |after| piece(&dir.0, A, opened, None, after);
         assert!(ask(None).is_none(), "no session file");
-        says(serde_json::json!({"engine": "claude", "transcript_path": path}));
+        says(serde_json::json!({"engine": "claude", "transcript_path": named}));
         assert_eq!(ask(None).unwrap().unwrap().said, [you("a")]);
         let page = ask(Some(9999)).unwrap().unwrap();
         assert!(
             page.anew && page.said == [you("a")],
             "a shorter file begins anew"
         );
-        says(serde_json::json!({"engine": "copilot", "transcript_path": path}));
+        says(serde_json::json!({"engine": "copilot", "transcript_path": named}));
         assert!(ask(None).is_none(), "an engine whose file is not read");
         says(
-            serde_json::json!({"engine": "claude", "transcript_path": path, "host": {"distro": "D"}}),
+            serde_json::json!({"engine": "claude", "transcript_path": named, "host": {"distro": "D"}}),
         );
         let refuses = |_: &str, distro: Option<&str>| {
             assert_eq!(distro, Some("D"));
@@ -601,7 +607,7 @@ mod tests {
         );
         says(serde_json::json!({"engine": "claude"}));
         assert!(ask(None).is_none(), "names none");
-        assert!(piece(&dir.0, "../x", |p, _| Some(p.into()), None, None).is_none());
+        assert!(piece(&dir.0, "../x", opened, None, None).is_none());
     }
 
     #[test]
