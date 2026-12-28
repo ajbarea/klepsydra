@@ -496,6 +496,28 @@ pub async fn session_message(app: AppHandle, id: String) -> Result<Option<String
     Ok(klepsydra_fleet::reply::message(&dir, &id))
 }
 
+/// A piece of session `id`'s conversation for its view (#1172): what is new
+/// since offset `after`, else what came before `before`, else the newest; None
+/// for a session with no file to read. The PC's own window only: the phone
+/// server has no such route. The file may sit across the distro's share, so
+/// the read has a thread of its own.
+#[tauri::command]
+pub async fn session_chat(
+    app: AppHandle,
+    id: String,
+    before: Option<u64>,
+    after: Option<u64>,
+) -> Result<Option<klepsydra_fleet::chat::Page>, String> {
+    let dir = crate::klepsydra_dir(&app).ok_or("klepsydra has no data folder.")?;
+    let read = move || {
+        klepsydra_fleet::chat::piece(&dir, &id, crate::launch::opened_at, before, after).transpose()
+    };
+    tauri::async_runtime::spawn_blocking(read)
+        .await
+        .map_err(|e| format!("The conversation was not read: {e}"))?
+        .map_err(|e| format!("The conversation was not read: {e:?}"))
+}
+
 /// The ledger the receiver writes, managed as app state once it is open.
 pub struct LedgerState(Shared);
 

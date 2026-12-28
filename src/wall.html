@@ -203,20 +203,26 @@
     <div class="stands" id="portrait-stands"><img class="full" alt="" /></div>
     <div class="told">
       <div class="view-text" tabindex="0" autofocus role="group" aria-labelledby="portrait-name">
-        <div class="caption">
-          <div><h2 id="portrait-name"></h2><p class="epithet"></p></div>
-          <p class="view-state"><span class="mark"></span><span class="words"></span></p>
+        <div class="view-head">
+          <div class="caption">
+            <div><h2 id="portrait-name"></h2><p class="epithet"></p></div>
+            <p class="view-state"><span class="mark"></span><span class="words"></span></p>
+          </div>
+          <h3 class="view-task"></h3>
         </div>
-        <h3 class="view-task"></h3>
-        <p class="view-ask" hidden></p>
-        <p class="view-error" hidden></p>
-        <p class="view-message"></p>
-        <p class="view-wrapup" hidden></p>
-        <section class="view-yours"><h4>You asked</h4><p class="view-prompt"></p></section>
-        <dl class="view-facts"></dl>
-        <p class="voice"></p>
+        <section class="view-chat" aria-label="Earlier messages" hidden></section>
+        <div class="view-now">
+          <p class="view-ask" hidden></p>
+          <p class="view-error" hidden></p>
+          <p class="view-message"></p>
+          <p class="view-wrapup" hidden></p>
+          <section class="view-yours"><h4>You asked</h4><p class="view-prompt"></p></section>
+          <dl class="view-facts"></dl>
+          <p class="voice"></p>
+        </div>
       </div>
       <div class="view-acts">
+        <button type="button" class="view-newest" hidden>Jump to newest</button> <!-- raw-ok: one part for every button is #1125's -->
         <button type="button" class="view-jump">Open terminal</button>
         <a class="view-remote" target="_blank" rel="noopener noreferrer" data-phone hidden>Open in Claude</a>
         <button type="button" class="view-play" data-phone hidden></button>
