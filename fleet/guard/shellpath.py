@@ -123,6 +123,16 @@ SPLIT_DOLLAR = re.compile(r"\$(?:\\\n)+[\w({\[@*#?!$'\"-]|\$[A-Za-z_][A-Za-z0-9_
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?\+?=")
 
 
+ARRAY_SET = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")  # a ( right behind it opens a list of words
+
+
+def sets_array(words):
+    """Whether a NAME=( after WORDS sets an array: it is the command's first word past other
+    settings, or a declare's (after any other word bash takes the ( as an error)."""
+    i = program_index(words)
+    return i == len(words) or base(words[i]) in ("declare", "typeset", "local", "readonly", "export")
+
+
 class Seg:
     """One simple command: its words (quotes removed), the inner text of its
     quoted parts, its heredoc bodies, its redirect targets, and where a
@@ -148,6 +158,7 @@ class Seg:
         self.before_c = None  # the folders before a git -C
         self.careful = None  # the same, by the careful walk
         self.pattern = False  # a case pattern
+        self.array = None  # NAME, when these are the words of NAME=( .. ), which bash adds to a list
         self.piped = False  # in a pipeline or backgrounded: a subshell too
         self.herestrings = set()  # the index of each <<< word: the command reads it on stdin
         self.quoted_words = set()  # indexes of words holding a quote or backslash (never a reserved word)
@@ -182,6 +193,7 @@ class Lexer:
         s, n = self.s, len(self.s)
         scope = next(_IDS)
         st = {"seg": Seg(parent, scope), "word": [], "has": False, "redir": None, "groups": []}
+        arrays = {}  # each group that is a NAME=( .. ), and NAME
         cases = []  # each case open here, outermost first: at a "pattern" or in a "body"
         self.segs.append(st["seg"])
         pending = []  # heredocs: [delim, strip_tabs, quoted, seg]
@@ -237,6 +249,7 @@ class Lexer:
             endword()
             st["seg"] = Seg(parent, scope, tuple(st["groups"]))
             st["seg"].paren, st["seg"].sep = st["depth"], op
+            st["seg"].array = next((arrays[g] for g in st["groups"] if g in arrays), None)
             self.segs.append(st["seg"])
 
         def here():  # (segment, index) of the word being built
@@ -384,6 +397,8 @@ class Lexer:
             elif c == "(":
                 st["depth"] += 1
                 st["groups"].append(next(_IDS))
+                if st["has"] and not st["quoted"] and st["redir"] is None and ARRAY_SET.fullmatch("".join(st["word"])) and sets_array(st["seg"].words):
+                    arrays[st["groups"][-1]] = "".join(st["word"]).rstrip("+=")
                 endseg("(")
                 i += 1
             elif c == ")" and cases[-1:] == ["pattern"] and not (

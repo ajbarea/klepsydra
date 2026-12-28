@@ -110,10 +110,20 @@ folder the call stands in, even when the script joins it to another folder. Inst
 when the text is not what it runs, and write a script's file as one absolute path in one string. Rules that let both shapes pass
 were tried and broken in review (#1145); `test_guard.py` keeps every way that broke them.
 
+`bash -n FILE` runs nothing. Beside a Python file the call writes and runs, the file's text stays text when the
+call names FILE nowhere else, starts nothing else that could run a file, and the Python starts no process and passes
+the check below (#1034). The words of a list
+(`args+=(--run "$P/x")`) are no program while the list is only handed to a Python file: `python3 x.py "${args[@]}"`.
+
 In another language's code (`python3 -c`, `node -e`, a heredoc an interpreter
 reads), the commands a process start runs are read as commands, and
 code that does more than read is checked against the protected paths its
-strings name. The needs-you check runs at every level a shell runs.
+strings name. A call counts as more than reading unless the guard knows it, or Python code
+defines the function itself and only ever calls it. In a git argv, a variable after `-C` or
+`-c` counts as a folder or setting the guard cannot know (`["git", "-C", repo, "commit"]` is
+refused, `"log"` passes). Python text is also still judged for a kill of the fleet's processes
+or sessions, a start of claude, and what it adds to needs-you.md. The needs-you check runs at
+every level a shell runs.
 
 A poll is judged by its loop, not by its words. A `while`, `until` or `watch` that reads
 the same PR each round is refused; a `for`, `select` or `while read` only when it also

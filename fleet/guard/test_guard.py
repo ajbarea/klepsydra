@@ -4380,7 +4380,124 @@ REFUSED += [(c, KM, "protected") for c in [
 REFUSED += [(c, w, "send") for w in ("", KM) for c in ("cat > /tmp/s/x.sh <<'E'\ntmux kill-server\nE\nbash /tmp/s/x.sh", "echo 'tmux kill-server' | bash", READ + "; bash $_")]
 ALLOWED += [("bash /tmp/t.sh; " + "command " * 1200 + "grep 'a b' f", KM)]  # (a rule that walks the wrappers one call deep each runs out of stack)
 
+# Harmless text and commands the guard misread (#1034, #1216), each list beside the twins that must stay refused.
+EDIT = 'cat > /tmp/x/edit.py <<\'E\'\nkept" \\\\\nopen(W\nE\n'
+KILL = "tmux kill-server\nE\n"
+# bash -n of a file the call names nowhere else, beside a Python file the call writes and runs.
+ALLOWED += [
+    (EDIT + "python3 -I /tmp/x/edit.py; bash -n fleet/install.sh", WT),
+    (EDIT + "cd /tmp && python3 -I /tmp/x/edit.py && bash -n b.sh && git diff --stat", WT),
+]
+REFUSED += [(EDIT + "bash /tmp/x/edit.py; bash -n b.sh", WT, "malformed"), (EDIT + "bash fleet/test_x.sh", WT, "malformed")]
+for BODY, KIND in ((KILL, "send"), ("claude\nE\n", "launch")):
+    REFUSED += [(c, "", KIND) for c in [
+        "cat > /tmp/a.sh <<'E'\n" + BODY + "bash -n b.sh; /tmp/a.sh", "cat > /tmp/a.sh <<'E'\n" + BODY + "python3 -I /tmp/e.py; bash -n b.sh",
+        *("cat > /tmp/a.py <<'E'\n" + BODY + x for x in (
+            "bash -n /tmp/a.py; python3 /tmp/a.py", "bash -n b.sh; /tmp/a.py", "bash -n b.sh; . /tmp/a.py", "bash -n b.sh; make x", "bash -n b.sh; $B /tmp/a.py", "bash -n b.sh; cat /tmp/a.py | bash",
+            "bash -n b.sh; nice bash /tmp/a.py", 'f() { "$@"; }; bash -n b.sh; f cat /tmp/a.py', "bash -n b.sh; echo x > /tmp/a.sh; python3 e.py", "PATH=/tmp:$PATH; bash -n b.sh; python3 e.py",
+        )),
+        "bash <<'E'\n" + BODY + "bash -n b.sh", "cat <<'E' | python3 e.py\n" + BODY + "bash -n b.sh",
+    ]]
+REFUSED += [(c, "", "send") for c in [
+    *("cat > /tmp/a.py <<'E'\nimport subprocess\n" + x + "\nE\npython3 /tmp/a.py; bash -n b.sh" for x in ('subprocess.run(shell=True, args="cd /tmp; tmux kill-server")', 'subprocess.run(["bash", "-c", "cd /tmp; tmux kill-server"])')),
+    "cat > /tmp/a.py <<E\n$(tmux kill-server)\nE\npython3 /tmp/a.py; bash -n b.sh", "bash -n b.sh; python3 <<'E'\nimport os\nos.system('tmux kill-server')\nE",
+]]
+# Another language's t = .. in a file the call writes is no fleet/lib.sh t (tmux).
+ALLOWED += [("source fleet/lib.sh; cat > /tmp/x/e.py <<'E'\nt = p.read_text()\nE\npython3 /tmp/x/e.py", "")]
+REFUSED += [(c, "", "send") for c in [*("source fleet/lib.sh; cat > /tmp/x/e.sh <<'E'\n" + x + "\nE\nbash /tmp/x/e.sh" for x in ("t set-option -g status off", "t = x\\; set-option -g status off", "t = p; t kill-server")), "source fleet/lib.sh; t kill-server"]]
+# A file whose first line names bash: (( i > 0 )) is arithmetic. sh reads the > as a redirect.
+LOOP = "for (( i = 3; i > notes; i-- )); do echo $i; done\nE"
+ALLOWED += [("cat > /tmp/x/r <<'E'\n#!/usr/bin/env bash\n" + LOOP + "\nbash /tmp/x/r", KM)]
+REFUSED += [(c, KM, "protected") for c in [
+    "cat > /tmp/x/r <<'E'\n#!/usr/bin/env sh\n" + LOOP + "\nbash /tmp/x/r", "cat > /tmp/x/r <<'E'\n" + LOOP + "\nbash /tmp/x/t.bash", "cat > /tmp/x/r <<'E'\n#!/usr/bin/env bash\n" + LOOP + "\nsh /tmp/x/r",
+    "cat > /tmp/x/r <<'E'\n#!/usr/bin/env bash\necho x > notes.md\nE\nbash /tmp/x/r",
+]]
+# git's own options in an argv that holds a variable, and an argv typed out in full that only looks.
+LOOK = "import subprocess\nsubprocess.run(['git', '-C', %s, %s])"
+ALLOWED += [(py(LOOK % x), "") for x in [
+    ("w", "'log', '--all'"), ("str(p.resolve())", "'grep', '-nE', r'fetch|--prune', 'origin/HEAD'"), ("'@HOME@/ajsoftworks/klepsydra'", "'log', '--all'"), ("w", "'show', '--stat', f'{ref}:a.py'"),
+]]
+REFUSED += [(py(LOOK % x), "", "protected") for x in [
+    ("w", "'commit', '-am', 'x'"), ("w", "'checkout', '.'"), ("str(p.resolve())", "'reset', '--hard'"),
+    *(("'@HOME@/ajsoftworks/klepsydra'", y) for y in ("'checkout', '.'", "'fetch', 'origin'", "'log', '--output=x'", "'log', '--output=/tmp/x'", "'log', *more", "'log', f'{more}'", "'grep', '-O/tmp/x', 'a'", "'diff', '--ext-diff'")),
+]]
+REFUSED += [(py("import subprocess\n" + x), "", "protected") for x in [
+    "a = ['git', '-C', '@HOME@/ajsoftworks/klepsydra', 'log']\na[3:] = more\nsubprocess.run(a)", "subprocess.run(['git', '-C', '@HOME@/ajsoftworks/klepsydra', 'log'] + more)",
+    "a = list(['git', '-C', '@HOME@/ajsoftworks/klepsydra', 'log'])\na[3:] = more\nsubprocess.run(a)",
+    "subprocess.run(['git', '-C', '@HOME@/ajsoftworks/klepsydra', 'diff'], env={'GIT_PAGER': '/tmp/x'})", "subprocess.run(['git', '-c', 'core.pager=/tmp/x', '-C', '@HOME@/ajsoftworks/klepsydra', 'log'])",
+]]
+# Code that only reads: its own functions, words a ( may follow, and strings that are no piece of a path.
+F = "'@HOME@/ajsoftworks/klepsydra/fleet/x'"
+ALLOWED += [(py(x), "") for x in [
+    f"import json\ndef named(p):\n    return json.load(open(p))\nprint(named({F}))", f"for (a, b) in [(1, 2)]:\n    print(open({F}).read(), a if (a) else (b))",
+    "import subprocess\nsubprocess.run(['rm', '/tmp/x/a'])\nprint('a', '|', '|', 'b')",
+]]
+REFUSED += [(py(x), "", "protected") for x in [
+    f"from pathlib import Path\ndef f(p):\n    Path(p).unlink()\nf({F})", f"def f(p):\n    im.save(p)\nf({F})", f"def save(p):\n    pass\nim.save({F})",
+    f"def f(p):\n    pass\nf = im.save\nf({F})", f"def f(p):\n    pass\nfrom lib import wipe as f\nf({F})", f"from lib import *\ndef f(p):\n    pass\nf({F})",
+    f"@im.saver\ndef f(p):\n    pass\nf({F})", f"import os\ndef f(print, p):\n    print(p)\nf(getattr(os, 'remove'), {F})", f"def f(print, p):\n    print(p)\nf(im.save, {F})",
+    f"def f():\n    return (im.save({F}))\nf()", "import shutil\nshutil.rmtree('/')", "import os, shutil\nshutil.rmtree(os.path.join('@HOME@', '', 'ajsoftworks', 'klepsydra'))",
+]]
+REFUSED += [("ruby -e 'def f(p)\n  yield p\nend\nf(\"@HOME@/ajsoftworks/klepsydra/fleet/x\") { |x| y x }'", "", "protected"), ("ruby -e 'return (y \"@HOME@/ajsoftworks/klepsydra/fleet/x\")'", "", "protected")]
+# : does nothing, wslpath prints a path, git apply --check only says whether a patch fits.
+ALLOWED += [(c, KM) for c in ["for n in 1 2; do :; done", ": x y", "wslpath -w /", "git apply --check /tmp/x.patch", "git apply --check --stat -p1 -R /tmp/x.patch", 'P=/tmp/x.patch; git apply --check "$P"']]
+REFUSED += [(c, KM, "protected") for c in [
+    ": > notes.md", ': "${X:=$(rm -rf fleet)}"', ":() { cp a notes.md; }; :", ': "$(git checkout .)"', "wslpath -w / > notes.md", 'wslpath "$(rm -rf fleet)"',
+    "git apply /tmp/x.patch", "git apply --check --apply /tmp/x.patch", "git apply --check --no-check /tmp/x.patch", "git apply --check --build-fake-ancestor=x /tmp/x.patch", "git apply --check --reject /tmp/x.patch",
+    'git apply --check "$X" /tmp/x.patch', 'P=--apply; git apply --check "$P" /tmp/x.patch', "git apply --check {--apply,/tmp/x.patch}", "git apply --stat /tmp/x.patch",
+]]
+# NAME+=( .. ) adds words to a list: none is a program while the list is only a Python file's arguments.
+LIST = 'args+=(--run "$P/a-$r.json=x")'
+ALLOWED += [(c, "") for c in [
+    "args=(); for r in 1 2; do " + LIST + '; done; uv run --no-sync python scripts/check.py --org x "${args[@]}" --out /tmp/y.json', 'args=("$P" x); echo ${#args[@]}; python3 x.py "${args[@]}"', 'args=("$P" x); python3 x.py "${args[@]}"; python3 -c "print([k for k in {}.items()])"',
+]]
+REFUSED += [(LIST.replace("--run ", "") + "; " + c, "", "launch") for c in [
+    '"${args[@]}"', '$args', 'nice "${args[@]}"', 'eval "${args[@]}"', 'python3 "${args[@]}"', 'python3 -c "${args[@]}"', 'bash -c "${args[@]}"', 'xargs -a f "${args[@]}"', 'b=("${args[@]}"); "${b[@]}"',
+    'python3 x.py "${args[@]}"; "${args[0]}"', 'python3 x.py "${args[@]}"; n=args[@]; "${!n}"', 'python3 x.py "${args[@]}"; declare -n b=ar$q; bash -c "${b[@]}"', 'python3 x.py "${args[@]}"; . ./e.sh', 'python3() { bash -c "$@"; }; python3 x.py "${args[@]}"', 'echo $(python3() { bash -c "$@"; }; python3 x.py "${args[@]}")', 'function uv { bash -c "$5"; }; uv run python x.py "${args[@]}"',
+]]
+REFUSED += [("args+=($(tmux kill-server)); python3 x.py \"${args[@]}\"", "", "send"), ("args+=($(rm -rf fleet)); python3 x.py \"${args[@]}\"", KM, "protected")]
+
 MUTANTS = [
+    ("a code's own function taken as a write", 'fleet_guard.py', '            named -= own_calls(text)\n', '            pass\n'),
+    ('a file beside bash -n run by its path', 'fleet_guard.py', '        elif not (w[0] in STARTS_NONE or', '        elif not (True or'),
+    ('a file bash -n checks and Python runs unread', 'fleet_guard.py', ' and cmd.count(n) == names.count(n) for', ' for'),
+    ('a shell file written beside bash -n unread', 'fleet_guard.py', '        if s.bodies and not (w[0] == "cat" and', '        if False and (w[0] == "cat" and'),
+    ('a text sent to a shell file beside bash -n unread', 'fleet_guard.py', 'not re.search(r"\\.py$|^/dev/null$|^&?[0-9]$", t) for op', 'False for op'),
+    ('bash -n of another file read as running the text', 'fleet_guard.py', '            reads = only_checks_others(', '            reads = False and only_checks_others('),
+    ('a tmux line of any words read as an assignment', 'fleet_guard.py', '    return not real and words[pi + 1 : pi + 2] == ["="] and', '    return not real and'),
+    ('a tmux line with a second command read as an assignment', 'fleet_guard.py', ' == ["="] and not any(w.endswith(";") for w in words[pi + 2 :])', ' == ["="]'),
+    ("Python's t = read as tmux", 'fleet_guard.py', ' and not t_assigned(words, pi, real)', ''),
+    ("a file that names sh read as bash's", 'fleet_guard.py', 'ep in ("cat", "tee") and BASH_FILE.match(text)', 'ep in ("cat", "tee")'),
+    ("a bash file that sh runs read as bash's", 'fleet_guard.py', 'if not posix and text in s.bodies', 'if text in s.bodies'),
+    ("a bash file read as sh's", 'fleet_guard.py', 'ep in ("cat", "tee") and BASH_FILE.match(text)', 'False'),
+    ('a variable after git -C in an argv dropped', 'fleet_guard.py', 'code_strings(git_values(args), langs=langs)', 'code_strings(args, langs=langs)'),
+    ('a git argv another line may change taken as written', 'fleet_guard.py', 'if not SPAWN_LIST.search(', 'if False and not SPAWN_LIST.search('),
+    ('a git argv with more words behind it taken as written', 'fleet_guard.py', 'or not re.match(r"\\s*,?\\s*\\]\\s*[,)]", filled[i:]):', 'or False:'),
+    ('any git argv taken as one that looks', 'fleet_guard.py', 'words[k : k + 1] == [] or words[k] not in GIT_LOOKS_ONLY:', 'words[k : k + 1] == []:'),
+    ('a git setting that runs a program unread', 'fleet_guard.py', 'x == "-c" and not GIT_C_LOOKS.fullmatch(v) or', 'False or'),
+    ('a git word built at run time taken as no option', 'fleet_guard.py', 'x.startswith(("-O", "{"))', 'x.startswith("-O")'),
+    ('a git --output unread in an argv', 'fleet_guard.py', 'x.startswith(("--output", "--open-files",', 'x.startswith(("--open-files",'),
+    ('a git argv that only looks taken as a write', 'fleet_guard.py', 'and not (writers == {"git"} and git_only_looks(text, strs, lits))', ''),
+    ("an own function's name bound again", 'fleet_guard.py', ' - set(re.findall(r"(?<![\\w.])([A-Za-z_]\\w*)\\b(?!\\s*\\()", code))', ''),
+    ("another language's def read as Python's", 'fleet_guard.py', 'if langs and all(x.startswith(("python", "pypy")) for x in langs):', 'if True:'),
+    ("git's environment set beside an argv that looks", 'fleet_guard.py', '"--textconv", "GIT_"))', '"--textconv"))'),
+    ('a parameter that is called trusted', 'fleet_guard.py', '    if params & set(', '    if False and params & set('),
+    ('a decorated or handed-on function trusted', 'fleet_guard.py', '|\\)\\s*\\(|@", code):', '|\\)\\s*\\(", code):'),
+    ('a ( after for read as a call', 'fleet_guard.py', 'NO_CALL = {"for", ', 'NO_CALL = {'),
+    ('a string of no words joined to a path', 'fleet_guard.py', 'lits = [x for x in lits if x]', 'lits = list(lits)'),
+    (': read as a write', 'fleet_guard.py', '"wslpath", ":"}', '"wslpath"}'),
+    ('wslpath read as a write', 'fleet_guard.py', '"umask", "wslpath", ":"}', '"umask", ":"}'),
+    ('git apply without --check read as a check', 'fleet_guard.py', '        return "--check" in after and not any(', '        return not any('),
+    ('git apply --check --apply read as a check', 'fleet_guard.py', 'or (x.startswith("-") and not APPLY_READS.fullmatch(x)) for x in after)', 'for x in after)'),
+    ('a built word beside git apply --check', 'fleet_guard.py', 'any(re.search(r"[$`*?\\[{]", x) or (x', 'any((x'),
+    ("a list's words read as a program", 'fleet_guard.py', 'if real and s.array not in lists:', 'if real:'),
+    ('a list run later trusted', 'fleet_guard.py', 'if held[n] == uses[n]}', 'if uses[n]}'),
+    ('a list a hidden name reaches trusted', 'fleet_guard.py', '    if LIST_HIDDEN.search(ctx.text):', '    if False:'),
+    ('a list beside a sourced file trusted', 'fleet_guard.py', ' or w[pi] == ".":\n            return set()  # (a', ':\n            return set()  # (a'),
+    ("a list given to Python's own options trusted", 'fleet_guard.py', ' and PYTHON_FILE.fullmatch("".join(w[ei + 1 : ei + 2])):\n            uses.update(m[1] for x in w[ei + 2 :]', ':\n            uses.update(m[1] for x in w[ei + 1 :]'),
+    ('a list given to a function named python3 trusted', 'fleet_guard.py', ' and not named.intersection(w[pi : ei + 1]) and', ' and'),
+    ('Python that starts a process beside bash -n', 'fleet_guard.py', '    if any(STARTS.search(code_strings(t, keep=True)) for t in texts):', '    if False:'),
+    ('Python written and run beside bash -n unread', 'fleet_guard.py', ' and not code_refused([b for s in segs for b in s.bodies], ctx, start, env)', ''),
     ("a kill of the tmux server's own number said to be unknown", 'fleet_guard.py', '    elif "#{pid}" in cmd:\n', '    elif False:\n'),
     ('a kill of typed numbers fed by what stands beside it', 'fleet_guard.py', '    if all(says_what(*x) for x in parts):\n', '    if False:\n'),
     ('every kill says what it ends', 'fleet_guard.py', '    if all(says_what(*x) for x in parts):\n', '    if True:\n'),
@@ -4925,10 +5042,10 @@ MUTANTS = [
     ('fast stdin shell unseen', 'fleet-guard.sh', ' && ! $cmd =~ $stdinsh &&', ' &&'),
     ('interpreter behind wrapper unread', 'fleet_guard.py', '            langs = {base(x) for x in words if CODE.match(base(x))}', '            langs = {base(x) for x in words[pi:pi + 1] if CODE.match(base(x))}'),
     ('needs-you nested unread', 'fleet_guard.py', '    if depth == 0 or real:  # at every level', '    if depth == 0:  # at every level'),
-    ('code writes by list only', 'fleet_guard.py', '    return bool(WRITES.search(text)) or not code_reads_only(text)', '    return bool(WRITES.search(text))'),
+    ('code writes by list only', 'fleet_guard.py', '    return bool(WRITES.search(text)) or not code_reads_only(text, langs)', '    return bool(WRITES.search(text))'),
     ('read-only code refused', 'fleet_guard.py', '    return calls <= READ_CALLS and not WRITE_MODE.search(text) and not bare and not held', '    return False'),
     ('paren-less writes unread', 'fleet_guard.py', 'not WRITE_MODE.search(text) and not bare and not held', 'not WRITE_MODE.search(text) and not held'),
-    ('needs-you strings in code unread', 'fleet_guard.py', '    if any(re.fullmatch(r"\\S*needs-you\\.md", x) for x in strs) and code_writes(text):', '    if False:'),
+    ('needs-you strings in code unread', 'fleet_guard.py', '    if any(re.fullmatch(r"\\S*needs-you\\.md", x) for x in strs) and code_writes(text, langs):', '    if False:'),
     ('kill in code unread', 'fleet_guard.py', '    if kill_call and re.search(', '    if False and re.search('),
     ('alias spawn unread', 'fleet_guard.py', '    if re.search(r"\\bsubprocess\\b", text):\n        out += list(SPAWN_ALIAS.finditer(text))', '    if False:\n        out += list(SPAWN_ALIAS.finditer(text))'),
     ('backticks read in any language', 'fleet_guard.py', 'text) if langs & {"perl", "ruby", "php"} else []:', 'text):'),
@@ -4967,7 +5084,7 @@ MUTANTS = [
     ('fast quoted space unread', 'fleet-guard.sh', '      cmd_words+=("${BASH_REMATCH[2]}")', '      :'),
     ('fast option value unread', 'fleet-guard.sh', '[[ $w == -[A-Za-z]?* ]] && cmd_words+=("${w:2}")', ':'),
     ('spawn argv unjoined', 'fleet_guard.py', 'for cmd in dict.fromkeys(x for x in strings + [argv] if x.strip()):', 'for cmd in dict.fromkeys(x for x in strings if x.strip()):'),
-    ('spawn writer fallback off', 'fleet_guard.py', '    spawned = procs and any(', '    spawned = False and any('),
+    ('spawn writer fallback off', 'fleet_guard.py', '    spawned = bool(writers) and', '    spawned = False and'),
     ('qw unread', 'fleet_guard.py', "        if q:  # perl's system qw", "        if False:  # perl's system qw"),
     ('perl %ENV unread', 'fleet_guard.py', '|setenv|\\$ENV\\s*\\{|%ENV|', '|setenv|%ENV|'),
     ('ruby ENV unread', 'fleet_guard.py', '|\\bENV\\s*[\\[.]|', '|'),
@@ -5072,7 +5189,7 @@ MUTANTS = [
     ("needs-you by glob not seen", "fleet_guard.py", '            return any(is_needs_you(c) for x in path_forms(w) for c in candidates(', '            return False and any(is_needs_you(c) for x in path_forms(w) for c in candidates('),
     ("an unreadable command with escapes read anyway", "fleet_guard.py", "    if not lx.ok and re.search(", "    if False and re.search("),
     ("fast path strips a continuation", "fleet-guard.sh", " $raw != *\"\\\\\\\\\"* &&", ""),
-    ("word values judged as real commands", "fleet_guard.py", "            if real:\n                check_named_program", "            if True:\n                check_named_program"),
+    ("word values judged as real commands", "fleet_guard.py", "            if real and s.array not in lists:\n                check_named_program", "            if s.array not in lists:\n                check_named_program"),
     ("code's strings not read as commands", "fleet_guard.py", '            analyze(cmd, ctx, depth + 1, bases, env, real=True)  # a process start runs it', '            pass'),
     ("installed copies' folders not held", "fleet_guard.py", '    held = ctx.protected + [ctx.checkout, ctx.state, os.path.join(ctx.home, ".local", "bin"), os.path.join(ctx.home, ".claude")]', "    held = ctx.protected + [ctx.checkout]"),
     ("mv's sources not held", "fleet_guard.py", '    held = ops[:-1] if p == "mv" else held', "    pass"),
@@ -5150,8 +5267,8 @@ MUTANTS = [
     ("a cluster's attached path not read", "fleet_guard.py", '    xs += [w[k:] for k in range(2, len(w)) if re.fullmatch(r"-[A-Za-z]+", w[:k]) and w[k] in "/~.$"] if re.match(r"-[A-Za-z]", w) else []', "    pass"),
     ('claude.exe / versions path not claude', 'fleet_guard.py', '    if re.search(r"/claude/versions/[^/]+$|@anthropic-ai/claude-code/[^/]*\\.[cm]?js$", w):', '    if False:'),
     ('word values not read as commands', 'fleet_guard.py', '                for text in texts:\n                    real_text = ', '                for text in []:\n                    real_text = '),
-    ('git in the main checkout allowed', 'fleet_guard.py', '        if not main_git_ok(sub, after) and not pull_ok and any(in_main_checkout(b, ctx) for b in bases):', '        if False:'),
-    ('code that only reads counts as writing', 'fleet_guard.py', '    if not (spawned or code_writes(text)):\n        return\n    strict', '    strict'),
+    ('git in the main checkout allowed', 'fleet_guard.py', '        if not main_git_ok(sub, [expand_home(x, ctx, env) for x in after] if sub == "apply" else after) and not pull_ok and any(in_main_checkout(b, ctx) for b in bases):', '        if False:'),
+    ('code that only reads counts as writing', 'fleet_guard.py', '    if not (spawned or code_writes(text, langs)):\n        return\n    strict', '    strict'),
     ('a folder made first does not move cd', 'shellpath.py', 'or made.get(t) == mine and s.sep == "&&" or t == TEMP_DIR', 'or t == TEMP_DIR'),
     ('code with a process start not searched', 'fleet_guard.py', '    for args in spawn_args(text):', '    for args in []:'),
     ("an unknown variable's path trusted", 'fleet_guard.py', '            if not temp and re.search(r"^(\\$\\{?\\w+\\}?|\\$\\x01)/(fleet|hooks|\\.git)(/|$)', '            if False and re.search(r"^(\\$\\{?\\w+\\}?|\\$\\x01)/(fleet|hooks|\\.git)(/|$)'),
