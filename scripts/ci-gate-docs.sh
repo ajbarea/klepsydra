@@ -29,6 +29,7 @@ case ${1:-} in
   --hide)
     [[ ${GITHUB_ACTIONS:-} == true ]] || { echo "ci-gate-docs: --hide is for CI's own checkout" >&2; exit 2; }
     git sparse-checkout set --no-cone '/*' "${docs[@]/#/!/}"
+    echo "ci-gate-docs: not in this checkout from here on: ${docs[*]}"
     ;;
   *) echo "ci-gate-docs: --list, --plan or --hide, not ${1@Q}" >&2; exit 2 ;;
 esac

@@ -15,7 +15,7 @@ for try in 1 2 3; do
   # ends a moment later, so the next try waits for dpkg's lock.
   # shellcheck disable=SC2016 # the inner shell's own $1 and $@
   if sudo env "PATH=$PATH" timeout -k 15 "$limit" bash -c \
-    'until dpkg --configure -a; do sleep 1; done; [[ $1 != apt-get ]] || apt-get update; "$@"' ci-apt "$@"; then
+    'until dpkg --configure -a; do sleep 1; done; { [[ $1 != apt-get ]] || apt-get update; } && "$@"' ci-apt "$@"; then
     exit 0
   fi
   echo "::warning::system packages: try $try of 3 failed or took over $limit s"

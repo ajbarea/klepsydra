@@ -103,6 +103,8 @@ def ci_job(suite, red=""):
         env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_ACTIONS", "KLEPSYDRA_FAIL_SHOTS")}
         p = subprocess.run(["bash", str(ROOT / "scripts/ci-gate-browser.sh"), suite], capture_output=True, text=True,
                            env={**env, "PATH": f"{tmp}:{env['PATH']}", "CASES": " ".join(wall_cases()), "RED": red})
+        if bool(p.returncode) != bool(red):  # not what any test wants: the script's own words say why
+            print(f"{suite}: exit {p.returncode}\n{p.stdout}{p.stderr}", file=sys.stderr)
         return p.returncode, re.findall(r"^case (\S+)$", p.stdout, re.M)
 
 
@@ -217,7 +219,7 @@ class Job(unittest.TestCase):
                 # GitHub's `shell: bash`: bash --noprofile --norc -eo pipefail {0}
                 p = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]], cwd=t, capture_output=True,
                                    text=True, env={**os.environ, "SUITE": "wall 1/2", "KLEPSYDRA_FAIL_SHOTS": str(t / "out")})
-                self.assertEqual((p.returncode, p.stdout), (rc, "ran wall 1/2\n"))
+                self.assertEqual((p.returncode, p.stdout), (rc, "ran wall 1/2\n"), p.stderr)
                 self.assertEqual((t / "out/run.log").read_text(), "ran wall 1/2\n")
 
     def test_a_failed_install_is_tried_again_and_then_red(self):
@@ -245,14 +247,38 @@ echo "${{0##*/}} $*" >>"{t}/log"
                 self.assertEqual((t / "mirrors").read_text(), others if tries > 1 else azure + others, fails)
                 if fails == "dpkg":  # the try waits for the lock before it asks apt for anything
                     self.assertRegex(log, r"(dpkg --configure -a\n){2}uv ")
-                self.assertEqual((log.count(packages), p.stdout.count("::warning::") + 1 - (rc and fails != browser), p.returncode), (tries, tries, rc), (fails, times, log))
+                self.assertEqual((log.count(packages), p.stdout.count("::warning::") + 1 - (rc and fails != browser), p.returncode), (tries, tries, rc), (fails, times, log, p.stderr))
                 if not rc:
                     self.assertEqual([part for line in log.splitlines()[-4:] for part in ("--configure -a", packages, font, browser) if part in line],
                                      ["--configure -a", packages, font, browser], fails)
 
+    def test_every_apt_install_of_ci_is_bounded(self):
+        """An apt-get through ci-apt.sh gets fresh lists in each try, and what fails is red; no step of
+        ci.yml calls apt-get but through it, so no slow mirror can hold a job (#1217)."""
+        for fails, times, tries, rc in (("", 0, 1, 0), ("update", 1, 2, 0), ("install -y tmux acl", 2, 3, 0), ("install -y tmux acl", 9, 3, 1)):
+            with tempfile.TemporaryDirectory() as tmp:
+                t = pathlib.Path(tmp)
+                for name in ("dpkg", "apt-get"):
+                    (t / name).write_text(f'#!/bin/bash\necho "${{0##*/}} $*" >>"{t}/log"\n[[ -z "{fails}" || "$*" != "{fails}" ]] || [ "$(grep -c -- "{fails}" "{t}/log")" -gt {times} ]\n')
+                (t / "sudo").write_text('#!/bin/bash\nexec "$@"\n')
+                for f in ("dpkg", "apt-get", "sudo"):
+                    (t / f).chmod(0o755)
+                p = subprocess.run(["bash", str(HERE / "ci-apt.sh"), "apt-get", "install", "-y", "tmux", "acl"], capture_output=True, text=True,
+                                   env={**os.environ, "PATH": f"{t}:{os.environ['PATH']}", "APT_MIRRORS": str(t / "none")})
+                log = (t / "log").read_text().splitlines()
+                self.assertEqual((p.returncode, log.count("apt-get update"), p.stdout.count("::warning::")), (rc, tries, tries - 1 + rc), (fails, log, p.stderr))
+                if not rc:
+                    self.assertEqual(log[-3:], ["dpkg --configure -a", "apt-get update", "apt-get install -y tmux acl"])
+        self.assertEqual(subprocess.run(["bash", str(HERE / "ci-apt.sh")], capture_output=True).returncode, 2)
+        for f in ("ci.yml", "browser.yml"):
+            for line in (ROOT / ".github/workflows" / f).read_text().splitlines():
+                if re.search(r"\bapt(-get)?\s", line) and not line.lstrip().startswith("#"):
+                    self.assertIn("bash scripts/ci-apt.sh apt-get install -y ", line)
+
     def test_an_unknown_suite_is_refused(self):
         for name in ("wal", "wall", "walls 1/2", "rooms", "rooms 9/2", "accounts", "--part"):
-            self.assertEqual(script(name).returncode, 2, name)
+            p = script(name)
+            self.assertEqual(p.returncode, 2, f"{name}: {p.stdout}{p.stderr}")
 
     def test_the_whole_run_goes_on_past_a_red_suite_and_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -267,7 +293,7 @@ echo "${{0##*/}} $*" >>"{t}/log"
                 (t / "bin/uv").chmod(0o755)
                 p = subprocess.run(["bash", str(t / "scripts/ci-gate-browser.sh")], capture_output=True, text=True,
                                    env={**os.environ, "PATH": f"{t / 'bin'}:{os.environ['PATH']}", "CI_GATE_CHANGED_FILE": str(t / "changed")})
-                self.assertEqual((p.returncode, p.stdout.count("_browser.py")), (red != "none", 3), red)
+                self.assertEqual((p.returncode, p.stdout.count("_browser.py")), (red != "none", 3), f"{red}: {p.stdout}{p.stderr}")
 
 
     def test_ci_runs_every_case_once_and_a_red_one_reddens_its_job(self):
