@@ -275,6 +275,32 @@ echo "${{0##*/}} $*" >>"{t}/log"
                 if re.search(r"\bapt(-get)?\s", line) and not line.lstrip().startswith("#"):
                     self.assertIn("bash scripts/ci-apt.sh apt-get install -y ", line)
 
+    def test_a_part_that_hangs_is_named_and_hides_no_other_s_failure(self):
+        """GitHub stops a job at its limit with no word to the script, so a part has a limit of its own."""
+        with tempfile.TemporaryDirectory() as tmp:
+            uv = pathlib.Path(tmp) / "uv"
+            for ends, hangs in (("sleep 60 & wait", 124), ("trap '' TERM; while :; do sleep 0.2; done", 137), ("exit 5", 5)):
+                uv.write_text(f"""#!/bin/bash
+case "$*" in
+  *"--part 3/16") echo "case first took 1.0 s"; {ends} ;;
+  *) echo "FAIL the other part's own check"; exit 1 ;;
+esac
+""")
+                uv.chmod(0o755)
+                text = (HERE / "ci-gate-browser.sh").read_text().replace("timeout -k 10 ", "timeout -k 1 ")
+                (pathlib.Path(tmp) / "scripts").mkdir(exist_ok=True)
+                (pathlib.Path(tmp) / "scripts/ci-gate-browser.sh").write_text(text)
+                p = subprocess.run(["bash", f"{tmp}/scripts/ci-gate-browser.sh", "wall 2/8"], capture_output=True, text=True, timeout=30,
+                                   env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "KLEPSYDRA_PART_LIMIT": "1s"})
+                self.assertNotEqual(p.returncode, 0)
+                said = f"exit {hangs}" if hangs == 5 else "still running after 1s, so it was stopped; its last case is above"
+                self.assertIn(f"== wall, part 3/16\ncase first took 1.0 s\n::error::wall, part 3/16: {said}\n== wall, part 4/16\nFAIL the other part's own check\n",
+                              re.sub(r".*: line \d+: +\d+ Killed .*\n", "", p.stdout), p.stderr)  # bash's own word for the last
+        script_text = (HERE / "ci-gate-browser.sh").read_text()
+        limit = int(re.search(r"KLEPSYDRA_PART_LIMIT:-(\d+)m", script_text)[1])
+        install = sum(map(int, re.search(r"^limits=\((.*)\)$", (HERE / "ci-apt.sh").read_text(), re.M)[1].split())) / 60
+        self.assertLess(limit + install + 1, WORKFLOW["jobs"]["suite"]["timeout-minutes"])
+
     def test_an_unknown_suite_is_refused(self):
         for name in ("wal", "wall", "walls 1/2", "rooms", "rooms 9/2", "accounts", "--part"):
             p = script(name)

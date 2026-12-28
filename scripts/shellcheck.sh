@@ -183,7 +183,7 @@ side_by_side() { # FILE...
     pids+=("$!")
   done
   for k in "${!pids[@]}"; do
-    wait "${pids[k]}" || rc=$?
+    wait "${pids[k]}" || { rc=$?; echo "shellcheck: share $((k + 1)) of $at_once: exit $rc" >&2; }
     cat -- "$out/$k"
   done
   rm -r -- "${out:?}"

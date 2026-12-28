@@ -30,7 +30,8 @@ jobs:
   # The suites that are not the fleet engine's, in six jobs that each end within about eight minutes, by the
   # step times of 12-28 (#547): one job of the first four's steps took 16 to 24. Each timeout is about twice
   # its job's time. All but the first are skipped when a pull request changes only documents, and leave them
-  # out of their checkout, so no test in them can come to need one unseen (scripts/ci-gate-docs.sh).
+  # out of their checkout, so a test in them that opens one fails (scripts/ci-gate-docs.sh). A test that
+  # searches the documents belongs in the first: here it would only find fewer files.
   # A step that moves between jobs moves its key in ci-gate.toml, whose parity check names
   # every step that has none.
   test:

@@ -15,6 +15,10 @@ wall_parts=8 rooms_parts=2
 # A wall or rooms job runs this many parts side by side: the pages mostly wait, on timers and
 # animations, so two took a fifth longer than one and half the runners (measured 12-28, #547).
 at_once=2
+# A part that hangs is stopped in time to print every part's log. The job's own limit (30 min, up to 7 of
+# them the install) prints none: GitHub signals the step's first process only, then kills them all.
+# research(2026-12): docs.github.com/en/actions/reference/workflows-and-actions/workflow-cancellation
+part_limit=${KLEPSYDRA_PART_LIMIT:-20m}
 suites=()
 for i in $(seq "$wall_parts"); do suites+=("wall $i/$wall_parts"); done
 for i in $(seq "$rooms_parts"); do suites+=("rooms $i/$rooms_parts"); done
@@ -38,7 +42,7 @@ reached() {
 
 # Job K of N of a suite: its parts at once, each one's whole output in turn, red if either is.
 job() { # SUITE K N
-  local i part out rc=0 parts=() pids=()
+  local i part out r rc=0 parts=() pids=() within=(timeout -k 10 "$part_limit")
   (( $2 <= $3 )) || { echo "ci-gate-browser: no job $2 of $3" >&2; return 2; }
   out=$(mktemp -d)
   for (( i = ($2 - 1) * at_once + 1; i <= $2 * at_once; i++ )); do
@@ -49,15 +53,22 @@ job() { # SUITE K N
     pids+=("$!")
   done
   for i in "${!pids[@]}"; do
-    wait "${pids[i]}" || rc=$?
+    r=0; wait "${pids[i]}" || r=$?
     echo "== $1, part ${parts[i]}"
     cat "$out/${parts[i]%/*}.log"
+    (( r == 0 )) || rc=$r
+    case $r in
+      0 | 1) ;; # 1: its failed checks are named above
+      124 | 137) echo "::error::$1, part ${parts[i]}: still running after $part_limit, so it was stopped; its last case is above" ;;
+      *) echo "::error::$1, part ${parts[i]}: exit $r" ;;
+    esac
   done
   rm -r -- "${out:?}"
   return "$rc"
 }
 
-py() { uv run -q --no-project --with "$playwright" python -u -I "$@"; }
+within=() # what a job's parts run under
+py() { "${within[@]}" uv run -q --no-project --with "$playwright" python -u -I "$@"; }
 
 case ${1:-} in
   "")

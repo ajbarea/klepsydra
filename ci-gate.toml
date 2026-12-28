@@ -516,7 +516,7 @@ why = "CI's shard selection; the fleet-shards check selects the same shards with
 
 [[skip]]
 ci = ["ci.yml/tools/Leave out the documents", "ci.yml/forks/Leave out the documents", "ci.yml/lint/Leave out the documents", "ci.yml/lanes/Leave out the documents", "ci.yml/pool/Leave out the documents"]
-why = "takes the documents out of CI's own checkout, so a job a docs-only pull request skips cannot come to need them"
+why = "takes the documents out of CI's own checkout, so in a job that a docs-only pull request skips, a test that opens one fails"
 
 [[skip]]
 ci = ["ci.yml/test/CI gate parity"]

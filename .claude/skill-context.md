@@ -211,11 +211,13 @@ files belong to: the JS guards scan hooks and scripts too.
   that moves between them moves its `ci.yml/<job>/<step>` key in
   `ci-gate.toml`. A pull request that changes only documents
   (`scripts/ci-gate-docs.sh`) skips the last five, which take the documents out
-  of their checkout, so a test there that starts to read one fails at once. On a
-  pull request, `Pick fleet shards` asks
+  of their checkout: a test there that opens one fails, and one that only
+  searches (`git grep`, a glob) finds fewer files without a word, so a test of the
+  documents belongs in the first job. On a pull request, `Pick fleet shards` asks
   `scripts/split-fleet-suite.sh --select` which shards of `fleet/test_fleet.sh`
-  the change reaches (every shard, except the two that read documents when only
-  those change, and none for app code that no fleet script names), and `Fleet shard (<area>)` runs each as its own job
+  the change reaches (every shard; only `brief` and `doctor`, which read the
+  documents, when only documents change; none for app code that no fleet script
+  names), and `Fleet shard (<area>)` runs each as its own job
   (one that is not needed passes at once, so none sits pending); on main,
   nightly and by hand every shard runs, and `Fleet engine tests` runs the
   whole suite in one job as well. The `ci:full` label runs every shard

@@ -4,8 +4,9 @@
 #   --list   their names, one a line; one that ends in / is a folder
 #   --plan   true when every changed file is one of them (CI_GATE_CHANGED_FILE names the list
 #            `ci_gate.py changed` prints); false when any is not, or none changed
-#   --hide   takes them out of CI's checkout, so a test in such a job that starts to read one fails in the
-#            pull request that adds it, not on main after a change to the document
+#   --hide   takes them out of CI's checkout, so a test in such a job that opens one fails in the pull request
+#            that adds it. One that only searches (git grep, a glob) finds fewer files and says nothing: a
+#            test of the documents belongs in the job `test`, or in a shard of DOCS_SHARDS
 set -euo pipefail
 cd "$(dirname "$0")/.."
 docs=(docs/ README.md ROADMAP.md IMPL.md AGENTS.md src/AGENTS.md .claude/skill-context.md)
