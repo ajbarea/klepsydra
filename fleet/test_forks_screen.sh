@@ -342,6 +342,7 @@ for ((i = 0; i < 80; i++)); do
   big+=$(printf '\e[3%sm%s\e[0m%*s%s' $((i % 7)) "line $i ⠋ (12m 3s)" 200 "" "$(printf 'w %.0s' {1..40})")$'\n'
 done
 # Processor time, not the clock: at a load of 40 the clock read 2286 ms for 50 ms of work (#1019).
+# shellcheck source=scripts/cpu-ms.sh
 . "$root/scripts/cpu-ms.sh"
 clean_big() { unset SCR_RAW; screen_progress "$big"; }
 cpu_least 3 clean_big

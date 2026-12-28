@@ -33,7 +33,7 @@ does, run its own suite (`make test-fleet FLEET_SHARD=close`), not the full tier
 | In `ci-gate.toml` | `make pre-push` | `FULL=1` and CI |
 |---|---|---|
 | no `fast` | the check's `run` | the same |
-| `fast = "command"` | that cheaper command (shellcheck on the changed files; the guard's case table) | `run` |
+| `fast = "command"` | that cheaper command (shellcheck on the changed files and the scripts that source them; the guard's case table) | `run` |
 | `fast = false` | nothing: named as left to CI | `run` |
 | `fast = false` and `full = false` | nothing: named as left to CI | `run` in CI only (the planted machine of `fleet tidy`, which may not start beside real repos) |
 

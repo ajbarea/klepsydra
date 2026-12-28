@@ -114,7 +114,7 @@ lint:
 shellcheck:
 	$(SHELLCHECK) -x $(SHELL_FILES)
 
-# The files above, one a line (scripts/ci-gate-shellcheck.sh picks the changed ones).
+# The files above, one a line (scripts/ci-gate-shellcheck.sh picks the changed ones and what sources them).
 shell-files:
 	@printf '%s\n' $(SHELL_FILES)
 
