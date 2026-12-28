@@ -68,7 +68,7 @@ paths = ["hooks/*.sh", "statusline/*.sh", "scripts/*.sh", "scripts/idle/*.sh", "
 # CI's own command once any shell file changes: a sourced file, a deletion or .shellcheckrc
 # reaches files the change never touched. It takes a heavy slot itself.
 run = "make --no-print-directory shellcheck"
-fast = "bash scripts/ci-gate-shellcheck.sh"  # the changed files, without dataflow analysis
+fast = "bash scripts/ci-gate-shellcheck.sh"  # the changed files and the ones that source them, without dataflow analysis
 
 [[check]]
 id = "install-dir"

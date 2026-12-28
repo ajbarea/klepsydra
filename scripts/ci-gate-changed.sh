@@ -8,4 +8,4 @@ if [[ -z ${CI_GATE_CHANGED_FILE:-} ]]; then
   trap 'rm -f -- "${CI_GATE_CHANGED_FILE:?}"' EXIT
   python3 -I fleet/ci_gate.py changed >"$CI_GATE_CHANGED_FILE" || exit 2
 fi
-[[ -r $CI_GATE_CHANGED_FILE ]] || { echo "ci-gate: cannot read the changed-file list $CI_GATE_CHANGED_FILE" >&2; exit 2; }
+[[ -r $CI_GATE_CHANGED_FILE && ! -d $CI_GATE_CHANGED_FILE ]] || { echo "ci-gate: cannot read the changed-file list $CI_GATE_CHANGED_FILE" >&2; exit 2; }

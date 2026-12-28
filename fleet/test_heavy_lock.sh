@@ -912,7 +912,7 @@ wait "$hl1" "$hl2" 2>/dev/null
 check "a waiter stopped in line closes its queued line with a left one" \
   "$(jq -r 'select(.sid == "1b0e1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d") | "\(.e) \(.rc // "")"' "$hf" | tr '\n' ' ')" "queued  left 143 "
 check "a run that did not wait writes no queued line, with no session outside Claude Code" \
-  "$(jq -r 'select(.target | test("touch")) | "\(.e) \(.sid) \(.waited_for)"' "$hf" | tr '\n' ' ')" "ran   "
+  "$(jq -r 'select(.target // "" | test("touch")) | "\(.e) \(.sid) \(.waited_for)"' "$hf" | tr '\n' ' ')" "ran   "
 # The process that wrote the took line is long gone when the run ends: its pid
 # may be another's, so nothing is sent to it.
 printf '#!/bin/bash\nexec bash -x "%s" "$@"\n' "$root/fleet/heavy.sh" >"$work/traced" && chmod +x "$work/traced"
