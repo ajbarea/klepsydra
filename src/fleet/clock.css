@@ -173,6 +173,34 @@ body[data-view="day"] :is(#wall, #done-strip, #empty, .limits, #queue-file) { di
 #water-clock[data-density="comfortable"] .src .txt { top: 2px; line-height: 17px; }
 #water-clock[data-density="comfortable"] .src .nm { font-size: 13.5px; line-height: 17px; }
 #water-clock[data-density="comfortable"] .src .sub { font-size: 12.5px; line-height: 17px; }
+/* PROTOTYPE (#1187): Compact, one line a stream. The face, then the name in a column of its own, on the row's middle;
+   the task and how it ended stand in the row's empty part, or over the water of a row that has none. */
+#water-clock.is-lines .src { justify-content: flex-start; padding-left: 6px; gap: 8px; }
+#water-clock.is-lines .src:not(.is-lane) :is(.face, .glyph) { --size: clamp(18px, calc(var(--rh, 24px) * .5 + 6px), 34px); margin-inline: calc((34px - var(--size)) / 2); }
+#water-clock.is-lines .src:is(.is-gate, [data-key="h"]) .glyph { --size: 18px; }
+#water-clock.is-lines .src.is-gate .glyph svg { width: 18px; height: 18px; }
+#water-clock.is-lines .src .face { box-shadow: 0 0 0 1px var(--wall-bg), 0 0 0 2.5px var(--acc, var(--card-line)); }
+#water-clock.is-lines .src.is-orch .face { box-shadow: 0 0 0 2px var(--wall-bg), 0 0 0 4px var(--band-gold); }
+#water-clock.is-lines .src .txt { position: static; max-width: none; line-height: 16px; }
+#water-clock.is-lines .src .nm { font-size: 12.5px; line-height: 16px; max-width: 102px; }
+#water-clock.is-lines .src .say { position: absolute; top: 50%; translate: 0 -50%; }
+/* Words over the water: the name goes up to them, so the row still reads as one line. */
+#water-clock.is-lines .src.is-stripped .say { top: 1px; translate: none; }
+#water-clock.is-lines .src.is-stripped .txt { align-self: flex-start; padding-top: 1px; }
+#water-clock .src .say { width: max-content; display: flex; align-items: baseline; gap: 10px; white-space: nowrap; pointer-events: none; }
+#water-clock.is-worded .src :is(.nm, .sub) { font-size: 12.5px; line-height: 16px; }
+#water-clock .src .state {
+  display: flex; align-items: baseline; gap: 5px; flex: none; white-space: nowrap;
+  font: 600 12.5px/16px var(--font); color: var(--text);
+}
+#water-clock .src .state svg { width: 12px; height: 12px; flex: none; align-self: center; }
+#water-clock .src .state .d { font-weight: 500; color: var(--text-dim); }
+#water-clock .src .state.is-quiet .w { font-weight: 500; color: var(--text-dim); }
+#water-clock .src .state.is-done .w { color: var(--done-text); }
+#water-clock .src .state:is(.is-error, .is-red) .w { color: var(--text-error); }
+#water-clock .src .state.is-needs { padding: 0 7px 0 4px; border-radius: 8px; background: var(--badge-needs, #e69f00); color: #000; } /* raw-ok: as .edge.is-needs */
+#water-clock .src .state.is-needs .d { color: inherit; }
+#water-clock .src :is(.say .sub, .state:not(.is-needs)) { text-shadow: 0 0 2px var(--wall-bg), 0 0 2px var(--wall-bg), 0 0 4px var(--wall-bg), 0 0 6px var(--wall-bg); }
 #water-clock .src.is-lane { left: 62px; align-items: flex-start; cursor: default; font-size: 11px; line-height: 15px; color: var(--text-dim); }
 
 /* What a row says at the now edge: a small tag in the same strip. An ask is filled; a live stream's own state is only words. */

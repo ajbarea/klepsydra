@@ -12,7 +12,8 @@ import { resolveDensity } from "./density.js";
  * line of text, down from the row's top.
  */
 export const SIZES = {
-  compact: { strip: 16, base: 12, orchestrator: [104, 52], river: [84, 44], still: [42, 30], headless: [48, 36] },
+  // PROTOTYPE (#1187): one line a stream, and never stretched. A finished row has no strip, so all of its 24 px are water.
+  compact: { strip: 16, base: 12, names: 152, orchestrator: [56, 56], river: [40, 40], still: [24, 24], headless: [24, 24] },
   comfortable: { strip: 21, base: 15, orchestrator: [128, 78], river: [106, 68], still: [50, 38], headless: [60, 46] },
 };
 /** The hours along the top, and the gaps: under the pinned rows and after the last one. */
@@ -80,7 +81,7 @@ export function streamRows({ orch, open, ended, queued }, density, least = 0) {
 /** How far a row grows past its usual height to fill a window: a finished stream stays thin, and live ones take the rest. */
 const GROW = { orchestrator: 2.2, river: 2.6, still: 1.3, headless: 1.6 };
 /** The most a `kind` of row grows to from `h`. */
-export const mostOf = (kind, h) => h * (GROW[kind] ?? 1.45);
+export const mostOf = (kind, h, density) => (density === "compact" ? h : h * (GROW[kind] ?? 1.45));
 
 /**
  * Share `room` px among `rows` by one scale: a row with a `min` shrinks to it
@@ -118,6 +119,36 @@ export function shareRoom(rows, room) {
 export const streamsDensity = (choice, shown, room, counts, least = 0) =>
   resolveDensity(choice, shown, (extra) =>
     streamRows({ ...counts, open: counts.open + extra }, "comfortable", least).reduce((a, r) => a + (r.min ?? r.h), 0) <= room);
+
+/** Clear of a stream's own water and marks on each side, px. */
+const WORDS_PAD = 12;
+/** The least room, px, that holds a live stream's words beside its water; with less they stand over it, in a strip. */
+export const LEAST_WORDS = 240;
+/**
+ * The empty parts of a row, [[from, to]] left to right in px, given what is
+ * drawn on it (`busy`, spans as [from, to]) between `0` and `end`.
+ */
+export function emptyParts(busy, end) {
+  const out = [];
+  let x = 8;
+  for (const [a, b] of [...busy].sort((p, q) => p[0] - q[0])) {
+    if (a - WORDS_PAD > x) out.push([x, Math.min(a - WORDS_PAD, end)]);
+    x = Math.max(x, b + WORDS_PAD);
+  }
+  if (end > x) out.push([x, end]);
+  return out.filter(([a, b]) => b > a);
+}
+/** The part `wide` px of words take: the first that holds them whole, so they stand by the name, else the widest. */
+export const partFor = (parts, wide) => parts.find(([a, b]) => b - a >= wide) ?? parts.reduce((m, p) => (!m || p[1] - p[0] > m[1] - m[0] ? p : m), null);
+
+/** How a finished stream ended, from its last live state and what it shipped: { word, tone, at }, `at` the time of a pull request's own news. Never more than the day log says. */
+export function endWord(last, ship) {
+  if (last === "error") return { word: "API error", tone: "error" };
+  if (last === "waiting_you") return { word: "Ended on a question", tone: "quiet" };
+  const pr = ship.findLast((e) => ["pr_open", "pr_merge", "ci_red"].includes(e.kind));
+  if (pr) return { ...{ pr_open: { word: "PR opened", tone: "quiet" }, pr_merge: { word: "PR merged", tone: "done" }, ci_red: { word: "CI red", tone: "red" } }[pr.kind], at: pr.at };
+  return last === "idle" || last === "done" ? { word: "Done", tone: "done" } : { word: "Ended", tone: "quiet" };
+}
 
 /** A wait on the heavy lock longer than this speaks up. */
 export const LONG_QUEUE_S = 1800;
