@@ -1446,6 +1446,18 @@ mod tests {
     }
 
     fn serve_usage(limits: Limits, usage: Option<Usage>) -> Probe {
+        serve_on(Ipv4Addr::LOCALHOST, limits, usage)
+    }
+
+    /// A random loopback address, never 127.0.0.1: there another test's server
+    /// can be given a port as soon as it is free.
+    fn own_address() -> Ipv4Addr {
+        use std::hash::{BuildHasher, RandomState};
+        let [a, b, c, ..] = RandomState::new().hash_one(0).to_be_bytes();
+        Ipv4Addr::new(127, a % 254 + 1, b, c)
+    }
+
+    fn serve_on(ip: Ipv4Addr, limits: Limits, usage: Option<Usage>) -> Probe {
         let asked = Arc::new(Mutex::new(Vec::new()));
         let seen = asked.clone();
         // As the app builds it: Tauri's resolver held to the bundle's keys.
@@ -1457,7 +1469,7 @@ mod tests {
         let clips: Clips = Arc::new(|id: &str| (id == CLIP_ID).then(|| CLIP.to_vec()));
         let messages: Messages = Arc::new(|id: &str| (id == CLIP_ID).then(|| MESSAGE.into()));
         let server = Server::spawn_with(
-            SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
+            SocketAddrV4::new(ip, 0),
             limits,
             assets,
             clips,
@@ -2102,7 +2114,7 @@ mod tests {
 
     #[test]
     fn stopping_closes_the_port_and_open_streams() {
-        let p = serve(QUICK);
+        let p = serve_on(own_address(), QUICK, None);
         let addr = p.server.addr();
         p.server.publish(&snapshot(1));
         let (code, mut r) = open_events(addr);
@@ -2129,8 +2141,9 @@ mod tests {
 
     #[test]
     fn dropping_the_server_closes_the_port() {
-        let p = serve(QUICK);
+        let p = serve_on(own_address(), QUICK, None);
         let addr = p.server.addr();
+        assert!(TcpStream::connect(addr).is_ok());
         drop(p);
         assert!(TcpStream::connect(addr).is_err());
     }
