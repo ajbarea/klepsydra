@@ -204,7 +204,7 @@ files belong to: the JS guards scan hooks and scripts too.
   `.github/workflows/dependabot-auto-merge.yml`.
 - The suites outside the fleet engine run as six parallel jobs that aim to end
   within ten minutes, on `ubuntu-latest` with Node 24 (#910, #547): `Hooks, lints and the
-  other suites` (unit tests, the hooks' tests, the CI gate's tests and parity,
+  other suites` (unit tests, the hooks' tests but sign-in, the CI gate's tests and parity,
   the root helpers, Biome and ruff, the logging lints, as annotations); `Fleet helper tests`;
   `Fork budgets and keepalive`; `Shell lint`; `Launcher and lane
   tests`; and `Allowance, cap and heavy lock tests`. A step

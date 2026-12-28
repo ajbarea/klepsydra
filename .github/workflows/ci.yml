@@ -96,8 +96,6 @@ jobs:
         run: bash hooks/test_wrapup.sh
       - name: Browser closer tests
         run: bash hooks/test_browser.sh
-      - name: Sign-in tests
-        run: bash hooks/test_signin.sh
       - name: Release memory check tests
         run: bash scripts/test_measure_memory.sh
       - name: Windows build stage check tests
@@ -121,8 +119,6 @@ jobs:
         run: |
           python3 -c 'import yaml' 2>/dev/null || bash scripts/ci-apt.sh apt-get install -y python3-yaml
           python3 -I fleet/test_ci_gate.py
-      - name: Browser suite split tests
-        run: python3 -I scripts/test_browser_suite.py
       - name: CI gate parity
         run: python3 -I fleet/ci_gate.py parity
       - name: Briefing mirror refusal tests
@@ -134,7 +130,7 @@ jobs:
       - name: Nothing writes into the install dir
         run: bash scripts/check-install-dir.sh
 
-  # The fleet's Python helpers; --mutate breaks each decision in turn, and a test must then fail.
+  # The sign-in hook, then the fleet's Python helpers; --mutate breaks each decision in turn, and a test must then fail.
   tools:
     name: Fleet helper tests
     needs: shards
@@ -154,6 +150,10 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
+      - name: Sign-in tests
+        run: bash hooks/test_signin.sh
+      - name: Browser suite split tests
+        run: python3 -I scripts/test_browser_suite.py
       - name: CI watch tests
         run: python3 -I fleet/test_ci_watch.py
       - name: Fleet trace tests

@@ -161,7 +161,7 @@ run = "bash hooks/test_browser.sh"
 [[check]]
 id = "signin"
 class = "tests"
-ci = ["ci.yml/test/Sign-in tests"]
+ci = ["ci.yml/tools/Sign-in tests"]
 paths = ["**"]
 run = "bash hooks/test_signin.sh"
 
@@ -422,7 +422,7 @@ run = "python3 -I fleet/test_ci_gate.py"
 [[check]]
 id = "browser-split"
 class = "tests"
-ci = ["ci.yml/test/Browser suite split tests"]
+ci = ["ci.yml/tools/Browser suite split tests"]
 paths = ["**"]
 run = "python3 -I scripts/test_browser_suite.py"
 
