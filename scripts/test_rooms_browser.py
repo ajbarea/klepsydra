@@ -25,6 +25,7 @@ import socket
 import sys
 import threading
 import time
+import traceback
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import browser_suite  # noqa: E402  (before Playwright starts: it sets its environment)
@@ -267,7 +268,8 @@ def checks(run, browser, port, needs, shots):
 PARTS = {
     "layouts": lambda run, browser, port, needs, shots: checks(run, browser, port, needs, shots),
     "switch": lambda run, browser, port, needs, _: (flow_dates(run, browser, port), view_switch(run, browser, port, needs)),
-    "cards": lambda run, browser, port, needs, _: show_card(run, browser, port, needs),
+    "cards-1": lambda run, browser, port, needs, _: show_card(run, browser, port, needs, 0, 2),
+    "cards-2": lambda run, browser, port, needs, _: show_card(run, browser, port, needs, 1, 2),
     "sight": lambda run, browser, port, needs, _: (out_of_sight(run, browser, port, needs), finish_told(run, browser, port, needs)),
     "streams": lambda run, browser, port, needs, _: beside_streams(run, browser, port, needs),
     "sheet": lambda run, browser, port, needs, _: key_sheet(run, browser, port, needs),
@@ -870,7 +872,7 @@ def show_card(run, browser, port, needs, part=0, parts=1):
     """A card asked for ends in view, on top and focused, whatever stood over the wall (#977): by a message's
     Show card, clicked or with Enter, and by a click on the gauge, whose request the app sends as `focus`.
     A session that finished with its card in sight has no message: the card says so (#1177).
-    `part` of `parts` runs every so many of the cells, to share them between processes."""
+    `part` of `parts` runs every so many of the cells, to share them between processes; what is no cell runs in part 0."""
     cell = 0
     over = ("agents", "day", "settings", "day settings", "needs", "needs settings", "ledger settings")
     for layout, width, height, starts in (
@@ -946,6 +948,8 @@ def show_card(run, browser, port, needs, part=0, parts=1):
                     run.check(got["panel"], f"{tag}: the panel beside the wall stays", got)
                 run.check(page.errors == [], f"{tag}: no page error", page.errors)
                 page.close()
+    if part:
+        return
     # Asked for before it is drawn, it comes with the next snapshot, blocked: Needs you opens by itself, over a narrow
     # wall. With motion the new card is drawn a moment later, inside its slide; asked for with its snapshot, it is no later.
     for motion in ("reduce", "no-preference"):
@@ -2461,7 +2465,9 @@ def main():
     ap.add_argument("--amber-shots", type=pathlib.Path)
     ap.add_argument("--issue-shots", type=pathlib.Path)
     ap.add_argument("--streams-shots", type=pathlib.Path)
-    ap.add_argument("--only", choices=list(PARTS), help="run one part of the suite")
+    which = ap.add_mutually_exclusive_group()
+    which.add_argument("--only", choices=list(PARTS), help="run one part of the suite")
+    which.add_argument("--part", help="K/N: the parts CI's job K of N runs, cut by scripts/rooms-case-seconds.json")
     ap.add_argument("--needs", type=pathlib.Path)
     args = ap.parse_args()
     base = scrub(args.needs.read_text()) if args.needs else (ROOT / "scripts/fixtures/needs-demo.md").read_text()
@@ -2480,8 +2486,20 @@ def main():
             elif args.streams_shots:
                 capture_streams_shots(browser, port, needs, args.streams_shots)
             else:
-                for part in [args.only] if args.only else PARTS:
-                    PARTS[part](run, browser, port, needs, args.shots)
+                asked = [args.only] if args.only else ["--part", args.part] if args.part else []
+                for part in browser_suite.chosen(list(PARTS), asked, browser_suite.times("rooms")):
+                    checked, begun = run.passed + run.failed, time.monotonic()
+                    try:
+                        PARTS[part](run, browser, port, needs, args.shots)
+                        if run.passed + run.failed == checked:
+                            run.check(False, f"{part} checks something", "no check ran")
+                    except Exception as exc:  # the parts after it still run
+                        traceback.print_exc(file=sys.stderr)
+                        run.check(False, f"{part} raised {type(exc).__name__}", str(exc))
+                    finally:
+                        print(f"case {part} took {time.monotonic() - begun:.1f} s", flush=True)
+                        for page in [p for ctx in browser.contexts for p in ctx.pages if not p.is_closed()]:
+                            page.close()
             browser.close()
     finally:
         httpd.shutdown()

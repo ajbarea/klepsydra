@@ -373,7 +373,7 @@ for _ in {1..6000}; do printf '\e[2K\r/'; done
 for _ in {1..4}; do sleep 0.6; printf '\e[2K\r-'; done
 printf ' Enter code WXYZ-7890 '; sleep 1
 EOF
-took=$( { TIMEFORMAT=%U; time L signin copilot < <(exec sleep 20) >"$T/spun" 2>/dev/null; } 2>&1)
+took=$( { TIMEFORMAT=%U; time L signin copilot < <(exec sleep 20 2>/dev/null) >"$T/spun" 2>/dev/null; } 2>&1)
 check "copilot: a line that never ends is read to its end, and little of it is kept" "$(grep code "$T/spun") $(awk -v t="$took" 'BEGIN { print (t < 1.5) ? "quick" : t }')" $'code\tWXYZ-7890 quick'
 echo 'echo "code WXYZ-7890"' >"$T/login"
 check "a code from a tool that has none is not passed on" "$(sign_quick agy)" $'done\tin'

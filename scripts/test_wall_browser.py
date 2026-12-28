@@ -9269,8 +9269,16 @@ def theme_everywhere(wall):
 def ledger_back_from_settings(wall):
     """A docked Ledger is there again the moment Settings closes, in the theme
     chosen there, with no read for the theme; it reads once, 5 s after its last
-    read, for what it missed, and never goes blank meanwhile."""
+    read, for what it missed, and never goes blank meanwhile. The demo's snapshots
+    never stop, so an open Ledger rightly reads every 5 s: the reads are timed by the
+    page's own clock, and one that comes sooner than that after another is one too many."""
+    soon = 4500  # under drawer.js's REFRESH_MS by more than a slow page's delay
     page = wall.open(1920, 1000, 16)
+    page.evaluate("""() => {
+      window.__reads = [];
+      const real = window.fetch;
+      window.fetch = (url, ...rest) => { if (String(url).includes('ledger-demo.json')) window.__reads.push(performance.now()); return real(url, ...rest); };
+    }""")
     press_ledger(page)
     page.wait_for_selector("#ledger section[aria-labelledby=ledger-characters]")
     page.evaluate("""() => {
@@ -9278,18 +9286,20 @@ def ledger_back_from_settings(wall):
       new MutationObserver(() => { if (!document.querySelector('#ledger section[aria-labelledby=ledger-characters]')) window.__blank++; })
         .observe(document.getElementById('ledger'), { childList: true, subtree: true });
     }""")
-    reads = wall.ledger_requests
     page.click("#settings-open")
+    missed = page.evaluate("window.__reads.length")  # shut under Settings, it reads nothing
     page.click("#row-character_theme [data-value=professions]")
     page.wait_for_function("document.documentElement.dataset.theme === 'professions'")
     page.click("#settings-back")
     text = page.evaluate("document.querySelector('#ledger section[aria-labelledby=ledger-characters]')?.textContent ?? ''")
     names = [any(c["name"] in text for c in THEMES[t]["characters"].values()) for t in ("professions", "kourai")]
-    early = wall.ledger_requests - reads
+    too_soon = f"window.__reads.filter((at, i, all) => i && at - all[i - 1] < {soon}).length"
+    early = page.evaluate(too_soon)
     wall.check(names == [True, False] and early == 0, "back from Settings the Ledger shows at once in the new theme, with no read", [names, early, text[:120]])
-    page.wait_for_timeout(6000)
-    got = [wall.ledger_requests - reads, page.evaluate("window.__blank")]
-    wall.check(got == [1, 0], "it reads once for what it missed and is never blank", got)
+    # From its first read after Settings until just before the next snapshot's is due.
+    page.wait_for_function("([i, ms]) => performance.now() > window.__reads[i] + ms", arg=[missed, soon])
+    got = [page.evaluate("([i, ms]) => window.__reads.slice(i).filter((at) => at < window.__reads[i] + ms).length", [missed, soon]), page.evaluate(too_soon), page.evaluate("window.__blank")]
+    wall.check(got == [1, 0, 0], "it reads once for what it missed and is never blank", got)
     page.close()
 
 

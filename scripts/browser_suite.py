@@ -1,9 +1,9 @@
 """What the wall, phone and rooms browser suites share in CI (#659).
 
-The wall suite is cut into parts by measured time, so CI runs them side by side
+The wall and rooms suites are cut into parts by measured time, so CI runs them side by side
 (`test_wall_browser.py --part 2/6`). A part takes whole cases, by name, from the list
-in the suite's own main(); scripts/wall-case-seconds.json only weighs them, so a case with no
-time yet still runs, in exactly one part. A failed check says so on the pull request
+in the suite's own main() (rooms: PARTS); scripts/wall-case-seconds.json and rooms-case-seconds.json
+only weigh them, so a case with no time yet still runs, in exactly one part. A failed check says so on the pull request
 and leaves a picture of every open page in $KLEPSYDRA_FAIL_SHOTS.
 
     python3 -I scripts/browser_suite.py seconds LOG... > scripts/wall-case-seconds.json
@@ -25,7 +25,12 @@ import zlib
 # Playwright turns on is on; this turns it off (microsoft/playwright#44327, their workaround).
 os.environ.setdefault("PLAYWRIGHT_LEGACY_SCREENSHOT", "1")
 
-SECONDS = pathlib.Path(__file__).resolve().parent / "wall-case-seconds.json"
+
+def times(suite):
+    """The seconds each case of the wall or rooms suite took, by name."""
+    return json.loads((pathlib.Path(__file__).resolve().parent / f"{suite}-case-seconds.json").read_text())
+
+
 SHOTS_KEPT = 60  # a broken page fails hundreds of checks; the first pictures say why
 
 
@@ -54,7 +59,7 @@ def chosen(names, argv, seconds=None):
         if not m or int(m[1]) > int(m[2]):
             print(f"--part takes K/N, as 2/6; got {argv[1:]}", file=sys.stderr)
             raise SystemExit(2)
-        return split(names, int(m[2]), json.loads(SECONDS.read_text()) if seconds is None else seconds)[int(m[1]) - 1]
+        return split(names, int(m[2]), times("wall") if seconds is None else seconds)[int(m[1]) - 1]
     unknown = [a for a in argv if a not in names]
     if unknown:
         print(f"no such case: {' '.join(unknown)}", file=sys.stderr)
@@ -278,7 +283,7 @@ def main(argv):
         return 2
     took = {}
     for log in argv[1:]:
-        for name, s in re.findall(r"case (\w+) took ([\d.]+) s\b", pathlib.Path(log).read_text(errors="replace")):
+        for name, s in re.findall(r"case ([\w-]+) took ([\d.]+) s\b", pathlib.Path(log).read_text(errors="replace")):
             took.setdefault(name, []).append(float(s))
     if not took:
         print("no case times in these logs", file=sys.stderr)

@@ -9,6 +9,7 @@ Run: python3 -I scripts/split_fleet_suite.py            write fleet/tests/shards
      python3 -I scripts/split_fleet_suite.py --select   changed paths on stdin,
                                                          prints the shards to run
      python3 -I scripts/split_fleet_suite.py --list     prints every shard
+     python3 -I scripts/split_fleet_suite.py --docs     prints those that read the documents
 """
 
 from __future__ import annotations
@@ -43,6 +44,8 @@ CORE = (
 # names runs no shard. Any other change no shard names runs every shard.
 APP_ONLY = ("src/", "src-tauri/", "assets/")
 NOT_APP_ONLY = ("src/fleet/", "src-tauri/fleet/")
+# The shards that read the documents (scripts/ci-gate-docs.sh); CI hides them from every other.
+DOCS_SHARDS = ("brief", "doctor")
 # Values a pure assignment may not copy: they differ from run to run.
 VOLATILE_RE = re.compile(
     r"\$\{?(?:[!?$#@*0-9-]|RANDOM\b|SECONDS\b|BASHPID\b|LINENO\b|EPOCH)"
@@ -660,8 +663,9 @@ LS_GLOB_RE = re.compile(r"ls-files\b[^\n]*?'(\*\.[A-Za-z0-9]+)'")
 
 
 def select(changed: list[str], files: dict[str, str]) -> list[str]:
-    """The shards a change runs: all of them, or none.
+    """The shards a change runs: all of them, those that read the documents, or none.
 
+    The second only when every changed path is a document (scripts/ci-gate-docs.sh).
     None only when every changed path is the app's own code (APP_ONLY) and no
     code the suite reaches names it. The suite reaches what the prelude and the
     shards name, then what each reached code file names, transitively; a file
@@ -679,6 +683,17 @@ def select(changed: list[str], files: dict[str, str]) -> list[str]:
         for core in CORE
     ):
         return list(SHARDS)
+    docs = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "ci-gate-docs.sh"), "--list"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    if all(
+        any(c == d or (d.endswith("/") and c.startswith(d)) for d in docs)
+        for c in changed
+    ):
+        return list(DOCS_SHARDS)
     if not all(
         c.startswith(APP_ONLY) and not c.startswith(NOT_APP_ONLY) for c in changed
     ):
@@ -728,6 +743,9 @@ def select(changed: list[str], files: dict[str, str]) -> list[str]:
 def main(argv: list[str]) -> None:
     if argv[1:] == ["--list"]:
         print(json.dumps(SHARDS))
+        return
+    if argv[1:] == ["--docs"]:
+        print(json.dumps(DOCS_SHARDS))
         return
     files = split()
     write(files)
