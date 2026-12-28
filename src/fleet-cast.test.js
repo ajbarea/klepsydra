@@ -60,8 +60,8 @@ const CANON = {
 // The seven new accents: Okabe-Ito yellow and reddish purple, kourai cream-gold, moonlit silver-blue
 // (Hesychia, from her brief), a burnt orange sampled from Hermes's cloak edge (portrait-briefs.md named #E69F00,
 // which is the needs-you amber), Athena's olive (her brief),
-// and Aletheia's leaf green (#1225): her canon blue is the "working" tone, and dark on the button.
-const ADDED = { chronos: "#F0E442", argos: "#CC79A7", hermes: "#E07B39", elpis: "#F1D2A1", hesychia: "#A9B8D0", athena: "#7A8B3C", aletheia: "#70C292" };
+// and Aletheia's spring green (#1225): her canon blue is the "working" tone, and dark on the button.
+const ADDED = { chronos: "#F0E442", argos: "#CC79A7", hermes: "#E07B39", elpis: "#F1D2A1", hesychia: "#A9B8D0", athena: "#7A8B3C", aletheia: "#8CE56B" };
 
 test("every character has its accent, and nothing else is in an entry", () => {
   for (const c of Object.values(cast.characters)) {

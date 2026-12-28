@@ -1233,7 +1233,8 @@ is each theme's `af_nicole` (Hesychia, the Librarian, Luna). Picking with
 the arrow keys wears each theme at once and saves only where the picker
 rests.
 
-Each theme has its own colour per voice; Kourai keeps kourai's canon. The
+Each theme has its own colour per voice; Kourai keeps kourai's canon, but for
+Aletheia's green. The
 Professions and DiceBear colours are 15 OKLCH hues 24 degrees apart over
 three lightness steps (0.66, 0.78, 0.90), so neighbours differ in lightness
 as well as hue, which a colour-blind eye still sees; the orchestrator's second
@@ -1243,7 +1244,7 @@ to 3:1 or more on the card, the plinth and the button at rest and on hover
 every light (1.4.3), every pair apart in OKLab by 0.08 or more, and by
 0.015 or more as seen with protanopia, deuteranopia or tritanopia (Machado,
 Oliveira and Fernandes 2009); the closest is DiceBear's 0.016 under
-deuteranopia. Kourai's canon colours are kept as they are, though their
+deuteranopia. Kourai's canon colours are kept as they are, though the theme's
 nearest pair is 0.035 (under the 0.08 bar) and 0.014 under tritanopia (under the
 0.015 bar). The tests check only Professions and DiceBear against these bars. A colour never
 carries a character alone: the name and face do (1.4.1).

@@ -8,7 +8,7 @@ import { castFiles } from "./fleet/cast.js";
 import { drawerCharacters, card, identity, stripItems } from "./fleet/model.js";
 import { tokensByCharacter } from "./fleet/ledger.js";
 import { contrast, oklab } from "./fleet/contrast.js";
-import { BUTTON_BGS } from "./fleet/model.js";
+import { accentLight, BUTTON_BGS } from "./fleet/model.js";
 import { GLYPHS, LICENSE_FILE, PINS, featherIcons, glyphInk, glyphLicense } from "../scripts/render-themes.mjs";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -129,6 +129,19 @@ test("each theme has its own accents; Professions' and DiceBear's clear 3:1 on e
     for (const [kind, m] of Object.entries(CVD)) {
       const near = nearest(list.map((a) => seenAs(a, m)));
       assert.ok(near >= 0.015, `${id} under ${kind}: nearest pair ${near.toFixed(3)}`);
+    }
+  }
+});
+
+test("Aletheia's green stands apart from every other accent and from done and working, in both schemes (#1225)", () => {
+  const all = Object.values(THEMES.kourai.characters);
+  const hers = all.find((c) => c.face === "aletheia").accent;
+  const others = all.filter((c) => c.face !== "aletheia").map((c) => c.accent);
+  const schemes = { dark: [hers, [...others, "#009e73", "#d9c6a5"]], light: [accentLight(hers), [...others.map(accentLight), "#00805c", "#6a5640"]] };
+  for (const [scheme, [green, rest]] of Object.entries(schemes)) {
+    for (const o of rest) {
+      assert.ok(apart(green, o) >= 0.07, `${scheme}: ${green} and ${o}: ${apart(green, o).toFixed(3)}`);
+      for (const [kind, m] of Object.entries(CVD)) assert.ok(apart(seenAs(green, m), seenAs(o, m)) >= 0.015, `${scheme}, ${kind}: ${green} and ${o}`);
     }
   }
 });

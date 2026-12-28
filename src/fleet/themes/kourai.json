@@ -19,7 +19,7 @@
     "af_aoede": {"name": "Dokimasia", "face": "dokimasia", "accent": "#DA5032", "gender": "f", "epithet": "Guardian of Standards", "head": [0.48, 0.325, 0.17], "stand": [0.5625, 0.48, 0.18], "motif": "eyes"},
     "af_kore": {"name": "Aidos", "face": "aidos", "accent": "#56B4E9", "gender": "f", "epithet": "Mirror of Honesty", "head": [0.48, 0.325, 0.17], "stand": [0.5625, 0.48, 0.18], "motif": "fade"},
     "af_sarah": {"name": "Metis", "face": "metis", "accent": "#C8B464", "gender": "f", "epithet": "Architect of Intent", "head": [0.452, 0.325, 0.17], "stand": [0.5625, 0.452, 0.18], "motif": "shimmer"},
-    "af_nova": {"name": "Aletheia", "face": "aletheia", "accent": "#70C292", "gender": "f", "epithet": "Witness to Truth", "head": [0.504, 0.325, 0.17], "stand": [0.5625, 0.504, 0.18], "motif": "eyes"},
+    "af_nova": {"name": "Aletheia", "face": "aletheia", "accent": "#8CE56B", "gender": "f", "epithet": "Witness to Truth", "head": [0.504, 0.325, 0.17], "stand": [0.5625, 0.504, 0.18], "motif": "eyes"},
     "bm_george": {"name": "Chronos", "face": "chronos", "accent": "#F0E442", "gender": "m", "epithet": "Keeper of the Hours", "head": [0.524, 0.325, 0.17], "stand": [0.5625, 0.524, 0.18], "motif": "sand"},
     "am_fenrir": {"name": "Argos", "face": "argos", "accent": "#CC79A7", "gender": "m", "epithet": "The Hundred-Eyed Watch", "head": [0.52, 0.325, 0.17], "stand": [0.5625, 0.52, 0.18], "motif": "eyes"},
     "bm_fable": {"name": "Hermes", "face": "hermes", "accent": "#E07B39", "gender": "m", "epithet": "Herald of the Gods", "head": [0.494, 0.325, 0.17], "stand": [0.5625, 0.494, 0.18], "motif": "sand"},
