@@ -1443,7 +1443,8 @@ const wholeKey = (c) => `${c.id}\n${c.messageAt}\n${c.message}`;
 function readWhole(c) {
   const key = wholeKey(c);
   if (!c.messageCut || !portrait.open || whole.key === key) return;
-  whole = { key, text: null };
+  // The same words said anew, as after a prompt sent while the turn runs: they stay whole meanwhile.
+  whole = { key, words: `${c.id}\n${c.message}`, text: whole.words === `${c.id}\n${c.message}` ? whole.text : null };
   const mine = whole;
   const asked = served
     ? fetch(`/message/${encodeURIComponent(c.id)}`, { cache: "no-store" }).then((r) => (r.ok ? r.arrayBuffer().then(decoded) : r.status === 404 ? null : Promise.reject(new Error(`HTTP ${r.status}`))))
@@ -1458,8 +1459,10 @@ function readWhole(c) {
 }
 const wholeOf = (c) => (whole.key === wholeKey(c) ? whole.text : null);
 function fillPortrait(c) {
-  readWhole(c);
-  chat.follow(c, () => fillTold(portrait, c, wholeOf(c)));
+  chat.follow(c, (told) => {
+    readWhole(told);
+    fillTold(portrait, told, wholeOf(told));
+  });
   portrait.toggleAttribute("data-bare", !c.full);
   viewSplit.show(Boolean(c.figure?.stand));
   const jump = portrait.querySelector(".view-jump");

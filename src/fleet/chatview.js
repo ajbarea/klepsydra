@@ -8,6 +8,8 @@ import { readable } from "./sessionview.js";
 /** How near the top of what is read the next older piece is asked for, in heights of the view. */
 const AHEAD = 1.5;
 
+const UNSEEN = { last: -1, words: [], at: -Infinity };
+
 /**
  * `view` is the dialog; `read(id, { before, after })` asks the app for a piece (null: the session has no file to
  * read, and the view stays as it was); `copy(text)` puts it on the clipboard; `failed(err)` logs.
@@ -22,12 +24,13 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
   let talk = EMPTY;
   let asking = null; // the read under way, so that a piece is asked for once
   let again = false; // a newer message came during it
-  let seen = { last: -1, words: [] }; // what had been said when the current message was last on the screen
+  let seen = UNSEEN; // what had been said when the current message was last on the screen
   let entries = new Map(); // what is drawn, by key
   let prepended = 0; // how many entries came in above the first piece: a key counts from there, so that nothing renames the rest
   let carried = []; // messages the card showed that the file did not hold yet: they stand where they were said until it does
   let place = null; // what is read: its first element in sight under the head, where that stands, and its size
   let unread = false; // whether the first piece could not be read: the next message asks for it again
+  let due = false; // whether a message came while the words were hidden: it is read once they are back
   let laid = ""; // the shape the place was taken in
 
   const on = () => talk !== EMPTY;
@@ -68,10 +71,14 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     keep();
     laid = shape();
     mark();
+    if (due && shown()) {
+      due = false;
+      ask("newer");
+    }
     reach();
   }
 
-  /** Run `change` and keep the place; `moved` says where an element's words went. */
+  /** Run `change` and keep the place; `moved` gives the place that holds instead, where an element's words went elsewhere. */
   function held(change, moved = () => null) {
     if (shape() !== laid) settle();
     note();
@@ -82,7 +89,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     if (place) {
       if (starts) place.el = firstNow(); // so a question that comes stands there, not out of sight above
       if (!was && on()) place.at += high - head.offsetHeight; // the first piece pins the head: the words stay where they are on the screen
-      place.el = moved(read) ?? place.el;
+      place = moved(read) ?? place;
     }
     keep();
     laid = shape();
@@ -115,13 +122,19 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
   function draw() {
     const { n: at, end } = reached(talk.said, card ?? {});
     const became = new Map();
+    let taken = -1; // they were filed in the order they were said, each once
     carried = carried.filter((c) => {
-      const inFile = (s, n) => n - prepended > c.after && n < end && s.kind === "agent";
+      const inFile = (s, n) => n > taken && n - prepended > c.after && n < end && s.kind === "agent";
       let n = talk.said.findIndex((s, k) => inFile(s, k) && shows(s.text, c.raw));
       // The file holds what the card said next, so it holds this one too: known by its time where its words do not tell.
       if (n < 0 && at >= 0 && c.at) n = talk.said.findLastIndex((s, k) => inFile(s, k) && s.at && !after(s, c.at));
-      if (n >= 0) became.set(c.key, `agent${n - prepended}`);
-      return n < 0;
+      if (n < 0) {
+        if (taken >= 0) c.after = Math.max(c.after, taken - prepended); // it was said after the one just filed
+        return true;
+      }
+      taken = n;
+      became.set(c.key, `agent${n - prepended}`);
+      return false;
     });
     const items = above(talk.said, card ?? {}).map(({ item, n }) => ({ item, n: n - prepended, key: `${item.kind}${n - prepended}` }));
     for (const c of carried) {
@@ -147,9 +160,15 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
   /** How many answers came since the current one was last on the screen, as far as the card has come: one's own words are no news. */
   function fresh() {
     const { n: at, end } = reached(talk.said, card);
-    const known = (text) => seen.words.some((words) => shows(text, words));
-    const filed = talk.said.filter((s, n) => n - prepended > seen.last && n < (at < 0 ? end : at + 1) && s.kind === "agent" && !known(s.text));
-    return filed.length + carried.filter((c) => !seen.words.includes(c.raw)).length + (at < 0 && card.message && !seen.words.includes(card.message) ? 1 : 0);
+    const known = [...seen.words]; // seen before the file had them: each stands for one entry
+    let count = carried.filter((c) => c.at > seen.at).length + (at < 0 && card.message && card.messageAt > seen.at ? 1 : 0);
+    for (const s of talk.said.slice(seen.last + 1 + prepended, at < 0 ? end : at + 1)) {
+      if (s.kind !== "agent") continue;
+      const k = known.findIndex((words) => shows(s.text, words));
+      if (k < 0) count++;
+      else known.splice(k, 1);
+    }
+    return count;
   }
 
   /** One button for both ways: up to the older messages from the current one, else back down to it. */
@@ -158,7 +177,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     const here = !on() || atNow();
     if (here && on()) {
       const { n: at, end } = reached(talk.said, card);
-      seen = { last: (at < 0 ? end - 1 : at) - prepended, words: [card.message, ...carried.map((c) => c.raw)].filter(Boolean) };
+      seen = { last: (at < 0 ? end - 1 : at) - prepended, words: [...carried.map((c) => c.raw), at < 0 && card.message].filter(Boolean), at: card.messageAt };
     }
     newest.hidden = !on() || (here && !list.children.length);
     const n = here ? 0 : fresh();
@@ -183,10 +202,13 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
       held(() => {
         const had = talk.said.length;
         talk = withPage(talk, page, what);
-        if (page.anew) [prepended, carried, seen] = [0, [], { last: -1, words: [] }]; // another file: its entries are none of these
+        if (page.anew) [prepended, carried, seen] = [0, [], UNSEEN]; // another file: its entries are none of these
         else if (what === "older") prepended += talk.said.length - had;
         became = draw();
-      }, (el) => drawn(became.get(el?.closest("[data-key]")?.dataset.key)));
+      }, (el) => {
+        const to = drawn(became.get(el?.closest("[data-key]")?.dataset.key));
+        return to && { ...place, el: to };
+      });
       unread = false;
       again ||= page.more;
       got = true;
@@ -247,7 +269,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
   function begin(c) {
     opening++;
     [id, card, talk, asking, again, prepended, carried, place] = [c?.id ?? null, c, EMPTY, null, false, 0, [], null];
-    [seen, unread] = [{ last: -1, words: [] }, false];
+    [seen, unread, due] = [UNSEEN, false, false];
     list.replaceChildren();
     draw();
     laid = shape();
@@ -267,10 +289,12 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     /** The open card as now painted; `fill` writes the current part. Its last message goes up into the conversation where it stood. */
     follow(c, fill) {
       const was = card;
+      // A prompt sent while a turn runs takes its last words off the card, which shows an older answer then: what one has read stays.
+      if (c.id === id && on() && was.message && c.messageAt < was.messageAt) c = { ...c, message: was.message, messageAt: was.messageAt, messageCut: was.messageCut };
       const newer = c.id === id && (c.message !== was.message || c.messageAt !== was.messageAt || c.prompt !== was.prompt);
       if (c.id !== id || !on()) {
         card = c;
-        fill();
+        fill(c);
         if (newer && unread) ask("newest");
         return;
       }
@@ -284,12 +308,17 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
           carried.push({ raw: was.message, at: was.messageAt, words: shownWas.textContent, after: end - 1 - prepended, key: went });
         }
       }
+      let stood; // where that message stands: it is what is read, also with a question or an error over it
       held(() => {
+        stood = tops()(shownWas);
+        const [high, wide] = [shownWas.offsetHeight, shownWas.offsetWidth];
         card = c;
-        fill();
+        fill(c);
         draw();
-      }, (el) => (el === shownWas ? drawn(went) : null));
-      if (newer) ask("newer");
+        stood = went && { el: drawn(went), at: stood, high, wide };
+      }, (el) => (stood && (el === shownWas || (now.contains(el) && el.compareDocumentPosition(shownWas) & Node.DOCUMENT_POSITION_FOLLOWING)) ? stood : null));
+      if (newer && shown()) ask("newer");
+      else due ||= newer;
     },
   };
 }

@@ -65,6 +65,8 @@ test("the chat goes no further than the card: what the file holds beyond it wait
   assert.deepEqual(reached(said, heard("Looking.", 12)), { n: 4, end: 4 });
   assert.deepEqual(reached(said, heard("Not filed yet", 14)), { n: -1, end: 6 }, "what is newer than the card waits though the file lacks its message");
   assert.deepEqual(reached(said, heard("Done.", 40)), { n: -1, end: 7 }, "a new message in the words of an old one is not the old one");
+  const close = [timed("agent", "Step one.", 12), timed("agent", "Step two.", 20)];
+  assert.deepEqual(reached(close, heard("Step one.", 20)), { n: 0, end: 0 }, "also what was said in the very second of the card");
   assert.deepEqual(reached(said, { message: "" }), { n: -1, end: 7 }, "a card with no message holds nothing back");
   assert.deepEqual(reached(said.map((s) => ({ ...s, at: null })), heard("Looking.", 12)), { n: 4, end: 4 }, "with no times the last message is compared");
   assert.deepEqual(above(said, { ...heard("Looking.", 12), prompt: "more" }).map((s) => s.text ?? s.count), ["go", "Done.", 1]);
@@ -74,6 +76,7 @@ test("a long message is known by its beginning, a short one only whole", () => {
   const long = `See [the guide](https://example.org/${"a".repeat(30)}) and ${"words of it ".repeat(40)}`;
   const link = `${"Many words before. ".repeat(14)}[here](https://example.org/a/long/address/that/is/cut) and after`;
   assert.ok(shows(long, long.slice(0, 300)) && shows(link, link.slice(0, 300)), "also where the cut is in a link");
+  assert.ok(shows("Look: this and that", "Look: <pasted_content id=\"0f\"> this </pasted_content id=\"0f\"> and that"), "the tags round a paste are no words");
   assert.ok(!shows("Go on with the second one", "Go"));
   assert.ok(!shows("Go", "Go on with the second one"));
 });

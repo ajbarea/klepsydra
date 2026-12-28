@@ -24,8 +24,8 @@ export function withPage(talk, page, asked) {
   return { ...talk, said: joined(talk.said, page.said), newer: page.newer };
 }
 
-/** The letters and digits of `text` as a card shows it: the marks go, a link's address cut with the text too, and what a space changed. */
-const bare = (text) => (plainText(String(text ?? "").replace(/\]\([^)\s]*$/, "")) ?? "").replace(/[^\p{L}\p{N}]+/gu, "");
+/** The letters and digits of `text` as a card shows it: the marks go, a link's address cut with the text too, the tags round a paste, and what a space changed. */
+const bare = (text) => (plainText(String(text ?? "").replace(/<\/?pasted_content\b[^>]*(>|$)/g, "").replace(/\]\([^)\s]*$/, "")) ?? "").replace(/[^\p{L}\p{N}]+/gu, "");
 const CUT_AT = 280; // a card keeps 300 characters of a text: one shorter than this was not cut
 /** Whether `text` is what the card shows as `card`: its marks may be gone there, and a long one cut. */
 export function shows(text, card) {
@@ -34,8 +34,9 @@ export function shows(text, card) {
   return all === words || ((words.length >= CUT_AT / 2 || card.length >= CUT_AT) && all.startsWith(words));
 }
 
+const second = (entry) => (entry.at ? Math.floor(Date.parse(entry.at) / 1000) : null);
 /** Whether `entry` was said after the second `at`; one with no time of its own was not. */
-export const after = (entry, at) => Boolean(at && entry.at) && Math.floor(Date.parse(entry.at) / 1000) > at;
+export const after = (entry, at) => Boolean(at) && second(entry) !== null && second(entry) > at;
 
 /**
  * How far the card (`message`, said at `messageAt`) has come in `said`: `n` is its message's place, -1 where `said` does
@@ -50,7 +51,7 @@ export function reached(said, { message, messageAt }) {
     if (s.kind === "tools") continue;
     if (s.kind === "agent" && shows(s.text, message)) return { n, end: n };
     if (after(s, messageAt)) end = n;
-    else if (s.kind === "agent") break; // an older one with the same words is another message
+    else if (s.kind === "agent" && !(messageAt && second(s) === messageAt)) break; // an older one with the same words is another message
   }
   return { n: -1, end };
 }

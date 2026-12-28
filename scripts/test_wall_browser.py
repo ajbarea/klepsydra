@@ -2146,14 +2146,17 @@ def chat_keeps_its_place(wall):
     sends(page, snap)
     settled(page)
     was, reads = page.evaluate(CHAT_AT)["line"], page.evaluate("window.__reads.length")
-    page.evaluate("() => { document.getElementById('portrait').dataset.only = 'figure'; }")
+    page.locator("#portrait .view-grip").focus()
+    for _ in range(3):  # past its limit, the character stands alone
+        page.keyboard.press("End")
+    page.wait_for_function("document.getElementById('portrait').dataset.only === 'figure'")
     page.wait_for_timeout(400)
     alone = page.evaluate("[window.__reads.length, Math.round(document.querySelector('.view-now').getBoundingClientRect().height), document.querySelector('.view-chat').checkVisibility()]")
     card["reply"] = {"text": "Said meanwhile.", "at": now + 3}
     page.evaluate("() => { window.__talk.push({ kind: 'agent', text: 'Said meanwhile.', at: null }); }")
     sends(page, snap)
     page.wait_for_timeout(200)
-    page.evaluate("() => { document.getElementById('portrait').removeAttribute('data-only'); }")
+    page.locator("#portrait .view-back").click()
     settled(page)
     wall.check(page.locator(".view-newest").text_content() == "Jump to newest (1 new)", "what came meanwhile is counted", page.locator(".view-newest").text_content())
     back = page.evaluate(CHAT_AT)["line"]
@@ -2315,6 +2318,123 @@ def chat_keeps_its_place(wall):
     settled(page)
     wall.check(page.locator(".view-newest").text_content() == "Jump to newest (20 new)", "what came with another file is new", [page.locator(".view-newest").text_content(), page.evaluate(CHAT_AT)["said"]])
     wall.check(got == ["A new file", "Its first answ", "One between th", "Its second ans"], "a first piece that failed is asked for with the next message, and another file replaces the first whole", got)
+    page.close()
+
+    # A turn of several messages, read from the middle. A prompt sent now takes the last one off the card (the hook drops `said`),
+    # which shows the turn before again: nothing one reads goes away, and what is whole stays whole.
+    where = "(t) => { const e = [...document.querySelectorAll('.chat-words, .view-message')].find((e) => e.checkVisibility() && e.textContent.startsWith(t)); return e ? Math.round(e.getBoundingClientRect().top) : null; }"
+    page, snap, card = made()
+    told = [f"Narration {i}. " + "Words of it. " * 60 for i in range(12)]
+    page.evaluate("(told) => { window.__answers.session_message = () => told.at(-1); window.__talk.at(-1).at = " + stamp % (now - 60) + "; told.forEach((t, i) => window.__talk.push({ kind: 'agent', text: t, at: new Date((" + str(now - 45) + " + i) * 1000 + 500).toISOString() }, { kind: 'tools', count: 1 })); }", told)
+    card["said"] = {"text": told[-1][:300], "at": now - 33}
+    sends(page, snap)
+    opens(page, card)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5 && document.querySelector('.view-message').textContent.length > 700")
+    settled(page)
+    up(page, 1300)
+    line = "Narration 8"
+    was = [page.evaluate(where, line), page.locator(".view-message").text_content()]
+    page.evaluate("() => { window.__talk.push({ kind: 'you', text: 'And this', at: " + stamp % (now - 10) + " }); }")
+    card |= {"prompt": {"text": "And this", "at": now - 10}, "said": None}
+    sends(page, snap)
+    settled(page)
+    sent = [page.evaluate(where, line), page.locator(".view-message").text_content()]
+    page.evaluate("() => { window.__answers.session_message = () => new Promise(() => {}); }")  # the words said again are whole before the app has read them again
+    card["said"] = {"text": told[-1][:300], "at": now - 2}
+    sends(page, snap)
+    settled(page)
+    ended = [page.evaluate(where, line), page.locator(".view-message").text_content()]
+    wall.check(was[0] is not None and 100 < was[0] < 900 and was == sent == ended, "a prompt sent while the turn runs moves nothing, and takes nothing back", [line, was[0], sent[0], ended[0], [len(w[1]) for w in (was, sent, ended)]])
+    page.close()
+
+    # One snapshot clears the question over a message and brings the next message: the message one reads stays.
+    page, snap, card = made()
+    card |= {"reply": {"text": long, "at": now - 60}, "status": "needs_you", "reason": "approve Bash"}
+    page.evaluate("(t) => { window.__talk.at(-1).text = t; }", long)
+    sends(page, snap)
+    opens(page, card)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
+    settled(page)
+    was = [page.evaluate(where, "Paragraph 0"), page.locator(".view-ask").is_visible()]
+    page.evaluate("() => { window.__talk.push({ kind: 'agent', text: 'The next step.', at: null }); }")
+    card |= {"status": "working", "reason": None, "said": {"text": "The next step.", "at": now - 5}}
+    sends(page, snap)
+    page.wait_for_function("document.querySelector('.view-message').textContent === 'The next step.'")
+    settled(page)
+    got = [page.evaluate(where, "Paragraph 0"), page.locator(".view-newest").text_content()]
+    wall.check(was[1] and abs(got[0] - was[0]) <= 1 and got[1] == "Jump to newest (1 new)", "an answered question moves nothing: the message under it stays", [was, got])
+    page.close()
+
+    # Said again in the same words, each time new; and what the file lacks for a while is matched one for one, in order.
+    page, snap, card = made()
+    card["reply"] = {"text": "Done.", "at": now - 60}
+    page.evaluate("() => { window.__talk.at(-1).text = 'Done.'; }")
+    sends(page, snap)
+    opens(page, card)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
+    settled(page)
+    up(page, 700)
+    counts = []
+    for i in range(3):
+        page.evaluate("() => { window.__talk.push({ kind: 'agent', text: 'Done.', at: null }); }")
+        card["said"] = {"text": "Done.", "at": now - 50 + i}
+        sends(page, snap)
+        page.wait_for_timeout(150)
+        counts.append(page.locator(".view-newest").text_content())
+    wall.check(counts == [f"Jump to newest ({i} new)" for i in (1, 2, 3)], "the same short answer said again counts each time", counts)
+    for i, words in enumerate(("Fixed.", "Tested.", "Fixed.", "Now the last one.")):
+        card["said"] = {"text": words, "at": now - 40 + i}
+        sends(page, snap)
+        page.wait_for_timeout(60)
+    page.evaluate("() => { for (const text of ['Fixed.', 'Tested.']) window.__talk.push({ kind: 'agent', text, at: null }); }")
+    card["prompt"] = {"text": "Another prompt", "at": now - 30}
+    sends(page, snap)
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-copy').length > 0")
+    settled(page)
+    some = page.evaluate(CHAT_AT)["all"][-4:]
+    # The file words one of them otherwise: known by its time once the file holds the next.
+    page.evaluate("() => { window.__talk.push({ kind: 'agent', text: 'Mended, as the file has it.', at: " + stamp % (now - 38) + " }, { kind: 'agent', text: 'Now the last one.', at: " + stamp % (now - 37) + " }); }")
+    card["prompt"] = {"text": "One more prompt", "at": now - 20}
+    sends(page, snap)
+    page.wait_for_function("[...document.querySelectorAll('.chat-words')].some((e) => e.textContent.startsWith('Mended'))")
+    settled(page)
+    every = page.evaluate(CHAT_AT)["all"][-4:]
+    wall.check(some == ["Fixed.", "Tested.", "Fixed.", "Now the last o"] and every == ["Fixed.", "Tested.", "Mended, as the", "Now the last o"], "messages the file gets late are matched one for one, by words and then by time", [some, every])
+
+    # What one saw before the file had it is not new when the file gets it, but the same words said after it are.
+    page.locator(".view-newest").click()
+    settled(page)
+    counts = []
+    for i, (words, filed) in enumerate((("Done.", []), ("Checked.", []), ("Merged.", []), ("Done.", ["Done.", "Checked.", "Merged.", "Done."]))):
+        page.evaluate("(filed) => { for (const text of filed) window.__talk.push({ kind: 'agent', text, at: null }); }", filed)
+        card["said"] = {"text": words, "at": now - 19 + i}
+        sends(page, snap)
+        settled(page)
+        if i == 0:
+            page.locator(".view-newest").evaluate("(b) => { if (b.textContent.startsWith('Jump')) b.click(); }")
+            settled(page)
+            up(page, 700)
+        counts.append(page.locator(".view-newest").text_content())
+    wall.check(counts == ["Jump to newest", *(f"Jump to newest ({i} new)" for i in (1, 2, 3))], "what one saw before the file had it is not counted, all that came after it is", counts)
+
+    # The words hidden: what comes is read once they are back.
+    page.locator("#portrait .view-grip").focus()
+    for _ in range(3):  # past its limit, the character stands alone
+        page.keyboard.press("End")
+    page.wait_for_function("document.getElementById('portrait').dataset.only === 'figure'")
+    page.wait_for_timeout(200)
+    reads = page.evaluate("window.__reads.length")
+    for i in range(3):
+        page.evaluate("(i) => { window.__talk.push({ kind: 'agent', text: `Unseen ${i}.`, at: null }); }", i)
+        card["said"] = {"text": f"Unseen {i}.", "at": now - 15 + i}
+        sends(page, snap)
+        page.wait_for_timeout(100)
+    hidden = page.evaluate("window.__reads.length") - reads
+    page.locator("#portrait .view-back").click()
+    page.wait_for_function("(n) => window.__reads.length > n", arg=reads)
+    settled(page)
+    every = page.evaluate(CHAT_AT)["all"][-4:]
+    wall.check(hidden == 0 and every == ["Done.", "Unseen 0.", "Unseen 1.", "Unseen 2."], "with the words hidden nothing is read; then all of it, once", [hidden, every])
     page.close()
 
     # Shut and opened again while an older piece is on its way: it belongs to the opening that asked for it.
