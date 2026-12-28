@@ -1503,6 +1503,71 @@ class Harness(unittest.TestCase):
                 p = subprocess.run(["bash", "-c", step["run"]], env={**os.environ, **env, var: result}, capture_output=True)
                 self.assertEqual(p.returncode, rc, f"{job} {result}")
 
+    def test_a_change_of_documents_alone_skips_only_the_jobs_that_never_see_them(self):
+        """Such a pull request skips the jobs that take the documents out of their checkout, no other;
+        the gate then wants each of them skipped, and in every other run none (#547)."""
+        import yaml
+
+        root = HERE.parent
+        jobs = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())["jobs"]
+        steps = {job: [s.get("run", s.get("uses", "")) for s in v.get("steps", [])] for job, v in jobs.items()}
+        blind = {job for job, runs in steps.items() if "bash scripts/ci-gate-docs.sh --hide" in runs}
+        self.assertGreater(len(blind), 1)
+        self.assertEqual({job for job, v in jobs.items() if "outputs.docs" in str(v.get("if", ""))}, blind)
+        for job in blind:
+            self.assertEqual((jobs[job]["needs"], jobs[job]["if"]), ("shards", "${{ needs.shards.outputs.docs != 'true' }}"))
+            hidden = steps[job].index("bash scripts/ci-gate-docs.sh --hide")
+            self.assertTrue(all(r.startswith(("git config", "actions/checkout@")) for r in steps[job][:hidden]), f"{job} hides them too late")
+        step = jobs["gate"]["steps"][0]
+        self.assertEqual(step["env"]["DOCS"], "${{ needs.shards.outputs.docs }}")
+        var = {v.split(".")[1]: k for k, v in step["env"].items() if ".result" in v}
+        self.assertLessEqual(blind, set(var))
+
+        def gate(docs, **results):
+            env = {k: "success" for k in var.values()} | {"FLEET": "skipped", "IS_PR": "true", "FULL": "false", "DOCS": docs}
+            return subprocess.run(["bash", "-c", step["run"]], env={**os.environ, **env, **results}, capture_output=True).returncode
+
+        skipped = {var[job]: "skipped" for job in blind}
+        self.assertEqual((gate("true", **skipped), gate("false"), gate("")), (0, 0, 0))
+        for docs in ("false", ""):
+            self.assertEqual(gate(docs, **skipped), 1, "skipped with code changed")
+        for name in var.values():
+            for result in {"success", "failure", "cancelled", "skipped"} - {skipped.get(name, "skipped" if name == "FLEET" else "success")}:
+                self.assertEqual(gate("true", **{**skipped, name: result}), 1, f"documents alone, {name} {result}")
+
+    def test_the_documents_are_named_exactly(self):
+        """--plan says true only when every changed file is a document; --hide touches no one's own checkout."""
+        script = HERE.parent / "scripts/ci-gate-docs.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            changed = Path(tmp) / "changed"
+            for files, want in (
+                (["README.md"], "true"),
+                (["docs/a/b.png", "IMPL.md", "src/AGENTS.md", ".claude/skill-context.md"], "true"),
+                (["docs/fleet.md", "fleet/lib.sh"], "false"),
+                (["fleet/lib.sh", "docs/fleet.md"], "false"),
+                (["fleet/headless-rules.md"], "false"),
+                (["docsx/a"], "false"),
+                (["src/README.md"], "false"),
+                ([], "false"),
+            ):
+                changed.write_text("".join(f"{f}\n" for f in files))
+                p = subprocess.run(["bash", str(script), "--plan"], capture_output=True, text=True, env={**os.environ, "CI_GATE_CHANGED_FILE": str(changed)})
+                self.assertEqual((p.returncode, p.stdout.strip()), (0, want), files)
+            # In a checkout like CI's, the documents go and all else stays.
+            r = Path(tmp) / "repo"
+            for f in ("README.md", "docs/a.md", "AGENTS.md", "src/AGENTS.md", "src/README.md", "src/a.js", "fleet/headless-rules.md", "scripts/ci-gate-docs.sh"):
+                (r / f).parent.mkdir(parents=True, exist_ok=True)
+                (r / f).write_text(script.read_text() if f.endswith(".sh") else "x\n")
+            git = ["git", "-C", str(r), "-c", "user.name=t", "-c", "user.email=t@t"]
+            for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "x"]):
+                subprocess.run([*git, *args], check=True, capture_output=True)
+            for ci, rc in (("", 2), ("true", 0)):
+                p = subprocess.run(["bash", str(r / "scripts/ci-gate-docs.sh"), "--hide"], capture_output=True, text=True, env={**os.environ, "GITHUB_ACTIONS": ci})
+                self.assertEqual(p.returncode, rc, p.stderr)
+                self.assertEqual((r / "README.md").exists(), rc == 2)
+            left = sorted(str(p.relative_to(r)) for p in r.rglob("*") if p.is_file() and ".git/" not in str(p.relative_to(r)))
+            self.assertEqual(left, ["fleet/headless-rules.md", "scripts/ci-gate-docs.sh", "src/README.md", "src/a.js"])
+
     def test_the_shell_lint_of_the_fast_tier_reads_the_changed_files(self):
         """The changed files make shellcheck reads and the ones that source them, and only those;
         none is a pass. A finding in either half of them fails."""

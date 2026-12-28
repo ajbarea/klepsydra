@@ -14,11 +14,13 @@ this file.
 
 import ast
 import pathlib
+import queue
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = pathlib.Path(__file__).resolve().parent
 CSS = HERE.parents[1] / "src/fleet/wall.css"
@@ -28,6 +30,7 @@ CHECK, KEY, RATCHET = "test_check_backdrop.py", "test_key.py", "test_ratchet.py"
 CHAR, CUT = "test_character.py", "test_cut.py"
 MAIN, HEVC = "test_check_main.py", "test_hevc.py"
 FACES = HERE.parents[1] / "src/fleet/faces/kourai"
+JOBS = 4
 
 # A guard that turns a crash into a named refusal fails, when broken, by the crash itself.
 CRASH_OK = True
@@ -289,28 +292,43 @@ for script in SCRIPTS:
             bad += 1
             print(f"FAIL {script}: no mutant for the guard `{cond}`")
 with tempfile.TemporaryDirectory() as d:
-    idle = tree(pathlib.Path(d))
+    idle = tree(pathlib.Path(d) / "whole")
     for test in (CHECK, KEY, RATCHET, MAIN, CHAR, CUT, HEVC):
         code, failed = failed_cases(idle, test)
         if code or failed:
             bad += 1
             print("FAIL unmutated:", test, "is red", failed[:3])
-    for path, old, new, test, *crash_ok in MUTANTS:
-        src = (idle / path).read_text()
-        if src.count(old) != 1:
-            bad += 1
-            print(f"FAIL {path}: the mutant's text is not there exactly once: {old}")
-            continue
-        (idle / path).write_text(src.replace(old, new))
+    # Four at a time, each worker in a copy of its own; the report keeps the list's order.
+    trees = queue.SimpleQueue()
+    for k in range(JOBS):
+        trees.put(tree(pathlib.Path(d) / str(k)))
+
+    def run(mutant):
+        """What is wrong with the mutant's text, or whether its test killed it."""
+        path, old, new, test, *crash_ok = mutant
+        idle = trees.get()
         try:
-            code, failed = failed_cases(idle, test, crashes=bool(crash_ok))
+            src = (idle / path).read_text()
+            if src.count(old) != 1:
+                return None
+            (idle / path).write_text(src.replace(old, new))
+            try:
+                code, failed = failed_cases(idle, test, crashes=bool(crash_ok))
+            finally:
+                (idle / path).write_text(src)
+            return code != 0 and bool(failed)
         finally:
-            (idle / path).write_text(src)
-        killed = code != 0 and bool(failed)
-        bad += not killed
-        print(
-            "ok  " if killed else "FAIL survived:",
-            f"{path}: {old.strip()} -> {new.strip()}",
-        )
+            trees.put(idle)
+
+    with ThreadPoolExecutor(JOBS) as pool:
+        for (path, old, new, *_), killed in zip(MUTANTS, pool.map(run, MUTANTS), strict=True):
+            bad += not killed
+            if killed is None:
+                print(f"FAIL {path}: the mutant's text is not there exactly once: {old}")
+                continue
+            print(
+                "ok  " if killed else "FAIL survived:",
+                f"{path}: {old.strip()} -> {new.strip()}",
+            )
 print(f"{len(MUTANTS)} mutants")
 sys.exit(1 if bad else 0)

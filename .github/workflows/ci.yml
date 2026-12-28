@@ -27,13 +27,16 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The suites that are not the fleet engine's, in three jobs of about ten minutes each (#910):
-  # one job of them all took 28 of its 30 minutes. Each timeout is about twice its job's time
-  # on main's run 50499464138; this first job's is twice the middle of its 36 runs up to 12-25. A step that moves between jobs moves its key in ci-gate.toml.
+  # The suites that are not the fleet engine's, in six jobs that each end within about eight minutes, by the
+  # step times of 12-28 (#547): one job of the first four's steps took 16 to 24. Each timeout is about twice
+  # its job's time. All but the first are skipped when a pull request changes only documents, and leave them
+  # out of their checkout, so no test in them can come to need one unseen (scripts/ci-gate-docs.sh).
+  # A step that moves between jobs moves its key in ci-gate.toml, whose parity check names
+  # every step that has none.
   test:
     name: Hooks, lints and the other suites
     runs-on: ubuntu-latest
-    timeout-minutes: 27
+    timeout-minutes: 15
     steps:
       # actions/checkout runs `git init`, which prints a hint while Git's
       # default branch name is unset.
@@ -95,8 +98,6 @@ jobs:
         run: bash hooks/test_browser.sh
       - name: Sign-in tests
         run: bash hooks/test_signin.sh
-      - name: Keepalive tests
-        run: make test-keepalive
       - name: Release memory check tests
         run: bash scripts/test_measure_memory.sh
       - name: Windows build stage check tests
@@ -112,6 +113,45 @@ jobs:
         run: python3 -I scripts/test_needs_scrub.py
       - name: Perf fixture tests
         run: python3 -I scripts/perf/test_fixture.py
+      # The push gate (#739): make pre-push, its stamp and the pre-push hook; then every
+      # step of every workflow has its counterpart in ci-gate.toml.
+      - name: CI gate tests
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update && sudo apt-get install -y python3-yaml; }
+          python3 -I fleet/test_ci_gate.py
+      - name: Browser suite split tests
+        run: python3 -I scripts/test_browser_suite.py
+      - name: CI gate parity
+        run: python3 -I fleet/ci_gate.py parity
+      - name: Briefing mirror refusal tests
+        run: bash fleet/test_sync_mirror.sh
+      - name: Shell lint runner tests
+        run: make test-shellcheck
+      # The install dir is writable only because the NSIS mode is currentUser
+      # (scripts/check-install-dir.sh says why; make pre-push runs it too).
+      - name: Nothing writes into the install dir
+        run: bash scripts/check-install-dir.sh
+
+  # The fleet's Python helpers; --mutate breaks each decision in turn, and a test must then fail.
+  tools:
+    name: Fleet helper tests
+    needs: shards
+    if: ${{ needs.shards.outputs.docs != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Set Git's default branch name
+        run: git config --global init.defaultBranch main
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Leave out the documents
+        run: bash scripts/ci-gate-docs.sh --hide
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
       - name: CI watch tests
         run: python3 -I fleet/test_ci_watch.py
       - name: Fleet trace tests
@@ -139,35 +179,15 @@ jobs:
         run: python3 -I fleet/test_guard_log.py
       - name: What's new tests
         run: python3 -I fleet/test_whatsnew.py
-      - name: Root helper tests
-        run: python3 -I fleet/root/test_root.py && python3 -I fleet/root/test_root.py --mutate
       - name: Schedule and rotation cost tests
         run: python3 -I fleet/test_schedule.py && python3 -I fleet/test_orch_cost.py
-      # The push gate (#739): make pre-push, its stamp and the pre-push hook; then every
-      # step of every workflow has its counterpart in ci-gate.toml.
-      - name: CI gate tests
-        run: |
-          python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update && sudo apt-get install -y python3-yaml; }
-          python3 -I fleet/test_ci_gate.py
-      - name: Browser suite split tests
-        run: python3 -I scripts/test_browser_suite.py
-      - name: CI gate parity
-        run: python3 -I fleet/ci_gate.py parity
-      - name: Briefing mirror refusal tests
-        run: bash fleet/test_sync_mirror.sh
-      - name: Shell lint runner tests
-        run: make test-shellcheck
-      # The install dir is writable only because the NSIS mode is currentUser
-      # (scripts/check-install-dir.sh says why; make pre-push runs it too).
-      - name: Nothing writes into the install dir
-        run: bash scripts/check-install-dir.sh
 
-  # The launcher, the lane suites and the heavy lock, in main's old order: launch, delegate,
-  # cap and heavy lock start tmux servers; headless and the stub suites start none.
-  lanes:
-    name: Launcher, lane and allowance tests
+  forks:
+    name: Fork budgets, keepalive and root helpers
+    needs: shards
+    if: ${{ needs.shards.outputs.docs != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 19
+    timeout-minutes: 15
     steps:
       - name: Set Git's default branch name
         run: git config --global init.defaultBranch main
@@ -175,6 +195,73 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Leave out the documents
+        run: bash scripts/ci-gate-docs.sh --hide
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      # Fork budgets and the screen parser's differential (#492): strace counts
+      # processes, and mawk is the awk the parser must agree under.
+      - name: Fork budget tests
+        run: |
+          sudo apt-get update && sudo apt-get install -y strace mawk
+          make test-forks
+      - name: Keepalive tests
+        run: make test-keepalive
+      - name: Root helper tests
+        run: python3 -I fleet/root/test_root.py && python3 -I fleet/root/test_root.py --mutate
+
+  # Alone, since it fills the runner's memory.
+  lint:
+    name: Shell lint
+    needs: shards
+    if: ${{ needs.shards.outputs.docs != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Set Git's default branch name
+        run: git config --global init.defaultBranch main
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Leave out the documents
+        run: bash scripts/ci-gate-docs.sh --hide
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      # The release scripts/shellcheck.sh pins, through uv. Its dataflow analysis of the files over
+      # 3,000 lines needs about 20 GB, more than the runner's 16, and without the swap the runner
+      # shut down in the middle of it. research(2026-12): measured, 5 of 5 passed with 4 to 5 GB swapped.
+      - name: Shell lint
+        run: |
+          sudo fallocate -l 12G /lint.swap
+          sudo chmod 600 /lint.swap
+          sudo mkswap /lint.swap
+          sudo swapon /lint.swap
+          free -m
+          pipx install uv==0.13.6
+          make shellcheck FLEET_HEAVY_HELD=1
+          free -m
+
+  # The launcher and the lane suites: launch and delegate start tmux servers.
+  lanes:
+    name: Launcher and lane tests
+    needs: shards
+    if: ${{ needs.shards.outputs.docs != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Set Git's default branch name
+        run: git config --global init.defaultBranch main
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Leave out the documents
+        run: bash scripts/ci-gate-docs.sh --hide
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -194,6 +281,27 @@ jobs:
         run: make test-delegate FLEET_HEAVY_HELD=1
       - name: Headless runner tests
         run: make test-headless
+
+  # Allowances, caps and the heavy pool: cap and heavy lock start tmux servers.
+  pool:
+    name: Allowance, cap and heavy lock tests
+    needs: shards
+    if: ${{ needs.shards.outputs.docs != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Set Git's default branch name
+        run: git config --global init.defaultBranch main
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Leave out the documents
+        run: bash scripts/ci-gate-docs.sh --hide
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
       - name: Allowance tests
         run: make test-accounts
       - name: Review cap tests
@@ -214,42 +322,6 @@ jobs:
             exit 1
           fi
           env -u BASH_ENV SLICE_LIVE_REPEAT="$repeat" make test-slice FLEET_HEAVY_HELD=1
-
-  # Fork budgets and shell lint, about five and four minutes.
-  forks:
-    name: Fork budgets and shell lint
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - name: Set Git's default branch name
-        run: git config --global init.defaultBranch main
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Set up Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-      # Fork budgets and the screen parser's differential (#492): strace counts
-      # processes, and mawk is the awk the parser must agree under.
-      - name: Fork budget tests
-        run: |
-          sudo apt-get update && sudo apt-get install -y strace mawk
-          make test-forks
-      # The release scripts/shellcheck.sh pins, through uv. Its dataflow analysis of the files over
-      # 3,000 lines needs about 20 GB, more than the runner's 16, and without the swap the runner
-      # shut down in the middle of it. research(2026-12): measured, 5 of 5 passed with 4 to 5 GB swapped.
-      - name: Shell lint
-        run: |
-          sudo fallocate -l 12G /lint.swap
-          sudo chmod 600 /lint.swap
-          sudo mkswap /lint.swap
-          sudo swapon /lint.swap
-          free -m
-          pipx install uv==0.13.6
-          make shellcheck FLEET_HEAVY_HELD=1
-          free -m
 
   # The whole fleet engine suite in one run (38 min on 11-19): on main, nightly, by hand and
   # on a pull request labelled ci:full, where one group's leftovers can break a later one.
@@ -291,6 +363,7 @@ jobs:
       run: ${{ steps.pick.outputs.run }}
       full: ${{ steps.pick.outputs.full }}
       guard: ${{ steps.pick.outputs.guard }}
+      docs: ${{ steps.pick.outputs.docs }}
     steps:
       - name: Set Git's default branch name
         run: git config --global init.defaultBranch main
@@ -312,7 +385,7 @@ jobs:
           echo "all=$all" >>"$GITHUB_OUTPUT"
           run=$all
           guard=$(bash scripts/ci-gate-guard.sh --plan)  # the whole suite, unless the change says less
-          full=false
+          full=false docs=false
           # Labels are read live, so "Re-run all jobs" after adding ci:full sees it;
           # labels that cannot be read run every shard.
           read_labels=false
@@ -327,13 +400,16 @@ jobs:
               printf 'changed:\n%s\n' "$changed"
               run=$(printf '%s\n' "$changed" | bash scripts/split-fleet-suite.sh --select)
               printf '%s\n' "$changed" >"$RUNNER_TEMP/changed"
-              guard=$(CI_GATE_CHANGED_FILE=$RUNNER_TEMP/changed bash scripts/ci-gate-guard.sh --plan)
+              export CI_GATE_CHANGED_FILE=$RUNNER_TEMP/changed
+              guard=$(bash scripts/ci-gate-guard.sh --plan)
+              docs=$(bash scripts/ci-gate-docs.sh --plan)
             else
               echo "::warning::could not list the changed files; running every shard"
             fi
           fi
-          echo "shards to run: $run; whole suite too: $full; guard parts: $guard"
+          echo "shards to run: $run; whole suite too: $full; guard parts: $guard; only documents: $docs"
           {
+            echo "docs=$docs"
             echo "guard=$guard"
             echo "run=$run"
             echo "full=$full"
@@ -380,6 +456,7 @@ jobs:
           if ! command -v tmux >/dev/null || ! command -v setfacl >/dev/null; then
             sudo apt-get update && sudo apt-get install -y tmux acl
           fi
+          jq -e --arg s "$AREA" 'index($s) != null' <<<"$(bash scripts/split-fleet-suite.sh --docs)" >/dev/null || bash scripts/ci-gate-docs.sh --hide
           bash scripts/split-fleet-suite.sh
           bash "fleet/tests/shards/$AREA.sh"
 
@@ -482,7 +559,7 @@ jobs:
   # always(), not !cancelled(): a skipped job reports success, even as a required check.
   gate:
     name: Gauge logic + statusLine hook
-    needs: [test, lanes, forks, guard, fleet, shards, fleet-shard, idle-loops, root-helpers]
+    needs: [test, tools, forks, lint, lanes, pool, guard, fleet, shards, fleet-shard, idle-loops, root-helpers]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -490,8 +567,11 @@ jobs:
       - name: Every half passed
         env:
           SUITES: ${{ needs.test.result }}
-          LANES: ${{ needs.lanes.result }}
+          TOOLS: ${{ needs.tools.result }}
           FORKS: ${{ needs.forks.result }}
+          LINT: ${{ needs.lint.result }}
+          LANES: ${{ needs.lanes.result }}
+          POOL: ${{ needs.pool.result }}
           GUARD: ${{ needs.guard.result }}
           FLEET: ${{ needs.fleet.result }}
           PICK: ${{ needs.shards.result }}
@@ -500,12 +580,15 @@ jobs:
           ROOT: ${{ needs.root-helpers.result }}
           IS_PR: ${{ github.event_name == 'pull_request' }}
           FULL: ${{ needs.shards.outputs.full }}
+          DOCS: ${{ needs.shards.outputs.docs }}
         run: |
           # A pull request runs the shards instead of the whole suite, so there it is skipped,
           # unless ci:full asked for the whole suite too.
           want_fleet=success; [[ $IS_PR == true && $FULL != true ]] && want_fleet=skipped
-          if [[ $SUITES != success || $LANES != success || $FORKS != success || $GUARD != success || $FLEET != "$want_fleet" || $PICK != success || $SHARDS != success || $IDLE != success || $ROOT != success ]]; then
-            echo "::error::other suites: $SUITES; lanes: $LANES; fork budgets and shell lint: $FORKS; fleet guard: $GUARD; whole fleet suite: $FLEET (want $want_fleet); shard pick: $PICK; fleet shards: $SHARDS; idle loops: $IDLE; root helpers: $ROOT"
+          # One that changes only documents skips the jobs that never see them.
+          want_code=success; [[ $DOCS == true ]] && want_code=skipped
+          if [[ $SUITES != success || $TOOLS != "$want_code" || $FORKS != "$want_code" || $LINT != "$want_code" || $LANES != "$want_code" || $POOL != "$want_code" || $GUARD != success || $FLEET != "$want_fleet" || $PICK != success || $SHARDS != success || $IDLE != success || $ROOT != success ]]; then
+            echo "::error::other suites: $SUITES; helpers: $TOOLS; fork budgets, keepalive, root helpers: $FORKS; shell lint: $LINT; lanes: $LANES; allowances and pool: $POOL; fleet guard: $GUARD; whole fleet suite: $FLEET (want $want_fleet); helpers to pool want $want_code; shard pick: $PICK; fleet shards: $SHARDS; idle loops: $IDLE; root helpers: $ROOT"
             exit 1
           fi
 

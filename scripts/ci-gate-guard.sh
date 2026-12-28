@@ -9,8 +9,11 @@
 #           change reaches the whole suite; CI runs the rest
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# Three mutant jobs of about five minutes each, so the guard ends before CI's other long jobs.
-whole=(checks "mutants 1/3" "mutants 2/3" "mutants 3/3")
+# The mutants take about 44 minutes on a runner's four processors (12-28), so in this many jobs each ends
+# before CI's other long ones.
+mutant_parts=6
+whole=(checks)
+for i in $(seq "$mutant_parts"); do whole+=("mutants $i/$mutant_parts"); done
 
 reached() {
   local rc=0

@@ -246,8 +246,21 @@ done
 for a in "${awks[@]}"; do
   mkdir -p "$work/bin-${a##*/}"
   ln -sf "$a" "$work/bin-${a##*/}/awk"
-  PATH=$work/bin-${a##*/}:$PATH differential "${a##*/}"
-  PATH=$work/bin-${a##*/}:$PATH differential "${a##*/}" reverse
+  # The passes share nothing, so they run at once; each leaves its two counts once it has read every screen.
+  for way in "" reverse; do
+    (PATH=$work/bin-${a##*/}:$PATH pass=0 fail=0
+      differential "${a##*/}" "$way" >"$work/diff-${a##*/}-$way.out"
+      echo "$pass $fail" >"$work/diff-${a##*/}-$way.rc") &
+  done
+done
+wait # before the timing budget below, which must have the machine to itself
+for a in "${awks[@]}"; do
+  for way in "" reverse; do
+    cat "$work/diff-${a##*/}-$way.out"
+    read -r p f 2>/dev/null <"$work/diff-${a##*/}-$way.rc" || p=0 f=1
+    (( p + f > 1 )) || printf '  FAIL %s %s: the pass ended early\n' "${a##*/}" "$way"
+    pass=$((pass + p)) fail=$((fail + f))
+  done
 done
 printf '  %s screens x %s awks: %s\n' "${#corpus[@]}" "${#awks[@]}" "${awks[*]}"
 if [[ -n ${CI:-} && " ${awks[*]} " != *mawk* ]]; then check "CI has mawk to test against" no yes; fi

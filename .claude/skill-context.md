@@ -202,24 +202,26 @@ files belong to: the JS guards scan hooks and scripts too.
   `.github/workflows/workflow-lint.yml` (zizmor and actionlint over the
   workflow files; not a required check) and
   `.github/workflows/dependabot-auto-merge.yml`.
-- The suites outside the fleet engine run as three parallel jobs of about ten
-  minutes each on `ubuntu-latest` with Node 24 (#910): `Hooks, lints and the
-  other suites` (unit tests, the hooks' tests, the keepalive, the release
-  memory check's tests, the CI gate's tests and parity, Biome and ruff, the
-  logging lints, as annotations, and the install-directory guard);
-  `Launcher, lane and allowance tests` (the launcher, the lane suites, some
-  with tmux servers, and the heavy lock); and `Fork budgets and shell lint`. A step
+- The suites outside the fleet engine run as six parallel jobs that aim to end
+  within ten minutes, on `ubuntu-latest` with Node 24 (#910, #547): `Hooks, lints and the
+  other suites` (unit tests, the hooks' tests, the CI gate's tests and parity,
+  Biome and ruff, the logging lints, as annotations); `Fleet helper tests`;
+  `Fork budgets, keepalive and root helpers`; `Shell lint`; `Launcher and lane
+  tests`; and `Allowance, cap and heavy lock tests`. A step
   that moves between them moves its `ci.yml/<job>/<step>` key in
-  `ci-gate.toml`. On a pull request, `Pick fleet shards` asks
+  `ci-gate.toml`. A pull request that changes only documents
+  (`scripts/ci-gate-docs.sh`) skips the last five, which take the documents out
+  of their checkout, so a test there that starts to read one fails at once. On a
+  pull request, `Pick fleet shards` asks
   `scripts/split-fleet-suite.sh --select` which shards of `fleet/test_fleet.sh`
-  the change reaches (every shard unless the change is app code that no
-  fleet script names), and `Fleet shard (<area>)` runs each as its own job
+  the change reaches (every shard, except the two that read documents when only
+  those change, and none for app code that no fleet script names), and `Fleet shard (<area>)` runs each as its own job
   (one that is not needed passes at once, so none sits pending); on main,
   nightly and by hand every shard runs, and `Fleet engine tests` runs the
   whole suite in one job as well. The `ci:full` label runs every shard
   (re-run the jobs after adding it). The same pick names the parts of the fleet
   guard's suite (`scripts/ci-gate-guard.sh --plan`), each a `Fleet guard tests
-  (<part>)` job: the checks and three shares of the mutants when the guard or
+  (<part>)` job: the checks and the shares of the mutants when the guard or
   what it gates changed, on main, nightly and by hand, else its case table.
   `Gauge logic + statusLine hook` needs
   all of them and passes only when each did; it is the name branch

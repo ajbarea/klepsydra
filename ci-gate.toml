@@ -63,7 +63,7 @@ run = "python3 -I scripts/test_log_lints.py"
 [[check]]
 id = "shellcheck"
 class = "shellcheck"
-ci = ["ci.yml/forks/Shell lint"]
+ci = ["ci.yml/lint/Shell lint"]
 paths = ["hooks/*.sh", "statusline/*.sh", "scripts/*.sh", "scripts/idle/*.sh", "fleet/*.sh", "fleet/tests/*.sh", "fleet/guard/*.sh", "fleet/root/*.sh", "fleet/root/wsl-defrag", "fleet/fleet", "**/.shellcheckrc", "Makefile"]
 # CI's own command once any shell file changes: a sourced file, a deletion or .shellcheckrc
 # reaches files the change never touched. It takes a heavy slot itself.
@@ -211,28 +211,28 @@ fast = false  # 153 s
 [[check]]
 id = "accounts"
 class = "tests"
-ci = ["ci.yml/lanes/Allowance tests"]
+ci = ["ci.yml/pool/Allowance tests"]
 paths = ["**"]
 run = "make --no-print-directory test-accounts"
 
 [[check]]
 id = "review-cap"
 class = "tests"
-ci = ["ci.yml/lanes/Review cap tests"]
+ci = ["ci.yml/pool/Review cap tests"]
 paths = ["**"]
 run = "make --no-print-directory test-review-cap"
 
 [[check]]
 id = "push-guard"
 class = "tests"
-ci = ["ci.yml/lanes/Push guard tests"]
+ci = ["ci.yml/pool/Push guard tests"]
 paths = ["**"]
 run = "make --no-print-directory test-push-guard"
 
 [[check]]
 id = "keepalive"
 class = "tests"
-ci = ["ci.yml/test/Keepalive tests"]
+ci = ["ci.yml/forks/Keepalive tests"]
 paths = ["**"]
 run = "make --no-print-directory test-keepalive"
 fast = false  # 284 s
@@ -240,7 +240,7 @@ fast = false  # 284 s
 [[check]]
 id = "cap"
 class = "tests"
-ci = ["ci.yml/lanes/Worker cap tests"]
+ci = ["ci.yml/pool/Worker cap tests"]
 paths = ["fleet/**", "hooks/**", "scripts/**", "statusline/**", "src/fleet/**", "Makefile", "*.md", ".claude/**"]
 run = "make --no-print-directory test-cap"
 fast = false  # heavy slot
@@ -249,7 +249,7 @@ requires = ["tmux"]
 [[check]]
 id = "heavy-lock"
 class = "tests"
-ci = ["ci.yml/lanes/Heavy lock release tests"]
+ci = ["ci.yml/pool/Heavy lock release tests"]
 paths = ["fleet/**", "hooks/**", "scripts/**", "statusline/**", "src/fleet/**", "Makefile", "*.md", ".claude/**"]
 run = "make --no-print-directory test-heavy-lock"
 fast = false  # heavy slot
@@ -257,7 +257,7 @@ fast = false  # heavy slot
 [[check]]
 id = "slice"
 class = "tests"
-ci = ["ci.yml/lanes/Memory slice tests"]
+ci = ["ci.yml/pool/Memory slice tests"]
 paths = ["fleet/**", "hooks/**", "scripts/**", "statusline/**", "src/**", "src-tauri/**", "Makefile", "*.md", ".claude/**"]
 # As CI runs it: a fleet worker's BASH_ENV (oom-tool.sh) would rank every shell the test starts.
 run = "env -u BASH_ENV make --no-print-directory test-slice"
@@ -309,49 +309,49 @@ run = "python3 -I scripts/perf/test_fixture.py"
 [[check]]
 id = "ci-watch"
 class = "tests"
-ci = ["ci.yml/test/CI watch tests"]
+ci = ["ci.yml/tools/CI watch tests"]
 paths = ["**"]
 run = "python3 -I fleet/test_ci_watch.py"
 
 [[check]]
 id = "fleet-trace"
 class = "tests"
-ci = ["ci.yml/test/Fleet trace tests"]
+ci = ["ci.yml/tools/Fleet trace tests"]
 paths = ["**"]
 run = "python3 -I fleet/test_trace.py"
 
 [[check]]
 id = "flog"
 class = "tests"
-ci = ["ci.yml/test/Fleet log line tests"]
+ci = ["ci.yml/tools/Fleet log line tests"]
 paths = ["**"]
 run = "python3 -I fleet/test_flog.py"
 
 [[check]]
 id = "guard-log"
 class = "tests"
-ci = ["ci.yml/test/Guard log tests"]
+ci = ["ci.yml/tools/Guard log tests"]
 paths = ["**"]
 run = "python3 -I fleet/test_guard_log.py"
 
 [[check]]
 id = "schedule"
 class = "tests"
-ci = ["ci.yml/test/Schedule and rotation cost tests"]
+ci = ["ci.yml/tools/Schedule and rotation cost tests"]
 paths = ["**"]
 run = "python3 -I fleet/test_schedule.py && python3 -I fleet/test_orch_cost.py"
 
 [[check]]
 id = "prune-shots"
 class = "tests"
-ci = ["ci.yml/test/Screenshot prune tests"]
+ci = ["ci.yml/tools/Screenshot prune tests"]
 paths = ["**"]
 run = "python3 -I fleet/test_prune_shots.py"
 
 [[check]]
 id = "pr-wait"
 class = "tests"
-ci = ["ci.yml/test/Pull request wait tests"]
+ci = ["ci.yml/tools/Pull request wait tests"]
 paths = ["**"]
 run = "python3 -I fleet/test_pr_wait.py && python3 -I fleet/test_pr_wait.py --mutate"
 fast = "python3 -I fleet/test_pr_wait.py"  # CI also breaks each decision in turn
@@ -359,7 +359,7 @@ fast = "python3 -I fleet/test_pr_wait.py"  # CI also breaks each decision in tur
 [[check]]
 id = "briefing"
 class = "tests"
-ci = ["ci.yml/test/Briefing report tests"]
+ci = ["ci.yml/tools/Briefing report tests"]
 paths = ["**"]
 run = "python3 -I fleet/test_briefing.py && python3 -I fleet/test_briefing.py --mutate"
 fast = "python3 -I fleet/test_briefing.py"  # CI also breaks each rule in turn
@@ -367,7 +367,7 @@ fast = "python3 -I fleet/test_briefing.py"  # CI also breaks each rule in turn
 [[check]]
 id = "stages"
 class = "tests"
-ci = ["ci.yml/test/Windows build folder tests"]
+ci = ["ci.yml/tools/Windows build folder tests"]
 paths = ["**"]
 run = "python3 -I fleet/test_stages.py && python3 -I fleet/test_stages.py --mutate"
 fast = "python3 -I fleet/test_stages.py"  # CI also breaks each rule in turn
@@ -375,7 +375,7 @@ fast = "python3 -I fleet/test_stages.py"  # CI also breaks each rule in turn
 [[check]]
 id = "week"
 class = "tests"
-ci = ["ci.yml/test/Saved cleanup report tests"]
+ci = ["ci.yml/tools/Saved cleanup report tests"]
 paths = ["**"]
 run = "python3 -I fleet/test_week.py && python3 -I fleet/test_week.py --mutate"
 fast = "python3 -I fleet/test_week.py"  # CI also breaks each rule in turn
@@ -383,7 +383,7 @@ fast = "python3 -I fleet/test_week.py"  # CI also breaks each rule in turn
 [[check]]
 id = "holding"
 class = "tests"
-ci = ["ci.yml/test/Holding folder tests"]
+ci = ["ci.yml/tools/Holding folder tests"]
 paths = ["**"]
 run = "python3 -I fleet/test_holding.py && python3 -I fleet/test_holding.py --mutate"
 fast = "python3 -I fleet/test_holding.py"  # CI also breaks each guard in turn
@@ -391,7 +391,7 @@ fast = "python3 -I fleet/test_holding.py"  # CI also breaks each guard in turn
 [[check]]
 id = "finished"
 class = "tests"
-ci = ["ci.yml/test/Planted unfinished work"]
+ci = ["ci.yml/tools/Planted unfinished work"]
 paths = ["**"]
 run = "bash scripts/ci-gate-finished.sh --mutate"
 fast = false
@@ -400,14 +400,14 @@ full = false  # it runs a script that removes worktrees, broken on purpose: neve
 [[check]]
 id = "whatsnew"
 class = "tests"
-ci = ["ci.yml/test/What's new tests"]
+ci = ["ci.yml/tools/What's new tests"]
 paths = ["**"]
 run = "python3 -I fleet/test_whatsnew.py"
 
 [[check]]
 id = "root-helpers"
 class = "tests"
-ci = ["ci.yml/test/Root helper tests"]
+ci = ["ci.yml/forks/Root helper tests"]
 paths = ["**"]
 run = "python3 -I fleet/root/test_root.py && python3 -I fleet/root/test_root.py --mutate"
 fast = "python3 -I fleet/root/test_root.py"  # CI also breaks each guard in turn
@@ -497,6 +497,9 @@ ci = [
   "ci.yml/test/Set Git's default branch name",
   "ci.yml/lanes/Set Git's default branch name",
   "ci.yml/forks/Set Git's default branch name",
+  "ci.yml/pool/Set Git's default branch name",
+  "ci.yml/lint/Set Git's default branch name",
+  "ci.yml/tools/Set Git's default branch name",
   "ci.yml/fleet/Set Git's default branch name",
   "ci.yml/shards/Set Git's default branch name",
   "ci.yml/guard/Set Git's default branch name",
@@ -510,6 +513,10 @@ why = "runner setup: configures the CI machine, checks nothing"
 [[skip]]
 ci = ["ci.yml/shards/Pick the shards this change reaches", "ci.yml/fleet-shard/Is this shard needed"]
 why = "CI's shard selection; the fleet-shards check selects the same shards with the same script"
+
+[[skip]]
+ci = ["ci.yml/tools/Leave out the documents", "ci.yml/forks/Leave out the documents", "ci.yml/lint/Leave out the documents", "ci.yml/lanes/Leave out the documents", "ci.yml/pool/Leave out the documents"]
+why = "takes the documents out of CI's own checkout, so a job a docs-only pull request skips cannot come to need them"
 
 [[skip]]
 ci = ["ci.yml/test/CI gate parity"]
