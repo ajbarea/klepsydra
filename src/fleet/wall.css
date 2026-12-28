@@ -691,6 +691,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
    (idle.js plays only a loop on screen). */
 /* A length, not text: its cqi is the wall's, worked out on the card, wherever below it is read. */
 @property --stand-w { syntax: "<length>"; inherits: true; initial-value: 220px; }
+@property --art-w { syntax: "<length>"; inherits: true; initial-value: 220px; }
 .wall:not([data-density="compact"]) > * {
   /* The column: a --card-min card (420 px) keeps 180 px for its text, a narrower wall gives the figure
      half its one card, and under the app's narrowest window (420 px) the text keeps its room first. */
@@ -710,6 +711,20 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 }
 /* Above status lanes the row is his own, at any width: no worker could sit beside him. */
 .wall[data-lanes] > .card.orchestrator { grid-column: 1 / -1; --least-h: var(--worker-h, 0px); min-height: var(--least-h); }
+/* In the app his picture is as tall as a worker's (#1186): --art-w is its width, past the column his words leave it (--stand-w)
+   where that is too narrow; cardfit.js leadCell reckons the same for the cards that fill the window. His head stays in the column. */
+:root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) {
+  --head-to: calc(var(--stand-hx) + 0.1);
+  --art-w: max(var(--stand-w), min(min(220px, 53cqi, 100cqi - 186px) * 16 / 9 * var(--stand-a), (var(--stand-w) + 12px) / var(--head-to)));
+  --art-out: max(var(--stand-out), var(--art-w) * var(--head-to) - var(--stand-w) + 8px);
+  --stand-h: calc(var(--art-w) / var(--stand-a));
+  --says-x: calc(var(--stand-in) + 6px + var(--art-out)); /* where his words begin, in the picture: the ring ends there (.portrait) */
+  --says-y: calc(var(--space-2) + var(--stand-over));
+}
+/* A card wider than theirs has the room to show all of him beside his words: it stays as it was (two columns, below, too). */
+@container wall (min-width: 856px) {
+  :root:not(.served) .wall:is([data-lanes], [data-hero="tall"]):not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) { --art-w: var(--stand-w); --art-out: var(--stand-out); }
+}
 /* Every card keeps its own height, none stretched empty to a taller row-mate (#821), and leaves
    above it its row's lift (#877, the rule on .wall above). */
 .wall:not([data-density="compact"]) > .card { align-self: start; margin-top: var(--row-lift, calc(var(--fig-over) - var(--card-gap))); }
@@ -725,6 +740,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 @container wall (min-width: 856px) and (max-width: 1291.98px) {
   .wall:not([data-density="compact"]) > .card.orchestrator { grid-column: 1 / -1; --least-h: var(--worker-h, 0px); min-height: var(--least-h); }
   .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { --stand-w: 350px; }
+  :root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) { --art-w: var(--stand-w); --art-out: var(--stand-out); }
   /* No taller a line than a worker's band gives a name. */
   .wall:not([data-density="compact"]) .card.orchestrator .name { font-size: 24px; line-height: 1; }
   .wall:not([data-density="compact"]) .card.orchestrator.has-stand:not(.slim) header { grid-template-columns: max-content minmax(0, 1fr); }
@@ -881,6 +897,25 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   left: calc(var(--stand-hx) * var(--stand-w) - var(--wall-face) / 2);
   top: calc(var(--stand-hy) * var(--stand-h) - var(--wall-face) / 2);
 }
+:root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) :is(.figure, video.loop, .aura) { left: calc(-1 * var(--art-out)); width: var(--art-w); }
+:root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) header { position: static; isolation: auto; } /* its words over the art, its portrait and band under it */
+:root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) .herald { top: var(--space-4); bottom: auto; } /* so the arrival's banner hangs from the card, over the nameplate */
+/* The ring that says he speaks, round his head as an 80 px one is in a 220 px figure, its loudest waves (52/80 of it from the middle) no higher
+   than the picture. It ends where his words begin (--says-x and --says-y, in the picture): what is right of the one and under the other is cut out of it. */
+:root:not(.served) .wall:not([data-density="compact"]):is([data-placed="grown"], :not([data-placed])) > .card.orchestrator.has-stand:not(.slim) .portrait {
+  --mid: calc(var(--stand-hx) * var(--art-w)); /* his face, in the picture */
+  --ring-w: min(max(var(--wall-face), var(--art-w) * 4 / 11), var(--stand-hy) * var(--stand-h) / 0.65);
+  left: calc(var(--mid) - var(--ring-w) / 2);
+  top: calc(var(--stand-hy) * var(--stand-h) - var(--ring-w) / 2);
+  width: var(--ring-w);
+  height: var(--ring-w);
+}
+:root:not(.served) .wall:not([data-density="compact"]):is([data-placed="grown"], :not([data-placed])) > .card.orchestrator.has-stand:not(.slim) .portrait .waves {
+  --reach: calc(var(--ring-w) * 12 / 80);
+  --cut-x: calc(var(--says-x) - var(--mid) + var(--ring-w) / 2 + var(--reach));
+  --cut-y: calc(var(--says-y) - var(--stand-hy) * var(--stand-h) + var(--ring-w) / 2 + var(--reach));
+  clip-path: polygon(0 0, 100% 0, 100% var(--cut-y), var(--cut-x) var(--cut-y), var(--cut-x) 100%, 0 100%);
+}
 /* A lane that starts with such a card names itself past the figure, which rises beside it. */
 .wall:not([data-density="compact"]) > .lane-head:has(+ .card.has-stand:not(.slim)) { padding-left: calc(var(--stand-in) + var(--space-3)); }
 /* A loop card's band drops its colour wash, open air his smoke rises through
@@ -888,8 +923,24 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
    so smoke could never take the letters' contrast (idle_loop's text_reads measures what
    touches them). */
 .wall:not([data-density="compact"]) .card.has-loop:not(.slim) header { background: var(--plate-bg); }
-.wall:not([data-density="compact"]) .card.has-loop:not(.slim) header :is(.name, .epithet, .task) {
-  --ring: var(--plate-bg);
+.wall:not([data-density="compact"]) .card.has-loop:not(.slim) header :is(.name, .epithet, .task) { --ring: var(--plate-bg); }
+/* The orchestrator's picture is as tall as his card, on the phone (#1155) and in the app (#1186), so what stands beside him in it (smoke,
+   an anvil) passes behind his words: they lie over it, each letter in the same ring, on --veil of the card's own colour. What is drawn, not
+   written, has the ring too: the small icons, and the edge round a chip. The sign beside a question has one of its own. */
+:root:not(.served) .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) .crest { position: relative; z-index: 2; }
+.wall { --veil: 46%; }
+:root[data-scheme="light"] .wall { --veil: 76%; }
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > :is(.meta, .ask, .said, .wrapup),
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > header > .herald { --ring: var(--over-art, var(--card-bg)); }
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .ask svg { text-shadow: none; }
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta svg { filter: drop-shadow(0 0 1px var(--ring)) drop-shadow(0 0 1px var(--ring)) drop-shadow(0 0 1px var(--ring)); }
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta :is(.acct, .browser-chip),
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta a.branch::before { box-shadow: 0 0 0 1px var(--ring), inset 0 0 0 1px var(--ring); }
+.wall:not([data-density="compact"]) .card.has-loop:not(.slim) header :is(.name, .epithet, .task),
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > :is(.ask, .said, .wrapup),
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > header > .herald > *,
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta,
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta > :is(:not(.crew-line), .open-text .crew-line) { /* .meta has no box of its own but on the phone; the crew's line is for a screen reader alone, out of the flow */
   position: relative;
   z-index: 2;
   text-shadow:
@@ -897,6 +948,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
     1px 0 0 var(--ring), -1px 1px 0 var(--ring), 0 1px 0 var(--ring), 1px 1px 0 var(--ring),
     0 0 4px var(--ring), 0 0 9px var(--ring);
 }
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand[data-tight].asking:not(.slim) > .said:not(:has(.play:not([hidden]))) { position: absolute; } /* given up for the ask (above): for a screen reader alone */
 video.loop { display: none; }
 
 /* The ring: the session's background crew, one segment per subagent (solid)
@@ -1046,7 +1098,8 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
   padding: 5px 10px;
   border-radius: 8px;
   font-weight: 600;
-  background: color-mix(in oklab, var(--tone-needs) 14%, transparent);
+  --ask: color-mix(in oklab, var(--tone-needs) 14%, transparent);
+  background: var(--ask);
   color: color-mix(in oklab, var(--tone-needs) 75%, var(--pill-mix));
 }
 /* One line in either density. Cut short, it loses its middle: the lead takes

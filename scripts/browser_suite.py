@@ -219,6 +219,51 @@ def luminance(rgb):
     return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
 
 
+# What lies over his art on his card, each in its own ink, as `ringed` looks for it: the words, and the icons beside them.
+LEAD_WORDS = ".name, .epithet span, .task, .herald-name, .herald-cry, .herald-epithet, .repo, a.branch span, .browser-chip span, .ask .text > span, .reply, .error, .wrapup"
+LEAD_ICONS = ".meta svg, .ask svg"
+
+
+def lead_pictures(page):
+    """The words and icons on the orchestrator's card and where they are, a picture of it as it is, and one of them alone."""
+    card = page.locator(".card.orchestrator").bounding_box()
+    top, end = max(card["y"], 0), min(card["y"] + card["height"], page.viewport_size["height"])  # a card held sideways may pass the screen
+    clip = {"x": card["x"], "y": top, "width": card["width"], "height": end - top}
+    texts = page.evaluate("""([q, left, top]) => { const c = document.querySelector('.card.orchestrator'), g = document.createElement('canvas').getContext('2d');
+      const drawn = (e) => { const shape = e.querySelector('.shape'); g.fillStyle = shape ? getComputedStyle(shape).fill : getComputedStyle(e).color; g.fillRect(0, 0, 1, 1); return [...g.getImageData(0, 0, 1, 1).data].slice(0, 3); }; // whatever space the colour is written in
+      return [...c.querySelectorAll(q)].filter((e) => e.checkVisibility({ opacityProperty: true }) && e.getBoundingClientRect().height > 4 && (e.matches('svg') || e.textContent.trim())).map((e) => { const r = e.getBoundingClientRect(); return {
+        k: e.matches('svg') ? `${e.parentElement.className} icon` : e.className || e.parentElement.className, color: drawn(e), box: [r.left - left, r.top - top, r.right - left, r.bottom - top].map((v) => v * devicePixelRatio) }; }); }""", [f"{LEAD_WORDS}, {LEAD_ICONS}", card["x"], top])
+    _, _, page_as_is = png_rgb(page.screenshot(clip=clip))
+    mask = page.add_style_tag(content=f".card.orchestrator :is({LEAD_WORDS}, {LEAD_ICONS}) {{ color: #f0f !important; text-shadow: none !important; filter: none !important; }} .card.orchestrator .ask .shape {{ fill: #f0f !important; }} .card.orchestrator .look {{ visibility: hidden !important; }}")
+    w, h, alone = png_rgb(page.screenshot(clip=clip))
+    mask.evaluate("(s) => s.remove()")
+    return texts, page_as_is, w, h, alone
+
+
+def ringed(page):
+    """The least contrast of each word and icon on the orchestrator's card against what touches it, his art behind it
+    (test_wall_browser.py text_reads does it frame by frame for the nameplate): the letters are drawn alone to find them,
+    then the pixels beside a wholly inked one are read in the page as it is."""
+    where = f"[...document.querySelectorAll('.card.orchestrator, .card.orchestrator :is({LEAD_WORDS}, {LEAD_ICONS})')].map((e) => Object.values(e.getBoundingClientRect().toJSON()).join()).join()"
+    page.evaluate("document.querySelector('.card.orchestrator').scrollIntoView({ block: 'center' })")
+    for _ in range(5):  # two pictures of one page: taken again when it moved between them
+        page.wait_for_timeout(200)
+        was, (texts, page_as_is, w, h, alone) = page.evaluate(where), lead_pictures(page)
+        if page.evaluate(where) == was:
+            break
+    least = {}
+    for t in texts:
+        # Two pixels wider than its box: a letter that ends on the box's edge (an underscore) would else be read as its own background.
+        x0, y0, x1, y1 = (int(v) + d for v, d in zip(t["box"], (-2, -2, 2, 2)))
+        ink = {(i, j): min(alone[j][i][0], alone[j][i][2]) - alone[j][i][1] for j in range(max(0, y0), min(h, y1)) for i in range(max(0, x0), min(w, x1))}
+        ink = {p: v for p, v in ink.items() if v > 24}
+        beside = {(i + di, j + dj) for (i, j), v in ink.items() if v > 224 for di in (-1, 0, 1) for dj in (-1, 0, 1)} - ink.keys()
+        fore = luminance(t["color"])
+        ratios = [(max(fore, back) + 0.05) / (min(fore, back) + 0.05) for i, j in beside if 0 <= i < w and 0 <= j < h for back in [luminance(page_as_is[j][i])]]
+        least[t["k"]] = round(min(ratios), 2) if len(ratios) > 20 else None
+    return least
+
+
 def verdict(passed, failed):
     """A suite's last line and its exit code: red when a check failed, and when none ran at all."""
     print(f"{passed} passed, {failed} failed")

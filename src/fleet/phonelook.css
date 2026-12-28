@@ -99,21 +99,7 @@
   .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) .portrait { left: calc(var(--stand-hx) * 100% - var(--wall-face) / 2); top: calc(var(--stand-hy) * 100% - var(--wall-face) / 2); }
   .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) .herald { top: var(--space-5); bottom: auto; left: var(--text-from); }
   .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) header > .marks { z-index: 2; }
-  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > :is(.meta, .ask, .said, .wrapup) {
-    position: relative;
-    z-index: 2;
-    margin: var(--card-rows) 0 0 calc(var(--space-1) - var(--text-from) + var(--space-3));
-    --ring: var(--card-bg); /* each letter ringed, as his nameplate's are (wall.css): the art under them never takes their contrast */
-    text-shadow:
-      -1px -1px 0 var(--ring), 0 -1px 0 var(--ring), 1px -1px 0 var(--ring), -1px 0 0 var(--ring),
-      1px 0 0 var(--ring), -1px 1px 0 var(--ring), 0 1px 0 var(--ring), 1px 1px 0 var(--ring),
-      0 0 4px var(--ring), 0 0 9px var(--ring);
-  }
-  /* The same ring for what is drawn, not written: the small icons, and the edge round a chip. The sign beside a question has one of its own. */
-  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .ask svg { text-shadow: none; }
-  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta svg { filter: drop-shadow(0 0 1px var(--ring)) drop-shadow(0 0 1px var(--ring)) drop-shadow(0 0 1px var(--ring)); }
-  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta :is(.acct, .browser-chip),
-  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta a.branch::before { box-shadow: 0 0 0 1px var(--ring), inset 0 0 0 1px var(--ring); }
+  .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > :is(.meta, .ask, .said, .wrapup) { margin: var(--card-rows) 0 0 calc(var(--space-1) - var(--text-from) + var(--space-3)); } /* over the art, ringed (wall.css) */
   .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > :is(header, .meta, .ask, .said, .wrapup, .actions) { grid-column: 1; }
   .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta { grid-row: 3; display: flex; flex-direction: column; gap: var(--card-rows); }
   .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .ask { grid-row: 4; }
@@ -125,8 +111,6 @@
   .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim)::after { content: ""; display: block; position: relative; z-index: 1; inset: auto; border: 0; border-radius: 0; grid-column: 1; pointer-events: none; }
   .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim)::before { grid-row: 1; z-index: 2; margin: 0 calc(-1 * var(--space-8)) calc(-1 * var(--space-9)) calc(-1 * var(--space-9)); border-top-right-radius: 13px; background: radial-gradient(farthest-side at 100% 45%, color-mix(in oklab, var(--card-bg) var(--veil), transparent) 55%, transparent); }
   .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim)::after { grid-row: 3 / 7; margin: calc(-1 * var(--space-6)) calc(-1 * var(--space-8)) calc(-1 * var(--card-rows)) calc(-1 * var(--text-from)); background: linear-gradient(transparent, color-mix(in oklab, var(--card-bg) var(--veil), transparent) 40px); }
-  .served .wall { --veil: 46%; }
-  :root[data-scheme="light"].served .wall { --veil: 76%; }
   /* Two columns on its side. */
   @container wall (min-width: 656px) and (max-width: 855.98px) {
     .served .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { --card-w: calc(50cqi - 8px); --share: 0.84; --stand-over: 50px; }

@@ -36,6 +36,7 @@ import contextlib
 import functools
 import http.server
 import json
+import math
 import re
 import os
 import pathlib
@@ -48,7 +49,7 @@ import zlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import browser_suite  # noqa: E402  (before Playwright starts: it sets its environment)
-from browser_suite import luminance, png_rgb  # noqa: E402
+from browser_suite import luminance, png_rgb, ringed  # noqa: E402
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright  # noqa: E402
 
@@ -1663,6 +1664,7 @@ CARDS_READ = """async ([shot, inked]) => {
     // On the smallest card a note, an End to undo or a wrap-up line lies over its rows, by design.
     const lid = document.querySelector('#wall[data-fit="brief"]') && [...card.querySelectorAll('.note, .ending, .wrapup')].find((e) => e.checkVisibility() && e.textContent.trim());
     const under = lid?.getBoundingClientRect(), lines = [];
+    const overArt = card.matches('.wall:not([data-density="compact"]) > .orchestrator.has-stand:not(.slim)'); // ringed, as `ringed` reads them (lead_reads)
     const keys = [...card.querySelectorAll('button:not(.look)')].filter((b) => b.checkVisibility({ visibilityProperty: true, opacityProperty: true })).map((el) => { const { left, right, top, bottom } = el.getBoundingClientRect(); return { el, left, right, top, bottom }; });
     const walk = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
@@ -1681,7 +1683,7 @@ CARDS_READ = """async ([shot, inked]) => {
         const box = { left: Math.max(clip.left, line.left), right: Math.min(clip.right, line.right), top: Math.max(clip.top, line.top), bottom: Math.min(clip.bottom, line.bottom) };
         if (box.bottom - box.top < size * 0.8 || box.right - box.left < size * 0.3) continue; // a line the clamp hides, or a sliver of one
         if (lid && !lid.contains(el) && box.bottom > under.top && box.right > under.left && box.left < under.right) continue;
-        test(card, el.className || el.tagName, n.data.trim(), s.color, box, large ? 3 : 4.5);
+        if (!(overArt && el.closest('header, .meta, .ask, .said, .wrapup, .herald'))) test(card, el.className || el.tagName, n.data.trim(), s.color, box, large ? 3 : 4.5);
         // Two words in one place garble each other, whatever each reads at alone.
         const on = lines.find((l) => l.el !== el && Math.min(l.right, box.right) - Math.max(l.left, box.left) > 4 && Math.min(l.bottom, box.bottom) - Math.max(l.top, box.top) > 5);
         if (on) low.push([card.dataset.key, el.className || el.tagName, n.data.trim().slice(0, 24), `over ${on.el.className || on.el.tagName}`]);
@@ -1694,7 +1696,7 @@ CARDS_READ = """async ([shot, inked]) => {
     }
     for (const b of card.querySelectorAll('.ask .badge, .pill .badge')) {
       const shape = b.querySelector('.shape');
-      if (b.checkVisibility() && shape) test(card, 'badge in ' + b.closest('.ask, .pill').className, '', getComputedStyle(shape).fill, { left: b.getBoundingClientRect().left - 5, right: b.getBoundingClientRect().left - 1, top: b.getBoundingClientRect().top, bottom: b.getBoundingClientRect().bottom }, card.matches('.dim') ? 0 : 1.5); // its words say it too: it only has to show
+      if (b.checkVisibility() && shape && !(overArt && b.closest('.ask'))) test(card, 'badge in ' + b.closest('.ask, .pill').className, '', getComputedStyle(shape).fill, { left: b.getBoundingClientRect().left - 5, right: b.getBoundingClientRect().left - 1, top: b.getBoundingClientRect().top, bottom: b.getBoundingClientRect().bottom }, card.matches('.dim') ? 0 : 1.5); // its words say it too: it only has to show
     }
     for (const b of card.querySelectorAll('button.menu, button.play, .jump')) {
       const svg = b.querySelector('svg');
@@ -1731,6 +1733,17 @@ def every_kind(lead, speaker=0):
     return snap | {"speaking": {"session_id": out[speaker]["session_id"], "envelope": [0.5] * 6000, "started_at": now, "ends_at": now + 300}}
 
 
+def ringed_low(page, need="task"):
+    """What on the orchestrator's card reads too low over his art: 4.5:1, the name and the icons 3:1. Too few words found, or none
+    of `need`, is low too. An icon's thin strokes ink no whole pixel at 1x, so there it is not read; at 2x it must be."""
+    got = ringed(page)
+    if page.evaluate("devicePixelRatio") < 2:
+        got = {k: v for k, v in got.items() if v or not k.endswith(" icon")}
+    low = {k: v for k, v in got.items() if not v or v < (3 if k in ("name", "herald-name") or k.endswith(" icon") else 4.5)}
+    low.pop("mark icon", None)  # the sign beside a question has an edge of its own, and the words say it (test_phone_browser.py check_lead)
+    return low or ({} if len(got) >= 5 and need in got else {"found": got})
+
+
 def cards_read(wall, look):
     """In `look`, every word and mark of every kind of card reads on the pixels under it (4.5:1, large text and marks 3:1),
     dark and light, with a menu hovered, a refused chip hovered, an End that may be undone and a note. The state is the
@@ -1759,6 +1772,12 @@ def cards_read(wall, look):
                 page.wait_for_function("!document.getElementById('needs').open")
                 page.wait_for_timeout(250)
 
+        def lead_reads(at, need="task"):
+            """The words on the orchestrator's full card lie over his art, each letter ringed: they are read with the ring."""
+            if look == "comfortable" and page.evaluate("Boolean(document.querySelector('#wall > .card.orchestrator.has-stand:not(.slim)'))"):
+                low = ringed_low(page, need)
+                wall.check(not low, f"{look}, {theme}, {at}: every word on his card reads over his art", low)
+
         def read(at, held=False):
             """What reads too low on the wall as it is; with `held`, its stopped animations stay where they are."""
             moving = "allow" if held else "disabled"
@@ -1776,18 +1795,21 @@ def cards_read(wall, look):
             wear_scheme(page, scheme)
             show("needs_you")
             read(scheme)
+            lead_reads(scheme)
             fit = page.evaluate("document.getElementById('wall').dataset.fit ?? null")
             if look == "brief":
                 wall.check(fit == "brief", f"{theme}: the smallest cards are the ones read", fit)
             if theme == "kourai":
                 show("error")
                 read(f"{scheme}, the orchestrator in error")
+                lead_reads(f"{scheme}, the orchestrator in error", "error")
                 card_signs(wall, page, look, scheme, asking, failed)
                 for speaker, card in ((1, asking), (3, failed)):
                     show("error", speaker)
                     crew_signs(wall, page, look, scheme, card)
                 show("needs_you", asked=WRAPUP_SAMPLE["answers"])
                 read(f"{scheme}, wrapping up")
+                lead_reads(f"{scheme}, wrapping up", "wrapup")
                 show("needs_you")
                 # An arrival as the app plays it, with motion and without, stopped halfway: what it hides, it hides itself.
                 for motion in ("no-preference", "reduce"):
@@ -1797,6 +1819,8 @@ def cards_read(wall, look):
                       for (const a of wall.getAnimations({ subtree: true })) { a.pause(); a.currentTime = 1500; }
                       return [...wall.querySelectorAll('.herald')].filter((h) => h.checkVisibility() && getComputedStyle(h).opacity === '1').length; }""")
                     read(f"{scheme}, arriving, {motion}", held=True)
+                    if motion != "reduce":  # the same banner, which a calm arrival has put away by the time it is read
+                        lead_reads(f"{scheme}, arriving", "herald-epithet")
                     wall.check(held >= 9, f"{look}, {scheme}, {motion}: the banners were up", held)
                     page.evaluate("() => { for (const c of document.querySelectorAll('#wall > .arriving')) c.classList.remove('arriving'); }")
             if look == "comfortable" and scheme == "light":
@@ -2623,8 +2647,8 @@ def waves_move_again_once_shown(wall):
 
 
 def hero_takes_the_room(wall):
-    """#388 (AJ, 12-04), #968: Heph stands whole and at least as wide as any worker's figure, his name past his art, in
-    every shape the wall takes, with no scroll."""
+    """#388 (AJ, 12-04), #968: Heph stands at least as wide as any worker's figure, in every shape the wall takes, with no scroll:
+    whole, his name past his art, or in a card no wider than theirs cut by the bar as they are, his name past his head (#1186)."""
     for width, height, cards, body in ((1920, 1080, 4, None), (1920, 1000, 8, busy(8)), (1920, 1000, 2, None), (1920, 1000, 5, None), (945, 1000, 3, None), (945, 1000, 5, None)):
         page = wall.open(width, height, cards, body)
         pick(page, "auto")
@@ -2632,10 +2656,12 @@ def hero_takes_the_room(wall):
         got = page.evaluate("""() => { const c = document.querySelector('.card.has-loop'), box = (e) => e.getBoundingClientRect();
           const v = box(c.querySelector('video.loop')), n = box(c.querySelector('header .name')), base = box(c.querySelector('.actions'));
           const others = [...document.querySelectorAll('#wall > .card:not(.orchestrator) .figure')].map((f) => box(f).width);
-          return { density: document.getElementById('wall').dataset.density, his: Math.round(v.width), theirs: Math.round(Math.max(...others)), clear: n.left >= v.right - 24 || n.bottom <= v.top + 24, whole: v.bottom <= base.top + 12,
+          const like = box(c).width < 1.2 * Math.max(...[...document.querySelectorAll('#wall > .card:not(.orchestrator)')].map((k) => box(k).width)); // on the screen: each card has its own zoom
+          const edge = like ? v.left + (parseFloat(getComputedStyle(c).getPropertyValue('--stand-hx')) + 0.1) * v.width : v.right - 24;
+          return { density: document.getElementById('wall').dataset.density, his: Math.round(v.width), theirs: Math.round(Math.max(...others)), clear: n.left >= edge || n.bottom <= v.top + 24, whole: like || v.bottom <= base.top + 12, like,
             scroll: document.scrollingElement.scrollHeight - innerHeight }; }""")
         wall.check(got["density"] == "comfortable" and got["his"] >= got["theirs"] * 0.99 and got["clear"] and got["whole"] and got["scroll"] <= 0,
-                   f"{cards} {'asking ' if body else ''}cards at {width}x{height}: the hero whole, no smaller than a worker, clear of his name", got)
+                   f"{cards} {'asking ' if body else ''}cards at {width}x{height}: the hero no smaller than a worker, clear of his name, and whole where his card is the wider", got)
         page.close()
 
 
@@ -2664,13 +2690,16 @@ UNDER_FIGURES = """() => [...document.querySelectorAll('#wall > .card')].map((c)
   const r = c.getBoundingClientRect(), cs = getComputedStyle(c), foot = c.querySelector('.actions').getBoundingClientRect();
   // Every row of the card's flow but the footer, by where it sits, not by name: a new row is counted too.
   const rowEls = [...c.querySelectorAll(':scope > :not(header, .flare, .meta, .actions), :scope > .meta > *')]
-    .filter((e) => e.getClientRects().length && getComputedStyle(e).position === 'static' && getComputedStyle(e).display !== 'inline');
+    .filter((e) => e.getClientRects().length && ['static', 'relative'].includes(getComputedStyle(e).position) && getComputedStyle(e).display !== 'inline');
   const text = rowEls.map((e) => e.getBoundingClientRect());
   // Each step down from one row to the next is the row gap (4 px less onto .also and .crew-line).
   const steps = rowEls.slice(1).map((e, i) => Math.round(e.getBoundingClientRect().top - text[i].bottom) + (e.matches('.also, .crew-line') ? 4 : 0));
   const art = [...c.querySelectorAll('video.loop, .figure')].find((e) => getComputedStyle(e).display !== 'none')?.getBoundingClientRect()
     ?? { left: r.left, right: r.left, top: r.top, bottom: r.top, width: 0 };
   const stand = c.matches('.has-stand:not(.slim)');
+  // In a card no wider than theirs the orchestrator's anvil and smoke may pass behind his words (#1186): what keeps to its column is his head.
+  const like = c.matches('.orchestrator') && r.width < 1.2 * Math.max(...[...document.querySelectorAll('#wall > .card:not(.orchestrator)')].map((k) => k.getBoundingClientRect().width));
+  const edge = like ? art.left + (parseFloat(cs.getPropertyValue('--stand-hx')) + 0.1) * art.width : art.right;
   const got = { name: c.querySelector('header .name').textContent.trim(), stand,
     gap: Math.round(foot.top - Math.max(...text.map((t) => t.bottom))), rows: parseFloat(cs.rowGap),
     byFigure: r.height <= parseFloat(cs.minHeight) + 1, under: Math.round(foot.top - art.bottom),
@@ -2681,7 +2710,7 @@ UNDER_FIGURES = """() => [...document.querySelectorAll('#wall > .card')].map((c)
   got.playOver = play.getClientRects().length ? Math.round(play.getBoundingClientRect().bottom - line.getBoundingClientRect().bottom) : 0;
   if (!stand) return got;
   // The text's one column, past the figure from the card's top to its base (#877, undoing #821's wrap), which spans the card (#968).
-  return { ...got, artRight: Math.round(art.right - r.left), from: text.map((t) => Math.round(t.left - r.left)), base: Math.round(Math.max(foot.left - r.left, r.right - foot.right)) };
+  return { ...got, artRight: Math.round(edge - r.left), from: text.map((t) => Math.round(t.left - r.left)), base: Math.round(Math.max(foot.left - r.left, r.right - foot.right)) };
 })"""
 
 
@@ -3168,6 +3197,219 @@ def lanes_fixture():
     for s, state in zip(cast, states):
         s.update(status=state, reason="approve Bash" if state == "needs_you" else None)
     return json.dumps({**demo, "sessions": cast, "speaking": None})
+
+def working_wall(wall, n, width, height, density="auto", theme="kourai", scheme="dark", face="am_michael", scale=1):
+    """The orchestrator with a question and `n` - 1 workers at work, in a room that may fill the window ("auto") or scroll."""
+    page = open_app(wall, width, height, motion="reduce", theme=theme, scheme=scheme, scale=scale, keep=lambda s: False,
+                    init=f"window.__answers = {{ ...window.__answers, get_wall_density: '{density}' }};")
+    him, *rest = page.snapshot_all
+    him["face"] = face
+    page.crew = [him] + [{**s, "session_id": f"w{k}", "status": "working", "reason": None} for k, s in enumerate(rest[:n - 1] if len(rest) >= n - 1 else rest)]
+    send(page, {"sessions": page.crew, "speaking": None})
+    page.wait_for_function("(n) => document.querySelectorAll('#wall > .card').length === n", arg=len(page.crew))
+    page.evaluate("document.getElementById('needs').open && document.getElementById('needs-pill').click()")  # his question opened it over the cards
+    page.wait_for_function("!document.getElementById('needs').open")
+    page.mouse.move(1, 1)
+    # Their arrivals over: the banner lies over the words while it shows.
+    page.evaluate("() => { for (const a of document.getAnimations()) if (a.effect?.getComputedTiming().iterations !== Infinity) a.finish(); }")
+    page.wait_for_function("![...document.querySelectorAll('#wall .herald')].some((h) => h.checkVisibility())")
+    laid(page)
+    return page
+
+
+# Each figure's height as it shows over the bar, and its whole picture's; what of his words lies on his head; the wide card, of more columns than theirs.
+# None where the wall shows small cards, which have no such figures.
+FIGURES = """() => { if (document.getElementById('wall').dataset.density === 'compact') return null; const r = (e) => e.getBoundingClientRect(); const shown = (e) => e?.checkVisibility();
+  const cards = [...document.querySelectorAll('#wall > .card')].map((c) => {
+    const art = [...c.querySelectorAll('video.loop, .figure, .portrait')].find((e) => shown(e) && r(e).height > 20), a = r(art), bar = r(c.querySelector('.actions'));
+    return { c, a, lead: c.matches('.orchestrator'), left: r(c).left, wide: r(c).width, high: r(c).height, shows: Math.min(bar.top, a.bottom) - a.top, whole: a.height }; });
+  const him = cards.find((x) => x.lead), css = getComputedStyle(him.c), of = (p) => parseFloat(css.getPropertyValue(p)) || 0.5;
+  const x = him.a.left + of('--stand-hx') * him.a.width, y = him.a.top + of('--stand-hy') * him.a.height, half = 0.07 * him.a.height;
+  const words = [...him.c.querySelectorAll('.name, .crest, .task, .where > *, .ask .text, .reply')].filter((e) => shown(e) && e.textContent.trim());
+  return { him: { shows: him.shows, whole: him.whole }, them: cards.filter((x) => !x.lead).map(({ shows, whole, high }) => ({ shows, whole, high })), stands: him.c.matches('.has-stand'),
+    wide: him.wide > 1.4 * Math.min(...cards.filter((x) => !x.lead).map((x) => x.wide)), columns: new Set(cards.map((x) => Math.round(x.left))).size,
+    face: words.filter((e) => { const b = r(e); return b.left < x + half && b.right > x - half && b.top < y + half && b.bottom > y - half; }).map((e) => e.className),
+    placed: document.getElementById('wall').dataset.placed ?? 'scroll', past: Math.max(0, him.a.left < 0 ? -him.a.left : 0) }; }"""
+
+
+def orchestrator_as_large_as_they(wall):
+    """#1186: his picture holds an anvil and smoke, so fitted to a narrow card's width he was the smallest on the wall. He shows at
+    least as tall as every worker, and his picture is at least at their scale, face included, but on a card wider than theirs, which
+    shows all of him. No word lies on his face, and each keeps its contrast over his art."""
+    small, faces, seen = {}, {}, set()
+
+    def look(page, way):
+        laid(page)
+        s = page.evaluate(FIGURES)
+        if not s:
+            return
+        seen.add((s["placed"], min(s["columns"], 3), s["stands"]))
+        shows, whole = (max(w[k] for w in s["them"]) for k in ("shows", "whole"))
+        if s["him"]["shows"] < shows - 1 or (not s["wide"] and s["him"]["whole"] < whole - 1):
+            small[way] = [s["him"], round(shows), round(whole)]
+        if s["face"]:
+            faces[way] = s["face"]
+
+    # One page for each, its window's edge moved as Windows' divider moves it: cards that fill the window, then cards that scroll.
+    grown = ((961, 1030), (1100, 1030), (870, 1030), (961, 800), (1280, 800), (1440, 900), (1920, 1000))
+    scrolls = ((700, 1000), (961, 800), (1280, 800))
+    for theme in ("kourai", "professions", "dicebear"):
+        for n in (4, 5, 6):
+            for density, windows in (("auto", grown if theme == "kourai" else grown[::3]), ("comfortable", scrolls if theme == "kourai" else scrolls[:1])):
+                page = working_wall(wall, n, *windows[0], density, theme)
+                for width, height in windows:
+                    resized(page, width, height)
+                    look(page, f"{theme}, {n} cards, {density}, {width}x{height}")
+                page.close()
+    for n, width, height in ((4, 961, 1030), (6, 961, 1030), (2, 1700, 1300), (3, 1440, 900)):
+        page = working_wall(wall, n, width, height, face="bf_emma")
+        look(page, f"Athena, {n} cards, {width}x{height}")
+        page.close()
+    wall.check({(p, c) for p, c, _ in seen} >= {("scroll", 1), ("scroll", 2), ("grown", 2), ("grown", 3)}, "one, two and three columns were seen, scrolling and filling the window", sorted(seen))
+    wall.check(not small, "the orchestrator is at least as tall as every worker, and his face at their scale", small)
+    wall.check(not faces, "and no word lies on his face", faces)
+
+    poor, plain = {}, []
+    for scheme in ("dark", "light"):
+        for n, width, height, density, face in ((6, 961, 1030, "auto", "am_michael"), (4, 961, 1030, "auto", "bf_emma"), (4, 1280, 800, "auto", "am_michael"), (4, 700, 1000, "comfortable", "am_michael")):
+            page = working_wall(wall, n, width, height, density, scheme=scheme, face=face, scale=2)
+            low = ringed_low(page)
+            if low:
+                poor[f"{face}, {n} cards, {scheme}, {width}x{height}"] = low
+            if "gradient" not in page.evaluate("getComputedStyle(document.querySelector('.card.orchestrator .ask')).backgroundImage"):
+                plain.append([scheme, n, width])
+            page.close()
+    wall.check(not poor, "each word on his card keeps 4.5:1 over his art (the name and the icons 3:1)", poor)
+    wall.check(not plain, "his question keeps its tinted box over the art", plain)
+
+
+def his_card_keeps_its_parts(wall):
+    """#1186: his picture may run past its column, and nothing else on his card moves for it: an arrival's banner lies on his nameplate,
+    a tight card with a question gives his message up, and where his card is wider than theirs the whole picture stands beside his words."""
+    BOXES = """() => { const c = document.querySelector('#wall > .card.orchestrator'), of = (q) => { const r = c.querySelector(q).getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top - c.getBoundingClientRect().top, bottom: r.bottom - c.getBoundingClientRect().top, width: r.width, high: r.height }; };
+      const art = [...c.querySelectorAll('video.loop, .figure')].find((e) => e.checkVisibility()).getBoundingClientRect();
+      const rule = c.appendChild(Object.assign(document.createElement('i'), { style: 'position: absolute; width: var(--stand-w)' })), stand = rule.getBoundingClientRect().width; // the width his column is made for
+      rule.remove();
+      return { grown: art.width - stand, herald: of('.herald'), name: of('.name'), bar: of('.actions'), said: of('.said'), tight: c.dataset.tight ?? '', line: parseFloat(getComputedStyle(c.querySelector('.said')).borderLeftWidth), art: { left: art.left, right: art.right }, wide: c.offsetWidth, lanes: document.getElementById('wall').hasAttribute('data-lanes') }; }"""
+    off, lines = {}, {}
+    for n, width, height, density in ((4, 700, 1000, "comfortable"), (4, 1400, 800, "comfortable"), (4, 961, 1030, "auto"), (3, 1920, 1000, "auto"), (1, 961, 1030, "auto")):
+        page = working_wall(wall, n, width, height, density)
+        page.emulate_media(reduced_motion="no-preference")
+        page.evaluate("""() => { const c = document.querySelector('#wall > .card.orchestrator'); c.querySelector('.herald-name').textContent = c.querySelector('.name').textContent; c.classList.add('arriving');
+          for (const a of c.getAnimations({ subtree: true })) { a.pause(); a.currentTime = 1500; } }""")
+        got = page.evaluate(BOXES)
+        if not (got["herald"]["top"] < got["name"]["bottom"] and got["herald"]["bottom"] > got["name"]["top"] and got["herald"]["bottom"] < got["bar"]["top"]):
+            off[f"{n} cards, {density}, {width}x{height}"] = [got["herald"], got["name"], got["bar"]]
+        if page.evaluate("document.getElementById('wall').dataset.first") == "pair":
+            lines[n] = [got["line"], got["art"]["right"] > got["said"]["left"] + 4]
+        page.close()
+    wall.check(not off, "his arrival's banner lies on his nameplate, clear of the bar", off)
+    wall.check(sorted(lines) == [1, 3] and lines[3] == [0, True] and lines[1][0] > 0 and not lines[1][1], "the line between him and his words is drawn only where his picture ends at it", lines)
+
+    kept, tight = {}, 0
+    page = working_wall(wall, 6, 961, 1030)
+    him, *rest = page.crew
+    asks = {**him, "reply_at": None, "name": "A session name long enough to run past the nameplate and then some"}
+    for width, height in ((961, 1030), (961, 940), (1280, 800), (1440, 900)):
+        resized(page, width, height)
+        send(page, {"sessions": [asks, *rest], "speaking": None})
+        laid(page)
+        got = page.evaluate(BOXES)
+        if got["tight"]:
+            tight += 1
+            if got["said"]["high"] > 1:  # for a screen reader alone, out of the flow
+                kept[f"{width}x{height}"] = got["said"]
+    page.close()
+    wall.check(tight and not kept, "a tight card with a question and no Play gives his message up", [tight, kept])
+
+    past, rows = {}, []
+    page = working_wall(wall, 5, 1000, 800, "comfortable")
+    got = page.evaluate(BOXES)
+    if got["art"]["right"] > got["name"]["left"] + 24 or abs(got["grown"]) > 1:
+        past["two columns"] = [got["art"], got["name"]["left"], got["grown"]]
+    page.close()
+    page = open_app(wall, 1000, 900, motion="reduce", theme="kourai", scheme="dark", keep=lambda s: False, init="window.__layout = 'B'; window.__answers = { ...window.__answers, get_wall_density: 'comfortable' };")
+    him, *rest = page.snapshot_all
+    him = {**him, "status": "working", "reason": None}
+    crowd = [{**s, "session_id": f"w{k}"} for k, s in enumerate((rest * 3)[:15])]
+    for n, width, height in ((9, 1000, 900), (9, 1340, 900), (16, 1920, 1000)):
+        send(page, {"sessions": [him, *crowd[:n - 1]], "speaking": None})
+        page.wait_for_function("(n) => document.querySelectorAll('#wall > .card').length === n", arg=n)
+        resized(page, width, height)
+        got = page.evaluate(BOXES)
+        rows.append(got["lanes"])
+        if got["art"]["right"] > got["name"]["left"] + 24 or abs(got["grown"]) > 1:
+            past[width] = [got["art"], got["name"]["left"], got["wide"]]
+    page.close()
+    wall.check(all(rows) and not past, "in a row of his own his whole picture stands beside his words", [rows, past])
+
+
+def glow_behind_the_figure(wall):
+    """#1199: a worker's card has a soft glow of its character's colour. Where the figure stands under the words the wash ended at the
+    padding, a strip at the left edge: it is behind the figure now, gone at the words, which all read. Beside the words it stays a wash."""
+    ground = """([shot]) => new Promise((done) => { const img = new Image(); img.onload = () => {
+        const g = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }).getContext('2d'); g.drawImage(img, 0, 0);
+        const c = document.querySelector('#wall > .card:not(.orchestrator)'), k = c.getBoundingClientRect(), look = c.querySelector('.look').getBoundingClientRect(), task = c.querySelector('.task').getBoundingClientRect();
+        const at = (x, y) => [...g.getImageData(Math.round(x), Math.round(y), 1, 1).data].slice(0, 3), mid = look.top + look.height / 2;
+        const far = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
+        const plain = at(k.right - 6, task.top + 2);
+        done({ glow: far(at(look.left - 4, mid), plain), left: far(at(k.left + 4, task.top + 2), plain), words: far(at(task.left + 2, task.top + 2), plain), paint: getComputedStyle(c).backgroundImage.split('(')[0] }); };
+        img.src = `data:image/png;base64,${shot}`; })"""
+    wrong, low = {}, {}
+    for scheme in ("dark", "light"):
+        for width, height, paint in ((961, 1030, "radial-gradient"), (1920, 1050, "linear-gradient")):
+            page = working_wall(wall, 2, width, height, scheme=scheme)
+            still = page.add_style_tag(content="#wall * { transition: none !important; text-shadow: none !important; } .tip-box { display: none !important; }")
+            inked = base64.b64encode(page.screenshot(animations="disabled")).decode()
+            clear = page.add_style_tag(content=WORDS_CLEAR)
+            shot = base64.b64encode(page.screenshot(animations="disabled")).decode()
+            for style in (clear, still):
+                style.evaluate("(s) => s.remove()")
+            read = page.evaluate(CARDS_READ, [shot, inked])
+            if read["low"] or read["seen"] < 10:
+                low[f"{scheme}, {width}"] = read
+            got = page.evaluate(ground, [shot])
+            under = paint == "radial-gradient"
+            if got["paint"] != paint or (under and (got["glow"] < 12 or got["left"] > 4 or got["words"] > 4)):
+                wrong[f"{scheme}, {width}"] = got
+            page.close()
+    wall.check(not wrong, "the glow is behind a figure under the words and gone at them, a wash beside them", wrong)
+    wall.check(not low, "and every word on the cards reads", low)
+
+
+def few_words_show_the_figure(wall):
+    """#1188: a working card with no session name and no message cut its figure at the collarbone. It shows the waist at least, and
+    is as high before its first words as with them; a finished card stays small."""
+    cut, moved, slim = {}, {}, {}
+    for theme in ("kourai", "professions", "dicebear"):
+        for n in (4, 5, 6):
+            page = working_wall(wall, n, 700, 900, "comfortable", theme)
+            words = page.crew
+            bare = [words[0]] + [{**s, "name": None, "reply": None, "prompt": None} for s in words[1:]]
+            for width, height in ((700, 900), (961, 700), (1400, 500)):
+                send(page, {"sessions": bare, "speaking": None})
+                resized(page, width, height)
+                laid(page)
+                s = page.evaluate(FIGURES)
+                way = f"{theme}, {n} cards, {width}x{height} ({s['placed']})"
+                if any(w["shows"] < (0.6 if s["stands"] else 1) * w["whole"] - 1 for w in s["them"]):
+                    cut[way] = [[round(w["shows"]), round(w["whole"])] for w in s["them"]]
+                if s["stands"] and s["placed"] == "scroll":
+                    send(page, {"sessions": [bare[0]] + [{**b, "reply": {"text": "On it.", "at": b["status_at"]}} for b in bare[1:]], "speaking": None})
+                    laid(page)
+                    then = page.evaluate(FIGURES)
+                    if [w["high"] for w in s["them"]] != [w["high"] for w in then["them"]]:
+                        moved[way] = [[round(w["high"]) for w in x["them"]] for x in (s, then)]
+                    send(page, {"sessions": [bare[0], {**bare[1], "status": "done"}, *bare[2:]], "speaking": None})
+                    laid(page)
+                    low = page.evaluate("(() => { const c = document.querySelector('#wall > .card.slim'); return c && c.getBoundingClientRect().height; })()")
+                    if not low or low > min(w["high"] for w in s["them"]) - 24:
+                        slim[way] = low
+            page.close()
+    wall.check(not cut, "a working card with no words shows its figure to the waist, a round portrait whole", cut)
+    wall.check(not moved, "and its first words change no card's height", moved)
+    wall.check(not slim, "a finished card stays small", slim)
+
 
 def row_gap_by_its_figures(wall):
     """#877 (AJ, 12-16): each comfortable row leaves above it what its own
@@ -3808,7 +4050,7 @@ def idle_loop(wall):
     h = got[0]
     others = page.evaluate("[...document.querySelectorAll('.card:not(.has-loop).has-figure .figure')].filter((f) => f.checkVisibility() && f.complete && f.naturalWidth > 0).length")
     wall.check(others == 7, "every other character keeps its still figure", others)
-    wall.check(not h["paused"] and h["muted"] and h["loop"] and h["src"] == "hephaestus-idle-1x.webm" and h["poster"] == "hephaestus-idle.webp"
+    wall.check(not h["paused"] and h["muted"] and h["loop"] and h["src"] == ("hephaestus-idle-1x.webm" if h["vid"][1] <= 292 * 1.25 else "hephaestus-idle.webm") and h["poster"] == "hephaestus-idle.webp"
                and not h["autoplay"] and h["preload"] == "none" and not h["figure"], "it plays muted and looping in the figure's place, started by play(), never autoplay", h)
     stand = json.loads((ROOT / "src/fleet/themes/kourai.json").read_text())["characters"]["am_michael"]["stand"]
     wall.check(h["over"] >= 48 and 6 <= h["past"] <= 16 and abs(h["vid"][0] / h["vid"][1] - stand[0]) < 0.01 and h["vid"][1] >= 172,
@@ -4168,7 +4410,9 @@ def band_clear(wall):
               if (!shown(e)) continue;
               const box = e.getBoundingClientRect();
               const r = el === '.portrait' ? grow(box, box.width * 12 / 80) : box;
-              for (const t of text) if (hit(r, t.getBoundingClientRect())) out.push(`${name}: ${el} covers ${t.className}`);
+              // His ring is cut out where his words are, which no box says: his_ring_is_seen reads its pixels there.
+              const cut = el === '.portrait' && card.matches('.orchestrator.has-figure');
+              for (const t of cut ? [] : text) if (hit(r, t.getBoundingClientRect())) out.push(`${name}: ${el} covers ${t.className}`);
               const top = el === '.portrait' && card.classList.contains('has-figure') ? card.querySelector('.aura').getBoundingClientRect().top : r.top;
               // The figure breaks the frame by its overshoot (#247): --fig less the band's height.
               const head = card.querySelector('header');
@@ -4263,6 +4507,70 @@ FITS = """() => {
     jump: [...new Set(cards.map((c) => c.querySelector('.jump')).map((b) => +(b.getBoundingClientRect().height / b.currentCSSZoom).toFixed(1)))], // the bar grows with its card
   };
 }"""
+
+
+# What the speaking waves change in the picture: from two screenshots, with them and without, the pixels in all and on his words.
+RING_SEEN = """async ([on, off, [ox, oy]]) => {
+  const pixels = async (b64) => {
+    const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
+    const c = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }).getContext('2d', { willReadFrequently: true });
+    c.drawImage(img, 0, 0);
+    return c.getImageData(0, 0, img.width, img.height);
+  };
+  const [a, b] = [await pixels(on), await pixels(off)], card = document.querySelector('.card.orchestrator');
+  const words = [...card.querySelectorAll('header .name, header .epithet, header .task, header .crest, .meta > *, .ask, .said .text, .wrapup')].filter((el) => el.checkVisibility()).map((el) => el.getBoundingClientRect());
+  let [seen, over] = [0, 0];
+  for (let i = 0; i < a.data.length; i += 4) {
+    if (Math.max(...[0, 1, 2].map((k) => Math.abs(a.data[i + k] - b.data[i + k]))) <= 20) continue;
+    seen++;
+    const x = i / 4 % a.width + 0.5 + ox, y = Math.floor(i / 4 / a.width) + 0.5 + oy;
+    if (words.some((w) => x > w.left && x < w.right && y > w.top && y < w.bottom)) over++;
+  }
+  const top = (q) => card.querySelector(q).getBoundingClientRect().top;
+  return { seen, over, words: words.length, ring: card.querySelector('.portrait').getBoundingClientRect().width, cut: Math.max(0, top('.aura') - top('.waves')) };
+}"""
+
+
+def his_ring_is_seen(wall):
+    """#1186: his picture is as tall as a worker's, and the ring that says he speaks stands round his head at any width, not
+    behind it, and ends where his words begin: the still ring, and the waves at their loudest, which nothing cuts flat at the top."""
+    now = int(time.time())
+    forms = set()
+    for width, height, cards, layout, face in (*((*w, "am_michael") for w in ((1920, 700, 12, "E"), (1920, 700, 12, "B"), (1000, 700, 12, "E"), (700, 700, 12, "E"), (420, 700, 12, "E"),
+                                         (1920, 700, 3, "E"), (2560, 700, 3, "E"), (1920, 700, 6, "E"), (1920, 1000, 3, "E"), (1920, 1000, 7, "E"),
+                                         (1000, 1000, 2, "E"), (700, 1000, 2, "E"), (1400, 900, 1, "E"), (2560, 1300, 4, "E"))),
+                                               (1650, 700, 4, "E", "bf_emma"), (1000, 1000, 6, "E", "bf_emma")):  # Athena, her crest on the frame's edge
+        snap = crowd(cards)
+        snap["sessions"][0]["face"] = face
+        snap["speaking"] = {"session_id": snap["sessions"][0]["session_id"], "envelope": [0.5] * 6000, "started_at": now, "ends_at": now + 300}
+        page = app_wall(wall, width, height, snap, layout)
+        pick(page, "comfortable")
+        page.wait_for_timeout(SETTLE_MS)
+        page.wait_for_function("document.querySelector('.card.orchestrator .waves circle')")
+        page.evaluate("scrollTo(0, 0)")
+        x, y, size, form = page.evaluate("(() => { const p = document.querySelector('.card.orchestrator .portrait').getBoundingClientRect(), w = document.getElementById('wall').dataset; return [p.left, p.top, p.width, w.placed === 'grown' ? w.first ?? 'side' : 'scrolls']; })()")
+        forms.add(form)
+        at = [max(0, math.floor(x - size * 0.2)), max(0, math.floor(y - size * 0.2))]
+        clip = {"x": at[0], "y": at[1], "width": min(math.ceil(size * 1.45), width - at[0]), "height": min(math.ceil(size * 1.45), height - at[1])}
+        where = f"{face} at {width}x{height}, {cards} cards, layout {layout}, {form}"
+
+        def look(clip=clip, page=page, at=at):
+            shots = []
+            for shown in ("visible", "hidden"):
+                page.evaluate("(v) => { document.querySelector('.card.orchestrator .waves').style.visibility = v; }", shown)
+                shots.append(base64.b64encode(page.screenshot(clip=clip)).decode())
+            return page.evaluate(RING_SEEN, [*shots, at])
+
+        still = look()
+        # The still ring is drawn 85 / 80 of the box across and 4 / 80 of it wide; his shoulders and head hide about half.
+        whole = 3.1416 * still["ring"] * 85 / 80 * still["ring"] * 4 / 80
+        wall.check(whole * 0.35 < still["seen"] < whole * 0.75 and still["words"] >= 2 and not still["over"], f"{where}: his ring is seen round his head, behind him, clear of his words", [still, round(whole)])
+        page.evaluate("""async () => { const { waves } = await import('/src/fleet/speaking.js'), svg = document.querySelector('.card.orchestrator .waves');
+          svg.replaceChildren(...waves(1, 1, 1250).map((w) => { const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); for (const [k, v] of Object.entries({ cx: 40, cy: 40, r: w.r, stroke: w.color ?? '#ffc832', 'stroke-width': w.width, 'stroke-opacity': 1 })) c.setAttribute(k, v); return c; })); }""")
+        loud = look()
+        wall.check(loud["seen"] > still["seen"] and not loud["over"] and loud["cut"] <= 0.5, f"{where}: his loudest waves are whole at the top and end where his words begin", loud)
+        page.close()
+    wall.check(len(forms) >= 4, "every form he stands in was seen", sorted(forms))
 
 
 def comfortable_fits(wall):
@@ -13354,10 +13662,15 @@ def main() -> int:
             workers_at_one_scale,
             tight_cards_give_and_take,
             figure_stands_on_its_card,
+            orchestrator_as_large_as_they,
+            his_card_keeps_its_parts,
+            glow_behind_the_figure,
+            few_words_show_the_figure,
             chip_costs_no_row,
             row_gap_by_its_figures,
             rows_follow_a_change_of_kind,
             band_clear,
+            his_ring_is_seen,
             comfortable_fits,
             arrival_once,
             slim_portrait_fits,
