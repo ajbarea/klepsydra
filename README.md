@@ -1070,11 +1070,10 @@ another user's, writable by others, a read-only or full disk), the launcher says
 why, the fleet hook records no session and writes the reason to
 `lock-refused` in the overlay's data folder, and `fleet doctor` names it.
 
-Each kourai character's canon colour marks its session twice: its window in
+Each kourai character's own colour marks its session twice: its window in
 the tmux status bar and a 4 px left marker on its card's **Open terminal**
-button (6 px for Aletheia, the one accent under 3:1 on the button at rest or on hover), so the
-gold marker leads to the gold window. The fleet hook sets the window's colours
-(`window-status-style`, and `window-status-current-style` with black or white
+button, so the gold marker leads to the gold window. The fleet hook sets the
+window's colours (`window-status-style`, and `window-status-current-style` with black or white
 text, whichever reads better) at the session's start and at its first event
 after a theme switch, only on the
 `klepsydra` socket, from the theme worn (`<app data dir>/cast.json`, else
@@ -1234,7 +1233,8 @@ is each theme's `af_nicole` (Hesychia, the Librarian, Luna). Picking with
 the arrow keys wears each theme at once and saves only where the picker
 rests.
 
-Each theme has its own colour per voice; Kourai keeps kourai's canon. The
+Each theme has its own colour per voice; Kourai keeps kourai's canon, but for
+Aletheia's green. The
 Professions and DiceBear colours are 15 OKLCH hues 24 degrees apart over
 three lightness steps (0.66, 0.78, 0.90), so neighbours differ in lightness
 as well as hue, which a colour-blind eye still sees; the orchestrator's second
@@ -1244,9 +1244,10 @@ to 3:1 or more on the card, the plinth and the button at rest and on hover
 every light (1.4.3), every pair apart in OKLab by 0.08 or more, and by
 0.015 or more as seen with protanopia, deuteranopia or tritanopia (Machado,
 Oliveira and Fernandes 2009); the closest is DiceBear's 0.016 under
-deuteranopia. Kourai's canon colours are kept as they are, though their
+deuteranopia. Kourai's canon colours are kept as they are, though the theme's
 nearest pair is 0.035 (under the 0.08 bar) and 0.014 under tritanopia (under the
-0.015 bar). The tests check only Professions and DiceBear against these bars. A colour never
+0.015 bar). The tests hold Professions and DiceBear to these bars, and
+of Kourai only Aletheia's green, to 0.07 and 0.015. A colour never
 carries a character alone: the name and face do (1.4.1).
 
 The tmux windows take the theme's colours too. The overlay writes the theme

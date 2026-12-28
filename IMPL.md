@@ -1567,3 +1567,9 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
   r3 (fresh Opus): no Blocking, 2 Should-fix and a nit, fixed: an error with no message takes its second line (`--kept`), and a look that only tries the bar's other size (`dressBar`) shuts no menu and moves no focus (`fitBar` does, once).
   r4 (fresh Opus): no Blocking, 2 Should-fix and a nit, fixed: the small sizes are measured under their own bar, not the one the full cards were tried with, and a state gives up its reason, not its word, while an End may be undone. `cards_read_compact` failed now and then because the app clears a note after 8 s, between its pictures and its measuring; the test clears it first.
 - **Next**: PR #1151: review round 5 until clean (5 at most), green CI, merge; then #968, #824 and #388.
+
+## Branch feat/aletheia-green (#1225): Aletheia looks like herself again
+- **Slice**: her portrait (aletheia-5, from her picture before #1085, in the cast's present style), every size cut from it, and her accent: spring green `#8CE56B` for blue `#0072B2`, which is the usage strip's "working" badge and was under 3:1 on the button. With no dim accent left, the 6 px marker is gone and the test asks 3:1 of all.
+- **Decided**: the green stands clear of every other accent and of the wall's "done" and "working" as both schemes draw them: 0.077 or more in OKLab, 0.018 or more to a colour-blind eye (her blue: 0.048 and 0.017). A first pick, `#70C292`, turned into Puck's green on Paper (0.019). Hesychia stays.
+- **Verify**: `uv run scripts/cut_workers.py --check`; `node --test src/fleet-cast.test.js src/fleet-theme.test.js src/fleet-model.test.js`; the wall suite's `chip_costs_no_row`, `figure_stands_on_its_card`.
+- **Next**: a fresh look at the diff, green CI, merge; she shows after the next app build.

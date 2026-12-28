@@ -440,7 +440,7 @@ test("the Open terminal button: fill only for needs-you, a marker for a characte
   };
   assert.deepEqual(style({ status: "working" }), ["accent", { color: "#DA8C20", width: 4 }]);
   assert.deepEqual(style({ status: "done" })[0], "accent");
-  assert.deepEqual(style({ status: "working", face: "af_nova" }), ["accent", { color: "#0072B2", width: 6 }], "a dim accent is wider");
+  assert.deepEqual(style({ status: "working", face: "af_nova" }), ["accent", { color: "#8CE56B", width: 4 }], "each character's own colour");
   assert.deepEqual(style({ status: "needs_you" }), ["needs", null], "no marker on the filled button");
   assert.deepEqual(style({ status: "needs_you", quiet_since: NOW - 1000 })[0], "needs", "needs you? is filled too");
   assert.deepEqual(style({ status: "working", face: "bm_lewis" }), ["plain", null], "a medallion has no marker");
