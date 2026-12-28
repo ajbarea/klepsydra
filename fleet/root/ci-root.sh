@@ -48,39 +48,32 @@ pasted() { # it ended well, and named the short command
 
 if [[ $1 == GitHub ]]; then
   step "the paste, downloaded from GitHub"
-  # GitHub's advice is to wait at least a minute, then longer each time, then give up
-  # (docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api).
-  statuses=()
-  for wait in 60 120 0; do
-    rc=0 log=$out
+  # shellcheck disable=SC2329 # tries calls it
+  try() { # the paste, then main, to compare with
+    local rc=0
+    log=$out installed=0
     root -euc "$body" 2>&1 | tee "$out" || rc=$?
-    if ((rc == 0)) || grep -q "it needs a new paste" "$out"; then
-      git fetch -q --depth 1 origin main 2>"$out.main" && break
-      log=$out.main
+    if ((rc == 0)); then # checked before the fetch, whose failure excuses neither
+      installed=1
+      pasted
+      alone
+    elif ! grep -q "it needs a new paste" "$out"; then
+      return "$rc"
     fi
-    lost "$log" "$url" || bad "the paste of $url failed (exit $rc): $(said "$log")"
-    statuses+=("$STATUS")
-    what="GitHub did not serve $FILE: HTTP $STATUS$([[ $STATUS != 000 ]] || echo " (no answer)") from $FROM"
-    echo "try ${#statuses[@]}: $what"
-    ((wait)) || {
-      what+=", at the last of ${#statuses[@]} tries (HTTP ${statuses[*]})"
-      github_down "${statuses[@]}" || bad "$what. It said: $(said "$log")"
-      # The fault is GitHub's own, so it holds up no pull request, but it never passes unseen.
-      what+=". Run this job again when githubstatus.com is clear. It said: $(said "$log")"
-      echo "::warning title=The root helpers' download is NOT checked::${what//%/%25}"
-      exit 0
-    }
-    sleep "$wait"
-  done
+    log=$out.main
+    git fetch -q --depth 1 origin main 2>"$log"
+  }
+  rc=0
+  tries "$url" try || rc=$?
+  ((rc != 3)) || { echo "::warning title=The root helpers' download is NOT checked::${WHAT//%/%25}"; exit 0; }
+  ((rc == 0)) || bad "$WHAT"
   # The updater takes the guard from main. A pull request that changes which files the guard is made
   # of is refused there, as it should be.
   list() { git show "$1:fleet/root/fleet-guard-update" 2>/dev/null | grep -E '^(CODE|ENTRY) = ' || true; }
   if [[ -z $(list FETCH_HEAD) || $(list FETCH_HEAD) == "$(list HEAD)" ]]; then
-    ((rc == 0)) || bad "the paste of $url failed (exit $rc): $(said "$out")"
-    pasted
-    alone
+    ((installed)) || bad "the paste of $url failed: $(said "$out")"
   else
-    ((rc != 0)) || bad "a guard of other files than main's was not refused"
+    ((!installed)) || bad "a guard of other files than main's was not refused"
   fi
   echo "all good"
   exit
