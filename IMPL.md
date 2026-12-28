@@ -1,5 +1,13 @@
 # IMPL: klepsydra main
 
+## Branch fix/chat-agy-tags (#1208): an Antigravity session's own tags and notes are not the person's words
+- **Slice**: `typed_agy` in `src-tauri/fleet/src/chat.rs`. The view shows what stands in `<USER_REQUEST>`; the notes after it are left out, as Claude Code's are.
+- **Found** (counts only, one PC, 12-28): 1,213 typed messages in 491 sessions, all in the tags. `<ADDITIONAL_METADATA>` follows in all (the time; what a mention, command or folder stands for; an upload), `<USER_SETTINGS_CHANGE>` in 497. One was a picture with no words.
+  Antigravity's docs and release notes name none of the tags. All 47 session files name `transcript_full.jsonl`; `transcript.jsonl` beside it cuts long texts in the middle, and one message there lost its closing tag.
+- **Decided**: the words end at the last closing tag, so a person may type or paste the tags. A note of an unknown kind stays in sight, and so does a text in another shape. A picture alone says "(attached media)", as Antigravity's own list does (its 1.6.1 release notes).
+- **Verify**: `(cd src-tauri && cargo test -p klepsydra-fleet --lib chat::)`.
+- **Next**: review, green CI, merge by the orchestrator, then an app build.
+
 ## Branch fix/ci-503 (#1138): one case of the root helpers' CI run downloads, the others read the checkout
 - **Slice**: `ci-root.sh checkout|GitHub`, two machines of one matrix job. The checkout half runs the same paste text; `ci-served.sh`, read through `BASH_ENV`, defines bash functions named `/usr/bin/curl` and
   `/usr/local/sbin/fleet-guard-update` that serve the tested commit from disk, and the runner's `/etc/hosts` sends GitHub nowhere, so a new download in those cases fails on every run. `ci-lib.sh` reads the installer's output for the `::error::` line.
