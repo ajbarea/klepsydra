@@ -2,7 +2,8 @@
 // everything the card holds, uncut, repainted with each snapshot while it is open. The words come from
 // model.js's card; wall.js owns the dialog, its figure and its buttons.
 
-import { plainText } from "./model.js";
+import { say } from "./dom.js";
+import { renderMarkdown } from "./markdown.js";
 
 /** The hook keeps this much of a prompt or message on the card, and this much for the view (klepsydra-fleet.sh). */
 export const CARD_CHARS = 300;
@@ -10,29 +11,9 @@ export const VIEW_CHARS = 8000;
 
 const cutAt = (text, max) => (text && [...text].length >= max ? `${text}…` : text);
 
-/** Markdown as readable lines: paragraphs, list items and code keep their own, the marks go. */
-export function readable(md) {
-  if (!md) return "";
-  let fenced = false;
-  const lines = [];
-  for (const raw of String(md).split(/\r?\n/)) {
-    if (/^\s*(```|~~~)/.test(raw)) {
-      fenced = !fenced;
-      continue;
-    }
-    if (fenced) {
-      lines.push(raw);
-      continue;
-    }
-    const item = raw.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
-    lines.push(item ? `${item[1]}${/\d/.test(item[2]) ? item[2] : "•"} ${plainText(item[3])}` : plainText(raw));
-  }
-  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
-}
-
-/** The message the view shows: the whole one once it is `read`, else the card's, marked as cut where it may be: a session file of an older hook holds no more, and says nothing of it. */
-export const messageText = (c, read) =>
-  readable(read ? cutAt(read, VIEW_CHARS) : c.messageCut ? `${c.message}…` : c.message);
+/** The raw markdown source the view shows: the whole one once it is `read`, else the card's, marked as cut where it may be: a session file of an older hook holds no more, and says nothing of it. */
+export const messageSource = (c, read) =>
+  (read ? cutAt(read, VIEW_CHARS) : c.messageCut ? `${c.message ?? ""}…` : (c.message ?? ""));
 
 /** A fetched message as it was sent: a response's own text() drops a byte order mark that the snapshot keeps. */
 export const decoded = (bytes) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
@@ -59,8 +40,25 @@ const put = (el, text) => {
   el.hidden = !text;
 };
 
+const shownSources = new WeakMap();
+/** The raw markdown source last rendered in `el` by `fillTold`. */
+export const shownSource = (el) => shownSources.get(el) ?? "";
+
+const defaultCopy = (view) => async (text, button, label) => {
+  const note = view.querySelector(".view-acts .note");
+  try {
+    await navigator.clipboard.writeText(text);
+    if (button) button.textContent = "Copied";
+    say(note, "Copied.");
+  } catch {
+    if (button) button.textContent = "Not copied";
+    say(note, "The answer was not copied.");
+  }
+  if (button && label) setTimeout(() => { button.textContent = label; }, 2000);
+};
+
 /** Fill the view's right side with card `c`; `read` is its whole message once read. */
-export function fillTold(view, c, read) {
+export function fillTold(view, c, read, copy) {
   const $ = (q) => view.querySelector(q);
   view.dataset.tone = c.tone;
   const mark = $(".view-state .mark");
@@ -72,7 +70,11 @@ export function fillTold(view, c, read) {
   put($(".view-task"), c.task);
   put($(".view-ask"), c.ask);
   put($(".view-error"), c.error);
-  put($(".view-message"), messageText(c, read));
+  const msg = $(".view-message");
+  const src = messageSource(c, read);
+  shownSources.set(msg, src);
+  msg.hidden = !src;
+  renderMarkdown(msg, src, { copy: copy ?? defaultCopy(view), comments: true });
   put($(".view-wrapup"), c.wrapup?.text);
   put($(".view-prompt"), c.promptCut ? `${c.prompt}…` : c.prompt);
   $(".view-yours").hidden = !c.prompt;

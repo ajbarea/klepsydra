@@ -3,7 +3,8 @@
 
 import { above, after, EMPTY, quiet, reached, shows, withPage } from "./chat.js";
 import { say, syncChildren } from "./dom.js";
-import { readable } from "./sessionview.js";
+import { renderMarkdown } from "./markdown.js";
+import { shownSource } from "./sessionview.js";
 
 /** How near the top of what is read the next older piece is asked for, in heights of the view. */
 const AHEAD = 1.5;
@@ -11,6 +12,7 @@ const AHEAD = 1.5;
 /** How far under the pinned head the current message opens. */
 const GAP = 8;
 
+const COPIED_MS = 2000;
 const UNSEEN = { last: -1, words: [], at: -Infinity };
 
 /**
@@ -21,6 +23,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
   const $ = (q) => view.querySelector(q);
   const [text, list, now, newest] = [$(".view-text"), $(".view-chat"), $(".view-now"), $(".view-newest")];
   const head = $(".view-head");
+  const relabel = new WeakMap();
   let opening = 0; // which opening of the view it is: a read that ends after its own is dropped
   let id = null; // whose conversation it is
   let card = null; // its card, as last filled
@@ -49,6 +52,25 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
   /** Whether the current message is what is read, from its first line down to its last. */
   const atNow = () => tops()(firstNow()) < 40;
   const shape = () => [text.clientWidth, text.clientHeight, head.offsetHeight, shown()].join();
+
+  async function copyNote(value, button = null, label = null) {
+    const line = $(".view-acts .note");
+    try {
+      await copy(value);
+      if (button) button.textContent = "Copied";
+      say(line, "Copied.");
+    } catch (err) {
+      failed(err);
+      const pre = button?.closest(".q-code")?.querySelector("pre");
+      if (pre) globalThis.getSelection?.()?.selectAllChildren(pre);
+      if (button) button.textContent = "Not copied";
+      say(line, pre ? "Could not copy. The code is selected: press Ctrl+C." : "The answer was not copied.");
+    }
+    if (button && label) {
+      clearTimeout(relabel.get(button));
+      relabel.set(button, setTimeout(() => { button.textContent = label; }, COPIED_MS));
+    }
+  }
 
   /** Take down what is being read. */
   function note() {
@@ -109,7 +131,9 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     const el = document.createElement(item.kind === "tools" ? "p" : "article");
     el.className = `chat-${item.kind}`;
     if (item.kind === "tools") return el;
-    const words = Object.assign(document.createElement("p"), { className: "chat-words" });
+    const words = Object.assign(document.createElement(item.kind === "agent" ? "div" : "p"), {
+      className: item.kind === "agent" ? "chat-words md" : "chat-words",
+    });
     if (item.kind === "you") {
       el.append(Object.assign(document.createElement("h4"), { textContent: "You" }), words);
       return el;
@@ -147,15 +171,21 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     const items = above(talk.said, card ?? {}).map(({ item, n }) => ({ item, n: n - prepended, key: `${item.kind}${n - prepended}` }));
     for (const c of carried) {
       const next = items.findIndex((e) => e.n > c.after);
-      items.splice(next < 0 ? items.length : next, 0, { item: { kind: "agent", words: c.words, carried: true }, n: c.after, key: c.key });
+      items.splice(next < 0 ? items.length : next, 0, { item: { kind: "agent", md: c.md, carried: true }, n: c.after, key: c.key });
     }
     entries = new Map(items.map((e) => [e.key, e.item]));
     syncChildren(list, items, (e) => e.key, (e) => entry(e.item), (el, { item }) => {
-      const words = item.words ?? (item.kind === "tools" ? quiet(item.count) : item.kind === "you" ? item.text : readable(item.text));
       const line = item.kind === "tools" ? el : el.querySelector(".chat-words");
+      if (item.kind === "agent") {
+        const src = item.md ?? item.text ?? "";
+        if (!renderMarkdown(line, src, { copy: copyNote, comments: true })) return;
+        const preview = (line.textContent || src).trim().slice(0, 60);
+        el.querySelector(".chat-copy")?.setAttribute("aria-label", `Copy the answer: ${preview}`);
+        return;
+      }
+      const words = item.kind === "tools" ? quiet(item.count) : item.text;
       if (line.textContent === words) return;
       line.textContent = words;
-      el.querySelector(".chat-copy")?.setAttribute("aria-label", `Copy the answer: ${words.slice(0, 60)}`);
     });
     list.hidden = !on();
     view.toggleAttribute("data-chat", on());
@@ -192,7 +222,8 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     const words = here ? "Earlier messages" : n ? `Jump to newest (${n} new)` : "Jump to newest";
     if (newest.textContent !== words) newest.textContent = words;
     // From the current message Tab goes on to the view's own buttons, not up into the history.
-    for (const b of list.querySelectorAll(".chat-copy")) b.tabIndex = here ? -1 : 0;
+    list.toggleAttribute("data-chat-inert", here);
+    for (const b of list.querySelectorAll(".chat-copy, .q-copy, .q-table[data-scrolls]")) b.tabIndex = here ? -1 : 0;
   }
 
   async function ask(what) {
@@ -260,14 +291,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
   list.addEventListener("click", async (e) => {
     const el = e.target.closest(".chat-copy")?.closest("article");
     if (!el) return;
-    const line = $(".view-acts .note");
-    try {
-      await copy(entries.get(el.dataset.key).text);
-      say(line, "Copied.");
-    } catch (err) {
-      failed(err);
-      say(line, "The answer was not copied.");
-    }
+    await copyNote(entries.get(el.dataset.key).text);
   });
   const sized = new ResizeObserver(() => {
     if ((on() || due) && shape() !== laid) settle();
@@ -303,7 +327,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
       const newer = c.id === id && (c.message !== was.message || c.messageAt !== was.messageAt || c.prompt !== was.prompt);
       if (c.id !== id || !on()) {
         card = c;
-        fill(c);
+        fill(c, copyNote);
         if (newer && unread && shown()) ask("newest");
         else due ||= newer && unread;
         return;
@@ -315,12 +339,13 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
         if (n >= 0) went = `agent${n - prepended}`;
         else {
           went = `carried${end - prepended}-${carried.length}-${was.messageAt}`;
-          carried.push({ raw: was.message, at: was.messageAt, words: shownWas.textContent, after: end - 1 - prepended, key: went });
+          const wasMd = shownSource(shownWas) || (was.messageCut ? `${was.message}…` : was.message);
+          carried.push({ raw: was.message, at: was.messageAt, md: wasMd, after: end - 1 - prepended, key: went });
         }
       }
       held(() => {
         card = c;
-        fill(c);
+        fill(c, copyNote);
         draw();
       }, (el) => {
         const [to, over] = [drawn(went), now.contains(el) && el.compareDocumentPosition(shownWas) & Node.DOCUMENT_POSITION_FOLLOWING];

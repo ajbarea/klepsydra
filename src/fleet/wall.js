@@ -1459,9 +1459,9 @@ function readWhole(c) {
 }
 const wholeOf = (c) => (whole.key === wholeKey(c) ? whole.text : null);
 function fillPortrait(c) {
-  chat.follow(c, (told) => {
+  chat.follow(c, (told, copy) => {
     readWhole(told);
-    fillTold(portrait, told, wholeOf(told));
+    fillTold(portrait, told, wholeOf(told), copy);
   });
   portrait.toggleAttribute("data-bare", !c.full);
   viewSplit.show(Boolean(c.figure?.stand));

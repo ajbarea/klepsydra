@@ -2305,7 +2305,7 @@ def chat_keeps_its_place(wall):
     settled(page)
     up(page, -1500)
     deep = "(() => { const e = [...document.querySelectorAll('.chat-words, .view-message')].find((e) => e.textContent.startsWith('Paragraph 0')); return Math.round(e.getBoundingClientRect().top * 10) / 10; })()"
-    read = "(() => { const b = document.querySelector('.view-head').getBoundingClientRect(), e = document.querySelector('.view-message'), at = document.caretPositionFromPoint(e.getBoundingClientRect().left + 5, b.bottom + 12); return e.contains(at?.offsetNode) ? e.textContent.slice(0, at.offset).split('Paragraph').length - 1 : null; })()"
+    read = "(() => { const b = document.querySelector('.view-head').getBoundingClientRect(), e = document.querySelector('.view-message'), at = document.caretPositionFromPoint(e.getBoundingClientRect().left + 5, b.bottom + 12); if (!at || !e.contains(at.offsetNode)) return null; const r = document.createRange(); r.setStart(e, 0); r.setEnd(at.offsetNode, at.offset); return r.toString().split('Paragraph').length - 1; })()"
     paragraph = [page.evaluate(read)]
     for width in (480, 1920):
         page.set_viewport_size({"width": width, "height": 1000})
@@ -2621,6 +2621,209 @@ def chat_keeps_its_place(wall):
     page.close()
 
 
+def chat_markdown_350(wall):
+    """#1224 at 350 px, light and dark: tables, escaped pipes, code blocks with pipes, raw HTML/comments,
+    lists, safe links, copy, and wide-table horizontal scroll inside its own box reachable by keyboard."""
+    for scheme in ("dark", "light"):
+        snap = crowd(4)
+        now = int(time.time())
+        older_md = (
+            "# Heading one\n\n"
+            "## Heading two\n\n"
+            "See [guide](https://example.org/docs) and [bad](javascript:alert(1)).\n\n"
+            "| Key | Value |\n|---|---|\n| a\\|b | ok |\n\n"
+            "- one\n  - nested\n3. three\n\n"
+            "```sh\n| pipe | code |\n|---|---|\n```\n\n"
+            "inline <b>raw</b> <!-- keep-comment -->\n\n"
+            "<script>alert(1)</script>"
+        )
+        wide_md = (
+            "### Wide report\n\n"
+            "| Repo | Metric | Before | After | Margin | Notes |\n"
+            "|---|---|---|---|---|---|\n"
+            "| klepsydra | Render | 165 ms | 163 ms | a\\|b | Wraps prose cleanly inside cells |\n"
+            "| sessionview | Scroll | 5274 ms | 3834 ms | c\\|d | Scrolls horizontally at 350 px |\n"
+        )
+        typed = "| not | table |\n|---|---|\n| **raw** | `code` |"
+        card = snap["sessions"][1]
+        card |= {"reply": {"text": wide_md[:300], "at": now - 60}, "said": None, "prompt": {"text": typed, "at": now - 90}}
+        page = app_wall(wall, 350, 900, snap, "E")
+        if scheme == "light":
+            wear_scheme(page, "light")
+            laid(page)
+        page.evaluate(
+            """([older, wide, typed]) => {
+              const t = [
+                { kind: 'you', text: typed, at: null },
+                { kind: 'agent', text: older, at: null },
+                { kind: 'you', text: typed, at: null },
+                { kind: 'agent', text: wide, at: null },
+              ];
+              window.__copied = [];
+              Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (v) => { window.__copied.push(v); } } });
+              window.__answers = {
+                ...window.__answers,
+                session_message: async () => wide,
+                session_chat: async ({ after }) => after != null ? { said: [], older: null, newer: t.length, more: false, anew: false } : { said: t, older: null, newer: t.length, more: false, anew: false },
+              };
+            }""",
+            [older_md, wide_md, typed],
+        )
+        page.evaluate("(k) => [...document.querySelectorAll('#wall > .card')].find((c) => c.dataset.key === k).querySelector('.task').click()", card["session_id"])
+        page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length === 1 && document.querySelectorAll('.view-message table').length === 1")
+        laid(page)
+
+        got = page.evaluate("""(typed) => {
+          const pane = document.querySelector('#portrait .view-text');
+          const msg = document.querySelector('#portrait .view-message');
+          const agent = document.querySelector('#portrait .chat-agent .chat-words');
+          const you = document.querySelector('#portrait .chat-you .chat-words');
+          const prompt = document.querySelector('#portrait .view-prompt');
+          const wrap = msg.querySelector('.q-table');
+          const taskFs = parseFloat(getComputedStyle(document.querySelector('#portrait .view-task')).fontSize);
+          const h3 = agent.querySelector('h3');
+          const h3Fs = h3 ? parseFloat(getComputedStyle(h3).fontSize) : null;
+          const th = msg.querySelector('th');
+          const td = msg.querySelector('td');
+          const pre = agent.querySelector('pre');
+          return {
+            paneScroll: pane.scrollWidth <= pane.clientWidth + 1,
+            docScroll: document.documentElement.scrollWidth <= innerWidth + 1,
+            wrapScrolls: wrap.scrollWidth > wrap.clientWidth + 1,
+            wrapAttrs: [wrap.tabIndex, wrap.getAttribute('role'), wrap.getAttribute('aria-label')],
+            agentCells: [...agent.querySelectorAll('td')].map((c) => c.textContent),
+            msgCells: [...msg.querySelectorAll('td')].map((c) => c.textContent),
+            codeBlocks: [...agent.querySelectorAll('pre code')].map((c) => c.textContent),
+            agentTables: agent.querySelectorAll('table').length,
+            lists: [agent.querySelectorAll('ul').length, agent.querySelectorAll('ol').length, agent.querySelector('ol')?.getAttribute('start')],
+            unsafe: document.querySelectorAll('#portrait .md :is(a, b, script, [href])').length,
+            htmlText: agent.textContent.includes('<b>raw</b>') && agent.textContent.includes('<!-- keep-comment -->') && agent.textContent.includes('<script>alert(1)</script>'),
+            links: [...agent.querySelectorAll('.q-link')].map((l) => [l.textContent, l.getAttribute('data-tip')]),
+            youPlain: [you.querySelectorAll('table, strong, code').length === 0 && you.textContent === typed, prompt.querySelectorAll('table, strong, code').length === 0 && prompt.textContent.length > 0],
+            headingSmall: h3Fs !== null && h3Fs <= taskFs,
+            thColor: th && getComputedStyle(th).color,
+            tdColor: td && getComputedStyle(td).color,
+            preBg: pre && getComputedStyle(pre).backgroundColor,
+          };
+        }""", typed)
+        # Keyboard focus and scroll on the overflowing wide table
+        page.locator("#portrait .view-message .q-table").focus()
+        page.keyboard.press("ArrowRight")
+        page.keyboard.press("ArrowRight")
+        laid(page)
+        scrolled = page.evaluate("document.querySelector('#portrait .view-message .q-table').scrollLeft")
+        # Copy raw markdown, code block, and link
+        page.evaluate("document.querySelector('#portrait .chat-agent .chat-copy').click()")
+        page.evaluate("document.querySelector('#portrait .chat-agent .q-code .q-copy').click()")
+        page.evaluate("[...document.querySelectorAll('#portrait .chat-agent .q-copy')].find((b) => b.textContent === 'Copy link').click()")
+        page.wait_for_function("window.__copied.length === 3")
+        copied = page.evaluate("window.__copied")
+
+        wall.check(
+            got["paneScroll"] and got["docScroll"] and got["wrapScrolls"] and got["wrapAttrs"] == [0, "region", "Table"] and scrolled > 0,
+            f"350 {scheme}: wide table scrolls inside its own box by keyboard without scrolling the pane",
+            [got["paneScroll"], got["docScroll"], got["wrapScrolls"], got["wrapAttrs"], scrolled],
+        )
+        wall.check(
+            got["agentCells"] == ["a|b", "ok"] and "a|b" in got["msgCells"] and got["codeBlocks"] == ["| pipe | code |\n|---|---|"] and got["agentTables"] == 1,
+            f"350 {scheme}: escaped pipe stays in cell, code block with pipes stays code",
+            [got["agentCells"], got["codeBlocks"], got["agentTables"]],
+        )
+        wall.check(
+            got["lists"] == [2, 1, "3"] and got["unsafe"] == 0 and got["htmlText"] and got["links"] == [["guide", "https://example.org/docs"]] and got["headingSmall"] and got["youPlain"] == [True, True],
+            f"350 {scheme}: lists, raw HTML/comments, safe links, small headings, and user text as typed",
+            got,
+        )
+        wall.check(
+            copied == [older_md, "| pipe | code |\n|---|---|", "https://example.org/docs"] and got["thColor"] != got["tdColor"] and got["preBg"],
+            f"350 {scheme}: copy gives raw reply, code text, and link URL; table and code colours applied",
+            [copied, got["thColor"], got["tdColor"], got["preBg"]],
+        )
+        page.close()
+
+
+def chat_markdown_1920(wall):
+    """#1224 at 1920 px: normal tables fit without scroll stop, very wide tables scroll in box,
+    cut-off and streaming replies render cleanly without DOM churn on unchanged entries."""
+    snap = crowd(4)
+    now = int(time.time())
+    normal_md = "| Check | Status |\n|---|---|\n| Lint | **ok** |\n| Tests | `158` |"
+    wide_md = (
+        "| C1 | C2 | C3 | C4 | C5 | C6 | C7 | C8 | C9 | C10 |\n"
+        "|---|---|---|---|---|---|---|---|---|---|\n"
+        "| alpha_identifier | beta_identifier | gamma_identifier | delta_identifier | epsilon_identifier | zeta_identifier | eta_identifier | theta_identifier | iota_identifier | kappa_identifier |\n"
+    )
+    cut_md = "| File | Note |\n|---|---|\n| `a.js` | ok\n| `b.js` |"
+    full_md = "| File | Note |\n|---|---|\n| `a.js` | ok |\n| `b.js` | **done** |"
+    card = snap["sessions"][1]
+    card |= {"reply": {"text": cut_md, "at": now - 60}, "said": None, "prompt": {"text": "Run checks", "at": now - 90}}
+    page = app_wall(wall, 1920, 1000, snap, "E")
+    page.evaluate(
+        """([normal, wide, cut, full]) => {
+          const t = [
+            { kind: 'agent', text: normal, at: null },
+            { kind: 'agent', text: wide, at: null },
+            { kind: 'you', text: 'Run checks', at: null },
+            { kind: 'agent', text: cut, at: null },
+          ];
+          window.__whole = null;
+          window.__answers = {
+            ...window.__answers,
+            session_message: async () => window.__whole,
+            session_chat: async ({ after }) => after != null ? { said: [], older: null, newer: t.length, more: false, anew: false } : { said: t, older: null, newer: t.length, more: false, anew: false },
+          };
+        }""",
+        [normal_md, wide_md, cut_md, full_md],
+    )
+    page.evaluate("(k) => [...document.querySelectorAll('#wall > .card')].find((c) => c.dataset.key === k).querySelector('.task').click()", card["session_id"])
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length === 2 && document.querySelectorAll('.view-message table').length === 1")
+    laid(page)
+
+    got = page.evaluate("""() => {
+      const pane = document.querySelector('#portrait .view-text');
+      const wraps = [...document.querySelectorAll('#portrait .view-chat .q-table')];
+      window.__kept = [wraps[0].querySelector('table'), document.querySelector('#portrait .view-message table')];
+      return {
+        paneScroll: pane.scrollWidth <= pane.clientWidth + 1,
+        normalScrolls: wraps[0].scrollWidth > wraps[0].clientWidth + 1,
+        normalTab: wraps[0].getAttribute('tabindex'),
+        wideScrolls: wraps[1].scrollWidth > wraps[1].clientWidth + 1,
+        wideTab: wraps[1].getAttribute('tabindex'),
+        cutRows: document.querySelectorAll('#portrait .view-message tbody tr').length,
+      };
+    }""")
+    # Click "Earlier messages" so the wide table in chat history becomes keyboard-reachable, and scroll it
+    page.locator("#portrait .view-newest").click()
+    laid(page)
+    wide_tab = page.evaluate("document.querySelectorAll('#portrait .view-chat .q-table')[1].getAttribute('tabindex')")
+    page.locator("#portrait .view-chat .q-table").nth(1).focus()
+    page.keyboard.press("ArrowRight")
+    page.keyboard.press("ArrowRight")
+    laid(page)
+    wide_scrolled = page.evaluate("document.querySelectorAll('#portrait .view-chat .q-table')[1].scrollLeft")
+    # Jump back down to newest, then resend identical snapshot -> unchanged DOM tables must not be redrawn
+    page.locator("#portrait .view-newest").click()
+    laid(page)
+    page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
+    laid(page)
+    same = page.evaluate("window.__kept[0] === document.querySelector('#portrait .view-chat .q-table table') && window.__kept[1] === document.querySelector('#portrait .view-message table')")
+
+    # Live streaming update on current message grows cleanly without throwing
+    card["reply"] = {"text": full_md, "at": now - 55}
+    page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
+    page.wait_for_function("document.querySelector('#portrait .view-message strong')?.textContent === 'done'")
+    laid(page)
+    grown = page.evaluate("document.querySelectorAll('#portrait .view-message tbody tr').length")
+
+    wall.check(
+        got["paneScroll"] and not got["normalScrolls"] and got["normalTab"] is None and got["wideScrolls"] and got["wideTab"] == "-1" and wide_tab == "0" and wide_scrolled > 0 and got["cutRows"] == 2,
+        "1920: normal table needs no scroll tab stop, wide table scrolls in box when active, cut-off table renders",
+        [got, wide_tab, wide_scrolled],
+    )
+    wall.check(same and grown == 2, "1920: unchanged messages keep their DOM nodes, and live updates redraw cleanly", [same, grown])
+    page.close()
+
+
 def session_view(wall):
     """A click on a card opens its session (#968): the figure beside every text the card holds, uncut, its whole message
     read from the app, repainted by each snapshot; Escape gives focus back. A card's own controls open nothing else."""
@@ -2639,7 +2842,8 @@ def session_view(wall):
             got = page.evaluate(VIEW)
             card = page.evaluate("(k) => { const c = [...document.querySelectorAll('#wall > .card')].find((c) => c.dataset.key === k); return { name: c.querySelector('.name').textContent, task: c.querySelector('.task').textContent, asking: c.classList.contains('asking') }; }", key)
             placed = got["art"] is None or height < 520 or (got["art"]["above"] if width <= 760 else got["art"]["left"])
-            if not (got["open"] and got["name"] == card["name"] and got["task"] == card["task"] and bool(got["ask"]) == card["asking"] and "• the last item" in got["message"]
+            if not (got["open"] and got["name"] == card["name"] and got["task"] == card["task"] and bool(got["ask"]) == card["asking"] and "the last item" in got["message"]
+                    and page.locator("#portrait .view-message li").last.text_content() == "the last item"
                     and {"Repo", "Branch"} <= set(got["facts"]) and not got["cut"] and not got["side"] and got["acts"] and got["inside"] and placed and got["moving"] == 0):
                 bad.append((key, {**got, "message": got["message"][-30:]}))
             page.keyboard.press("Escape")
@@ -14095,7 +14299,7 @@ def tooltip_cut(wall):
     whole = page.evaluate("() => { const c = [...document.querySelectorAll('#wall > .card')].find((c) => { const r = c.querySelector('.reply'); return r.scrollHeight > r.clientHeight + 6; }); c.querySelector('.look').focus(); return c.querySelector('.reply').textContent; }")
     page.keyboard.press("Enter")
     page.wait_for_timeout(SETTLE_MS)
-    said = page.evaluate("document.querySelector('#portrait[open] .view-message')?.textContent ?? ''")
+    said = page.evaluate("() => { const m = document.querySelector('#portrait[open] .view-message')?.cloneNode(true); if (!m) return ''; m.querySelectorAll('.q-copy').forEach((b) => b.remove()); return [...m.querySelectorAll('p:not(li p), li')].map((e) => e.textContent).join(' ') || m.textContent; }")
     plain = lambda t: re.sub(r"[\s\u2022]+", " ", t)  # noqa: E731  the view sets a list as one
     wall.check(len(whole) > 40 and plain(whole) == plain(said), "Enter on a card's figure shows its whole reply to the keyboard", [whole, said])
     page.close()
@@ -14324,6 +14528,8 @@ def main() -> int:
             session_view,
             chat_in_the_view,
             chat_keeps_its_place,
+            chat_markdown_350,
+            chat_markdown_1920,
             session_split,
             session_split_ends,
             idle_loop,

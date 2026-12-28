@@ -4,7 +4,7 @@
 import { keeperName } from "./theme.js";
 import { follow } from "../ipc.js";
 import { inTauri } from "./feed.js";
-import { EMPTY, present, render } from "./queue.js";
+import { EMPTY, present, render, watchTables } from "./queue.js";
 import { setTip } from "./tips.js";
 
 const COPIED_MS = 2000;
@@ -134,6 +134,7 @@ export function createQueueFile({ section, cast = () => null, holder = () => nul
     const fragment = document.createDocumentFragment();
     for (const child of shown.children) fragment.append(child);
     content.replaceChildren(fragment);
+    watchTables(content);
     if (at >= 0) ([...content.querySelectorAll("summary, button")][at] ?? section.querySelector("h2"))?.focus({ preventScroll: true });
   }
 

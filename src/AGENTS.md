@@ -25,6 +25,7 @@ This list comes from the code. Each part's own comment says how to call it.
 | Handle | `createGrip` in `src/fleet/grip.js` | the line between two panes, slid by a drag or the arrow keys | a slider that sets a value |
 | Live list | `syncChildren` in `src/fleet/dom.js` | a list repainted as its data changes, so a row keeps its focus | a list drawn once |
 | Maker's logo | `MAKER_ICONS` in `src/fleet/icons.js` | the logo of an engine, a model's maker or GitHub | an icon of the app's own |
+| Markdown | `renderMarkdown` in `src/fleet/markdown.js` | renders markdown text as DOM elements using text nodes only | one-line card previews, which use plainText |
 | Menu's keys | `wireMenuKeys` in `src/fleet/menu.js` | a `role="menu"` list of actions under a button; you write its `role="menuitem"` buttons | a choice that stays on screen |
 | Note | `say` in `src/fleet/dom.js` | a line beside a button that says a result, then clears itself | a call from a button, whose answer writes its own note |
 | Palette | `wear` in `src/fleet/palette.js` | the colors of every surface, text and accent, worn by a page as tokens | a status color, which no palette changes |

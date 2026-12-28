@@ -1,0 +1,381 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createChat } from "./fleet/chatview.js";
+import { fillTold } from "./fleet/sessionview.js";
+
+class MockNode {
+  constructor(text) {
+    this.text = String(text);
+  }
+  get textContent() {
+    return this.text;
+  }
+}
+
+class MockEl {
+  constructor(tag, cls = "", id = "") {
+    this.tagName = tag.toUpperCase();
+    this.tag = tag.toLowerCase();
+    this.className = cls;
+    this.id = id;
+    this.kids = [];
+    this.attrs = {};
+    this.dataset = {};
+    this.listeners = {};
+    this.style = { setProperty() {}, removeProperty() {} };
+    this.hidden = false;
+    this.scrollTop = 0;
+    this.clientWidth = 600;
+    this.clientHeight = 700;
+    this.offsetWidth = 600;
+    this.offsetHeight = 40;
+    this.parent = null;
+  }
+  get ownerDocument() {
+    return this._doc ?? globalThis.document;
+  }
+  get children() {
+    return this.kids.filter((k) => k instanceof MockEl);
+  }
+  set innerHTML(_) {
+    throw new Error("innerHTML assigned");
+  }
+  set outerHTML(_) {
+    throw new Error("outerHTML assigned");
+  }
+  insertAdjacentHTML() {
+    throw new Error("insertAdjacentHTML called");
+  }
+  set textContent(t) {
+    this.kids = t === "" ? [] : [new MockNode(t)];
+  }
+  get textContent() {
+    return this.kids.map((k) => k.textContent).join("");
+  }
+  append(...nodes) {
+    for (const n of nodes) {
+      if (n instanceof MockEl) n.parent = this;
+      this.kids.push(n instanceof MockEl || n instanceof MockNode ? n : new MockNode(n));
+    }
+  }
+  replaceChildren(...nodes) {
+    this.kids = [];
+    this.append(...nodes);
+  }
+  insertBefore(el, ref) {
+    if (el.parent && el.parent !== this) el.remove();
+    const cur = this.kids.indexOf(el);
+    if (cur >= 0) this.kids.splice(cur, 1);
+    el.parent = this;
+    if (!ref) {
+      this.kids.push(el);
+      return el;
+    }
+    const at = this.kids.indexOf(ref);
+    if (at < 0) this.kids.push(el);
+    else this.kids.splice(at, 0, el);
+    return el;
+  }
+  remove() {
+    if (!this.parent) return;
+    const i = this.parent.kids.indexOf(this);
+    if (i >= 0) this.parent.kids.splice(i, 1);
+    this.parent = null;
+  }
+  setAttribute(k, v) {
+    this.attrs[k] = String(v);
+  }
+  getAttribute(k) {
+    return this.attrs[k] ?? null;
+  }
+  removeAttribute(k) {
+    delete this.attrs[k];
+  }
+  toggleAttribute(k, on) {
+    if (on) this.attrs[k] = "";
+    else delete this.attrs[k];
+  }
+  addEventListener(type, fn) {
+    (this.listeners[type] ??= []).push(fn);
+  }
+  click() {
+    for (const fn of this.listeners.click ?? []) fn({ target: this, stopPropagation() {} });
+  }
+  closest(sel) {
+    for (let cur = this; cur; cur = cur.parent) {
+      if (matches(cur, sel)) return cur;
+    }
+    return null;
+  }
+  querySelector(sel) {
+    return this.querySelectorAll(sel)[0] ?? null;
+  }
+  querySelectorAll(sel) {
+    const out = [];
+    const parts = sel.split(",").map((s) => s.trim());
+    const walk = (el) => {
+      for (const k of el.children) {
+        if (parts.some((p) => matches(k, p))) out.push(k);
+        walk(k);
+      }
+    };
+    walk(this);
+    return out;
+  }
+  checkVisibility() {
+    return !this.hidden;
+  }
+  getBoundingClientRect() {
+    return { top: 0, bottom: 40, left: 0, right: 600, width: 600, height: 40 };
+  }
+  contains(other) {
+    for (let cur = other; cur; cur = cur.parent) if (cur === this) return true;
+    return false;
+  }
+  compareDocumentPosition() {
+    return 0;
+  }
+  focus() {}
+}
+
+function matches(el, sel) {
+  const segs = sel.trim().split(/\s+/);
+  const tail = segs.at(-1);
+  const matchOne = (node, s) => {
+    const tag = s.match(/^([a-z0-9]+)/i)?.[1];
+    if (tag && node.tag !== tag.toLowerCase()) return false;
+    for (const [, c] of s.matchAll(/\.([\w-]+)/g)) {
+      if (!String(node.className ?? "").split(/\s+/).includes(c)) return false;
+    }
+    for (const [, k, v] of s.matchAll(/\[([^=\]]+)(?:="([^"]*)")?\]/g)) {
+      if (k === "data-key") {
+        if (v !== undefined && node.dataset.key !== v) return false;
+      } else if (v === undefined ? !(k in node.attrs) : node.attrs[k] !== v) return false;
+    }
+    return true;
+  };
+  if (!matchOne(el, tail)) return false;
+  if (segs.length === 1) return true;
+  let cur = el.parent;
+  for (let i = segs.length - 2; i >= 0; i--) {
+    while (cur && !matchOne(cur, segs[i])) cur = cur.parent;
+    if (!cur) return false;
+    cur = cur.parent;
+  }
+  return true;
+}
+
+function setupHarness(said, currentCard) {
+  const doc = {
+    createElement: (tag) => {
+      const el = new MockEl(tag);
+      el._doc = doc;
+      return el;
+    },
+    createTextNode: (t) => new MockNode(t),
+  };
+  globalThis.document = doc;
+  globalThis.Node ??= { DOCUMENT_POSITION_FOLLOWING: 4 };
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    disconnect() {}
+  };
+
+  const view = new MockEl("dialog", "", "portrait");
+  const text = new MockEl("div", "view-text");
+  const head = new MockEl("div", "view-head");
+  const list = new MockEl("section", "view-chat");
+  const now = new MockEl("div", "view-now");
+  const msg = new MockEl("div", "view-message");
+  const ask = new MockEl("p", "view-ask");
+  const err = new MockEl("p", "view-error");
+  const wrapup = new MockEl("p", "view-wrapup");
+  const yours = new MockEl("section", "view-yours");
+  const prompt = new MockEl("p", "view-prompt");
+  const facts = new MockEl("dl", "view-facts");
+  const state = new MockEl("p", "view-state");
+  const mark = new MockEl("span", "mark");
+  const words = new MockEl("span", "words");
+  const task = new MockEl("h3", "view-task");
+  const acts = new MockEl("div", "view-acts");
+  const newest = new MockEl("button", "view-newest");
+  const note = new MockEl("span", "note");
+  for (const el of [view, text, head, list, now, msg, ask, err, wrapup, yours, prompt, facts, state, mark, words, task, acts, newest, note]) {
+    el._doc = doc;
+  }
+  mark.dataset.badge = "workingfalse";
+  state.append(mark, words);
+  head.append(state, task);
+  yours.append(prompt);
+  now.append(ask, err, msg, wrapup, yours, facts);
+  text.append(head, list, now);
+  acts.append(newest, note);
+  view.append(text, acts);
+
+  const copied = [];
+  const chat = createChat({
+    view,
+    read: async () => ({ said, older: null, newer: said.length, more: false, anew: false }),
+    copy: async (t) => copied.push(t),
+  });
+  const c = {
+    id: "s1",
+    status: "working",
+    quiet: false,
+    tone: "working",
+    badge: "",
+    pill: { label: "working", age: "1m" },
+    task: "Test",
+    ask: null,
+    error: null,
+    message: currentCard.message,
+    messageAt: 100,
+    messageCut: Boolean(currentCard.messageCut),
+    wrapup: null,
+    prompt: currentCard.prompt ?? "",
+    alsoIn: [],
+    helpersIn: [],
+    ...currentCard,
+  };
+  return { view, list, msg, prompt, note, copied, chat, c };
+}
+
+async function openChat(said, current) {
+  const fullSaid = [...said, { kind: "you", text: current.prompt ?? "Current prompt", at: null }, { kind: "agent", text: current.message, at: null }];
+  const h = setupHarness(fullSaid, current);
+  h.chat.open(h.c);
+  await new Promise((r) => setTimeout(r, 0));
+  h.chat.follow(h.c, (told) => fillTold(h.view, told, current.whole ?? null));
+  return h;
+}
+
+const baseCard = { message: "Current reply", prompt: "Current prompt" };
+
+test("a table renders as a table in both chat history and current message", async () => {
+  const md = "| Repo | Result |\n|---|---|\n| klepsydra | pass |";
+  const h = await openChat(
+    [{ kind: "agent", text: md, at: null }],
+    { ...baseCard, message: md },
+  );
+  const agent = h.list.querySelector(".chat-agent .chat-words");
+  for (const box of [agent, h.msg]) {
+    assert.equal(box.querySelectorAll("table").length, 1);
+    assert.deepEqual(box.querySelectorAll("th").map((e) => e.textContent), ["Repo", "Result"]);
+    assert.deepEqual(box.querySelectorAll("td").map((e) => e.textContent), ["klepsydra", "pass"]);
+    assert.ok(box.querySelector(".q-table"), "table is wrapped in scrollable .q-table");
+  }
+});
+
+test("an escaped pipe inside a table cell stays inside that cell", async () => {
+  const md = "| Left | Right |\n|---|---|\n| a\\|b | ok |";
+  const h = await openChat([{ kind: "agent", text: md, at: null }], baseCard);
+  const cells = h.list.querySelectorAll(".chat-agent td").map((e) => e.textContent);
+  assert.deepEqual(cells, ["a|b", "ok"]);
+});
+
+test("a cut-off table draws without throwing", async () => {
+  const partial = "| Repo | State |\n|---|---|\n| a | 1\n| b |";
+  const h = await openChat([{ kind: "agent", text: partial, at: null }], { ...baseCard, message: partial, messageCut: true });
+  assert.equal(h.msg.querySelectorAll("table").length, 1);
+  for (const cut of ["| Repo | State |\n|---|--", "| Repo | State |\n|---|--…"]) {
+    await assert.doesNotReject(() => openChat([{ kind: "agent", text: cut, at: null }], { ...baseCard, message: cut, messageCut: true }));
+  }
+});
+
+test("a code block that holds pipes renders as code, never as a table", async () => {
+  const md = "```sh\n| a | b |\n|---|---|\n```";
+  const h = await openChat([{ kind: "agent", text: md, at: null }], baseCard);
+  const agent = h.list.querySelector(".chat-agent .chat-words");
+  assert.equal(agent.querySelectorAll("table").length, 0);
+  assert.equal(agent.querySelectorAll("pre code").length, 1);
+  assert.equal(agent.querySelector("pre code").textContent, "| a | b |\n|---|---|");
+});
+
+test("raw HTML and HTML comments in a reply show as text, never markup or hidden", async () => {
+  const md = "before <b>bold</b> <!-- keep me -->\n\n<script>alert(1)</script>\n\n<!-- block comment -->";
+  const h = await openChat([{ kind: "agent", text: md, at: null }], { ...baseCard, message: md });
+  for (const box of [h.list.querySelector(".chat-agent .chat-words"), h.msg]) {
+    assert.equal(box.querySelectorAll("b, script").length, 0);
+    assert.ok(box.textContent.includes("<b>bold</b>"));
+    assert.ok(box.textContent.includes("<!-- keep me -->"));
+    assert.ok(box.textContent.includes("<script>alert(1)</script>"));
+    assert.ok(box.textContent.includes("<!-- block comment -->"));
+    assert.ok(box.querySelectorAll(".q-html").length >= 1);
+  }
+});
+
+test("lists render as ul/ol items", async () => {
+  const md = "- first\n  - nested\n3. third";
+  const h = await openChat([{ kind: "agent", text: md, at: null }], { ...baseCard, message: md });
+  for (const box of [h.list.querySelector(".chat-agent .chat-words"), h.msg]) {
+    assert.equal(box.querySelectorAll("ul").length, 2);
+    assert.equal(box.querySelectorAll("ol").length, 1);
+    assert.equal(box.querySelector("ol").getAttribute("start"), "3");
+    assert.deepEqual(box.querySelectorAll("li").map((e) => e.textContent), ["firstnested", "nested", "third"]);
+  }
+});
+
+test("links show as safe spans with tooltip and Copy link button, never href", async () => {
+  const md = "See [the PR](https://github.com/ajbarea/klepsydra/pull/1) and [bad](javascript:alert(1)).";
+  const h = await openChat([{ kind: "agent", text: md, at: null }], { ...baseCard, message: md });
+  for (const box of [h.list.querySelector(".chat-agent .chat-words"), h.msg]) {
+    assert.equal(box.querySelectorAll("a, [href]").length, 0);
+    const links = box.querySelectorAll(".q-link");
+    assert.equal(links.length, 1);
+    assert.equal(links[0].textContent, "the PR");
+    assert.equal(links[0].getAttribute("data-tip"), "https://github.com/ajbarea/klepsydra/pull/1");
+    assert.ok(box.querySelectorAll("button.q-copy").some((b) => b.textContent === "Copy link"));
+  }
+});
+
+test("Copy gives the original markdown text, and code/link buttons copy their own text", async () => {
+  const md = "See [docs](https://example.com/a)\n\n```js\nconst x = 1;\n```";
+  const h = await openChat([{ kind: "agent", text: md, at: null }], baseCard);
+  const copyBtn = h.list.querySelector(".chat-copy");
+  // Simulate click bubbling up to list listener
+  for (const fn of h.list.listeners.click ?? []) await fn({ target: copyBtn });
+  assert.deepEqual(h.copied, [md]);
+
+  // Code block Copy button and Copy link button inside the reply
+  const codeCopy = h.list.querySelector(".q-code .q-copy");
+  assert.ok(codeCopy);
+  codeCopy.click();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(h.copied.at(-1), "const x = 1;");
+
+  const linkCopy = h.list.querySelectorAll(".q-copy").find((b) => b.textContent === "Copy link");
+  assert.ok(linkCopy);
+  linkCopy.click();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(h.copied.at(-1), "https://example.com/a");
+});
+
+test("what a person typed stays as typed, never rendered as markdown", async () => {
+  const typed = "| a | b |\n|---|---|\n| **1** | `2` |";
+  const h = await openChat([{ kind: "you", text: typed, at: null }], { ...baseCard, prompt: typed });
+  const you = h.list.querySelector(".chat-you .chat-words");
+  assert.equal(you.querySelectorAll("table, strong, code").length, 0);
+  assert.equal(you.textContent, typed);
+  assert.equal(h.prompt.querySelectorAll("table, strong, code").length, 0);
+  assert.equal(h.prompt.textContent, typed);
+});
+
+test("headings inside a reply stay small (h1 -> h3, h2 -> h4)", async () => {
+  const md = "# Top\n\n## Next";
+  const h = await openChat([{ kind: "agent", text: md, at: null }], { ...baseCard, message: md });
+  const agent = h.list.querySelector(".chat-agent .chat-words");
+  assert.equal(agent.querySelectorAll("h1, h2").length, 0);
+  assert.equal(agent.querySelector("h3")?.textContent, "Top");
+  assert.equal(agent.querySelector("h4")?.textContent, "Next");
+});
+
+test("unchanged messages are not redrawn", async () => {
+  const md = "| A | B |\n|---|---|\n| 1 | 2 |";
+  const h = await openChat([{ kind: "agent", text: md, at: null }], { ...baseCard, message: md });
+  const agentTable = h.list.querySelector(".chat-agent table");
+  const msgTable = h.msg.querySelector("table");
+  assert.ok(agentTable && msgTable);
+  h.chat.follow(h.c, (told) => fillTold(h.view, told, null));
+  assert.equal(h.list.querySelector(".chat-agent table"), agentTable);
+  assert.equal(h.msg.querySelector("table"), msgTable);
+});

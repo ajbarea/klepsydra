@@ -1,98 +1,12 @@
-// The Queue panel's renderer: the queue file's markdown parsed by the
-// vendored markdown-it, its tokens walked into a plain tree, and the tree
-// built with createElement and text nodes only. Nothing from the file is ever
-// read as markup: raw HTML shows as text, a safe link (https, http, mailto)
-// is its text with the address on hover and a Copy link button, and no link
-// gets an href.
-import markdownit from "../vendor/markdown-it/markdown-it.esm.min.mjs";
-import { setTip } from "./tips.js";
+// The Queue panel's renderer: builds on the shared markdown renderer
+// (markdown.js) with queue-specific ✅/📋 status marks, collapsible ## sections,
+// and Needs you open-ask counting.
+import { build, node, parse, safeHref, textOf, toTree as toMarkdownTree, watchTables } from "./markdown.js";
 
-const md = markdownit({ html: true, linkify: false, typographer: false });
+export { build, parse, safeHref, textOf, watchTables };
 
-/** The only link schemes the panel offers to copy. */
-export const SCHEMES = ["https:", "http:", "mailto:"];
-
-/**
- * `href` when it is an absolute https, http or mailto address, else null.
- * The URL parser trims and lower-cases the scheme, so " JavaScript:" is
- * "javascript:", and a relative address has no base to resolve against.
- */
-export function safeHref(href) {
-  if (typeof href !== "string") return null;
-  const h = href.trim();
-  try {
-    return SCHEMES.includes(new URL(h).protocol) ? h : null;
-  } catch {
-    return null;
-  }
-}
-
-export const parse = (text) => md.parse(text ?? "", {});
-
-const node = (tag, props = {}) => ({ tag, kids: [], ...props });
 const DONE = "✅";
 const PENDING = "📋";
-/**
- * `html` less its comments, which no renderer shows. An unclosed one stays as
- * written. One pass, so a file of unclosed openers stays linear.
- */
-function uncommented(html) {
-  let out = "";
-  let at = 0;
-  for (;;) {
-    const open = html.indexOf("<!--", at);
-    const close = open < 0 ? -1 : html.indexOf("-->", open + 4);
-    if (close < 0) return out + html.slice(at);
-    out += html.slice(at, open);
-    at = close + 3;
-  }
-}
-/** Append each of `items` to `list`: a spread of a long paragraph would overflow the stack. */
-const pushAll = (list, items) => {
-  for (const item of items) list.push(item);
-};
-
-const BLOCK = {
-  paragraph: "p",
-  blockquote: "blockquote",
-  bullet_list: "ul",
-  ordered_list: "ol",
-  list_item: "li",
-  table: "table",
-  thead: "thead",
-  tbody: "tbody",
-  tr: "tr",
-  th: "th",
-  td: "td",
-};
-const INLINE = { strong: "strong", em: "em", s: "s" };
-const ALIGN = /^text-align:(left|center|right)$/;
-
-function inline(children) {
-  const root = node("span");
-  const stack = [root];
-  for (const c of children ?? []) {
-    const top = stack.at(-1);
-    const kind = c.type.replace(/_(open|close)$/, "");
-    if (c.nesting === 1) {
-      const href = kind === "link" ? safeHref(c.attrGet("href")) : null;
-      const n = kind === "link" ? node("span", href ? { cls: "q-link", link: href } : {}) : node(INLINE[kind] ?? "span");
-      top.kids.push(n);
-      stack.push(n);
-    } else if (c.nesting === -1) {
-      if (stack.length > 1) stack.pop();
-    } else if (c.type === "text") top.kids.push(c.content);
-    else if (c.type === "code_inline") top.kids.push(node("code", { text: c.content }));
-    else if (c.type === "softbreak") top.kids.push("\n");
-    else if (c.type === "hardbreak") top.kids.push(node("br"));
-    else if (c.type === "image") top.kids.push(c.content);
-    else if (c.type === "html_inline") {
-      const shown = uncommented(c.content);
-      if (shown) top.kids.push(shown);
-    } else if (c.content) top.kids.push(c.content);
-  }
-  return root.kids;
-}
 
 /** The first text in `n`, depth first. */
 function leadText(n) {
@@ -107,59 +21,6 @@ function leadText(n) {
   return n.text ?? "";
 }
 
-/** All the text in `n`. */
-export function textOf(n) {
-  if (typeof n === "string") return n;
-  return (n.text ?? "") + (n.kids ?? []).map(textOf).join("");
-}
-
-/** The tokens as a tree of plain nodes: {tag, cls, kids, text, ...}; strings are text. */
-export function toTree(tokens) {
-  const root = node("div");
-  const stack = [root];
-  for (const t of tokens) {
-    const top = stack.at(-1);
-    if (t.nesting === 1) {
-      // A tight list's paragraph is no element: its text sits in the item.
-      if (t.hidden) {
-        stack.push(top);
-        continue;
-      }
-      let n;
-      if (t.type === "heading_open") {
-        const level = Number(t.tag.slice(1));
-        n = node(`h${Math.min(6, level + 2)}`, { level });
-      } else {
-        n = node(BLOCK[t.type.replace(/_open$/, "")] ?? "div");
-      }
-      // A list item's source lines, [first, past last): what Done removes from the file.
-      if (t.type === "list_item_open" && Array.isArray(t.map)) n.lines = [t.map[0], t.map[1]];
-      const start = t.type === "ordered_list_open" ? Number(t.attrGet("start") ?? 1) : 1;
-      if (Number.isInteger(start) && start !== 1) n.start = start;
-      const align = ALIGN.exec(t.attrGet?.("style") ?? "");
-      if (align) n.cls = `q-align-${align[1]}`;
-      top.kids.push(n);
-      stack.push(n);
-    } else if (t.nesting === -1) {
-      if (stack.length > 1) stack.pop();
-    } else if (t.type === "inline") {
-      pushAll(top.kids, inline(t.children));
-    } else if (t.type === "fence" || t.type === "code_block") {
-      const code = t.content.replace(/\n$/, "");
-      top.kids.push(node("div", { cls: "q-code", copy: code, kids: [node("pre", { kids: [node("code", { text: code })] })] }));
-    } else if (t.type === "html_block") {
-      const shown = uncommented(t.content).trim();
-      if (shown) top.kids.push(node("pre", { cls: "q-html", text: shown }));
-    } else if (t.type === "hr") {
-      top.kids.push(node("hr"));
-    } else if (t.content) {
-      top.kids.push(node("p", { text: t.content }));
-    }
-  }
-  mark(root);
-  return root.kids;
-}
-
 /** ✅ items and lines read as done, 📋 as pending. */
 function mark(n) {
   for (const k of n.kids ?? []) {
@@ -171,6 +32,13 @@ function mark(n) {
     }
     mark(k);
   }
+}
+
+/** The tokens as a tree of plain nodes with ✅/📋 status marks and comments stripped. */
+export function toTree(tokens) {
+  const kids = toMarkdownTree(tokens, { comments: false });
+  mark({ kids });
+  return kids;
 }
 
 /** Whether a heading's text names the Needs you section. */
@@ -223,14 +91,14 @@ function openItemNodes(kids) {
  */
 export function asks(nodes) {
   const needs = nodes.find((n) => typeof n !== "string" && n.tag === "details" && n.cls === "q-needs");
-  if (needs) return (openItemNodes(needs.kids) ?? []).map((node) => ({ node, section: needs.key }));
+  if (needs) return (openItemNodes(needs.kids) ?? []).map((n) => ({ node: n, section: needs.key }));
   let out = null;
   for (const n of nodes) {
     if (typeof n === "string") continue;
     const inIt = isList(n) ? openItemNodes([n]) : n.tag === "details" ? openItemNodes(n.kids) : null;
     if (inIt === null) continue;
     out ??= [];
-    for (const node of inIt) out.push({ node, section: n.tag === "details" ? n.key : null });
+    for (const item of inIt) out.push({ node: item, section: n.tag === "details" ? n.key : null });
   }
   return out;
 }
@@ -246,46 +114,6 @@ export function needsYouCount(nodes) {
   const needs = nodes.find((n) => typeof n !== "string" && n.tag === "details" && n.cls === "q-needs");
   if (!needs) return null;
   return openItemNodes(needs.kids)?.length ?? 0;
-}
-
-/**
- * Build the tree with `doc`'s createElement and text nodes. `copy(text,
- * button, label)` runs for a Copy click; `label` is the button's own text.
- * `linkButtons` false leaves a link's Copy button out, for a list that
- * offers its links itself. Only tags from the tree and the attributes named
- * here are ever set.
- */
-export function build(nodes, doc, { copy, linkButtons = true }) {
-  const out = [];
-  for (const n of nodes) {
-    if (typeof n === "string") {
-      out.push(doc.createTextNode(n));
-      continue;
-    }
-    const el = doc.createElement(n.tag);
-    if (n.cls) el.className = n.cls;
-    if (n.start !== undefined) el.setAttribute("start", String(n.start));
-    if (n.key !== undefined) el.dataset.key = n.key;
-    if (n.tag === "details") el.open = Boolean(n.open);
-    if (n.text !== undefined) el.textContent = n.text;
-    else for (const k of build(n.kids, doc, { copy, linkButtons })) el.append(k);
-    if (n.link) setTip(el, n.link);
-    out.push(el);
-    if (n.copy !== undefined) el.append(copyButton(doc, "Copy", "Copy code", n.copy, copy));
-    if (n.link && linkButtons) out.push(copyButton(doc, "Copy link", `Copy link: ${n.link}`, n.link, copy));
-  }
-  return out;
-}
-
-function copyButton(doc, label, name, text, copy) {
-  const b = doc.createElement("button");
-  b.type = "button";
-  b.className = "q-copy";
-  b.textContent = label;
-  b.setAttribute("aria-label", name);
-  if (name.endsWith(text)) setTip(b, text); // a link's address, for the keyboard
-  b.addEventListener("click", () => copy(text, b, label));
-  return b;
 }
 
 /** The queue file's markdown as the panel shows it: its nodes and the Needs you count. */
