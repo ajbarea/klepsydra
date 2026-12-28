@@ -3716,12 +3716,11 @@ def tight_cards_give_and_take(wall):
     page.close()
 
 
-def twins(width, chip=163, partial=False, why=False, base="demo-2-af_bella"):
+def twins(width, chip=163, partial=False, why=False):
     """Two working row-mates alike but for the guardrail chip (and, with `partial`, the partial mark;
-    with `why`, neither card has a name or pane yet, so Open terminal says why it is off), both the
-    character of demo session `base` (Kallos; Aletheia's mark is the wider, 6 px)."""
+    with `why`, neither card has a name or pane yet, so Open terminal says why it is off), both Kallos."""
     demo = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
-    base = {**next(s for s in demo["sessions"] if s["session_id"] == base), "status": "working", "reason": None, "error": None}
+    base = {**next(s for s in demo["sessions"] if s["session_id"] == "demo-2-af_bella"), "status": "working", "reason": None, "error": None}
     one = {**base, "session_id": "demo-2-af_bella", "ledger": {**base["ledger"], "guardrail_rejects": chip}, "ledger_partial": partial}
     two = {**base, "session_id": "demo-3-af_bella", "ledger": {**base["ledger"], "guardrail_rejects": 0}, "ledger_partial": False}
     if why:
@@ -3756,9 +3755,9 @@ def chip_costs_no_row(wall):
     out of the card; with the partial mark too the marks stack on the
     footer's left, Open terminal still one line at the footer's right, nothing
     overlapping it. A five-digit count may cut its word, never cover the button."""
-    for width, base in ((944, "demo-2-af_bella"), (960, "demo-2-af_bella"), (1920, "demo-2-af_bella"), (944, "demo-6-af_nova")):
+    for width in (944, 960, 1920):
         for partial in (False, True):
-            page = wall.open(width, 1000, 2, twins(width, partial=partial, base=base))
+            page = wall.open(width, 1000, 2, twins(width, partial=partial))
             pick(page, "comfortable")
             page.wait_for_timeout(SETTLE_MS)
             got = page.evaluate(CHIP_ROW)
@@ -3767,7 +3766,7 @@ def chip_costs_no_row(wall):
                   and not a["overlap"] and a["inFoot"] and a["jumpTall"] <= 30 and a["jumpRight"] == b["jumpRight"] and a["markClear"] >= 4)
             if not partial:
                 ok = ok and abs(a["height"] - b["height"]) <= 0.5
-            wall.check(ok, f"the chip costs no row at {width}{' (with the partial mark)' if partial else ''} ({base.split('-')[-1]})", got)
+            wall.check(ok, f"the chip costs no row at {width}{' (with the partial mark)' if partial else ''}", got)
             page.close()
     # A count past three digits may cut the chip's word, never cover Open terminal or leave the footer.
     page = wall.open(944, 1000, 2, twins(944, chip=12345, partial=True))

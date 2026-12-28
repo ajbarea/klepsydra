@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { contrast, inkOn, markerWidth, mix, readableOn, MARKER_PX, MARKER_WIDE_PX } from "./fleet/contrast.js";
+import { contrast, inkOn, mix, readableOn } from "./fleet/contrast.js";
 import { BAND, BUTTON_BGS, identity } from "./fleet/model.js";
 const PLATE_BG = BAND.plate;
 
@@ -51,16 +51,17 @@ test("every character has both portrait files, and the cast holds nothing else",
   }
 });
 
-// The ten kourai accents: kourai-khryseai shared/src/kourai_common/agents.py `hex_color`.
+// Nine kourai accents: kourai-khryseai shared/src/kourai_common/agents.py `hex_color`.
 const CANON = {
   hephaestus: "#DA8C20", metis: "#C8B464", techne: "#FFC832", dokimasia: "#DA5032", kallos: "#FFDCA0",
-  mneme: "#B496DC", puck: "#009E73", cupid: "#D55E00", aidos: "#56B4E9", aletheia: "#0072B2",
+  mneme: "#B496DC", puck: "#009E73", cupid: "#D55E00", aidos: "#56B4E9",
 };
 
-// The six new accents: Okabe-Ito yellow and reddish purple, kourai cream-gold, moonlit silver-blue
+// The seven new accents: Okabe-Ito yellow and reddish purple, kourai cream-gold, moonlit silver-blue
 // (Hesychia, from her brief), a burnt orange sampled from Hermes's cloak edge (portrait-briefs.md named #E69F00,
-// which is the needs-you amber), and Athena's olive (her brief).
-const ADDED = { chronos: "#F0E442", argos: "#CC79A7", hermes: "#E07B39", elpis: "#F1D2A1", hesychia: "#A9B8D0", athena: "#7A8B3C" };
+// which is the needs-you amber), Athena's olive (her brief),
+// and Aletheia's spring green (#1225): her canon blue is the "working" tone, and dark on the button.
+const ADDED = { chronos: "#F0E442", argos: "#CC79A7", hermes: "#E07B39", elpis: "#F1D2A1", hesychia: "#A9B8D0", athena: "#7A8B3C", aletheia: "#8CE56B" };
 
 test("every character has its accent, and nothing else is in an entry", () => {
   for (const c of Object.values(cast.characters)) {
@@ -91,21 +92,13 @@ test("no new character's accent is a status tone, and Hermes's is clear of the n
   assert.ok(contrast(hermes, "#e69f00") < 1.5 && Math.abs(hue(hermes) - hue("#e69f00")) > 0);
 });
 
-test("each accent's left marker is 3:1 on the button, or widened to 6 px where it is not", () => {
+test("each accent's left marker is 3:1 on the button, at rest and on hover", () => {
   const css = readFileSync(new URL("./fleet/wall.css", import.meta.url), "utf8");
   const token = (name) => css.match(new RegExp(`${name}:\\s*(#[0-9a-f]{6})`, "i"))[1];
   const bgs = [token("--button-bg"), token("--button-hover")];
   assert.deepEqual(bgs, BUTTON_BGS, "the model's button backgrounds are the stylesheet's");
-  const widened = [];
   for (const c of Object.values(cast.characters)) {
-    const low = Math.min(...bgs.map((bg) => contrast(c.accent, bg)));
-    const w = markerWidth(c.accent, bgs);
-    assert.equal(w, low >= 3 ? MARKER_PX : MARKER_WIDE_PX, `${c.name} ${low.toFixed(2)}:1`);
-    if (low < 3) widened.push(c.name);
-  }
-  assert.deepEqual(widened.sort(), ["Aletheia"], "accents under 3:1 on rest or hover");
-  for (const c of Object.values(cast.characters)) {
-    assert.ok(contrast(c.accent, bgs[0]) >= 2.5, `${c.name} stays visible at rest`);
+    for (const bg of bgs) assert.ok(contrast(c.accent, bg) >= 3, `${c.name} on ${bg}: ${contrast(c.accent, bg).toFixed(2)}:1`);
   }
 });
 
