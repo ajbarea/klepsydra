@@ -10615,11 +10615,18 @@ def calm_streams(wall):
     painted(page, "document.querySelectorAll('#water-clock .src').length > 0")
     got = page.evaluate("[document.getElementById('wc-no-rivers').checkVisibility(), document.scrollingElement.scrollHeight - innerHeight]")
     wall.check(got[0] and got[1] <= 0 and not [x for x in page.seen["said"] if x.startswith("pageerror")], "a day with no session says so", [got, page.seen["said"][:3]])
-    gap = {}
+    gap, cards = {}, {}
     for density in ("comfortable", "compact"):
         pick_density(page, density)
+        for key in ("g", "h"):
+            page.hover(f"#water-clock .src[data-focus='src:{key}']", position={"x": 20, "y": 10})
+            page.wait_for_timeout(150)
+            cards[density, key] = page.evaluate("""() => { const t = document.getElementById('wc-tip'), r = t.getBoundingClientRect(), s = document.getElementById('wc-stage').getBoundingClientRect();
+              return { shown: !t.hidden, cut: Math.max(0, s.top - r.top, r.bottom - s.bottom), top: t.contains(document.elementFromPoint(r.left + 80, r.top + 40)) }; }""")
+        page.mouse.move(2, 2)
         gap[density] = page.evaluate("document.getElementById('wc-no-rivers').getBoundingClientRect().top - Math.max(...[...document.querySelectorAll('#water-clock .src')].map((e) => e.getBoundingClientRect().bottom))")
     wall.check(0 <= gap["compact"] <= 80 and gap["comfortable"] <= 80, "and says it right under the rows, in Compact too", gap)
+    wall.check(all(c["shown"] and c["cut"] <= 1 and c["top"] for c in cards.values()), "and the lock's and the headless runs' cards stand whole there, over those words", {" ".join(k): c for k, c in cards.items()})
     page.close()
 
 

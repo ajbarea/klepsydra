@@ -469,8 +469,10 @@ function layout(trimmed = false, trim = 0) {
   // What shows: all of it, as the phone's page scrolls; in the app the window's share, over which the band scrolls.
   const VH = served ? y : Math.min(y, Math.max(room, pinH + LEAST_BAND));
   // Compact never stretches: the room it leaves stays at the foot, on the streams' own ground, and a card may stand in it.
-  // With no stream the rows end where they end, and the words that say so follow them.
-  const foot = S.density === "compact" && S.rivers.length ? Math.max(VH, room) : VH;
+  // A day with no stream leaves it at either size, and the words that say so stand in it, right under the rows.
+  const none = $("#wc-no-rivers"), words = none.offsetHeight;
+  none.style.top = VH + "px";
+  const foot = S.density === "compact" || words ? Math.max(VH + words, room) : VH;
   L = { W, labelW, plotW, H: y, foot, pinH, rows, texRows: tex, base: size.base, strip, lines };
   S.rows = rows;
 

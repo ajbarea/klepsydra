@@ -137,7 +137,7 @@ body[data-view="day"] :is(#wall, #done-strip, #empty, .limits, #queue-file) { di
 #water-clock .band-scroll { position: absolute; left: 0; right: 0; overflow: hidden; scrollbar-width: thin; scrollbar-color: var(--button-line) transparent; }
 #water-clock .band-scroll.is-scrolling { overflow-y: auto; overscroll-behavior: contain; }
 #water-clock .band { position: relative; }
-#water-clock .no-rivers:not([hidden]) { padding: 28px 24px 0 62px; color: var(--text-dim); }
+#water-clock .no-rivers:not([hidden]) { position: absolute; left: 0; right: 0; padding: 28px 24px 0 62px; color: var(--text-dim); }
 
 /* A row's face, and its name on the row's own strip: never on the water, and haloed in the wall's colour where a grid
    line, a flood or a flag passes behind it. */
