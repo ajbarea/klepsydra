@@ -5286,6 +5286,21 @@ his_paste() ( # deliver_now of a long message, on a pane where AJ pastes one as 
   wc -l <"$box.keys"
 )
 check "#1021 review: AJ's own paste, as long as ours, is never sent by the next Enter" "$(his_paste | paste -sd' ')" "held 1"
+# shellcheck disable=SC2329 # deliver_now calls them
+late_took() ( # deliver_now where the box empties after msg_in_box, before a retry Enter
+  box=$work/late.box; : >"$box"; : >"$box.reads"; : >"$box.keys"
+  screen() { echo x >>"$box.reads"; (( $(wc -l <"$box.reads") >= 6 )) && : >"$box"; cat -- "$box"; }
+  plain() { cat; }; input_text() { printf '%s' "$1"; }
+  has_input_box() { :; }; idle_empty() { [[ -z $1 ]]; }; holds_input() { [[ -n $1 ]]; }; busy() { return 1; }
+  t() { case $1 in
+    paste-buffer) printf '[Pasted text #1]' >"$box" ;;
+    display-message) echo %1 ;;
+    send-keys) echo Enter >>"$box.keys" ;;
+  esac; }
+  FLEET_START_WAIT=0 deliver_now %1 "$work/alert-long.txt"
+  wc -l <"$box.keys"
+)
+check "#1233: a late clear after wait_took ends returns sent with one Enter" "$(late_took | paste -sd' ')" "sent 1"
 echo "#515: the context budget: checkpoint, then a fresh session"
 login a; login b; reading a Personal 10 5000; reading b RIT 10 4000
 ctx_file() { # PANE TOKENS STAMP [STATE]: the hook's file for the session live in PANE, one line as the hook writes it

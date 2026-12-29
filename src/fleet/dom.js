@@ -51,7 +51,7 @@ const refresh = (button) => {
   else button.removeAttribute("aria-disabled");
 };
 
-/** Mark `button` waiting on what it needs to know before it can act (+ New session's saved default); off meanwhile, apart from busy and off. */
+/** Mark `button` waiting on what it needs to know before it can act (the +'s saved choices); off meanwhile, apart from busy and off. */
 export function setWaiting(button, waiting) {
   if (waiting) button.dataset.waiting = "1";
   else delete button.dataset.waiting;

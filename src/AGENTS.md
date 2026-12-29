@@ -26,6 +26,7 @@ This list comes from the code. Each part's own comment says how to call it.
 | Live list | `syncChildren` in `src/fleet/dom.js` | a list repainted as its data changes, so a row keeps its focus | a list drawn once |
 | Maker's logo | `MAKER_ICONS` in `src/fleet/icons.js` | the logo of an engine, a model's maker or GitHub | an icon of the app's own |
 | Markdown | `renderMarkdown` in `src/fleet/markdown.js` | renders markdown text as DOM elements using text nodes only | one-line card previews, which use plainText |
+| Menu button | `createMenuButton` in `src/fleet/menu.js` | a button in the bar and the list of actions it opens | a card's own menu, which stays inside its card, or a drawer |
 | Menu's keys | `wireMenuKeys` in `src/fleet/menu.js` | a `role="menu"` list of actions under a button; you write its `role="menuitem"` buttons | a choice that stays on screen |
 | Note | `say` in `src/fleet/dom.js` | a line beside a button that says a result, then clears itself | a call from a button, whose answer writes its own note |
 | Palette | `wear` in `src/fleet/palette.js` | the colors of every surface, text and accent, worn by a page as tokens | a status color, which no palette changes |
@@ -53,7 +54,6 @@ These still exist in several versions. The issue decides which one stays.
 | Times, lengths, dates | #1126 | `clockAt` in `src/fleet/chips.js` for a time of day |
 | Empty, failed and out-of-date states | #1128 | nothing chosen yet |
 | Folding rows | #1073, #1076 | `wn-day` in `src/fleet/whatsnew.js` |
-| New session menu | #1075 | the design in the issue |
 | Buttons, on/off switches, chips, dialogs, header pop-ups, spacing | #1125 | the nearest one in the same view |
 
 ## Not by hand (checked)

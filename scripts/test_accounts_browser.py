@@ -338,20 +338,20 @@ def settings_reset_undo_and_live(wall):
 def an_account_leaves_while_in_use(wall):
     """Its reading goes while its switch is saving, or between a Reset and its
     Undo: nothing breaks, the save lands, and it is as it was left once it is back."""
-    page = accounts_open(wall)
+    page = accounts_open(wall, before=lambda p: p.clock.install())
     page.evaluate("""() => { const save = window.__answers.set_account_shown;
       window.__answers.set_account_shown = (a) => new Promise((r) => setTimeout(() => r(save(a)), 400)); }""")
     gone = "(a) => { window.__all ??= window.__usage; window.__usage = window.__all.filter((r) => r.account !== a); }"
-    reread = "() => document.getElementById('new-kind').click()"  # the menu reads the usage again as it opens
+    reread = lambda: page.clock.fast_forward(60_000)  # noqa: E731  the wall reads the usage again each minute
     page.click(tog(TEAM))
     page.evaluate(gone, TEAM)
-    page.evaluate(reread)
+    reread()
     page.wait_for_function("window.__off.length === 1")
     page.wait_for_timeout(300)
     m = page.evaluate(ROWS)
     wall.check([r["id"] for r in m["rows"]] == [f"account-{a}" for a in ORDER[:3]] and m["stage"] == ORDER[:3], "an account gone while it saves leaves the page and the preview", m)
     page.evaluate("window.__usage = window.__all")
-    page.evaluate(reread)
+    reread()
     page.wait_for_selector(f"#row-account-{TEAM}:not([hidden])")
     page.wait_for_timeout(300)
     m = page.evaluate(ROWS)
@@ -363,7 +363,7 @@ def an_account_leaves_while_in_use(wall):
     page.wait_for_function("window.__off.length === 0")
     page.wait_for_timeout(500)
     page.evaluate(gone, AGY)
-    page.evaluate(reread)
+    reread()
     page.wait_for_timeout(300)
     page.click("#sec-accounts .bulk-undo")
     page.wait_for_function("window.__off.length === 2", timeout=5000)
@@ -371,7 +371,7 @@ def an_account_leaves_while_in_use(wall):
     said = page.locator("#sec-accounts .settings-head").inner_text()
     wall.check(sorted(page.evaluate("window.__off")) == sorted([AGY, TEAM]) and "not brought back" not in said, "Undo hides again an account whose row has gone, and says no more", said)
     page.evaluate("window.__usage = window.__all")
-    page.evaluate(reread)
+    reread()
     page.wait_for_selector(f"#row-account-{AGY}:not([hidden])")
     page.click(".settings-foot .bulk-reset")
     page.wait_for_selector(".reset-dialog[open]")
@@ -388,12 +388,12 @@ def an_account_leaves_while_in_use(wall):
 def names_that_match_or_run_long(wall):
     """Two personal accounts are numbered on the meter and in Settings alike; long names keep the window small."""
     twins = [{**r, "label": "Personal"} if r["account"] == TEAM else r for r in usage()]
-    page = open_settings(wall, 1920, 1000, init=settings_init() + f"window.__usage = {json.dumps(twins)};")
+    page = open_settings(wall, 1920, 1000, init=settings_init() + f"window.__usage = {json.dumps(twins)};", before=lambda p: p.clock.install())
     page.wait_for_selector(f"#row-account-{AGY}")
     labels = [r["label"] for r in page.evaluate(ROWS)["rows"]][2:]
     wall.check(sorted(labels) == ["Claude · Personal 1", "Claude · Personal 2"], "two personal accounts have two names in Settings", labels)
     page.evaluate("window.__usage = window.__usage.map((r) => (r.label === 'Personal' ? { ...r, label: 'Quarry Works ' + r.account.slice(-2) } : r))")
-    page.evaluate("() => document.getElementById('new-kind').click()")
+    page.clock.fast_forward(60_000)  # the wall reads the usage again each minute
     page.wait_for_timeout(400)
     marks = page.evaluate("[...document.querySelectorAll('#settings .settings-rows[data-section=accounts] .mono, .st-meter .mono')].map((m) => m.textContent)")
     wall.check(len(marks) == 4, "an account whose organisation is renamed wears its new letters, in its row and the preview", marks)

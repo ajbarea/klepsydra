@@ -1354,7 +1354,7 @@ HEAD = """() => {
 # Where the wall stands, for a key and a click to be compared by.
 STANDS = """() => ({
   view: document.body.dataset.view,
-  open: [...document.querySelectorAll('dialog[open]')].map((d) => d.id),
+  open: [...document.querySelectorAll('dialog[open], .session-menu:not([hidden])')].map((d) => d.id),
   full: document.querySelector('dialog[open] .side-expand')?.getAttribute('aria-pressed') === 'true',
   settings: !document.getElementById('settings').hidden,
   searching: document.activeElement?.id === 'settings-search-input', search: document.getElementById('settings-search-input')?.value ?? '',
@@ -1369,7 +1369,7 @@ NAMES = """() => [...document.querySelectorAll('button, input')].filter((b) => {
 }).flatMap((b) => {
   const cap = [...b.querySelectorAll('kbd')].filter((k) => getComputedStyle(k).display !== 'none').map((k) => k.textContent);
   const aria = (b.getAttribute('aria-keyshortcuts') ?? '').split(' ').filter(Boolean);
-  const says = [...new Set([...cap, ...(b.dataset.tip && b.dataset.tipKey ? [b.dataset.tipKey] : []), ...aria].map((k) => ({ Esc: 'Escape', 'Ctrl+,': 'Control+,' })[k] ?? k))];
+  const says = [...new Set([...cap, ...(b.dataset.tip && b.dataset.tipKey ? [b.dataset.tipKey] : []), ...aria].map((k) => ({ Esc: 'Escape', 'Ctrl+,': 'Control+,', Plus: '+' })[k] ?? k))];
   const row = b.closest('.ny-row') ? '.ny-row[aria-current="true"] ' : b.closest('dialog') ? `#${b.closest('dialog').id} ` : '';
   return says.length ? [[b.id ? `#${b.id}` : `${row}.${b.classList[0]}`, says]] : [];
 })"""
@@ -1386,6 +1386,7 @@ def keys_do_what_they_say(run, browser, port, needs, layout, ours=lambda state: 
         page.evaluate("""(text) => {
           const back = document.getElementById('settings-back');
           if (back?.checkVisibility()) { document.getElementById('settings-search-clear').click(); back.click(); }
+          document.querySelector('.bar [aria-haspopup=menu][aria-expanded=true]')?.click();
           for (const d of document.querySelectorAll('dialog[open]')) {
             if (d.querySelector('.side-expand')?.getAttribute('aria-pressed') === 'true') d.querySelector('.side-expand').click();
             d.querySelector('.side-close')?.click();

@@ -122,7 +122,9 @@ def watch(page):
     seen = {"asked": [], "done": set(), "said": []}
     page.on("request", lambda r: seen["asked"].append(r.url))
     page.on("requestfinished", lambda r: seen["done"].add(r.url))
-    page.on("requestfailed", lambda r: seen["said"].append(f"failed {r.url}: {r.failure}"))
+    # A player stops the fetch of its own clip once it has enough, or is no longer seen: no fault. A clip that is missing answers 404, which the console says.
+    own = lambda r: r.url.endswith(".webm") and "ERR_ABORTED" in (r.failure or "")  # noqa: E731
+    page.on("requestfailed", lambda r: own(r) or seen["said"].append(f"failed {r.url}: {r.failure}"))
     page.on("console", lambda m: m.type in ("error", "warning") and seen["said"].append(f"{m.type}: {m.text}"[:300]))
     page.on("pageerror", lambda e: seen["said"].append(f"pageerror: {e}"[:300]))
     page.seen = seen
@@ -218,11 +220,9 @@ class Wall:
             )
         page.goto(f"http://127.0.0.1:{self.port}/src/wall.html?demo={cards}{query}")
         painted(page, f"document.querySelectorAll('#wall > .card').length === {cards}")
-        # In the app the bar shows + New session with its caret and an account badge; the fit must hold with them.
+        # In the app the bar shows the +; the fit must hold with it.
         page.evaluate(
             "document.getElementById('new-session').hidden = false;"
-            " document.getElementById('new-kind').hidden = false;"
-            " Object.assign(document.querySelector('#new-session .mono'), { hidden: false, textContent: 'RIT' });"
             " dispatchEvent(new Event('resize'))"
         )
         page.wait_for_timeout(SETTLE_MS)
@@ -3475,6 +3475,12 @@ def pixel(page, x, y):
     return png_rgb(page.screenshot(clip={"x": x, "y": y, "width": 1, "height": 1}))[2][0][0]
 
 
+def contrast_of(ink, ground):
+    """WCAG contrast of two solid colours as getComputedStyle writes them."""
+    lo, hi = sorted(luminance([int(x) for x in re.findall(r"\d+", c)[:3]]) for c in (ink, ground))
+    return (hi + 0.05) / (lo + 0.05)
+
+
 def text_reads(wall, page, lane):
     """The text around a loop card reads with him there. His smoke drifts on
     behind the nameplate (AJ, 12-03), so the name, epithet and task hold their
@@ -4199,7 +4205,7 @@ def orchestrator_as_large_as_they(wall):
 
     poor, plain = {}, []
     for scheme in ("dark", "light"):
-        for n, width, height, density, face in ((6, 961, 1030, "auto", "am_michael"), (4, 961, 1030, "auto", "bf_emma"), (4, 1280, 800, "auto", "am_michael"), (4, 700, 1000, "comfortable", "am_michael")):
+        for n, width, height, density, face in ((6, 961, 1030, "auto", "am_michael"), (4, 961, 1030, "auto", "bf_emma"), (4, 1280, 800, "auto", "am_michael"), (4, 1280, 784, "auto", "am_michael"), (4, 700, 1000, "comfortable", "am_michael")):
             page = working_wall(wall, n, width, height, density, scheme=scheme, face=face, scale=2)
             low = ringed_low(page)
             if low:
@@ -5953,6 +5959,7 @@ def empty_state(wall):
                 lit,
             )
             page.locator("#new-session").click()
+            page.keyboard.press("Enter")
             page.wait_for_timeout(200)
             sent = [page.evaluate(ACTIONS)[1:], page.locator("#room-toast .rt-text").all_inner_texts()]
             wall.check(sent == [[["launch_session", {}]], []], "+ New session sends one launch, and one that worked leaves no message, nor Ignite's", sent)
@@ -6066,9 +6073,12 @@ def one_launch_at_a_time(wall):
         )
         off = f"document.getElementById('{second}').getAttribute('aria-disabled')"
         page.locator(f"#{first}").click()
+        if first == "new-session":
+            page.keyboard.press("Enter")
         page.wait_for_timeout(100)
         held = page.evaluate(off)
         page.locator(f"#{second}").click(force=True)
+        page.keyboard.press("Enter")
         page.wait_for_timeout(100)
         sent = len(calls(page, "launch_session")) + len(calls(page, "recover_fleet"))
         page.evaluate("window.__done('ok')")
@@ -7787,12 +7797,15 @@ def drag(page, grip, to_x, steps=15):
 
 def ledger_docks_wide_and_is_a_dialog_narrow(wall):
     """At 1920 the Ledger button docks the Ledger beside the wall, which gives
-    up its room; at 945 it is a 600 px modal dialog. Either way it opens with
-    focus on its title and Esc shuts it with focus back on the button."""
-    for width, modal in ((1920, False), (945, True)):
+    up its room; at 945, where More holds the button, and at 860 it is a 600 px modal dialog.
+    Either way it opens with focus on its title and Esc shuts it with focus back on the button pressed."""
+    for width, modal, button in ((1920, False, "ledger-open"), (945, True, "more-open"), (860, True, "ledger-open")):
         page = wall.open(width, 1000, 16 if width == 1920 else 8)
-        page.focus("#ledger-open")
+        page.focus(f"#{button}")
         page.keyboard.press("Enter")
+        if button == "more-open":
+            page.focus("#more-menu [data-for=ledger-open]")
+            page.keyboard.press("Enter")
         page.wait_for_selector(LEDGER_READ)
         page.wait_for_timeout(SETTLE_MS)
         st = page.evaluate(LEDGER_STATE)
@@ -7808,7 +7821,7 @@ def ledger_docks_wide_and_is_a_dialog_narrow(wall):
         page.wait_for_function(LEDGER_SHUT)
         shut = page.evaluate(LEDGER_STATE)
         wall.check(
-            shut["active"] == "ledger-open" and not shut["docked"] and shut["view"] == "shut",
+            shut["active"] == button and not shut["docked"] and shut["view"] == "shut",
             f"at {width} px Esc shuts the Ledger, the wall gets its room back and focus returns to the button",
             shut,
         )
@@ -9063,194 +9076,470 @@ def ns_open(wall, width=1920, height=1000, agy=AGY, engines=ENGINES, prefs=None,
     return page
 
 
-MENU_ROWS = "[...document.querySelectorAll('#new-menu .eng')].map((e) => e.querySelector('.eng-name').textContent)"
-FOCUS_KEY = "document.activeElement === document.body ? 'body' : (document.activeElement.dataset.fk || document.activeElement.id)"
+NEW_LINES = """() => [...document.querySelectorAll('#new-menu [role=menuitem]')].map((e) => [e.dataset.state, e.querySelector('.new-name').textContent, e.querySelector('.new-on').textContent,
+  [...e.querySelectorAll('.new-room > *')].map((x) => x.textContent).filter(Boolean).join(' ').replace(/ (resets|back) .*/, ' $1')])"""
+NEW_AT = "document.activeElement === document.body ? 'body' : (document.activeElement.querySelector('.new-name')?.textContent ?? document.activeElement.id)"
+HELIUM = [{"id": f"{b}-{w.lower()}", "label": f"{n} ({w})", "group": "gemini"}
+          for b, n, ws in (("gemini-helium", "Gemini Helium", ("High", "XHigh", "Medium", "Low")), ("gemini-carbon", "Gemini Carbon", ("Medium", "Low")))
+          for w in ws] + [{"id": "orchestrator", "label": "Orchestrator", "group": "gemini"}]
 
 
-def new_session_menu(wall):
-    """+ New session (#440, Variant A) on the desktop snapshot, which carries no
-    readings: room comes from read_usage, accounts from the launcher's engine
-    list, the default and last used from prefs.json. The main button names the
-    default engine; the caret lists the others, Recommended first; focus stays
-    on what the keyboard pressed through every redraw, and Escape returns it to
-    the caret. Set $KLEPSYDRA_NS_SHOTS=1 for shots under shots/<date>/."""
-    # The desktop snapshot has no usage; the menu's room is read_usage's.
-    page = ns_open(wall, prefs={"default": None, "last": f"claude:{RIT}"})
+def new_session_list(wall):
+    """The bar's + (#1075): it opens a list of the engines and starts nothing by
+    itself; one click on a line, or Enter on the first, starts a session on what
+    Settings saved for it. The list is made of what the wall already holds: an
+    opening asks the app nothing. The keyboard, a pointer and a screen reader all
+    work it, and a list that is open keeps its lines where they are."""
+    starts = lambda page: calls(page, "launch_session")  # noqa: E731
+    rit = {"default": None, "last": f"claude:{RIT}"}
+    page = ns_open(wall, agy=HELIUM, prefs={**rit, "choices": {f"claude:{PERSONAL}": {"model": "opus", "effort": "max"}}})
     wall.check("usage" not in page.snapshot, "the desktop snapshot carries no readings", list(page.snapshot))
-    btn = page.locator("#new-session")
-    wall.check(btn.inner_text().split() == ["New", "Claude", "session", "RIT"] and btn.get_attribute("data-tip") == "Claude on RIT: 72% of the week left",
-               "the button names the engine last started and its account, its room in the tooltip (the week binds)", [btn.inner_text(), btn.get_attribute("data-tip")])
-    btn.click()
-    page.wait_for_timeout(200)
-    icons = page.evaluate("[...document.querySelectorAll('#new-session .ico svg, #new-menu .ico svg')].map((s) => s.namespaceURI === 'http://www.w3.org/2000/svg' && s.getBoundingClientRect().width > 0)")
-    wall.check(len(icons) >= 1 and all(icons), "the engine's logo draws on the button", icons)
-    wall.check(calls(page, "launch_session") == [["launch_session", {"engine": "claude", "account": RIT}]],
-               "the main button launches the default engine on its account", calls(page, "launch_session"))
-
-    # Keyboard: Enter on the caret opens the menu with focus on its first row.
-    page.focus("#new-kind")
+    button = page.locator("#new-session")
+    said = [button.get_attribute("aria-label"), button.get_attribute("aria-haspopup"), button.get_attribute("aria-expanded"), button.get_attribute("aria-keyshortcuts"), button.inner_text()]
+    wall.check(said == ["New session", "menu", "false", "Plus", ""], "one + with a name, a menu and a key", said)
+    page.evaluate("window.__calls.length = 0")
+    button.click()
+    got = page.evaluate(NEW_LINES)
+    wall.check(got == [["go", "Claude on RIT", "Default model and effort", "72% left week · resets"], ["go", "Claude on Personal", "Opus, Max effort", "43% left week · resets"],
+                       ["go", "Antigravity", "Gemini Helium, High effort", "68% left week · resets"], ["go", "Copilot", "Auto model", "no reading yet"]],
+               "a line an engine: the last used first, then the gauge's order, each with its model, effort and room", got)
+    wall.check([page.evaluate(NEW_AT), button.get_attribute("aria-expanded")] == ["Claude on RIT", "true"], "it opens on its first line", page.evaluate(NEW_AT))
+    lit = page.evaluate("(() => { const [a, b] = document.querySelectorAll('#new-menu [role=menuitem]'); return [getComputedStyle(a).backgroundColor, getComputedStyle(b).backgroundColor]; })()")
+    wall.check(lit[0] != lit[1], "which is seen to be selected, opened with the mouse too", lit)
+    wall.check(page.evaluate(ACTIONS) == [] and page.evaluate("window.__calls") == [], "opening starts nothing and asks the app nothing", page.evaluate("window.__calls"))
+    tree = page.locator("#new-menu").aria_snapshot()
+    wall.check('menu "New session"' in tree and 'menuitem "Claude on Personal Opus, Max effort 43% left week' in tree, "a screen reader gets a named menu, each line whole", tree)
     page.keyboard.press("Enter")
-    page.wait_for_timeout(300)
-    rows = page.evaluate(MENU_ROWS)
-    wall.check(rows == ["Antigravity", "Claude on Personal", "Copilot"],
-               "the menu lists the other engines, the free-first Recommended one first, never the default", rows)
-    wall.check(page.evaluate(FOCUS_KEY) == "h:agy", "opening puts focus on the first row", page.evaluate(FOCUS_KEY))
-    personal = page.locator("#new-menu .eng", has_text="Claude on Personal")
-    wall.check(personal.locator(".room b").inner_text() == "43%" and personal.locator(".room-detail").inner_text().startswith("week · resets "),
-               "an account's room is the reconciled reading's binding window, one row however many sessions", personal.locator(".room").inner_text())
-    page.focus(f"#new-menu [data-fk='h:claude:{PERSONAL}']")
-    page.keyboard.press("Enter")
-    page.wait_for_timeout(200)
-    wall.check(page.evaluate(FOCUS_KEY) == f"h:claude:{PERSONAL}" and personal.locator(".eng-h").get_attribute("aria-expanded") == "true",
-               "Enter on a row opens it and focus stays on it through the redraw", page.evaluate(FOCUS_KEY))
-    send(page, page.snapshot)
-    wall.check(page.evaluate(FOCUS_KEY) == f"h:claude:{PERSONAL}", "a snapshot arriving while the menu is open keeps focus", page.evaluate(FOCUS_KEY))
-    models = page.evaluate("[...document.querySelectorAll('#new-menu .eng.open .model-name')].map((e) => e.textContent)")
-    wall.check(models == ["Opus", "Sonnet", "Fable"], "Claude's row offers its models", models)
-    page.focus(f"#new-menu [data-fk='m:claude:{PERSONAL}:sonnet']")
-    page.keyboard.press("Space")
     page.wait_for_timeout(150)
-    wall.check(page.evaluate(FOCUS_KEY) == f"m:claude:{PERSONAL}:sonnet", "picking a model keeps focus on it", page.evaluate(FOCUS_KEY))
+    wall.check(starts(page) == [["launch_session", {"engine": "claude", "account": RIT}]] and page.locator("#new-menu").is_hidden() and page.evaluate(NEW_AT) == "new-session",
+               "Enter starts the first, shuts the list and gives the focus back", [starts(page), page.evaluate(NEW_AT)])
+
+    # Two clicks for any engine, on what is saved for it.
+    for name, want in (("Claude on Personal", {"engine": "claude", "account": PERSONAL, "model": "opus", "effort": "max"}), ("Antigravity", {"engine": "agy", "model": "gemini-helium-high"}), ("Copilot", {"engine": "copilot"})):
+        page.click("#new-session")
+        page.click(f"#new-menu [role=menuitem]:has-text('{name}')")
+        page.wait_for_timeout(150)
+        wall.check(starts(page)[-1][1] == want, f"two clicks start {name}", starts(page)[-1])
+
+    # The keyboard alone: the key, the arrows, round the ends, and out.
+    page.evaluate("document.activeElement.blur()")
+    page.keyboard.press("+")
+    seen = [page.evaluate(NEW_AT)]
+    for key in ("ArrowDown", "End", "ArrowDown", "ArrowUp", "Home"):
+        page.keyboard.press(key)
+        seen.append(page.evaluate(NEW_AT))
+    wall.check(seen == ["Claude on RIT", "Claude on Personal", "Copilot", "Claude on RIT", "Copilot", "Claude on RIT"], "+ opens it, the arrows go round it", seen)
     page.keyboard.press("Escape")
+    wall.check(page.locator("#new-menu").is_hidden() and page.evaluate(NEW_AT) == "new-session", "Escape shuts it, back on the button", page.evaluate(NEW_AT))
+    seen = []
+    for key in ("ArrowUp", "ArrowDown", "Enter", "Space"):
+        page.keyboard.press(key)
+        seen.append(page.evaluate(NEW_AT))
+        page.keyboard.press("Escape")
+    wall.check(seen == ["Copilot"] + ["Claude on RIT"] * 3, "on the button Up opens it on the last line, Down, Enter and Space on the first", seen)
+    n = len(starts(page))
+    page.keyboard.down("Enter")  # held: the repeats must not start the first line
+    for _ in range(3):
+        page.keyboard.down("Enter")
+    page.keyboard.up("Enter")
+    page.wait_for_timeout(100)
+    wall.check(len(starts(page)) == n and page.locator("#new-menu").is_visible(), "Enter held on the button opens it and starts nothing", len(starts(page)) - n)
+    page.keyboard.press("Escape")
+    page.keyboard.press("ArrowDown")
+    for _ in range(4):  # held on a line: one start, and the button it gives the focus back to does not open the list again
+        page.keyboard.down("Enter")
+        page.wait_for_timeout(60)
+    page.keyboard.up("Enter")
+    page.wait_for_timeout(100)
+    wall.check(len(starts(page)) == n + 1 and page.locator("#new-menu").is_hidden(), "Enter held on a line starts one session, and leaves the list shut", len(starts(page)) - n)
+
+    # One line is marked at a time: the pointer's, which Enter then starts.
+    page.keyboard.press("Enter")
+    page.hover("#new-menu [role=menuitem]:has-text('Antigravity')")
+    wall.check(page.evaluate(NEW_AT) == "Antigravity", "the line under the pointer is the selected one", page.evaluate(NEW_AT))
+    send(page, page.snapshot)
+    wall.check(page.evaluate(NEW_AT) == "Antigravity" and page.locator("#new-menu").is_visible(), "a snapshot leaves an open list and its selection alone", page.evaluate(NEW_AT))
+    page.mouse.click(700, 980)
+    wall.check(page.locator("#new-menu").is_hidden(), "a press outside shuts it", None)
+    page.close()
+
+    # A reading that comes while it is open: the minute's own read, on the page's clock.
+    here = {**ENGINES, "claude": [RIT]}  # the other account has a reading and no login: with the reading it goes
+    page = open_app(wall, init=(f"window.__agy = {json.dumps(AGY)}; window.__engines = {json.dumps(here)}; window.__usage = {json.dumps(readings())}; window.__nsprefs = {json.dumps(rit)};"),
+                    before=lambda p: p.clock.install())
+    page.wait_for_timeout(300)
+    page.click("#new-session")
+    before = [r[1] for r in page.evaluate(NEW_LINES)]
+    page.evaluate("""(p) => { window.__usage = window.__usage.filter((r) => r.account !== p).map((r) => (r.label === 'RIT-CS-DQL' ? { ...r, written_at: r.written_at + 60, observed_at: r.observed_at + 60, windows: { five_hour: { used_percentage: 100, resets_at: r.written_at + 9000 } } } : r)); }""", PERSONAL)
+    page.clock.fast_forward(61_000)
+    page.wait_for_function("document.querySelector('#new-menu [role=menuitem]').dataset.state === 'out'")
+    got = page.evaluate(NEW_LINES)
+    wall.check([r[1] for r in got] == ["Claude", *before[1:]] and got[0][3].startswith("Out until") and page.evaluate(NEW_AT) == "Claude", "a line whose room ran out says so in its place, still selected", got)
+    gone = page.locator("#new-menu [role=menuitem]:has-text('Claude on Personal')")
+    gone.click(force=True)
+    wall.check(gone.get_attribute("aria-disabled") == "true" and page.locator("#settings").is_hidden() and page.seen["said"] == [], "a line whose engine went keeps its place and does nothing", page.seen["said"])
+    page.focus("#new-menu [role=menuitem]")
+    page.keyboard.press("Enter")
+    page.click("#new-menu [role=menuitem]", force=True)
     page.wait_for_timeout(150)
-    wall.check(page.locator("#new-menu").is_hidden() and page.evaluate(FOCUS_KEY) == "new-kind", "Escape closes the menu and returns focus to the caret",
-               page.evaluate(FOCUS_KEY))
+    wall.check(starts(page) == [] and page.locator("#new-menu").is_visible() and page.locator("#new-menu [role=menuitem]").first.get_attribute("aria-disabled") == "true",
+               "a line that is out can be reached and starts nothing", starts(page))
+    page.keyboard.press("Escape")
+    page.keyboard.press("Enter")
+    got = page.evaluate(NEW_LINES)
+    wall.check(got[0][0] == "go" and got[-1][:2] == ["out", "Claude"] and len(got) == 3, "opened again, what can start comes first and what is out stays listed", got)
     page.close()
 
-    # agy: models in their quota groups; a spent group's models are off; Start sends the model.
-    page = ns_open(wall, usage=readings(claude_gpt=100))
-    page.click("#new-kind")
-    page.wait_for_timeout(250)
-    groups = page.evaluate("[...document.querySelectorAll('#new-menu .eng.open .mgrp')].map((e) => e.textContent)")
-    wall.check(len(groups) == 2 and groups[0] == "Gemini · 74% of the session, 68% of the week" and groups[1].startswith("Claude & GPT · spent, back "),
-               "agy's models sit under their quota groups, each with its room", groups)
-    off = page.evaluate("[...document.querySelectorAll('#new-menu .eng.open .model input')].map((i) => i.disabled)")
-    wall.check(off == [False, False, False, True, True, True], "only the spent group's models are off", off)
-    wall.check("leaving agy" not in page.locator("#new-menu").inner_text(), "no stale 'leaving agy today' note", None)
-    page.click("#new-menu .model:has(input[value='gemini-3.8-flash-low'])")
-    page.click("#new-menu .eng.open .eng-start")
-    page.wait_for_timeout(200)
-    wall.check(calls(page, "launch_session") == [["launch_session", {"engine": "agy", "model": "gemini-3.8-flash-low"}]] and page.locator("#new-menu").is_hidden(),
-               "Start sends one launch of agy on the model picked and closes the menu", calls(page, "launch_session"))
-    # The default is a setting: the menu names it and leads to its row, which changes the button.
-    page.click("#new-kind")
-    page.wait_for_timeout(250)
-    wall.check(page.inner_text("#new-menu .mfoot-why").startswith("Default: "), "the menu says what the button starts, and why", page.inner_text("#new-menu .mfoot-why"))
-    page.click("#new-menu .eng-settings")
-    page.wait_for_timeout(200)
-    got = page.evaluate("[!document.getElementById('settings').hidden, document.activeElement.closest('.settings-row')?.dataset.rowId, document.querySelector('#new-menu:popover-open') === null]")
-    wall.check(got == [True, "new_session_default", True], "Change the default opens Settings on its row, the menu shut", got)
-    got = page.evaluate("[...document.querySelectorAll('.settings-nav [aria-current]')].map((a) => a.dataset.section)")
-    wall.check(got == ["sessions"], "the tab marked is that row's section", got)
-    page.select_option("#row-new_session_default select", "copilot")
-    page.wait_for_timeout(200)
-    page.click("#settings-back")
-    wall.check(calls(page, "set_new_session_default") == [["set_new_session_default", {"id": "copilot"}]] and "New Copilot session" in page.inner_text("#new-session"),
-               "a default chosen there is saved in the app's prefs and the button names it", [calls(page, "set_new_session_default"), page.inner_text("#new-session")])
+    # agy's room is its model's own quota group.
+    page = ns_open(wall, usage=readings(claude_gpt=100), prefs={"default": "agy", "last": None, "choices": {"agy": {"model": "claude-sonnet-4-6"}}})
+    page.click("#new-session")
+    got = page.evaluate(NEW_LINES)[0]
+    wall.check(got[:3] == ["go", "Antigravity", "Gemini 3.8 Flash, High effort"] and got[3].startswith("68% left"), "a saved model whose quota is spent gives way to one that has room, and the line says which", got)
     page.close()
 
-    # The saved default is judged before the button acts: a click while the engine list is
-    # still on its way starts nothing, then the button names the saved engine.
+    # Off until the saved choices are read, a file's read; an engine still being asked about holds up no other, and
+    # keeps the default's place, so Enter starts no other for it. One launch at a time, through any repaint.
     page = open_app(wall, init=(f"window.__agy = {json.dumps(AGY)}; window.__engines = {json.dumps(ENGINES)};"
                                 f"window.__usage = {json.dumps(readings())}; window.__enginesHold = new Promise((r) => (window.__enginesCome = r));"
-                                "window.__nsprefs = { default: 'copilot', last: null };"))
+                                "window.__nsprefs = new Promise((r) => (window.__prefsCome = () => r({ default: 'copilot', last: null })));"))
     page.wait_for_timeout(200)
     early = page.get_attribute("#new-session", "aria-disabled")
     page.click("#new-session", force=True)  # Playwright waits on an aria-disabled button
-    page.wait_for_timeout(150)
-    page.evaluate("window.__enginesCome()")
-    page.wait_for_timeout(300)
-    wall.check(early == "true" and calls(page, "launch_session") == [] and "New Copilot session" in page.inner_text("#new-session")
-               and page.get_attribute("#new-session", "aria-disabled") is None,
-               "until the saved default can be judged the button is off and a click starts nothing; then it names it",
-               [early, calls(page, "launch_session"), page.inner_text("#new-session")])
-    # One launch at a time, through any repaint: a launch still running keeps the button off.
-    page.evaluate("() => { window.__launchHold = new Promise(() => {}); }")  # returning the promise would wait on it
+    page.evaluate("document.activeElement.blur()")
+    page.keyboard.press("+")
+    page.wait_for_timeout(100)
+    shut = page.locator("#new-menu").is_hidden()
+    page.evaluate("window.__prefsCome()")
+    page.wait_for_function("!document.getElementById('new-session').hasAttribute('aria-disabled')")
+    wall.check([early, shut] == ["true", True], "off, by click and by key, until the saved choices are read", [early, shut])
     page.click("#new-session")
-    page.wait_for_timeout(150)
-    page.click("#new-kind", force=True)  # off while the launch runs; the menu still opens, and repaints the button
-    page.wait_for_timeout(250)
-    page.keyboard.press("Escape")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(100)
+    got = page.evaluate(NEW_LINES)
+    wall.check(got[0][:3] == ["wait", "Copilot", "Checking whether Copilot is installed…"] and got[1][0] == "go" and starts(page) == [] and page.locator("#new-menu").is_visible(),
+               "a default still being asked about stands first and starts nothing, and the others can start", [got, starts(page)])
+    page.evaluate("window.__enginesCome()")
+    page.wait_for_function("document.querySelector('#new-menu [role=menuitem]').dataset.state === 'go'")
+    wall.check(page.evaluate(NEW_AT) == "Copilot", "it is ready in its place, still selected", page.evaluate(NEW_LINES))
+    page.evaluate("() => { window.__launchHold = new Promise(() => {}); }")  # returning the promise would wait on it
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(100)
     page.click("#new-session", force=True)
+    send(page, page.snapshot)
     page.wait_for_timeout(150)
-    wall.check(len(calls(page, "launch_session")) == 1 and page.get_attribute("#new-session", "aria-disabled") == "true",
-               "a repaint while a launch runs never turns the button back on", calls(page, "launch_session"))
+    wall.check(len(starts(page)) == 1 and page.get_attribute("#new-session", "aria-disabled") == "true" and page.locator("#new-menu").is_hidden(),
+               "while a launch runs the + stays off", starts(page))
     page.close()
 
-    # Missing engines stay listed, off, with the step that fixes them; agy failing is an error, not a sign-in.
-    page = ns_open(wall, agy=None, engines={"claude": [RIT], "agy": False, "copilot": False})
-    page.click("#new-kind")
-    page.wait_for_timeout(250)
-    copilot = page.locator("#new-menu .eng", has_text="Copilot")
-    wall.check(copilot.locator(".eng-acct").inner_text() == "Not installed on this PC" and copilot.locator(".eng-start:visible").count() == 0,
-               "no agy or Copilot: each is listed off, nothing to start", copilot.inner_text())
-    copilot.locator(".eng-fix").click()
-    page.wait_for_timeout(150)
-    wall.check(copilot.locator(".eng-step code").inner_text() == "npm install -g @github/copilot" and copilot.locator(".eng-fix").get_attribute("aria-expanded") == "true",
-               "How to install shows the one command", copilot.locator(".eng-step").inner_text())
-    personal = page.locator("#new-menu .eng", has_text="Claude on Personal")
-    wall.check(personal.locator(".eng-acct").inner_text() == "Installed, not signed in" and personal.locator(".eng-fix").inner_text() == "Sign in",
-               "an account with readings but no login here offers Sign in", personal.inner_text())
+    # The default is an account with no reading: it stands first while the launcher is asked, and Enter starts no other.
+    one = [r for r in readings() if r["account"] != RIT]
+    page = open_app(wall, init=(f"window.__engines = {json.dumps(ENGINES)}; window.__agy = {json.dumps(AGY)}; window.__usage = {json.dumps(one)}; window.__nsprefs = {json.dumps({'default': f'claude:{RIT}', 'last': None})};"
+                                "window.__enginesHold = new Promise((r) => (window.__enginesCome = r));"))
+    page.wait_for_function("!document.getElementById('new-session').hasAttribute('aria-disabled')")
+    page.wait_for_timeout(200)
+    page.click("#new-session")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(100)
+    early, sent = [r[:3] for r in page.evaluate(NEW_LINES)][:2], starts(page)
+    page.evaluate("window.__enginesCome()")
+    page.wait_for_function("document.querySelector('#new-menu [role=menuitem]').dataset.state === 'go'")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(100)
+    wall.check(early[0] == ["wait", "Claude", "Checking which accounts are here…"] and early[1][:2] == ["go", "Claude on Personal"] and sent == [] and starts(page) == [["launch_session", {"engine": "claude", "account": RIT}]],
+               "a default account with no reading waits in its place, then Enter starts that one", [early, sent, starts(page)])
     page.close()
-    page = open_app(wall, init=(f"window.__engines = {json.dumps(ENGINES)}; window.__usage = {json.dumps(readings())};"
-                                "window.__agyError = 'agy models did not answer.';"))
+
+    # The saved account turns out to be gone while the list is open: its line says so, no other account takes it, and Settings names no id.
+    third = "00000000-0000-4000-8000-0000000000c3"
+    page = open_app(wall, init=(f"window.__engines = {json.dumps({**ENGINES, 'claude': [third, RIT]})}; window.__nsprefs = {json.dumps({'default': f'claude:{PERSONAL}', 'last': f'claude:{RIT}'})};"
+                                "window.__enginesHold = new Promise((r) => (window.__enginesCome = r));"))
+    page.wait_for_function("!document.getElementById('new-session').hasAttribute('aria-disabled')")
+    page.click("#new-session")
+    early = [r[:3] for r in page.evaluate(NEW_LINES)][:2]
+    page.evaluate("window.__enginesCome()")
+    page.wait_for_function("document.querySelector('#new-menu [data-state=gone]')")
+    page.keyboard.press("Enter")
+    got, keys = [r[:3] for r in page.evaluate(NEW_LINES)], page.evaluate("[...document.querySelectorAll('#new-menu [role=menuitem]')].map((e) => e.dataset.key)")
+    wall.check([r[0] for r in early] == ["wait", "wait"] and got[0][0] == "gone" and got[0][2] == "No longer here" and starts(page) == [] and keys[0] == f"claude:{PERSONAL}" and keys[-1] == f"claude:{third}",
+               "a saved account that is gone says so in its place, starts nothing and becomes no other", [early, got, keys, starts(page)])
+    page.keyboard.press("Escape")
+    page.click("#new-session")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(100)
+    wall.check(starts(page) == [["launch_session", {"engine": "claude", "account": RIT}]], "opened again, the last used is first", starts(page))
+    page.evaluate("location.hash = '#settings'")
+    page.wait_for_selector("#row-new_session_default select")
+    got = [page.evaluate("document.querySelector('#row-new_session_default select').selectedOptions[0].textContent"), page.inner_text("#note-new_session_default")]
+    wall.check(got[0] == "No longer here" and got[1].startswith("The engine picked before cannot start now, so Claude"), "Settings says the saved one is gone, in words", got)
+    page.close()
+
+    # Opened before anything of Claude's is known: the first account takes the waiting line's place, the rest come last.
+    page = open_app(wall, init=(f"window.__engines = {json.dumps(ENGINES)}; window.__answers = {{ agy_models: () => new Promise(() => {{}}) }}; window.__enginesHold = new Promise((r) => (window.__enginesCome = r));"))
+    page.wait_for_function("!document.getElementById('new-session').hasAttribute('aria-disabled')")
+    page.click("#new-session")
+    early = [r[:3] for r in page.evaluate(NEW_LINES)]
+    page.evaluate("window.__enginesCome()")
+    page.wait_for_function("document.querySelectorAll('#new-menu [role=menuitem]').length === 4")
+    got = [r[:2] for r in page.evaluate(NEW_LINES)]
+    place = {"Claude": ["go", "Claude 1"], "Antigravity": ["wait", "Antigravity"], "Copilot": ["go", "Copilot"]}
+    wall.check([r[0] for r in early] == ["wait"] * 3 and got == [*(place[r[1]] for r in early), ["go", "Claude 2"]],
+               "accounts that come while it is open take the waiting line and the end, and no line moves", [early, got])
+    page.click("#new-menu [role=menuitem]:last-child")
+    page.wait_for_timeout(100)
+    wall.check(starts(page) == [["launch_session", {"engine": "claude", "account": max(PERSONAL, RIT)}]], "and a click there starts that very account", starts(page))
+    page.close()
+
+    # The same where the launcher could not be asked and the plain line could start: it becomes the first account that a reading names.
+    page = open_app(wall, init=(f"window.__agy = {json.dumps(AGY)}; window.__answers = {{ engines_status: () => Promise.reject('WSL did not answer.') }};"), before=lambda p: p.clock.install())
     page.wait_for_timeout(300)
-    page.click("#new-kind")
-    page.wait_for_timeout(250)
-    agy = page.locator("#new-menu .eng", has_text="Antigravity")
-    wall.check(agy.locator(".eng-acct").inner_text() == "agy models did not answer." and agy.locator(".eng-fix").inner_text() == "Try again"
-               and agy.locator(".rec").is_hidden(),
-               "agy installed but failing says why and offers a retry, never 'not signed in', and is not Recommended", agy.inner_text())
+    page.click("#new-session")
+    early = [r[:2] for r in page.evaluate(NEW_LINES)]
+    page.evaluate("(r) => { window.__usage = r; }", readings())
+    page.clock.fast_forward(61_000)
+    page.wait_for_function("document.querySelectorAll('#new-menu [role=menuitem]').length === 4")
+    got = [r[:2] for r in page.evaluate(NEW_LINES)]
+    at = early.index(["go", "Claude"])
+    wall.check(got[at] == ["go", "Claude on Personal"] and got[-1] == ["go", "Claude on RIT"], "an account that is named becomes the plain line, never 'No longer here' beside it", [early, got])
+    page.close()
+    # Settings offers no engine without an account as the first one: the app would refuse it.
+    page = open_settings(wall, init=f"window.__engines = {json.dumps({**ENGINES, 'claude': []})}; window.__agy = {json.dumps(AGY)};")
+    got = page.evaluate("[...document.querySelectorAll('#row-new_session_default option')].map((o) => o.value)")
+    wall.check(got == ["", "agy", "copilot"], "with no Claude account, First in the + list offers the engines that can be saved", got)
     page.close()
 
-    # Narrow: the button stays one line and clear of the gear, the bar inside the window. The
-    # app's window is 420 at its narrowest (fleet.rs); 390 is the mockup's phone width.
-    for width, height in ((1920, 1000), (420, 844), (390, 844)):
+    # Typing a + in a field types it.
+    page = open_settings(wall, init=f"window.__engines = {json.dumps(ENGINES)};")
+    page.focus("#settings-search-input")
+    page.keyboard.type("a+b")
+    wall.check(page.input_value("#settings-search-input") == "a+b" and page.locator("#new-menu").is_hidden(), "a + typed in a field is a character", page.input_value("#settings-search-input"))
+    page.close()
+
+
+def new_session_fixes(wall):
+    """An engine that is not set up stays in the +'s list, greyed, with why, and one click leads to what puts it right (#1075)."""
+    page = ns_open(wall, agy=None, engines={"claude": [RIT], "agy": False, "copilot": False})
+    page.click("#new-session")
+    got = page.evaluate(NEW_LINES)
+    wall.check(got[0][:2] == ["go", "Claude on RIT"] and got[1:] == [["signin", "Claude on Personal", "Not signed in", "Sign in"], ["install", "Antigravity", "Not installed on this PC", "How to install"],
+                                                                    ["install", "Copilot", "Not installed on this PC", "How to install"]], "each says why it cannot start, and what a click does", got)
+    page.click("#new-menu [role=menuitem]:has-text('Copilot')")
+    page.wait_for_selector("#settings:not([hidden]) #row-engine-copilot")
+    got = [page.evaluate("document.querySelector('.settings-nav [aria-current]').dataset.section"), page.inner_text("#note-engine-copilot"), page.locator("#new-menu").is_hidden(), calls(page, "launch_session")]
+    wall.check(got == ["sessions", "Not installed on this PC. To install it, run in a terminal: npm install -g @github/copilot", True, []], "How to install opens the engine's row, with the command", got)
+    wall.check(page.evaluate("document.activeElement.id") == "row-engine-copilot" and 'group "Copilot"' in page.locator("#sec-sessions").aria_snapshot(), "a row with nothing to set takes the focus itself, by its name", page.evaluate("document.activeElement.id"))
+    page.click("#settings-back")
+    page.click("#new-session")
+    page.click("#new-menu [role=menuitem]:has-text('Claude on Personal')")
+    page.wait_for_selector(f"#settings:not([hidden]) #row-engine-claude-{PERSONAL}")
+    note = page.inner_text(f"#note-engine-claude-{PERSONAL}")
+    wall.check(note.startswith("Not signed in. Sign in under Accounts"), "Sign in, with no sign-in button known here, opens the row that says how", note)
+    page.close()
+
+    page = open_app(wall, init=(f"window.__engines = {json.dumps(ENGINES)}; window.__usage = {json.dumps(readings())}; window.__agyError = 'agy models did not answer.';"))
+    page.wait_for_timeout(300)
+    page.click("#new-session")
+    got = page.evaluate(NEW_LINES)[-1]
+    wall.check(got == ["retry", "Antigravity", "agy models did not answer.", "Try again"], "agy installed but failing says why and offers a retry, never a sign-in", got)
+    asked = len(calls(page, "agy_models"))
+    page.evaluate(f"window.__agy = {json.dumps(AGY)}")
+    page.click("#new-menu [role=menuitem]:has-text('Antigravity')")
+    page.wait_for_function("document.querySelector('#new-menu [role=menuitem]:last-child').dataset.state === 'go'")
+    wall.check(len(calls(page, "agy_models")) == asked + 1 and page.evaluate(NEW_LINES)[-1][:3] == ["go", "Antigravity", "Gemini 3.8 Flash, High effort"] and page.evaluate(NEW_AT) == "Antigravity",
+               "Try again asks once, in the open list, and the line is then ready", page.evaluate(NEW_LINES))
+    page.close()
+
+
+def new_session_retries(wall):
+    """Try again on a line asks what that line could not say, once: the launcher for Claude and Copilot, never Antigravity (#1075)."""
+    one = [r for r in readings() if r["account"] != RIT]
+    for name, key in (("Claude", f"claude:{RIT}"), ("Copilot", "copilot")):
+        page = open_app(wall, init=(f"window.__usage = {json.dumps(one)}; window.__agy = {json.dumps(AGY)}; window.__nsprefs = {json.dumps({'default': f'claude:{RIT}', 'last': None})};"
+                                    "window.__answers = { engines_status: () => Promise.reject('WSL did not answer.') };"))
+        page.wait_for_timeout(300)
+        page.click("#new-session")
+        at = f"#new-menu [data-key='{key}']"
+        state = f"(() => {{ const l = document.querySelector(\"{at}\"); return [l.dataset.state, l.querySelector('.new-room').textContent.trim()]; }})()"
+        early = page.evaluate(state)
+        page.evaluate("() => { window.__calls.length = 0; window.__answers.engines_status = () => new Promise((r) => (window.__enginesCome = r)); }")
+        page.click(at)
+        page.wait_for_timeout(100)
+        asking = page.evaluate(state)
+        page.evaluate("(e) => window.__enginesCome(e)", ENGINES)
+        page.wait_for_function(f"document.querySelector(\"{at}\").dataset.state === 'go'")
+        sent = [len(calls(page, c)) for c in ("engines_status", "agy_models", "launch_session")]
+        wall.check([early, asking, sent] == [["retry", "Try again"], ["wait", ""], [1, 0, 0]], f"{name}: Try again asks the launcher once, says so meanwhile, and the line is then ready", [early, asking, sent])
+        page.close()
+
+
+def new_session_fits(wall):
+    """The + and its list from 1920 px to 320, dark and light: on screen, under the +, every word whole and read at 4.5:1."""
+    out = {"claude": [PERSONAL, RIT], "agy": True, "copilot": False}
+    for width, height in ((1920, 1000), (954, 700), (450, 900), (420, 844), (390, 600), (320, 560)):
         for scheme in ("dark", "light"):
-            page = ns_open(wall, width=width, height=height, prefs={"default": None, "last": f"claude:{RIT}"}, scheme=scheme)
-            box = page.evaluate("""() => {
-              const r = (s) => document.querySelector(s).getBoundingClientRect();
-              const b = r('#new-session'), k = r('#new-kind'), g = r('.gear');
-              const hit = (a, c) => a.left < c.right && c.left < a.right && a.top < c.bottom && c.top < a.bottom;
-              const out = [...document.querySelectorAll('.bar *')].some((e) => e.checkVisibility() && e.getBoundingClientRect().right > innerWidth + 0.5);
-              return { h: Math.round(b.height), gearHitsCaret: hit(k, g), wide: out };
-            }""")
-            wall.check(box["h"] <= 40 and not box["gearHitsCaret"] and not box["wide"],
-                       f"{width} {scheme}: the split button is one line, the gear clear of the caret, the bar inside the window", box)
-            if os.environ.get("KLEPSYDRA_NS_SHOTS"):
-                out = ROOT / "shots" / time.strftime("%Y-%m-%d")
-                out.mkdir(parents=True, exist_ok=True)
-                page.screenshot(path=str(out / f"new-session-{width}-{scheme}-closed.png"))
-            page.click("#new-kind")
-            page.wait_for_timeout(250)
-            menu = page.evaluate("""() => { const m = document.getElementById('new-menu').getBoundingClientRect();
-              const k = document.getElementById('new-kind').getBoundingClientRect();
-              return { top: Math.round(m.top - k.bottom), left: Math.round(m.left), right: Math.round(innerWidth - m.right) }; }""")
-            wall.check(0 <= menu["top"] <= 12 and menu["left"] >= 0 and menu["right"] >= 0,
-                       f"{width} {scheme}: the menu opens just under the caret, on screen", menu)
-            if os.environ.get("KLEPSYDRA_NS_SHOTS"):
-                page.screenshot(path=str(out / f"new-session-{width}-{scheme}-open.png"))
+            page = ns_open(wall, width=width, height=height, agy=HELIUM, engines=out, prefs={"default": None, "last": f"claude:{RIT}"}, scheme=scheme)
+            shut = page.evaluate("""() => { const b = document.getElementById('new-session').getBoundingClientRect(), g = document.querySelector('.gear').getBoundingClientRect();
+              return [b.height <= 40, b.right <= g.left + 1 || b.bottom <= g.top, ![...document.querySelectorAll('.bar *')].some((e) => e.checkVisibility() && e.getBoundingClientRect().right > innerWidth + 0.5)]; }""")
+            page.click("#new-session")
+            page.wait_for_timeout(150)
+            got = page.evaluate("""() => {
+              const menu = document.getElementById('new-menu'), m = menu.getBoundingClientRect(), k = document.getElementById('new-session').getBoundingClientRect();
+              const words = [...menu.querySelectorAll('.new-name, .new-on, .new-room b, .new-room span')].filter((e) => e.textContent);
+              const boxes = words.map((e) => e.getBoundingClientRect());
+              const over = boxes.some((a, i) => boxes.slice(i + 1).some((b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5));
+              const bg = (el) => { for (let n = el; n; n = n.parentElement) { const c = getComputedStyle(n).backgroundColor; if (!/, 0\\)$|transparent/.test(c)) return c; } };
+              const plus = document.querySelector('#new-session svg');
+              return { gap: Math.round(m.top - k.bottom), left: m.left >= 0, right: m.right <= innerWidth, foot: m.bottom <= innerHeight, side: menu.scrollWidth > menu.clientWidth, over,
+                       cut: words.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent), small: [...menu.children].some((e) => e.offsetHeight < 24),
+                       pairs: [...words, plus].map((e) => [getComputedStyle(e).color, bg(e)]) }; }""")
+            pairs = got.pop("pairs")
+            least = min(round(contrast_of(*p), 2) for p in pairs)
+            wall.check(shut == [True, True, True], f"{width} {scheme}: the + is one line, clear of the gear, the bar inside the window", shut)
+            wall.check(got == {"gap": 6, "left": True, "right": True, "foot": True, "side": False, "over": False, "cut": [], "small": False} and least >= 4.5,
+                       f"{width} {scheme}: the list stands under the +, on screen, every word whole and readable, the + too", [got, least])
+            page.close()
+    # Two long names that start alike stand whole: they wrap, clear of the room beside them.
+    long = {PERSONAL: "Acme Engineering Platform Reliability and Observability Team", RIT: "Acme-Incomprehensibilities-Counterrevolutionaries-Department"}
+    for width in (1920, 390):
+        page = ns_open(wall, width=width, height=900, agy=HELIUM, usage=[{**r, "label": long.get(r["account"], r["label"])} for r in readings()])
+        page.click("#new-session")
+        got = page.evaluate("""() => { const m = document.getElementById('new-menu').getBoundingClientRect();
+          return [...document.querySelectorAll('#new-menu [role=menuitem]')].slice(0, 2).map((e) => { const n = e.querySelector('.new-name'), r = document.createRange(); r.selectNodeContents(n);
+            const a = r.getBoundingClientRect(), b = e.querySelector('.new-room b').getBoundingClientRect(), on = e.querySelector('.new-on').getBoundingClientRect(); return [n.textContent, a.right <= b.left && a.right <= m.right && a.bottom <= on.top + 1]; }); }""")
+        wall.check(got == [[f"Claude on {v}", True] for v in long.values()], f"{width}: a long account name wraps, whole and clear of its room", got)
+        page.close()
+    # A list taller than its window scrolls inside itself, and that scroll does not shut it.
+    page = ns_open(wall, width=450, height=230, agy=HELIUM, engines=out)
+    page.click("#new-session")
+    page.keyboard.press("End")
+    page.wait_for_timeout(150)
+    got = page.evaluate("(() => { const m = document.getElementById('new-menu'), l = m.lastElementChild.getBoundingClientRect(); return [m.checkVisibility(), m.scrollTop > 0, l.bottom <= innerHeight, document.activeElement === m.lastElementChild]; })()")
+    wall.check(got == [True, True, True, True], "in a window too short for it the list scrolls, and its last line can be reached", got)
+    page.close()
+
+
+def engine_rows(wall):
+    """Settings, Sessions has a row an engine with its Model and Effort (#1053,
+    #1075): lists that offer only what the model has, saved at once, shown by the
+    +'s list at once, put back by Reset, and left as they were when a save fails."""
+    init = lambda prefs: f"window.__agy = {json.dumps(HELIUM)}; window.__engines = {json.dumps(ENGINES)}; window.__usage = {json.dumps(readings())}; window.__nsprefs = {json.dumps(prefs)}; window.__answers.set_new_session_choice = window.__keep = ({{ id, model, effort }}) => {{ window.__nsprefs = {{ ...window.__nsprefs, choices: {{ ...window.__nsprefs.choices, [id]: {{ model, effort }} }} }}; return null; }};"  # noqa: E731
+    rit = f"#row-engine-claude-{RIT}"
+    lists = """(row) => [...document.querySelectorAll(`${row} .sel-part:not([hidden])`)].map((p) => [p.firstChild.textContent, p.querySelector('select').value, [...p.querySelectorAll('option')].map((o) => o.textContent)])"""
+    saved = lambda: [a for _, a in calls(page, "set_new_session_choice")]  # noqa: E731
+    line = lambda name: next(r[2] for r in page.evaluate(NEW_LINES) if r[1] == name)  # noqa: E731
+
+    page = open_settings(wall, init=init({"default": None, "last": f"claude:{RIT}"}))
+    rows = page.evaluate("[...document.querySelectorAll('.settings-rows[data-section=sessions] .settings-row:not([hidden])')].map((r) => r.dataset.rowId)")
+    wall.check(rows == ["new_session_default", "launch_folder", f"engine-claude-{PERSONAL}", f"engine-claude-{RIT}", "engine-agy", "engine-copilot"], "a row for each engine after the section's own", rows)
+    got = [page.evaluate(lists, rit), page.evaluate(lists, "#row-engine-agy"), page.evaluate(lists, "#row-engine-copilot")]
+    wall.check(got == [[["Model", "", ["Default", "Opus", "Sonnet", "Fable"]], ["Effort", "", ["Default", "Low", "Medium", "High", "XHigh", "Max"]]],
+                       [["Model", "gemini-helium-*", ["Gemini Helium", "Gemini Carbon", "Orchestrator"]], ["Effort", "high", ["Low", "Medium", "High", "XHigh"]]], []],
+               "Claude starts on Default for both, Antigravity on High with its levels lowest first, Copilot has nothing to set", got)
+    names = [page.get_by_role("combobox", name=n, exact=True).count() for n in ("Claude on RIT Model", "Claude on RIT Effort", "Antigravity Model")]
+    wall.check(names == [1, 1, 1], "a screen reader hears whose list each is", names)
+
+    # A pick is saved and the list has it at once; the keyboard does it alone.
+    page.focus(f"{rit} .sel-part:nth-child(2) select")
+    page.keyboard.press("End")
+    page.wait_for_timeout(150)
+    page.select_option(f"{rit} .sel-part:nth-child(1) select", "opus")
+    page.wait_for_timeout(150)
+    wall.check(saved() == [{"id": f"claude:{RIT}", "model": None, "effort": "max"}, {"id": f"claude:{RIT}", "model": "opus", "effort": "max"}], "each pick saves the engine's whole choice", saved())
+    wall.check(page.locator(f"{rit} .row-reset").is_visible(), "a changed row can be reset", None)
+    page.click("#settings-back")
+    page.click("#new-session")
+    wall.check(line("Claude on RIT") == "Opus, Max effort", "the +'s list shows it at once", page.evaluate(NEW_LINES))
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(100)
+    wall.check(calls(page, "launch_session")[-1][1] == {"engine": "claude", "account": RIT, "model": "opus", "effort": "max"}, "and starts it", calls(page, "launch_session"))
+
+    # A model without the level takes its nearest lower one; one with no levels shows no Effort.
+    page.evaluate("location.hash = '#settings'")
+    page.wait_for_selector("#settings:not([hidden])")
+    page.select_option("#row-engine-agy .sel-part:nth-child(1) select", "gemini-carbon-*")
+    page.wait_for_timeout(100)
+    got = page.evaluate(lists, "#row-engine-agy")
+    wall.check(got[1] == ["Effort", "medium", ["Low", "Medium"]] and saved()[-1] == {"id": "agy", "model": "gemini-carbon-medium", "effort": None}, "a model without the level takes its nearest lower one, saved as the id Antigravity lists", [got, saved()[-1]])
+    page.select_option("#row-engine-agy .sel-part:nth-child(1) select", "orchestrator")
+    page.wait_for_timeout(100)
+    got = page.evaluate(lists, "#row-engine-agy")
+    wall.check(len(got) == 1 and saved()[-1] == {"id": "agy", "model": "orchestrator", "effort": None}, "a model with no levels shows no Effort", [got, saved()[-1]])
+    # A refused save goes back and says so.
+    page.evaluate("() => { window.__answers.set_new_session_choice = () => Promise.reject('prefs.json could not be saved, so the choice is not kept.'); }")
+    page.select_option("#row-engine-agy .sel-part:nth-child(1) select", "gemini-helium-*")
+    page.wait_for_timeout(300)
+    got = [page.evaluate(lists, "#row-engine-agy")[0][1], page.inner_text("#note-engine-agy")]
+    wall.check(got[0] == "orchestrator" and "could not be saved" in got[1], "a save that is refused leaves the row as it was, and says why", got)
+    page.evaluate("() => { window.__answers.set_new_session_choice = window.__keep; }")
+    page.click(f"{rit} .row-reset")
+    page.wait_for_timeout(200)
+    got = page.evaluate(lists, rit)
+    wall.check(saved()[-1] == {"id": f"claude:{RIT}", "model": None, "effort": None} and [p[1] for p in got] == ["", ""], "Reset puts Default back and keeps nothing", [saved()[-1], got])
+    page.close()
+
+    # After a restart the rows show what was saved; an engine that is out of reach says why, with its command.
+    page = open_settings(wall, init=init({"default": None, "last": None, "choices": {"agy": {"model": "gemini-carbon-low"}, f"claude:{RIT}": {"model": "fable", "effort": "xhigh"}}}))
+    got = [[p[1] for p in page.evaluate(lists, r)] for r in ("#row-engine-agy", rit)]
+    wall.check(got == [["gemini-carbon-*", "low"], ["fable", "xhigh"]], "what was saved is shown", got)
+    page.close()
+
+    # A row whose Reset leaves nothing to set takes the focus itself.
+    page = open_settings(wall, init=init({"default": None, "last": None, "choices": {"agy": {"model": "gemini-carbon-low", "effort": None}}}) + " window.__agy = null; window.__agyError = 'agy models did not answer.';")
+    page.wait_for_function("document.querySelector('#note-engine-agy').textContent.includes('did not answer')")
+    page.focus("#row-engine-agy .row-reset")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(200)
+    wall.check(saved() == [{"id": "agy", "model": None, "effort": None}] and page.evaluate("document.activeElement.id") == "row-engine-agy", "Reset on a row with no lists keeps the focus in the row", [saved(), page.evaluate("document.activeElement.id")])
+    page.close()
+
+    # Antigravity has not listed its models: its saved one is still named by the whole page's reset, cleared, and brought back.
+    page = open_settings(wall, init=init({"default": None, "last": None, "choices": {"agy": {"model": "gemini-carbon-low", "effort": None}}}) + " window.__agy = null; window.__agyError = 'agy models did not answer.';")
+    page.wait_for_function("document.querySelector('#note-engine-agy').textContent.includes('did not answer')")
+    page.click(".settings-foot .bulk-reset")
+    said = page.inner_text(".reset-dialog")
+    page.click(".reset-dialog .end-confirm")
+    page.wait_for_function("window.__calls.some(([c]) => c === 'set_new_session_choice')")
+    cleared = saved()[-1]
+    page.click(".settings-foot .bulk-undo")
+    page.wait_for_function("window.__calls.filter(([c]) => c === 'set_new_session_choice').length > 1")
+    wall.check("gemini-carbon-low" in said and [cleared, saved()[-1]] == [{"id": "agy", "model": None, "effort": None}, {"id": "agy", "model": "gemini-carbon-low", "effort": None}],
+               "a reset of everything reaches a choice whose engine does not answer, and Undo brings it back", [said, saved()])
+    page.close()
+    page = open_settings(wall, init=init(None) + f" window.__answers.agy_models = () => new Promise((r) => (window.__agyCome = () => r({json.dumps(HELIUM)})));")
+    page.evaluate("window.__agyCome()")  # after its row was made
+    page.wait_for_selector("#row-engine-agy select")
+    for query, want in (("xhigh", [f"engine-claude-{PERSONAL}", f"engine-claude-{RIT}", "engine-agy"]), ("carbon", ["engine-agy"]), ("credits", ["engine-copilot"])):
+        page.fill("#settings-search-input", query)
+        page.wait_for_timeout(100)
+        got = page.evaluate("[...document.querySelectorAll('[id^=row-engine-]')].filter((r) => r.checkVisibility()).map((r) => r.dataset.rowId)")
+        wall.check(got == want, f"a search for {query} finds the engines that show it", got)
+    page.close()
+
+    for width, height in ((1920, 1000), (954, 900), (450, 900), (390, 844), (360, 740)):
+        for scheme in ("dark", "light"):
+            page = open_settings(wall, width, height, scheme=scheme, init=init({"default": None, "last": f"claude:{RIT}"}))
+            got = page.evaluate("""() => { const rows = [...document.querySelectorAll('[id^=row-engine-]')];
+              return [document.documentElement.scrollWidth <= innerWidth, rows.every((r) => { const b = r.getBoundingClientRect(); return [...r.querySelectorAll('select, .settings-row-label, .mark')].every((e) => { const x = e.getBoundingClientRect(); return x.width > 0 && x.left >= b.left - 0.5 && x.right <= b.right + 0.5; }); }),
+                rows.every((r) => [...r.querySelectorAll('select')].every((s) => s.offsetHeight >= 24))]; }""")
+            wall.check(got == [True, True, True], f"{width} {scheme}: the engines' rows hold their lists, nothing scrolls sideways", got)
             page.close()
 
 
 def one_line_toolbar(wall):
-    """Beside the terminal (Split: 954 to 960 px of a 1920 screen) Split, Ledger, + New session with an
-    account's badge and the gear stand on one line, none of them under More."""
+    """Beside the terminal (Split: 954 to 960 px of a 1920 screen) Split, Ledger, the + and the gear stand on one line, none of them under More."""
     for width in (945, 954, 960):
         page = wall.open(width, 1000, 8)
-        page.evaluate("document.getElementById('split').hidden = false")
-        laid(page)
-        laid(page)
+        page.evaluate("document.getElementById('split').hidden = false; dispatchEvent(new Event('resize'))")
+        page.wait_for_timeout(SETTLE_MS)
         got = page.evaluate("""() => {
           const line = (sel) => {
             const els = [...document.querySelectorAll(sel)].filter((e) => e.checkVisibility());
             const mid = els.map((e) => { const b = e.getBoundingClientRect(); return (b.top + b.bottom) / 2; });
             return { ids: els.map((e) => e.id), spread: Math.round(Math.max(...mid) - Math.min(...mid)) };
           };
-          return { tools: line('.tools button'), all: line('.tools button, #new-session, #new-kind, .gear'), wide: document.documentElement.scrollWidth > innerWidth };
+          return { tools: line('.tools button'), all: line('.tools button, #new-session, .gear'), wide: document.documentElement.scrollWidth > innerWidth };
         }""")
         wall.check(got["tools"] == {"ids": ["split", "ledger-open"], "spread": 0} and got["all"]["spread"] <= 2 and not got["wide"],
-                   f"{width} px: Split, Ledger, + New session and the gear on one line", got)
+                   f"{width} px: Split, Ledger, the + and the gear on one line", got)
         page.close()
 
 
@@ -10519,8 +10808,7 @@ def open_calm(wall, width, height, data, query="", motion="no-preference", init=
     page.route("**/day-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(day)))
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo&perf{query}")
     painted(page, f"document.querySelectorAll('#wall > .card').length === {len(fleet['sessions'])}")
-    page.evaluate("""() => { for (const id of ['new-session', 'new-kind', 'split']) document.getElementById(id).hidden = false;
-      Object.assign(document.querySelector('#new-session .mono'), { hidden: false, textContent: 'RIT' }); }""")
+    page.evaluate("() => { for (const id of ['new-session', 'split']) document.getElementById(id).hidden = false; }")
     page.keyboard.press("t")
     painted(page, f"document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]').length === {len(fleet['sessions'])}")
     day_drawn(page)
@@ -11446,6 +11734,25 @@ def account_in_sight(wall):
             for i, x in enumerate(page.snapshot_all[:n])]})
         page.wait_for_timeout(SETTLE_MS)
 
+    def check(at):
+        got = page.evaluate("""() => { const wall = document.getElementById('wall'), c = wall.querySelector(':scope > .card.orchestrator'), row = c.querySelector('.where'), box = row.getBoundingClientRect();
+          return { wall: wall.dataset.placed, words: wall.style.getPropertyValue('--first-t'), tight: c.dataset.tight ?? '',
+            whole: row.checkVisibility() && ['.repo', '.acct', '.branch'].every((s) => { const e = row.querySelector(s), r = e.getBoundingClientRect(); return e.checkVisibility() && r.height > 0 && r.bottom <= box.bottom + 1; }) }; }""")
+        wall.check(got["wall"] == "grown" and got["whole"], f"{at}: on the grown wall the orchestrator's repo, branch and account are whole", got)
+
+    # The orchestrator's words, grown to fill a high window, shrink a little before his branch or his place goes, however high it is.
+    for n, sizes in ((3, ((1920, 1040), (1920, 1080), (1920, 1200))), (5, ((1280, 1000), (1280, 1040), (1280, 1200), (1440, 1080), (1440, 1200)))):
+        show(n, "feat/a-branch-name-as-long-as-they-come")
+        for width, height in sizes:
+            resized(page, width, height)
+            check(f"{n} cards at {width}x{height}")
+            press_ledger(page)
+            page.wait_for_timeout(SETTLE_MS)
+            page.keyboard.press("Escape")
+            page.wait_for_function(LEDGER_SHUT)
+            page.wait_for_timeout(SETTLE_MS)
+            check(f"{n} cards at {width}x{height}, the Ledger opened and shut")
+
     forms = set()
     for branch in ("fix/short", "feat/two-line-labels", "feat/a-branch-name-as-long-as-they-come"):
         show(3, branch)
@@ -11651,7 +11958,7 @@ def bar_keeps_menu_and_focus(wall):
     lost = []
     for width in (700, 740, 760, 780, 800, 1120, 1160):
         page = app_wall(wall, width, 900, crowd(14), "B")
-        page.evaluate("() => { for (const id of ['new-session', 'new-kind']) document.getElementById(id).hidden = false; dispatchEvent(new Event('resize')); }")
+        page.evaluate("() => { document.getElementById('new-session').hidden = false; dispatchEvent(new Event('resize')); }")
         page.wait_for_timeout(300)
         n = 14
         for name in page.evaluate("[...document.querySelectorAll('.bar button')].filter((e) => e.id && e.checkVisibility()).map((e) => e.id)"):
@@ -12497,7 +12804,7 @@ def gear_costs_no_height(wall):
         for app in (True, False):
             page = wall.open(width, 1000, 8, query="&theme=professions")
             if not app:
-                page.evaluate("document.getElementById('new-session').hidden = true; document.getElementById('new-kind').hidden = true; dispatchEvent(new Event('resize'))")
+                page.evaluate("document.getElementById('new-session').hidden = true; dispatchEvent(new Event('resize'))")
                 page.wait_for_timeout(SETTLE_MS)
             got = page.evaluate(GEAR)
             wall.check(got["with"] == got["without"] and got["inside"] and got["target"] >= 24, f"{width} px{' with the app buttons' if app else ''}: the gear costs the bar no height", got)
@@ -12520,7 +12827,7 @@ def theme_list_is_dark(wall):
     page's scheme (#151, #247). Windows draws it from the options' own
     colours, so each wears the card's, its text at 4.5:1 or more: a dark list
     in the dark scheme, a light one in the light."""
-    page = open_settings(wall)
+    page = open_settings(wall, init=f"window.__engines = {json.dumps(ENGINES)}; window.__agy = {json.dumps(AGY)}; window.__usage = {json.dumps(readings())};")
     for scheme in ("dark", "light"):
         wear_scheme(page, scheme)
         page.wait_for_timeout(100)
@@ -12540,7 +12847,7 @@ def theme_list_is_dark(wall):
         lists = {}
         for o in got["options"]:
             lists.setdefault(o["list"], []).append(o["chosen"])
-        wall.check(len(lists) == 2 and all(len(chosen) >= 2 and sum(chosen) == 1 for chosen in lists.values()) and fits,
+        wall.check({"label-drawer_text", "label-new_session_default"} < set(lists) and len(lists) > 4 and all(len(chosen) >= 2 and sum(chosen) == 1 for chosen in lists.values()) and fits,
                    f"{scheme}: every line of each native list wears the card's colour, its text at 4.5:1 or more",
                    [lists, got["options"], tokens])
     page.close()
@@ -13183,7 +13490,7 @@ def open_settings(wall, width=1920, height=1000, scheme="light", init="", path="
     return page
 
 
-SETTINGS_ROWS = 21  # on Windows; Ping has no row elsewhere
+SETTINGS_ROWS = 23  # on Windows, with no Claude account; Ping has no row elsewhere
 
 
 def settings_view(wall):
@@ -13377,11 +13684,11 @@ def settings_bound_controls(wall):
 
     opts = page.evaluate("[...document.querySelectorAll('#row-new_session_default option')].map((o) => o.value)")
     shown = page.evaluate("document.querySelector('#row-new_session_default select').value")
-    wall.check(opts == ["", "claude:personal", "claude:rit", "copilot"] and shown == "claude:rit", "New session lists + New session's engines by real id, the saved one shown", [opts, shown])
+    wall.check(opts == ["", "claude:personal", "claude:rit", "copilot"] and shown == "claude:rit", "First in the list has the engines the + can start, by real id, the saved one shown", [opts, shown])
     page.select_option("#row-new_session_default select", "copilot")
     page.wait_for_timeout(150)
-    got = page.evaluate("document.querySelector('#new-session .new-label').textContent")
-    wall.check(calls("set_new_session_default")[-1:] == [["set_new_session_default", {"id": "copilot"}]] and got.startswith("New Copilot"), "a choice saves the real id and moves the + New session button", got)
+    got = page.evaluate("document.querySelector('.st-engine').textContent")
+    wall.check(calls("set_new_session_default")[-1:] == [["set_new_session_default", {"id": "copilot"}]] and got == "Copilot", "a choice saves the real id and comes first in the preview's list", got)
     page.select_option("#row-new_session_default select", "")
     page.wait_for_timeout(150)
     wall.check(calls("set_new_session_default")[-1:] == [["set_new_session_default", {"id": None}]], "Last used saves no default", calls("set_new_session_default")[-1:])
@@ -13409,7 +13716,7 @@ def settings_bound_controls(wall):
     got = page.evaluate("""() => [[...document.querySelectorAll('#row-new_session_default option')].map((o) => o.value),
       document.querySelector('#row-new_session_default select').value, document.getElementById('note-new_session_default').textContent]""")
     wall.check(
-        got[0] == ["", "claude:personal", "agy"] and got[1] == "agy" and got[2] == "Antigravity cannot start now, so + New session starts Claude.",
+        got[0] == ["", "claude:personal", "agy"] and got[1] == "agy" and got[2] == "Antigravity cannot start now, so Claude comes first.",
         "only engines that can start are offered; a saved one that cannot is shown with what starts instead",
         got,
     )
@@ -13503,18 +13810,16 @@ def settings_preview_after_click(wall):
     for how in ("click", "Enter"):
         page = open_app(wall, 1920, 1000, scheme="light", init=SETTINGS_ANSWERS)
         for visit in ("first", "second"):
-            page.click("#new-kind")
-            page.wait_for_selector("#new-menu:popover-open")
-            page.wait_for_function("() => document.activeElement.closest('#new-menu')")  # it takes the focus just after it opens
+            page.click("#new-session")
             if how == "click":
-                page.click("#new-menu .eng-settings")
+                page.click("#new-menu [data-key=copilot]")  # not installed: it opens its row
             else:
-                page.focus("#new-menu .eng-settings")
+                page.focus("#new-menu [data-key=copilot]")
                 page.keyboard.press("Enter")
-            page.wait_for_selector("#settings:not([hidden]) #row-new_session_default")
+            page.wait_for_selector("#settings:not([hidden]) #row-engine-copilot")
             page.mouse.move(5, 5)
             want = how == "Enter"
-            got = lit("new_session_default", "new", want)
+            got = lit("engine-copilot", "new", want)
             wall.check(got == [want, want, True], f"Settings opened on a row by {how}, {visit} time: the row is {'lit' if want else 'dark'}", got)
             page.click("#settings-back")
             page.wait_for_selector("#settings", state="hidden")
@@ -13587,12 +13892,12 @@ def settings_by_hash(wall):
         elif what == "menu":
             open_menu(page, card)
         else:
-            page.evaluate("document.getElementById('new-menu').showPopover()")
+            page.click("#new-session")
         page.evaluate("window.__calls = []; location.hash = '#settings'")
         page.wait_for_selector("#settings:not([hidden]) #row-ping:not([hidden])")
         page.wait_for_timeout(SETTLE_MS)
         left[what] = page.evaluate(
-            """() => [[...document.querySelectorAll('dialog[open], :popover-open, #session-menu:not([hidden])')].map((e) => e.id),
+            """() => [[...document.querySelectorAll('dialog[open], :popover-open, .session-menu:not([hidden])')].map((e) => e.id),
               window.__calls.filter(([c]) => c === 'end_session').length, document.activeElement.id]"""
         )
         page.click("#settings-back")
@@ -15262,7 +15567,11 @@ def main() -> int:
             empty_state,
             fleet_health,
             one_line_toolbar,
-            new_session_menu,
+            new_session_list,
+            new_session_fixes,
+            new_session_retries,
+            new_session_fits,
+            engine_rows,
             ended_only,
             narrow_window_keeps_cards_inside,
             long_folder_fits,

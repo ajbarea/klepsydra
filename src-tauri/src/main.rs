@@ -1282,6 +1282,7 @@ fn main() {
             launch::engines_status,
             launch::new_session_prefs,
             launch::set_new_session_default,
+            launch::set_new_session_choice,
             launch::recover_fleet
         ])
         .setup(|app| {

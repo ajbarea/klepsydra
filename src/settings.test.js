@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { apply, createTurns, readRow, valueWords, viewOf } from "./fleet/settings.js";
 import { START, WORKERS, speaks, stageState } from "./fleet/stage.js";
-import { NEEDS_LAYOUTS, ROWS, SECTIONS, VOICE_MODES, accountRow, changed, filterRows } from "./settings/registry.js";
+import { NEEDS_LAYOUTS, ROWS, SECTIONS, VOICE_MODES, accountRow, changed, engineRow, filterRows } from "./settings/registry.js";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const row = (id) => ROWS.find((r) => r.id === id);
@@ -355,7 +355,8 @@ test("each bound row's binding is the wall's own function, and the wall tells th
   assert.match(wall, /function chooseTheme\(id\) \{[\s\S]*?saving = setTimeout\(saveTheme, THEME_SAVE_MS\);/);
   assert.match(bindings, /newSession: \{ view: inApp\(nsView\), write: \(id\) => setDefault\(id \|\| null\) \}/);
   assert.match(wall, /async function setDefault\(id\) \{[\s\S]*?ns\.prefs = \{ \.\.\.ns\.prefs, default: id \};/);
-  for (const id of ["card_density", "streams_density", "needs_layout", "character_theme", "new_session_default", "meter_shown", "character_motion"]) {
+  assert.match(wall, /function paintNewSession\(\) \{[\s\S]*?\n {2}settingsController\?\.syncEngines\(\);\n\}/, "the wall tells Sessions' rows of what the + list shows");
+  for (const id of ["card_density", "streams_density", "needs_layout", "character_theme", "meter_shown", "character_motion"]) {
     assert.match(wall, new RegExp(`settingsController\\?\\.sync\\("${id}"\\)`), `the wall syncs ${id}`);
   }
 });
@@ -526,12 +527,26 @@ test("who speaks in the preview is who keryx lets speak", () => {
   assert.equal([heph, athena].some((v) => speaks("off", v) || speaks(null, v)), false);
 });
 
-test("the + New session row offers the engines + New session lists, by their real ids", () => {
+test("Settings' rows for the + list read what the list reads, by the engines' real ids", () => {
   const wall = read("src/fleet/wall.js");
-  assert.match(wall, /const nsView = \(\) => \{\s*const \{ entries, pick \} = nsState\(\);/, "the same entries and pick the button and menu use");
-  // Only engines the menu would let you make default, plus the saved one.
-  assert.match(wall, /\.\.\.entries\.filter\(\(e\) => e\.usable \|\| e\.id === saved\)\.map\(\(e\) => \(\{ value: e\.id, label: e\.name \}\)\)/);
+  assert.match(wall, /const nsView = \(\) => \{\s*const entries = nsEntries\(\);[^\n]*\n\s*const lines = linesOf\(entries, ns\.prefs\);/, "the same lines in the same order");
+  assert.match(wall, /const readLines = \(\) => \{\s*const lines = linesOf\(nsEntries\(\), ns\.prefs\);/);
+  assert.match(wall, /view: \(entry\) => setupOf\(entry, ns\.prefs\.choices\?\.\[entry\.id\]\)/);
   assert.doesNotMatch(read("src/settings/registry.js"), /claude:default/);
+});
+
+test("an engine's row is found by what it sets, resets to its own default, and Copilot's sets nothing", () => {
+  const rows = [
+    engineRow({ id: "claude:6f5f-1", engine: "claude", name: "Claude on Personal" }),
+    engineRow({ id: "agy", engine: "agy", name: "Antigravity" }),
+    engineRow({ id: "copilot", engine: "copilot", name: "Copilot" }),
+  ];
+  assert.deepEqual(rows.map((r) => r.id), ["engine-claude-6f5f-1", "engine-agy", "engine-copilot"], "ids a selector can name");
+  assert.deepEqual(rows.map((r) => r.bind), ["engine-claude:6f5f-1", "engine-agy", "engine-copilot"]);
+  const all = [...ROWS, ...rows];
+  for (const word of ["effort", "model"]) assert.deepEqual(filterRows(all, word).filter((r) => r.id.startsWith("engine-")).length, 3, word);
+  assert.deepEqual(rows.map((r) => [changed(r, ""), changed(r, "opus max")]), [[false, true], [false, true], [false, false]]);
+  assert.ok(rows.every((r) => r.section === "sessions"));
 });
 
 test("the Voices row offers keryx's modes as the app names them", () => {
