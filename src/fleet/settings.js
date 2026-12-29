@@ -5,7 +5,7 @@
 
 import { createLog } from "../log.js";
 import { choices, make } from "../settings/choices.js";
-import { accountRow, filterRows, ROWS, SECTIONS } from "../settings/registry.js";
+import { accountRow, engineRow, filterRows, ROWS, SECTIONS } from "../settings/registry.js";
 import { due, explained, movedBy, reached, resetEntries, resettable, settled, standing, told, undoReset } from "../settings/reset.js";
 import { mark as accountMark } from "./chipview.js";
 import { fillCaps, keyRow, keysTo, typingIn, wearKeys } from "./keys.js";
@@ -121,17 +121,19 @@ export function watchKeys(root = document.documentElement) {
  * one per account: { id, name, harness, mark, shown, value, bars, meter, signin }
  * (signin.js withSignins). Its sign-in part needs `act(id, account)`, `check()`
  * (the page opened) and `using(account)`, the sessions a sign-out would stop.
+ * `engines` { list(), view(entry), write(entry, value), said(entry, value) } gives Sessions a row per
+ * engine, as newsession.js setupOf draws it.
  * Outside the app (`inApp` false) a row the app reads is
  * hidden; in it, only an `optional` row is. `preview` is stage.js createStage's `cast`
- * and `loop`. Returns { refresh, sync(rowId), syncAccounts(), left(), dress(),
- * reveal(rowId), goTo(sectionId), destroy }: refresh reads every row (on each open, and when the window
+ * and `loop`. Returns { refresh, sync(rowId), syncAccounts(), syncEngines(), left(), dress(),
+ * reveal(rowId, part), goTo(sectionId), destroy }: refresh reads every row (on each open, and when the window
  * comes back to the front), sync re-reads one bound row after its state
  * changed on the wall.
  */
-export function mountSettings({ container, invoke, inApp = true, bindings: given = {}, accounts = null, preview = null, onBack }) {
-  const bindings = { ...given }; // an account's row adds its own
-  const all = [...ROWS]; // the page's rows, the accounts' among them
-  const rows = new Map(); // row id -> { row, el, label, note, reset, ctrl, turns, shown, show(view), pick(value) }
+export function mountSettings({ container, invoke, inApp = true, bindings: given = {}, accounts = null, engines = null, preview = null, onBack }) {
+  const bindings = { ...given }; // an account's or an engine's row adds its own
+  const all = [...ROWS]; // the page's rows, those made from data among them
+  const rows = new Map(); // row id -> { row, el, label, desc, note, reset, ctrl, turns, shown, show(view), pick(value) }
   const labels = new Map(); // row id -> the label shown now
   const unavailable = new Set(); // rows whose read failed: hidden
   const sections = new Map();
@@ -264,7 +266,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
     note.setAttribute("role", "status");
     const ctrl = make("div", { className: "settings-row-control" });
     el.append(make("div", { className: "settings-row-info" }, head, desc, note), ctrl);
-    const e = { row, el, label, note, mark, reset, ctrl, turns: createTurns(), shown: {}, refusal: "" };
+    const e = { row, el, label, desc, note, mark, reset, ctrl, turns: createTurns(), shown: {}, refusal: "" };
     Object.assign(e, control(e));
     reset.addEventListener("click", () => {
       // The button goes with the change it undoes: the focus moves to the setting itself.
@@ -277,11 +279,40 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
   }
   for (const row of ROWS) addRow(row);
 
-  let listed = ""; // the accounts on the page, in order
+  const made = new Map(); // section -> the rows made from data there, in order: { ids (now), rows (ever) }
   /**
-   * What account `a`'s row reads and writes. An account that is gone keeps its
-   * row, not shown: a save or an Undo on its way to it still lands.
+   * Give `section` the rows made from data that `list` now has ({ row, bind }), after its rows from ROWS. One that is
+   * gone keeps its row, not shown: a save or an Undo on its way to it still lands.
    */
+  function syncMade(section, list) {
+    const had = made.get(section) ?? { ids: "", rows: [] };
+    const ids = list.map(({ row }) => row.id);
+    if (ids.join() === had.ids) return;
+    for (const { row, bind } of list) {
+      if (rows.has(row.id)) continue;
+      bindings[row.bind] = bind();
+      addRow(row);
+    }
+    const here = [...ids.map((id) => rows.get(id).row), ...had.rows.filter((r) => !ids.includes(r.id))];
+    made.set(section, { ids: ids.join(), rows: here });
+    // Each section's rows in the page's order: a search ranks equals by it.
+    const of = (id) => [...ROWS.filter((r) => r.section === id), ...(made.get(id)?.rows ?? [])];
+    all.splice(0, all.length, ...SECTIONS.flatMap((s) => of(s.id)));
+    const box = $(`.settings-rows[data-section="${section}"]`);
+    // Moved only when out of order: a row moved loses the focus inside it.
+    of(section).forEach(({ id }, i) => box.children[i] === rows.get(id).el || box.insertBefore(rows.get(id).el, box.children[i] ?? null));
+  }
+  /** Put `chip`'s mark (chipview.js) before row `e`'s name, drawn again only when it changed. */
+  function wearMark(e, chip) {
+    const look = JSON.stringify(chip.mark);
+    if (e.look === look) return;
+    e.look = look;
+    e.icon?.remove();
+    e.icon = accountMark(chip);
+    e.label.before(e.icon);
+  }
+
+  /** What account `a`'s row reads and writes. */
   function accountBinding(a) {
     let last = a.shown;
     return {
@@ -302,32 +333,8 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
   /** Show each account as the wall now knows it: a row for a new one, none for one gone. */
   function syncAccounts() {
     const list = accounts?.list() ?? [];
-    const ids = list.map((a) => `account-${a.id}`);
-    if (ids.join() !== listed) {
-      listed = ids.join();
-      for (const a of list) {
-        const row = accountRow(a);
-        if (rows.has(row.id)) continue;
-        bindings[row.id] = accountBinding(a);
-        addRow(row);
-      }
-      const gone = all.filter((r) => r.section === "accounts" && !ids.includes(r.id));
-      const here = [...ids.map((id) => rows.get(id).row), ...gone];
-      // Each section's rows in the page's order: a search ranks equals by it.
-      all.splice(0, all.length, ...SECTIONS.flatMap((s) => (s.id === "accounts" ? here : ROWS.filter((r) => r.section === s.id))));
-      const box = $('.settings-rows[data-section="accounts"]');
-      // Moved only when out of order: a row moved loses the focus inside it.
-      here.forEach(({ id }, i) => box.children[i] === rows.get(id).el || box.insertBefore(rows.get(id).el, box.children[i] ?? null));
-    }
-    for (const a of list) {
-      const e = rows.get(`account-${a.id}`);
-      const look = JSON.stringify(a.mark);
-      if (e.look === look) continue;
-      e.look = look; // new, or its organisation's name changed
-      e.icon?.remove();
-      e.icon = accountMark(a);
-      e.label.before(e.icon);
-    }
+    syncMade("accounts", list.map((a) => ({ row: accountRow(a), bind: () => accountBinding(a) })));
+    for (const a of list) wearMark(rows.get(`account-${a.id}`), a); // drawn again when its organisation's name changed
     for (const r of all) {
       const e = rows.get(r.id);
       const a = list.find((x) => `account-${x.id}` === r.id);
@@ -343,6 +350,34 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
     }
     for (const r of all) if (r.section === "accounts") sync(r.id);
     applySearch(); // with no account, no section
+  }
+
+  /** What engine `entry`'s row reads and writes. */
+  function engineBinding(entry) {
+    const now = () => engines.list().find((e) => e.id === entry.id);
+    return {
+      view() {
+        const at = now();
+        return at ? { ...engines.view(at), available: true } : { available: false };
+      },
+      async write(value) {
+        await engines.write(now() ?? entry, value);
+      },
+      said: (value) => engines.said(now() ?? entry, value),
+    };
+  }
+
+  /** Show each engine as the wall now knows it, and which comes first in the + list. */
+  function syncEngines() {
+    const list = engines?.list() ?? [];
+    syncMade("sessions", list.map((entry) => ({ row: engineRow(entry), bind: () => engineBinding(entry) })));
+    for (const entry of list) {
+      const { id, words } = engineRow(entry);
+      const e = rows.get(id);
+      e.row.words = words; // a search finds the models listed since
+      wearMark(e, { mark: { icon: entry.engine } });
+    }
+    for (const r of all) if (r.section === "sessions") sync(r.id);
   }
 
   // The resets of many settings: one in each section's heading, and one for the page at its end.
@@ -365,8 +400,16 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
     document.addEventListener("pointerdown", light, true); // the window's scrollbar is outside the page's container
   }
 
-  // A row's own control: a button beside its switch is something else.
-  const focusControl = (e) => (e.ctrl.querySelector("[role='switch']") ?? e.ctrl.querySelector("[tabindex='0'], input:enabled, select, button:not([tabindex='-1'])"))?.focus();
+  /** Focus row `e`'s `part` where it has that, else its own control (a button beside its switch is something else), else, with nothing to set there now, the row, so a screen reader reads what it says. */
+  function focusControl(e, part) {
+    const at = (part ? e.el.querySelector(part) : null) ?? e.ctrl.querySelector("[role='switch']") ?? e.ctrl.querySelector("[tabindex='0'], input:enabled, select, button:not([tabindex='-1'])");
+    at?.focus();
+    if (at && at === document.activeElement) return;
+    const { id } = e.row;
+    for (const [name, value] of [["role", "group"], ["aria-labelledby", `label-${id}`], ["aria-describedby", `desc-${id} note-${id}`]]) e.el.setAttribute(name, value);
+    e.el.tabIndex = -1;
+    e.el.focus({ preventScroll: true });
+  }
 
   /**
    * Row `e`'s last change was refused, in `text`; "" once it no longer is. The
@@ -393,6 +436,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
       e.label.textContent = view.label;
       labels.set(id, view.label);
     }
+    if (view.description && e.desc.textContent !== view.description) e.desc.textContent = view.description;
     if (view.available === false) unavailable.add(id);
     else unavailable.delete(id);
     // A value shown afresh ends the last refusal, unless the row still holds what was refused.
@@ -643,7 +687,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
     if (!id) return;
     clearSearch();
     goTo(id);
-    all.map((r) => rows.get(r.id)).filter((r) => r.row.section === id && !r.el.hidden).slice(0, 1).forEach(focusControl);
+    all.map((r) => rows.get(r.id)).filter((r) => r.row.section === id && !r.el.hidden).slice(0, 1).forEach((r) => focusControl(r));
   });
 
   function applySearch() {
@@ -743,11 +787,13 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
       awaited = null;
       markReading();
       syncAccounts();
+      syncEngines();
       accounts?.check?.();
       return refresh();
     },
     sync,
     syncAccounts,
+    syncEngines,
     /** The page was left: no account's name stays on it. */
     left() {
       for (const e of rows.values()) e.signin?.forget();
@@ -760,13 +806,13 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
     },
     /** The cast changed: put it on the preview. */
     dress: () => stage?.dress(),
-    /** Bring row `id` into view, its control focused. */
-    reveal(id) {
+    /** Bring row `id` into view, its control focused, or its `part` where it has that; the row itself where it has neither. */
+    reveal(id, part) {
       const e = rows.get(id);
       if (!e) return;
       clearSearch();
       e.el.scrollIntoView({ block: "center" });
-      focusControl(e);
+      focusControl(e, part);
       clicked = { id: e.row.section, y: scrollY };
       markReading();
       e.el.classList.add("found");
@@ -784,6 +830,29 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
       container.replaceChildren();
     },
   };
+
+  /** A list to pick from: `sel`, and `fill(view)`, which draws its options ({ value, label, group }), its value and whether it is off. */
+  function select() {
+    const sel = make("select", { className: "sel-control" });
+    let listed = "";
+    const fill = (view) => {
+      if (view.options) {
+        const value = String(view.value ?? "");
+        const options = view.options.some((o) => o.value === value) ? view.options : [...view.options, { value, label: value }];
+        // Rebuilt only when the list changes: a rebuild closes a list the user has open.
+        const key = JSON.stringify(options);
+        if (key !== listed) {
+          listed = key;
+          const groups = new Map();
+          for (const o of options) groups.set(o.group, [...(groups.get(o.group) ?? []), make("option", { value: o.value, textContent: o.label })]);
+          sel.replaceChildren(...[...groups].flatMap(([label, of]) => (label ? [make("optgroup", { label }, ...of)] : of)));
+        }
+      }
+      if ("value" in view) sel.value = String(view.value ?? "");
+      if ("disabled" in view) sel.disabled = Boolean(view.disabled);
+    };
+    return { sel, fill };
+  }
 
   /** Build row `e`'s control in its cell: `show(view)` draws a view, `pick(value)` applies a value as the user would. */
   function control(e) {
@@ -934,26 +1003,35 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
     }
 
     if (type === "select") {
-      const sel = labelled(make("select", { className: "sel-control" }));
+      const { sel, fill } = select();
       const pick = (value) => run(value, sel);
       sel.addEventListener("change", () => pick(sel.value));
-      e.ctrl.append(sel);
-      let listed = "";
+      e.ctrl.append(labelled(sel));
+      return { pick, show: fill };
+    }
+
+    if (type === "selects") {
+      // Lists side by side that hold one value between them, their own joined by a space; the view's `parts` say what each offers.
+      const lists = new Map();
+      const pick = (value, busy = [...lists.values()][0]?.sel ?? e.ctrl) => run(value, busy);
       return {
         pick,
         show(view) {
-          if (view.options) {
-            const value = String(view.value ?? "");
-            const options = view.options.some((o) => o.value === value) ? view.options : [...view.options, { value, label: value }];
-            // Rebuilt only when the list changes: a rebuild closes a list the user has open.
-            const key = JSON.stringify(options);
-            if (key !== listed) {
-              listed = key;
-              sel.replaceChildren(...options.map((o) => make("option", { value: o.value, textContent: o.label })));
+          if (!view.parts) return;
+          for (const part of view.parts) {
+            if (!lists.has(part.id)) {
+              const { sel, fill } = select();
+              const name = make("span", { id: `part-${row.id}-${part.id}`, textContent: part.label });
+              const box = make("label", { className: "sel-part" }, name, sel);
+              sel.setAttribute("aria-labelledby", `label-${row.id} ${name.id}`);
+              sel.setAttribute("aria-describedby", `desc-${row.id} note-${row.id}`);
+              sel.addEventListener("change", () => pick([...lists.values()].map((l) => (l.box.hidden ? "" : l.sel.value)).join(" "), sel));
+              lists.set(part.id, { sel, fill, box });
+              e.ctrl.append(box);
             }
+            lists.get(part.id).fill(part);
           }
-          if ("value" in view) sel.value = String(view.value ?? "");
-          if ("disabled" in view) sel.disabled = Boolean(view.disabled);
+          for (const [id, { box }] of lists) box.hidden = !view.parts.some((p) => p.id === id);
         },
       };
     }

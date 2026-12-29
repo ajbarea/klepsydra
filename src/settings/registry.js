@@ -3,7 +3,7 @@
 //
 // A row either talks to the app itself (`read`, `write`, both through
 // `invoke`) or is bound to state the wall holds (`bind`: the density, the
-// layout, the cast, the meter, its background, + New session's default). A
+// layout, the cast, the meter, its background, what a new session starts on). A
 // bound row has no commands of its own: the wall hands the page the one
 // function that applies the change, so the two can never drift.
 //
@@ -37,7 +37,7 @@ export const SECTIONS = [
   { id: "meter", title: "Meter", words: "limits quota gauge", why: "Your usage limits, floating over whatever you are doing." },
   { id: "accounts", title: "Accounts", words: "providers subscriptions plans login sign in out", why: "Who your tools are signed in as, and which accounts your meter shows. Your agents keep using a hidden one, and its limits still count." },
   { id: "voices", title: "Voices", words: "audio sounds speech speak mute notifications alerts", why: "Which agents you hear, and what calls you back when one needs you." },
-  { id: "sessions", title: "Sessions", words: "launch engine", why: "What the New button starts, and the folder an agent wakes up in." },
+  { id: "sessions", title: "Sessions", words: "launch engine", why: "What a new session starts on, and the folder it wakes up in. Higher effort thinks longer and uses more of your limit." },
   { id: "files", title: "Files", words: "documents tasks", why: "The two lists your agents keep for you, as markdown you own." },
   { id: "system", title: "System", words: "computer general", why: "When klepsydra runs, what changed in it, and where else you can see the wall." },
 ];
@@ -242,8 +242,9 @@ export const ROWS = [
   {
     id: "new_session_default",
     section: "sessions",
-    label: "New button starts",
-    description: "The other engines stay one click away, under its arrow.",
+    label: "First in the + list",
+    description: "It is selected when the list opens, so Enter starts it.",
+    words: "default engine new button",
     control: { type: "select" },
     bind: "newSession",
     fallback: "",
@@ -349,6 +350,22 @@ export const accountRow = ({ id, name, harness, meter = true, about = null }) =>
   ...(meter
     ? { words: "show on the meter hide account login sign in out", control: { type: "toggle", says: "Show on the meter" }, fallback: true, stage: "meter" }
     : { control: { type: "none" } }),
+});
+
+/**
+ * An engine's row in Sessions: the model and effort its sessions start on.
+ * These rows come from the engines this PC has (fleet/newsession.js), one a
+ * Claude account; Copilot picks its own model, so its row has nothing to set.
+ */
+export const engineRow = ({ id, engine, name, accountLabel = "", models = [] }) => ({
+  id: `engine-${id.replace(":", "-")}`,
+  section: "sessions",
+  label: name,
+  description: "",
+  words: ["model effort thinking engine", accountLabel, ...models.flatMap((m) => [m.label, ...m.efforts.map((e) => e.label)])].join(" "),
+  bind: `engine-${id}`,
+  stage: "new",
+  ...(engine === "copilot" ? { control: { type: "none" } } : { control: { type: "selects" }, fallback: "", works: true }),
 });
 
 /**

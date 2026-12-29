@@ -41,7 +41,7 @@ const PAGES = files("src", ".js");
 /** The calls that hand over an object made elsewhere, each with the file and the most it sends. */
 const BY_HAND = {
   set_zoom: ["main.js", (src) => src.match(/pendingZoom = (\{ level: zoomLevel, layout \});/)[1]],
-  launch_session: ["fleet/wall.js", () => JSON.stringify(launchArgs({ engine: "claude", account: "a" }, "m")).replaceAll('"', "")],
+  launch_session: ["fleet/wall.js", () => JSON.stringify(launchArgs({ engine: "claude", account: "a" }, { model: "m", effort: "e" })).replaceAll('"', "")],
 };
 
 test("every command a page asks for exists and takes the arguments it sends", () => {

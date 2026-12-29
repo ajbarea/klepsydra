@@ -27,9 +27,9 @@
 /* The bar: one row at the window's top, which it is moved by wherever nothing else takes the press. It stays as the wall scrolls. */
 .own-bar .bar { position: sticky; top: 0; z-index: 20; padding-block: 6px 4px; padding-right: calc(var(--cap-room) + var(--space-5)); app-region: drag; }
 /* Only what can lie over the bar: Chromium takes these boxes out of the drag area wherever they are, under the bar too, as a page scrolled past it is. */
-.own-bar :is(.bar :is(button, a, input, kbd, .wrapup-bar, [role="menu"]), dialog, [popover], #session-menu, #more-menu) { app-region: no-drag; }
+.own-bar :is(.bar :is(button, a, input, kbd, .wrapup-bar, [role="menu"]), dialog, [popover], #session-menu, #new-menu, #more-menu) { app-region: no-drag; }
 /* Each is one box: what has scrolled out of it would be taken out too, for Chromium does not clip these areas (its `none` means no-drag, its initial value neither). */
-.own-bar :is(dialog, [popover], #session-menu, #more-menu) > * { app-region: initial; }
+.own-bar :is(dialog, [popover], #session-menu, #new-menu, #more-menu) > * { app-region: initial; }
 @supports (animation-timeline: scroll()) {
   /* Clear over the wall's own light; once cards pass under it, solid. */
   .own-bar .bar { animation: bar-ground linear both; animation-timeline: scroll(); animation-range: 0 16px; }

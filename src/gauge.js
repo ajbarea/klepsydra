@@ -476,7 +476,7 @@ export function toRows(payload, nowMs = Date.now()) {
         // When this window's own number was read (s): older than observedAt
         // when a live window survives from an earlier reading.
         readAt: readAtOf(p, p.windows[key]),
-        // The reconciled window's reset, unix seconds: + New session says when room comes back.
+        // The reconciled window's reset, unix seconds: the + list says when room comes back.
         resetsAt: num(p.windows[key].resets_at),
         isCapped: r.pct >= 100 || r.state === "waiting",
         label: multi ? `${p.label} \u00b7 ${WINDOW_SHORT[key] ?? key}` : r.label,

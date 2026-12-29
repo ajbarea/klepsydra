@@ -346,8 +346,8 @@ the engine a tool that writes, which the lock removes today.
 
 ## The lock
 
-Every non-Claude session the fleet starts, `+ New session` included, is locked,
-and a lock that cannot be built starts nothing. A `+ New session` Copilot window
+Every non-Claude session the fleet starts, one started from the wall's **+** included, is locked,
+and a lock that cannot be built starts nothing. A Copilot window started from **+**
 runs with the same flags as a `fleet delegate` interactive lane (below), and the
 launcher refuses a folder that ships Copilot workspace configuration
 (`.github/hooks`, `.github/copilot`, `.github/skills`, `.github/agents`,
@@ -355,8 +355,8 @@ launcher refuses a folder that ships Copilot workspace configuration
 `.copilot`, `.claude/skills`, `.agents/skills`, or a `.claude/settings.json` or
 `settings.local.json` that sets hooks, up to the repo root), since Copilot's
 folder trust loads it. The two entry points differ: a
-`fleet delegate` lane runs in a read-only snapshot with a scope and a timeout; a
-`+ New session` agy window is a person's own session in a live folder, so it has the
+`fleet delegate` lane runs in a read-only snapshot with a scope and a timeout; an
+agy window started from **+** is a person's own session in a live folder, so it has the
 deny rules and `--sandbox` only, and the lock policy names no trusted workspace, so
 agy's interactive window asks before trusting a folder, and its hooks do not run before that answer (a headless `agy -p` runs a folder's `.agents/hooks.json` with no
 trust question, outside the deny rules, as tested). Because trust is the only gate, the launcher also refuses a folder that ships agy workspace configuration (`.agents`, `.agent`, `_agents` or `_agent` in it or any folder above it up to the repo root; a bare `hooks.json` elsewhere in the tree is loaded by nothing, tested), the Windows side (`/mnt`), the home folder and any folder holding it. The delegate snapshot strips `.agents`.
@@ -371,7 +371,7 @@ refused with Remote Control on, also with the settings Google's Turbo preset use
 
 | Engine | Lock |
 |---|---|
-| agy | `--settings FILE` (the policy overrides the user's `~/.gemini/antigravity-cli/settings.json` key by key; keys it does not set, such as `model`, still come from there, and nothing is rewritten), `--sandbox`, `toolPermission: request-review` (headless, anything not allowed is auto-denied; a denial ends the print run), `allowNonWorkspaceAccess: false`, deny `write_file(*)`, `command(*)`, `execute_url(*)`, `mcp(*)` and `read_url(*)` (a research task alone gets URL reads back, so `+ New session` has no outbound channel); a `fleet delegate` lane's settings add its snapshot as the one trusted workspace; the launcher refuses the whole home folder and `/` as a workspace |
+| agy | `--settings FILE` (the policy overrides the user's `~/.gemini/antigravity-cli/settings.json` key by key; keys it does not set, such as `model`, still come from there, and nothing is rewritten), `--sandbox`, `toolPermission: request-review` (headless, anything not allowed is auto-denied; a denial ends the print run), `allowNonWorkspaceAccess: false`, deny `write_file(*)`, `command(*)`, `execute_url(*)`, `mcp(*)` and `read_url(*)` (a research task alone gets URL reads back, so a session started from **+** has no outbound channel); a `fleet delegate` lane's settings add its snapshot as the one trusted workspace; the launcher refuses the whole home folder and `/` as a workspace |
 | Copilot | `--available-tools view,grep,glob`, `--deny-tool=write`, `--deny-tool=shell`, `--disable-builtin-mcps`, `--disallow-temp-dir` (else it reads every session's scratch files in /tmp), `--no-ask-user`; `--allow-all-tools` only lets a headless run start, the tool list and denies do the locking |
 | both | the engine's folder is a read-only snapshot (see below); a memory- and task-capped systemd scope, for the interactive window too; a timeout; the fleet's memory floor |
 

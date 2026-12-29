@@ -18,7 +18,7 @@ pub const SPLIT_KEY: &str = "wall_split";
 /// The wall's note when no Windows Terminal tab is titled `FLEET_TAB`.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub const NOT_OPEN: &str =
-    "The fleet terminal is not open, so nothing moved. Open it with + New session, then turn Split on.";
+    "The fleet terminal is not open, so nothing moved. Open it with + (New session), then turn Split on.";
 
 /// The note when a Windows Terminal window hides its tabs, so the fleet tab
 /// may be among them.
