@@ -9189,6 +9189,7 @@ rt_sfile() { # SID PANE ENGINE STATE PID START
     '{v: 1, session_id: $s, engine: $e, state: $st, state_at: $at, written_at: $at, ended: null, claude: {pid: $pid, start: $srt}, host: {boot: $b}, tmux: {pane: $p}}' \
     >"$KLEPSYDRA_DIR/fleet/$1.json"
 }
+export FLEET_PROC="$rt/proc" FLEET_BOOT_ID="$rt/boot" # the files' processes run, by /proc's own answer
 rt_doc() {
   FLEET_HEAVY_LOCK="$rt/no-heavy.lock" FLEET_PS="$rt/bin/true" FLEET_SYSTEMCTL="$rt/bin/false" \
     FLEET_CURL="$rt/bin/false" FLEET_TAILSCALE="$rt/bin/false" FLEET_TASKLIST="$rt/bin/false" \
@@ -9316,6 +9317,7 @@ cp "$rt/reg.save" "$REGISTRY"; cp "$rt/fin.save" "$FLEET_STATE/finished.tsv"; cp
 
 # r2 #6a: rollback when forget_finished fails (and no backup files left behind).
 chmod 640 "$REGISTRY"; chmod 600 "$FLEET_STATE/finished.tsv"; chmod 640 "$DONE_REPORTS"
+# shellcheck disable=SC2329 # retask_finished calls it
 ( forget_finished() { return 1; }; with_registry retask_finished "$w_rt" "$RT_SID1" ) >/dev/null 2>&1; rc_ff=$?
 check "#1206 (r2 #6): forget_finished failure rolls back panes.tsv, keeps modes, leaves no backup files" \
   "$(( rc_ff != 0 ))|$(awk -F'\t' '$2 == "rt1"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$FLEET_STATE/finished.tsv" | wc -l)|$(stat -c %a "$REGISTRY")|$(stat -c %a "$FLEET_STATE/finished.tsv")|$(find "$FLEET_STATE" -maxdepth 1 \( -name 'panes.tsv.*' -o -name 'finished.tsv.*' -o -name 'done-reports.tsv.*' \) | wc -l)" \
@@ -9539,12 +9541,14 @@ w_k=$(pane rtk '{"above":["idle"],"on_submit":"none"}'); settle
 rt_sfile "$RT_KSID" "$w_k" agy "done" 4242 777
 printf '%s\trtk\t%s\t%s\t/w\t%s\t2026-12-29T00:00:00Z\n' "$w_k" "$work/brief.src" "$RT_KSID" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
 printf '1700000012\trtk\t%s\tnot-pasted\tkill report\n' "$w_k" >>"$DONE_REPORTS"
+# shellcheck disable=SC2329 # retask_finished calls it
 ( forget_finished() { kill -KILL "$BASHPID"; }; with_registry retask_finished "$w_k" "$RT_KSID" ) >/dev/null 2>&1 || true
 mid_state="$(awk -F'\t' '$2 == "rtk"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rtk"' "$DONE_REPORTS" | wc -l)|$(awk -F'\t' '$2 == "rtk"' "$FLEET_STATE/finished.tsv" | wc -l)"
 out_k=$(bash "$here/fleet" send --task "$w_k" 2>"$rt/k_retry.err"); rc_k=$?
 check "#1206 (r3 #7): kill before finish drop already dropped report, and retry drops finish and old backups" \
   "$mid_state|$rc_k|$out_k|$(awk -F'\t' '$2 == "rtk"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rtk"' "$DONE_REPORTS" | wc -l)|$(awk -F'\t' '$2 == "rtk"' "$FLEET_STATE/finished.tsv" | wc -l)|$(find "$FLEET_STATE" -maxdepth 1 \( -name 'panes.tsv.*' -o -name 'finished.tsv.*' -o -name 'done-reports.tsv.*' \) | wc -l)" \
   "1|0|1|0|retasked|1|0|0|0"
+# shellcheck disable=SC2329 # retask_finished calls it
 ( dr_drop() { kill -KILL "$BASHPID"; }; printf '%s\trtk\t%s\t%s\t/w\t%s\t2026-12-29T00:00:00Z\n' "$w_k" "$work/brief.src" "$RT_KSID" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"; printf '1700000013\trtk\t%s\tnot-pasted\tkill report 2\n' "$w_k" >>"$DONE_REPORTS"; with_registry retask_finished "$w_k" "$RT_KSID" ) >/dev/null 2>&1 || true
 out_k2=$(bash "$here/fleet" send --task "$w_k" 2>"$rt/k_retry2.err"); rc_k2=$?
 check "#1206 (r3 #7): kill before report drop still leaves finish, and retry drops report, finish, and old backups" \
@@ -9575,6 +9579,59 @@ wait "$r8_pid" 2>/dev/null || true
 check "#1206 (r3 #8): name conflict in run_retask logs the real reason" \
   "$(jq -r 'select(.event == "fleet.send.retask_failed") | .message' "$FLEET_LOG" | tail -1 | grep -c 'another session holds')" \
   "1"
+
+# r4: only a session that runs in the fleet's own pane is retasked.
+rt_tables() { # NAME: his rows in panes.tsv, finished.tsv and done-reports.tsv
+  printf '%s|%s|%s' "$(awk -F'\t' -v n="$1" '$2 == n' "$REGISTRY" | wc -l)" \
+    "$(awk -F'\t' -v n="$1" '$2 == n' "$FLEET_STATE/finished.tsv" 2>/dev/null | wc -l)" "$(awk -F'\t' -v n="$1" '$2 == n' "$DONE_REPORTS" 2>/dev/null | wc -l)"
+}
+RT_R4=12060000-0000-4000-8000-000000000020
+RT_R4B=12060000-0000-4000-8000-000000000021
+rt_r4card=$KLEPSYDRA_DIR/fleet/$RT_R4.json
+w_r4=$(pane rtr4 '{"above":["idle"],"on_submit":"none"}'); settle
+rt_r4() { # PANE-ON-THE-FINISH PID: rt9 finished there; his file names w_r4
+  : >"$REGISTRY"; : >"$DONE_REPORTS"
+  printf '%s\trt9\t%s\t%s\t/w\t%s\t2026-12-29T00:00:00Z\n' "$1" "$work/brief.src" "$RT_R4" "$work/cfg-a" >"$FLEET_STATE/finished.tsv"
+  rt_sfile "$RT_R4" "$w_r4" claude "done" "$2" 777
+}
+rt_r4 %977 4242
+jq -c '.tmux.socket = "/tmp/tmux-1000/default"' "$rt_r4card" >"$rt/card"; cp "$rt/card" "$rt_r4card"
+printf '%s\trt9b\t%s\t%s\t/w\t%s\n' "$w_r4" "$work/brief.src" "$RT_R4B" "$work/cfg-a" >"$REGISTRY"
+out=$(bash "$here/fleet" send --task "$w_r4" "for rt9b" 2>"$rt/r4.err"); rc=$?
+check "#1206 (r4): a finished session in AJ's own tmux, under the same pane id, is not retasked" \
+  "$rc|$out|$(grep -cE '^(note|error): ' "$rt/r4.err")|$(rt_tables rt9)|$(rt_tables rt9b)" "0|sent|0|0|1|0|1|0|0"
+rt_r4 "$w_r4" 4999
+out=$(bash "$here/fleet" send --task "$w_r4" "for a dead one" 2>"$rt/r4.err"); rc=$?
+out2=$(bash "$here/fleet" send --task "$w_r4" 2>/dev/null); rc2=$?
+check "#1206 (r4): a dead session's file brings no row back" \
+  "$rc|$out|$(grep -c 'still marked finished (no live session' "$rt/r4.err")|$rc2|$out2|$(rt_tables rt9)" "0|sent|1|1||0|1|0"
+( with_registry retask_finished "$w_r4" "$RT_R4" ) >/dev/null 2>&1; rc=$?
+check "#1206 (r4): a session that ends before the lock is taken stays finished" "$rc|$(rt_tables rt9)" "3|0|1|0"
+printf '%s\trt9b\t%s\t%s\t/w\t%s\n' "$w_r4" "$work/brief.src" "$RT_R4B" "$work/cfg-a" >"$REGISTRY"
+check "#1206 (r4): a registered worker whose file is not written yet is not called finished" \
+  "$(bash "$here/fleet" send --task "$w_r4" 2>&1)" "not-finished"
+
+# r4: the stale row in his pane, and a report recorded with no pane.
+rt_r4 "$w_r4" 4242
+printf '%s\trt9b\t%s\t%s\t/w\t%s\n' "$w_r4" "$work/brief.src" "$RT_R4B" "$work/cfg-a" >"$REGISTRY"
+printf '1700000020\trt9\t-\tnot-pasted\tthe lost words\n1700000021\trt9\t%%976\tnot-pasted\tanother pane\n' >"$DONE_REPORTS"
+: >"$FLEET_LOG"
+out=$(bash "$here/fleet" send --task "$w_r4" 2>/dev/null)
+check "#1206 (r4): a stale row gives up the pane; his report with no pane is dropped, and the log keeps its words" \
+  "$out|$(awk -F'\t' '{ print $1, $2 }' "$REGISTRY" | tr '\n' ';')|$(cut -f3 "$DONE_REPORTS")|$(jq -r 'select(.event == "fleet.send.report_dropped") | .report' "$FLEET_LOG")" \
+  "retasked|- rt9b;$w_r4 rt9;|%976|the lost words"
+rt_r4 "$w_r4" 4242
+printf '1700000022\trt9\t%s\tnot-pasted\tkept\n' "$w_r4" >"$DONE_REPORTS"
+# shellcheck disable=SC2329 # retask_finished calls it
+( forget_finished() { return 1; }; with_registry retask_finished "$w_r4" "$RT_R4" ) >/dev/null 2>&1; rc=$?
+check "#1206 (r4): a finish that cannot be dropped brings the report back too" "$rc|$(rt_tables rt9)" "1|0|1|1"
+: >"$FLEET_STATE/finished.tsv"
+: >"$REGISTRY.retask-bak.AAAAAA"; : >"$DONE_REPORTS.retask-bak.AAAAAA"
+bash "$here/fleet" send --task "$w_r4" >/dev/null 2>&1
+check "#1206 (r4): a killed run's backups go even when nobody is finished" \
+  "$(find "$FLEET_STATE" -maxdepth 1 -name '*.retask-bak.*' | wc -l)" "0"
+rm -f -- "$rt_r4card"; t kill-window -t "$w_r4" 2>/dev/null
+unset FLEET_PROC FLEET_BOOT_ID
 
 t kill-window -t "$h_rt" 2>/dev/null; t kill-window -t "$w_rt" 2>/dev/null
 t kill-window -t "$w_rt2" 2>/dev/null; t kill-window -t "$w_rt3" 2>/dev/null; t kill-window -t "$w_rec" 2>/dev/null

@@ -79,18 +79,24 @@ run_retask() { # [DELIVERED_STATUS]
   (( rc == 0 )) && return 0
   if (( rc == 2 )); then
     flog ERROR "retask failed: another session holds the worker name" event=fleet.send.retask_failed pane="$p" name="$FINISHED_NAME" session="$FINISHED_SID" conflict="$conflict"
+  elif (( rc == 3 )); then
+    flog ERROR "retask failed: the pane no longer runs the session" event=fleet.send.retask_failed pane="$p" name="$FINISHED_NAME" session="$FINISHED_SID"
   else
     flog ERROR "retask failed: registry could not be updated" event=fleet.send.retask_failed pane="$p" name="$FINISHED_NAME" session="$FINISHED_SID" rc="$rc"
   fi
   if [[ -n $delivered ]]; then
     if (( rc == 2 )); then
       err "text was delivered ($delivered) to ${FINISHED_NAME:-$p} and must not be sent again, but another session holds $FINISHED_NAME in ${conflict:-another pane}"
+    elif (( rc == 3 )); then
+      err "text was delivered ($delivered) to ${FINISHED_NAME:-$p}, but the session ended, so it stays marked finished"
     else
       err "registry could not be updated; the text was delivered ($delivered) to ${FINISHED_NAME:-$p} and must not be sent again (run: fleet send --task $p)"
     fi
     echo "$delivered" # logcheck: ignore[stderr-for-errors] # the result line callers read; err has it on stderr
   elif (( rc == 2 )); then
     err "cannot retask ${FINISHED_NAME:-$p} in $p: another session holds $FINISHED_NAME in ${conflict:-another pane}"
+  elif (( rc == 3 )); then
+    err "cannot retask ${FINISHED_NAME:-$p} in $p: the session ended, so it stays marked finished"
   else
     err "registry could not be updated for ${FINISHED_NAME:-$p}; finished.tsv and panes.tsv are unchanged"
   fi
