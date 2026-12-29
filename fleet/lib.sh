@@ -1192,7 +1192,7 @@ took_enter() { # PANE TEXT GONE ANY
   return 1
 }
 deliver_now() { # PANE FILE [any]
-  local p=$1 file=$2 text shown now gone=sent_or_started s r
+  local p=$1 file=$2 text shown now gone=sent_or_started s r try
   if [[ ${3:-} == any ]]; then
     # Read under the lock: a pane stopped at a limit is the resume service's.
     s=$(screen "$p")
@@ -1208,7 +1208,12 @@ deliver_now() { # PANE FILE [any]
   s=$(screen "$p")
   msg_in_box "$s" "$text" || { echo mixed; return; }
   shown=$(input_text "$s")
-  for _ in 1 2 3; do
+  for try in 1 2 3; do
+    # Re-check right before retrying: the pane may have emptied while
+    # msg_in_box ran, and a second Enter there sends an empty line.
+    if (( try > 1 )); then
+      r=$(took_enter "$p" "$text" "$gone" "${3:-}") && { echo "$r"; return; }
+    fi
     t send-keys -t "$p" Enter
     r=$(wait_took "$p" "${FLEET_START_WAIT:-10}" "$text" "$gone" "${3:-}") && { echo "$r"; return; }
     # Enter again only on the message itself: a dialog may stand where the box
@@ -1219,6 +1224,7 @@ deliver_now() { # PANE FILE [any]
     now=$(input_text "$s")
     [[ ${now//[[:space:]]/} == "${shown//[[:space:]]/}" ]] || break
   done
+  r=$(took_enter "$p" "$text" "$gone" "${3:-}") && { echo "$r"; return; }
   echo held
 }
 # took_enter, polled up to SECONDS.
