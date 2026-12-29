@@ -140,6 +140,7 @@ const ns = {
   prefs: { default: null, last: null, choices: {} },
   enginesError: null,
   signins: null, // the rows of the last sign-in check
+  saved: !inTauri, // prefs were read: a line starts on what was saved for it
   ready: !inTauri, // the saved default can be judged: prefs, engines and (when it names agy) agy answered
 };
 
@@ -201,20 +202,28 @@ function makeLine(line) {
 
 /** Settings, where the engine of `line` is put right: its account's row with the sign-in button, else its own row, which has the step in words. */
 function openFix(line) {
-  const account = line.state === "signin" && accountList().find((a) => a.signin && a.harness === line.engine && (line.engine !== "claude" || line.id === `claude:${a.id}`));
+  const account = line.state === "signin" && accountList().find((a) => a.signin && a.harness === line.engine && (line.engine !== "claude" || line.id === `claude:${a.signin.row.account}`));
   if (account) openSettings(`account-${account.id}`, ".si-acts button");
   else openSettings(engineRow(line).id);
 }
 
-/** Something the list or its rows in Settings show has changed. An open list keeps its lines where they are, so a click never lands on another. */
+/** Something the list or its rows in Settings show has changed. An open list keeps its lines where they are and takes new ones at its end, so a click never lands on another. */
 function paintNewSession() {
-  setWaiting(newButton, !ns.ready);
+  setWaiting(newButton, !ns.saved);
   if (newList.shown) {
-    readLines();
-    for (const item of newMenu.children) {
-      const line = newLines.get(item.dataset.key);
+    const items = [...newMenu.children];
+    const fresh = readLines().filter((l) => !items.some((i) => i.dataset.key === l.id));
+    for (const item of items) {
+      let line = newLines.get(item.dataset.key);
+      if (!line && item.dataset.state === "wait" && (line = fresh.shift())) item.dataset.key = line.id; // "Checking which accounts…" becomes the first
       if (line) fillLine(item, line);
       else setOff(item, true); // gone since the list opened
+    }
+    for (const line of fresh) {
+      const item = makeLine(line);
+      item.dataset.key = line.id;
+      fillLine(item, line);
+      newMenu.append(item);
     }
   }
   settingsController?.syncEngines();
@@ -241,7 +250,9 @@ async function readEngines() {
 }
 // agy's models: "not found" alone means not installed; any other failure is
 // an error to show, with a retry, never a sign-in.
-async function readAgy() {
+let agyAsked = null; // the ask on its way, or the last one
+const readAgy = () => (agyAsked = askAgy());
+async function askAgy() {
   ns.agy = { state: "waiting", models: [] };
   try {
     const models = await window.__TAURI__.core.invoke("agy_models");
@@ -261,6 +272,7 @@ async function loadPrefs() {
   } catch (err) {
     log.warnRepeat("new_session_prefs", "new_session_prefs failed, so the + list puts the first engine set up first", err);
   }
+  ns.saved = true;
   paintNewSession();
 }
 
@@ -284,15 +296,22 @@ async function setChoice(entry, value) {
     paintNewSession();
   }
 }
-/** The sign-in check answered: an engine set up or signed in to since is asked for again. */
+let signinStates = ""; // of the last check that had any: the app sends an empty one while the first is on its way
+/** The sign-in check answered: an engine set up or signed in to since is asked for again. The first answer is no change, unless the engines could not be asked at the start. */
 async function takeSignins(rows) {
-  const was = ns.signins;
   ns.signins = rows;
   paintNewSession();
-  const states = (list) => JSON.stringify(list?.map((r) => [r.key, r.state, r.account]));
-  if (!was || states(was) === states(rows)) return;
-  const agy = rows.find((r) => r.tool === "agy")?.state;
-  await Promise.all([readEngines(), agy === "in" && ns.agy.state !== "ok" ? readAgy() : null]);
+  if (!rows.length) return;
+  const was = signinStates;
+  signinStates = JSON.stringify(rows.map((r) => [r.key, r.state, r.account]));
+  if (was ? was === signinStates : !ns.enginesError) return;
+  const agyIn = rows.some((r) => r.tool === "agy" && r.state === "in");
+  // One on its way is waited for: a second would throw its models away.
+  const agy = async () => {
+    await agyAsked;
+    if (ns.agy.state !== "ok") await readAgy();
+  };
+  await Promise.all([readEngines(), agyIn ? agy() : null]);
   paintNewSession();
 }
 
@@ -2820,7 +2839,7 @@ function dressBar() {
   if (served || !bar.offsetWidth) return;
   const parts = (end) => [...bar.querySelectorAll(end)].flatMap((box) => [...box.querySelectorAll("button, a, .tally > *, .wrapup-bar > span, #link")]).filter((el) => el.checkVisibility()).map((el) => el.getBoundingClientRect());
   const tools = document.querySelectorAll(".tools > button:not([hidden])").length;
-  const key = [bar.clientWidth, tools, document.body.className, fontsLoaded, ...[...bar.querySelectorAll(".lead *, .day-ctl")].filter((el) => !el.childElementCount || el.hidden).map((el) => (el.hidden ? 0 : el.textContent))].join("|");
+  const key = [bar.clientWidth, tools, newButton.hidden, document.body.className, fontsLoaded, ...[...bar.querySelectorAll(".lead *, .day-ctl")].filter((el) => !el.childElementCount || el.hidden).map((el) => (el.hidden ? 0 : el.textContent))].join("|");
   const wear = (t) => Object.assign(bar.dataset, { rows: t.rows, tuck: t.tuck });
   const { density } = bar.dataset; // each has its own sizes, and a look may try both
   const same = barFits.get(density)?.key === key;

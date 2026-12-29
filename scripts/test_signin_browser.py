@@ -273,7 +273,7 @@ def the_list_leads_to_a_sign_in(wall):
     """The +'s list says a login is over, a click on that line leads to its account's sign-in button, and once
     signed in the line starts again (#1075): the engines are asked for then, never by opening the list."""
     line = "(id) => { const l = document.querySelector(`#new-menu [data-key='${id}']`); return [l.dataset.state, l.querySelector('.new-on').textContent, l.querySelector('.new-room').textContent.trim()]; }"
-    here = f"window.__engines = {{ claude: {json.dumps([HOME])}, agy: true, copilot: true }}; window.__agy = {json.dumps(wall_suite.AGY)};"
+    here = here_all = f"window.__engines = {{ claude: {json.dumps([HOME])}, agy: true, copilot: true }}; window.__agy = {json.dumps(wall_suite.AGY)};"
     page = wall_suite.open_app(wall, init=wall_suite.SETTINGS_ANSWERS + init(book(rows(home={"state": "expired"}, agy={"state": "out"}))) + here)
     page.wait_for_function("!document.getElementById('new-session').hasAttribute('aria-disabled')")
     page.click("#new-session")
@@ -293,6 +293,35 @@ def the_list_leads_to_a_sign_in(wall):
     tell(page, book(rows(home={"state": "in"}, agy={"state": "out"})))
     page.wait_for_timeout(200)
     wall.check([n, len(calls(page, "engines_status"))] == [1, 1], "signed in, the line starts again; a check that found nothing new asks for nothing", calls(page, "engines_status"))
+    page.close()
+
+    # At a start the app sends an empty check first, then the answers, while agy is still listing its models: nothing is asked twice.
+    slow = f"window.__answers.agy_models = () => new Promise((r) => setTimeout(() => r({json.dumps(wall_suite.AGY)}), 500));"
+    page = wall_suite.open_app(wall, init=wall_suite.SETTINGS_ANSWERS + init(book([], checking=True)) + f"window.__engines = {{ claude: {json.dumps([HOME])}, agy: true, copilot: true }};" + slow)
+    tell(page, book())
+    page.wait_for_timeout(900)
+    got = [len(calls(page, "engines_status")), len(calls(page, "agy_models"))]
+    wall.check(got == [1, 1], "the first check of a start is no change: the engines and agy's models are asked for once", got)
+    page.close()
+    # A sign-in that lands while agy is asked waits for that answer, and asks again only if it was no list.
+    page = wall_suite.open_app(wall, init=wall_suite.SETTINGS_ANSWERS + init(book(rows(agy={"state": "out"}))) + f"window.__engines = {{ claude: {json.dumps([HOME])}, agy: true, copilot: true }}; window.__answers.agy_models = () => new Promise((r) => (window.__agyCome = () => r({json.dumps(wall_suite.AGY)})));")
+    tell(page, book())
+    page.wait_for_function("window.__calls.filter(([c]) => c === 'engines_status').length > 1")
+    page.evaluate("window.__agyCome()")
+    page.wait_for_timeout(200)
+    got = [len(calls(page, "engines_status")), len(calls(page, "agy_models"))]
+    wall.check(got == [2, 1], "signed in while agy lists its models: that one ask is enough, so a second that fails cannot take them away", got)
+    page.close()
+
+    # An account with no reading yet has its sign-in button in a row of another id.
+    unread = [r for r in accounts_suite.usage() if r["account"] != HOME]
+    page = wall_suite.open_app(wall, init=wall_suite.SETTINGS_ANSWERS + init(book(rows(home={"state": "expired"}))) + here_all + f"window.__usage = {json.dumps(unread)};")
+    page.wait_for_function("!document.getElementById('new-session').hasAttribute('aria-disabled')")
+    page.click("#new-session")
+    page.click(f"#new-menu [data-key='claude:{HOME}']")
+    page.wait_for_selector("#settings:not([hidden])")
+    got = page.evaluate("[document.activeElement.closest('.settings-row')?.id, document.activeElement.textContent]")
+    wall.check(got == [f"row-account-signin-{K_HOME}", "Sign in again"], "an account with no reading leads to its own button too", got)
     page.close()
 
 

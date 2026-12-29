@@ -80,6 +80,21 @@ test("a badge comes from any account's label, not from a known name or id", () =
   assert.equal(byId(one, `claude:${RIT}`).name, "Claude", "one account needs no badge");
 });
 
+test("no two accounts share a name: the whole label, the folder, or the meter's own number tells them apart", () => {
+  const names = (labels, opts = {}) => {
+    const ids = labels.map((_, i) => `id${i}`);
+    const rows = labels.flatMap((l, i) => (l ? [{ ...REAL[2], account: `id${i}`, label: l }] : []));
+    return entriesOf(rows, { engines: { ...ENGINES, claude: ids }, ...opts }).filter((e) => e.engine === "claude").sort((a, b) => a.id.localeCompare(b.id)).map((e) => e.name);
+  };
+  assert.deepEqual(names(["Personal", "Personal"]), ["Claude on Personal 1", "Claude on Personal 2"]);
+  assert.deepEqual(names(["RIT-CS-DQL", "RIT-Math", "Acme"]), ["Claude on RIT-CS-DQL", "Claude on RIT-Math", "Claude on Acme"]);
+  assert.deepEqual(names(["Personal", "Personal", "Personal 1"]), ["Claude on Personal 2", "Claude on Personal 3", "Claude on Personal 1"], "as the meter numbers them");
+  assert.deepEqual(names([null, null]), ["Claude 1", "Claude 2"], "two logins with no reading");
+  const signins = ["~/.claude", "~/.claude-team"].map((folder, i) => ({ tool: "claude", state: "in", account: `id${i}`, folder }));
+  assert.deepEqual(names([null, null], { signins }), ["Claude on ~/.claude", "Claude on ~/.claude-team"], "by the folder once the check names it");
+  assert.deepEqual(names([null], { signins }), ["Claude"], "one account needs none");
+});
+
 test("room is the reconciled reading: an extra session adds no row and an older one does not win", () => {
   const p = byId(entriesOf(), `claude:${PERSONAL}`);
   assert.equal(p.room.pct, 43, "the newest session's week, 57% used");
@@ -163,6 +178,9 @@ test("the default stands first: your choice, else the last engine you started, e
   const noCopilot = entriesOf(REAL, { engines: { ...ENGINES, copilot: false } });
   assert.equal(first({ default: "copilot", last: `claude:${RIT}` }, noCopilot), `claude:${RIT}`, "a choice not set up now is passed over");
   assert.equal(first({ default: `claude:${RIT}`, last: "copilot" }, entriesOf(spentRit())), "copilot", "and one that is out: Enter always starts something");
+  const asking = entriesOf(REAL, { agy: { state: "waiting", models: [] } });
+  assert.equal(first({ default: null, last: "agy" }, asking), "agy", "one still being asked about keeps its place");
+  assert.equal(lineOf(byId(asking, "agy")).args, null, "and Enter there starts nothing");
 });
 
 test("then what can start, then what is out, then what is not set up, each in the gauge's order", () => {
@@ -229,7 +247,8 @@ test("a click sends the engine, account and model the launcher takes", () => {
   const agy = byId(es, "agy");
   assert.deepEqual(launchArgs(agy, choiceOf(agy, { model: "gemini-3.8-flash-*", effort: "low" })), { engine: "agy", model: "gemini-3.8-flash-low" }, "agy's id carries the effort");
   assert.deepEqual(launchArgs(byId(es, "copilot")), { engine: "copilot" });
-  const none = buildEntries({ rows: [], engines: null, nowMs: NOW });
+  assert.deepEqual([lineOf(byId(buildEntries({ rows: [], engines: null, nowMs: NOW }), "claude")).why], ["Checking which accounts are here…"], "an account may still come");
+  const none = buildEntries({ rows: [], engines: { claude: [], agy: false, copilot: false }, nowMs: NOW });
   assert.equal(launchArgs(byId(none, "claude"), choiceOf(byId(none, "claude"))), null, "no account known: plain claude, as before");
   assert.deepEqual(byId(none, "claude").models, [], "and it offers no model the launch would drop");
   assert.deepEqual([lineOf(byId(none, "claude")).state, lineOf(byId(none, "claude")).args], ["go", null], "its line starts it all the same");
@@ -287,6 +306,10 @@ test("a row in Settings says what is wrong with its engine and the step that put
   assert.equal(note(`claude:${RIT}`), "");
   assert.deepEqual([setupOf(byId(es, "agy")).parts, setupOf(byId(es, "agy")).disabled], [[], true], "no list from agy: nothing to pick, and nothing to reset");
   assert.equal(setupOf(byId(es, `claude:${PERSONAL}`)).parts.length, 2, "an account signed out can still be set up");
+  const saved = { model: "claude-sonnet-4-6", effort: null };
+  const { value, disabled } = setupOf(byId(es, "agy"), saved);
+  assert.deepEqual([Boolean(value), disabled, valueWords(byId(es, "agy"), value)], [true, false, "claude-sonnet-4-6"], "a choice saved before is still named and can be reset");
+  assert.deepEqual([choiceArgs(byId(es, "agy"), ""), choiceArgs(byId(es, "agy"), value)], [{ id: "agy", model: null, effort: null }, { id: "agy", ...saved }], "and an Undo brings it back whole");
 });
 
 const agyOf = (models) => byId(entriesOf(REAL, { agy: { state: "ok", models } }), "agy");

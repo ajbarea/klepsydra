@@ -371,7 +371,12 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
   function syncEngines() {
     const list = engines?.list() ?? [];
     syncMade("sessions", list.map((entry) => ({ row: engineRow(entry), bind: () => engineBinding(entry) })));
-    for (const entry of list) wearMark(rows.get(engineRow(entry).id), { mark: { icon: entry.engine } });
+    for (const entry of list) {
+      const { id, words } = engineRow(entry);
+      const e = rows.get(id);
+      e.row.words = words; // a search finds the models listed since
+      wearMark(e, { mark: { icon: entry.engine } });
+    }
     for (const r of all) if (r.section === "sessions") sync(r.id);
   }
 

@@ -4,7 +4,7 @@
 // settings.js the rows.
 
 import { HARNESS_ORDER } from "../gauge.js";
-import { clockAt } from "./chips.js";
+import { chipName, clockAt, numbersOf } from "./chips.js";
 import { stateNow } from "./signin.js";
 
 /** Claude Code's model aliases (`claude --model`), latest of each. */
@@ -162,18 +162,28 @@ export function buildEntries({ rows = [], engines = null, enginesError = null, a
   const accounts = new Map();
   for (const r of claudeRows) if (!accounts.has(r.account)) accounts.set(r.account, r.accountLabel ?? null);
   for (const id of engines?.claude ?? []) if (!accounts.has(id)) accounts.set(id, null);
+  // With more than one, each line has a name of its own: the short form of its label, the whole label where another's
+  // short form is the same, its folder before its first reading, and the meter's number where even that is shared.
   const multi = accounts.size > 1;
+  const folders = new Map(signins.filter((r) => r.tool === "claude" && r.folder).map((r) => [r.account, r.folder]));
+  const numbers = numbersOf(new Map([...accounts].map(([id, label]) => [id, chipName("claude", label ?? folders.get(id))])));
+  const nameOf = (id, label) => {
+    if (!multi) return "Claude";
+    const short = accountBadge(label);
+    const shared = [...accounts.values()].some((l) => l && l !== label && accountBadge(l) === short);
+    const on = label ? (shared ? label : short) : folders.get(id);
+    return `Claude${on ? ` on ${on}` : ""}${numbers.get(id) ?? ""}`;
+  };
   // By label, then id: the gauge lists the account used last first, which would move the default.
   const sorted = [...accounts].sort(([a, la], [b, lb]) => (la ?? "Claude").localeCompare(lb ?? "Claude") || a.localeCompare(b));
   for (const [account, label] of sorted) {
     const mine = claudeRows.filter((r) => r.account === account);
-    const badge = multi && label ? accountBadge(label) : ""; // a login with no reading yet has no name here
     const here = engines === null || engines.claude.includes(account);
     entries.push({
       id: `claude:${account}`,
       engine: "claude",
       account,
-      name: badge ? `Claude on ${badge}` : "Claude",
+      name: nameOf(account, label),
       accountLabel: label ? `${label} account` : "An account with no reading yet",
       room: limitingRoom(mine, nowMs),
       installed: true,
@@ -185,6 +195,7 @@ export function buildEntries({ rows = [], engines = null, enginesError = null, a
     entries.push({
       id: "claude", engine: "claude", account: null, name: "Claude",
       accountLabel: "Claude Code's own account", room: null, installed: true, signedOut: null,
+      waiting: !engines && !enginesError ? "Checking which accounts are here…" : null,
       models: [], // the launch takes a model only with an account
     });
   }
@@ -277,6 +288,7 @@ export function launchArgs(entry, choice = null) {
 function choiceWords(entry, choice) {
   if (entry.engine === "copilot") return "Auto model";
   const { model, effort } = pickedOf(entry, choice);
+  if (!model && choice.model) return choice.model; // saved, and its engine has not listed its models
   if (!model?.id && !effort?.id) return "Default model and effort";
   const level = effort && (effort.id ? `${effort.label} effort` : "default effort");
   return [model.id ? model.label : "Default model", level].filter(Boolean).join(", ");
@@ -319,14 +331,14 @@ const PLACE = { go: 0, out: 1 };
  * the default, which is your choice in Settings, else the engine last started,
  * else the first that can start; then what can start, what is out and what is
  * not set up, each in the gauge's engine order. A default that cannot start
- * now is passed over, so Enter on a fresh list starts something whenever
- * anything can.
+ * is passed over, so Enter starts something whenever anything can; one still
+ * being asked about keeps its place, so Enter never starts another for it.
  */
 export function linesOf(entries, prefs = {}) {
   const order = (l) => HARNESS_ORDER.indexOf(l.engine);
   const place = (l) => PLACE[l.state] ?? 2;
   const lines = entries.map((e) => lineOf(e, prefs.choices?.[e.id])).sort((a, b) => place(a) - place(b) || order(a) - order(b));
-  const first = [prefs.default, prefs.last].map((id) => lines.find((l) => l.id === id && l.state === "go")).find(Boolean);
+  const first = [prefs.default, prefs.last].map((id) => lines.find((l) => l.id === id && (l.state === "go" || l.state === "wait"))).find(Boolean);
   return first ? [first, ...lines.filter((l) => l !== first)] : lines;
 }
 
@@ -335,6 +347,7 @@ export const valueOf = (model, effort) => `${model ?? ""} ${effort ?? ""}`;
 /** The choice `value` stands for on `entry`; "" is what the engine starts on by itself. */
 const readValue = (entry, value) => {
   const [model, effort] = value ? value.split(" ") : [];
+  if (!entry.models.length) return { model: model || null, effort: effort || null }; // as saved: nothing to hold it against
   return choiceOf(entry, value ? { model, effort } : null, { spent: true });
 };
 /** `choice` as `entry`'s row holds it: "" when the engine starts on it by itself. */
@@ -370,12 +383,15 @@ export function setupOf(entry, want = null) {
     { id: "model", label: "Model", value: choice.model, options: entry.models.map((m) => ({ value: m.id, label: m.label, group: m.group })) },
     { id: "effort", label: "Effort", value: choice.effort, options: (model?.efforts ?? []).map((e) => ({ value: e.id, label: e.label })) },
   ];
+  // With no models listed the saved choice still counts as a change, so a reset reaches it.
+  const kept = want?.model || want?.effort ? valueOf(want.model, want.effort) : "";
+  const value = model ? heldOf(entry, choice) : kept;
   return {
     label: entry.name,
     description: `${entry.accountLabel}.${left && ` Left now: ${left}`}${entry.engine === "copilot" ? " Auto picks a model for each task, so there is nothing to set." : ""}`,
     note: stop ? `${stop.why}${step ? HOW[stop.state](step) : ""}` : "",
-    value: model ? heldOf(entry, choice) : "",
-    disabled: !model,
+    value,
+    disabled: !model && !value,
     parts: lists.filter((p) => p.options.length),
   };
 }

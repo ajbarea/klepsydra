@@ -953,7 +953,7 @@ title bar.
 ### Split mode
 
 <p align="center">
-  <img src="assets/wall-split.png" alt="The wall at split width, 958 px: the orchestrator's Comfortable card across the full row, workers in two columns under it, with the counts, the view and size switches and the + above" width="480">
+  <img src="assets/wall-split.png" alt="The wall at split width, 958 px: the orchestrator's Comfortable card across the full row, workers in two columns under it, with the counts, Needs you, the view switch, the … menu and the + above" width="480">
 </p>
 
 On Windows, **Split with terminal** (the icon beside **Ledger**'s) puts the wall on the
@@ -1002,12 +1002,15 @@ Claude account (found by its login, whatever its folder is called), Antigravity
 already selected, so **+** and **Enter** start it from the keyboard. Each line has the
 engine, the model and effort it starts on, and the room left from the gauge's
 readings: the window with the least room, or when a spent one comes back.
+Two accounts whose names start alike show them whole, and two with the same name
+get the numbers they have on the gauge.
 
 First stands the engine you set in Settings (**First in the + list**), else the one
 you last started from the wall, else the first that can start. An engine that is
-out stays listed, greyed, with the time it comes back. One that is not set up says
-why, and a click leads to what puts it right: its sign-in button, or its row in
-Settings with the one command to run.
+out stays listed, greyed, with the time it comes back. One still being asked about,
+as Antigravity is at a start, keeps its place and holds up no other. One that is
+not set up says why, and a click leads to what puts it right: its sign-in button,
+or its row in Settings with the one command to run.
 
 **Model** and **Effort** are in Settings, under **Sessions**, one row per engine, in
 Claude Code's words and lowest first. Changing the model keeps the effort, or takes

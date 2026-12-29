@@ -357,12 +357,12 @@ export const accountRow = ({ id, name, harness, meter = true, about = null }) =>
  * These rows come from the engines this PC has (fleet/newsession.js), one a
  * Claude account; Copilot picks its own model, so its row has nothing to set.
  */
-export const engineRow = ({ id, engine, name }) => ({
+export const engineRow = ({ id, engine, name, accountLabel = "", models = [] }) => ({
   id: `engine-${id.replace(":", "-")}`,
   section: "sessions",
   label: name,
   description: "",
-  words: "model effort thinking engine",
+  words: ["model effort thinking engine", accountLabel, ...models.flatMap((m) => [m.label, ...m.efforts.map((e) => e.label)])].join(" "),
   bind: `engine-${id}`,
   stage: "new",
   ...(engine === "copilot" ? { control: { type: "none" } } : { control: { type: "selects" }, fallback: "", works: true }),

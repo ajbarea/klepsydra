@@ -122,7 +122,9 @@ def watch(page):
     seen = {"asked": [], "done": set(), "said": []}
     page.on("request", lambda r: seen["asked"].append(r.url))
     page.on("requestfinished", lambda r: seen["done"].add(r.url))
-    page.on("requestfailed", lambda r: seen["said"].append(f"failed {r.url}: {r.failure}"))
+    # A player stops the fetch of its own clip once it has enough, or is no longer seen: no fault. A clip that is missing answers 404, which the console says.
+    own = lambda r: r.url.endswith(".webm") and "ERR_ABORTED" in (r.failure or "")  # noqa: E731
+    page.on("requestfailed", lambda r: own(r) or seen["said"].append(f"failed {r.url}: {r.failure}"))
     page.on("console", lambda m: m.type in ("error", "warning") and seen["said"].append(f"{m.type}: {m.text}"[:300]))
     page.on("pageerror", lambda e: seen["said"].append(f"pageerror: {e}"[:300]))
     page.seen = seen
@@ -9154,10 +9156,11 @@ def new_session_list(wall):
     wall.check(got[:3] == ["go", "Antigravity", "Gemini 3.8 Flash, High effort"] and got[3].startswith("68% left"), "a saved model whose quota is spent gives way to one that has room, and the line says which", got)
     page.close()
 
-    # Until the saved default can be judged the button is off; one launch at a time, through any repaint.
+    # Off until the saved choices are read, a file's read; an engine still being asked about holds up no other, and
+    # keeps the default's place, so Enter starts no other for it. One launch at a time, through any repaint.
     page = open_app(wall, init=(f"window.__agy = {json.dumps(AGY)}; window.__engines = {json.dumps(ENGINES)};"
                                 f"window.__usage = {json.dumps(readings())}; window.__enginesHold = new Promise((r) => (window.__enginesCome = r));"
-                                "window.__nsprefs = { default: 'copilot', last: null };"))
+                                "window.__nsprefs = new Promise((r) => (window.__prefsCome = () => r({ default: 'copilot', last: null })));"))
     page.wait_for_timeout(200)
     early = page.get_attribute("#new-session", "aria-disabled")
     page.click("#new-session", force=True)  # Playwright waits on an aria-disabled button
@@ -9165,10 +9168,18 @@ def new_session_list(wall):
     page.keyboard.press("+")
     page.wait_for_timeout(100)
     shut = page.locator("#new-menu").is_hidden()
-    page.evaluate("window.__enginesCome()")
+    page.evaluate("window.__prefsCome()")
     page.wait_for_function("!document.getElementById('new-session').hasAttribute('aria-disabled')")
+    wall.check([early, shut] == ["true", True], "off, by click and by key, until the saved choices are read", [early, shut])
     page.click("#new-session")
-    wall.check([early, shut, page.evaluate(NEW_LINES)[0][1]] == ["true", True, "Copilot"], "off, by click and by key, until the saved default can be judged; then it is first", [early, shut, page.evaluate(NEW_LINES)])
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(100)
+    got = page.evaluate(NEW_LINES)
+    wall.check(got[0][:3] == ["wait", "Copilot", "Checking whether Copilot is installed…"] and got[1][0] == "go" and starts(page) == [] and page.locator("#new-menu").is_visible(),
+               "a default still being asked about stands first and starts nothing, and the others can start", [got, starts(page)])
+    page.evaluate("window.__enginesCome()")
+    page.wait_for_function("document.querySelector('#new-menu [role=menuitem]').dataset.state === 'go'")
+    wall.check(page.evaluate(NEW_AT) == "Copilot", "it is ready in its place, still selected", page.evaluate(NEW_LINES))
     page.evaluate("() => { window.__launchHold = new Promise(() => {}); }")  # returning the promise would wait on it
     page.keyboard.press("Enter")
     page.wait_for_timeout(100)
@@ -9177,6 +9188,22 @@ def new_session_list(wall):
     page.wait_for_timeout(150)
     wall.check(len(starts(page)) == 1 and page.get_attribute("#new-session", "aria-disabled") == "true" and page.locator("#new-menu").is_hidden(),
                "while a launch runs the + stays off", starts(page))
+    page.close()
+
+    # Opened before anything of Claude's is known: the first account takes the waiting line's place, the rest come last.
+    page = open_app(wall, init=(f"window.__engines = {json.dumps(ENGINES)}; window.__answers = {{ agy_models: () => new Promise(() => {{}}) }}; window.__enginesHold = new Promise((r) => (window.__enginesCome = r));"))
+    page.wait_for_function("!document.getElementById('new-session').hasAttribute('aria-disabled')")
+    page.click("#new-session")
+    early = [r[:3] for r in page.evaluate(NEW_LINES)]
+    page.evaluate("window.__enginesCome()")
+    page.wait_for_function("document.querySelectorAll('#new-menu [role=menuitem]').length === 4")
+    got = [r[:2] for r in page.evaluate(NEW_LINES)]
+    place = {"Claude": ["go", "Claude 1"], "Antigravity": ["wait", "Antigravity"], "Copilot": ["go", "Copilot"]}
+    wall.check([r[0] for r in early] == ["wait"] * 3 and got == [*(place[r[1]] for r in early), ["go", "Claude 2"]],
+               "accounts that come while it is open take the waiting line and the end, and no line moves", [early, got])
+    page.click("#new-menu [role=menuitem]:last-child")
+    page.wait_for_timeout(100)
+    wall.check(starts(page) == [["launch_session", {"engine": "claude", "account": max(PERSONAL, RIT)}]], "and a click there starts that very account", starts(page))
     page.close()
 
     # Typing a + in a field types it.
@@ -9320,6 +9347,29 @@ def engine_rows(wall):
     page = open_settings(wall, init=init({"default": None, "last": None, "choices": {"agy": {"model": "gemini-carbon-low"}, f"claude:{RIT}": {"model": "fable", "effort": "xhigh"}}}))
     got = [[p[1] for p in page.evaluate(lists, r)] for r in ("#row-engine-agy", rit)]
     wall.check(got == [["gemini-carbon-*", "low"], ["fable", "xhigh"]], "what was saved is shown", got)
+    page.close()
+
+    # Antigravity has not listed its models: its saved one is still named by the whole page's reset, cleared, and brought back.
+    page = open_settings(wall, init=init({"default": None, "last": None, "choices": {"agy": {"model": "gemini-carbon-low", "effort": None}}}) + " window.__agy = null; window.__agyError = 'agy models did not answer.';")
+    page.wait_for_function("document.querySelector('#note-engine-agy').textContent.includes('did not answer')")
+    page.click(".settings-foot .bulk-reset")
+    said = page.inner_text(".reset-dialog")
+    page.click(".reset-dialog .end-confirm")
+    page.wait_for_function("window.__calls.some(([c]) => c === 'set_new_session_choice')")
+    cleared = saved()[-1]
+    page.click(".settings-foot .bulk-undo")
+    page.wait_for_function("window.__calls.filter(([c]) => c === 'set_new_session_choice').length > 1")
+    wall.check("gemini-carbon-low" in said and [cleared, saved()[-1]] == [{"id": "agy", "model": None, "effort": None}, {"id": "agy", "model": "gemini-carbon-low", "effort": None}],
+               "a reset of everything reaches a choice whose engine does not answer, and Undo brings it back", [said, saved()])
+    page.close()
+    page = open_settings(wall, init=init(None) + f" window.__answers.agy_models = () => new Promise((r) => (window.__agyCome = () => r({json.dumps(HELIUM)})));")
+    page.evaluate("window.__agyCome()")  # after its row was made
+    page.wait_for_selector("#row-engine-agy select")
+    for query, want in (("xhigh", [f"engine-claude-{PERSONAL}", f"engine-claude-{RIT}", "engine-agy"]), ("carbon", ["engine-agy"]), ("credits", ["engine-copilot"])):
+        page.fill("#settings-search-input", query)
+        page.wait_for_timeout(100)
+        got = page.evaluate("[...document.querySelectorAll('[id^=row-engine-]')].filter((r) => r.checkVisibility()).map((r) => r.dataset.rowId)")
+        wall.check(got == want, f"a search for {query} finds the engines that show it", got)
     page.close()
 
     for width, height in ((1920, 1000), (954, 900), (450, 900), (390, 844), (360, 740)):

@@ -6,6 +6,7 @@
   `launch.rs` `set_new_session_choice` keeps a choice; it and `klepsydra-launch.sh` check model and effort against the lists a guard test holds together.
 - **Decided**: only Settings writes a choice, a launch no longer does: a spent model's stand-in would have replaced the user's own. agy gets the id it lists, never `--effort`. Copilot has nothing to set, since Auto ignores an effort (its changelog, 1.0.122).
   A line that is out or not set up stays, reachable by keyboard; an open list never moves its lines.
+  The + waits for prefs.json alone, never for an engine: a default still being asked about stands first and starts nothing. Accounts that share a name get the gauge's own number (`numbersOf`).
 - **Verify**: `node --test src/*.test.js`; `make test-launch`; `KLEPSYDRA_STAGE=klepsydra-build-newsession fleet heavy bash scripts/build-windows.sh --check`;
   `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py new_session_list new_session_fixes new_session_fits engine_rows`; `scripts/test_signin_browser.py the_list_leads_to_a_sign_in`.
 - **Next**: review until clean, `make pre-push`, one push, PR #1069. Never merged from here.
