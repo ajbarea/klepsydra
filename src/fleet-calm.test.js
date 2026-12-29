@@ -2,7 +2,7 @@
 // which density Auto shows, and what may speak at the now edge.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { axisLabels, busyTimes, CANAL, edgeTag, emptyParts, endWord, gateSize, LEAST_WORDS, lineSeat, LONG_QUEUE_S, mostOf, SIZES, shareRoom, streamRows, streamsDensity } from "./fleet/calm.js";
+import { crestOf, axisLabels, busyTimes, CANAL, edgeTag, emptyParts, endWord, gateSize, holdCrest, LEAST_WORDS, lineSeat, liveRow, liveScale, LONG_QUEUE_S, mostOf, SIZES, shareRoom, streamRows, streamsDensity } from "./fleet/calm.js";
 
 const river = (h, min) => ({ kind: "river", h, min });
 const total = (rows) => rows.reduce((a, r) => a + r.h, 0);
@@ -39,7 +39,7 @@ test("comfortable: a row's water never reaches its name: every least height leav
     const [base, min] = size[kind];
     assert.ok(base >= min, kind);
     assert.ok(min - size.strip >= 12, `${kind}: water under the name`);
-    assert.ok(mostOf(kind, base, "comfortable") > base, `${kind}: it grows to fill a window`);
+    if (kind === "still" || kind === "headless") assert.ok(mostOf(kind, base, "comfortable") > base, `${kind}: it grows with the window`);
   }
   assert.ok(size.still[0] - size.strip >= 24, "a finished stream's water is as tall as a small chart still read well (Heer et al. 2009: 24 px)");
   assert.ok(size.still[0] < size.river[0] / 1.8, "a finished stream is thin beside a live one");
@@ -60,6 +60,66 @@ test("#1187: compact is one line a stream: 56, 40 and 24 px, whatever the window
   const streams = (density) => streamRows(day, density).filter((r) => ["orchestrator", "river", "still"].includes(r.kind)).reduce((a, r) => a + r.h, 0);
   assert.equal(streams("compact"), 272);
   assert.ok(streams("compact") < streams("comfortable") / 2, "less than half, before Comfortable grows at all");
+});
+
+/** Comfortable's rows in a window `tall` px high whose bar takes 82, as the Timeline lays them out: `crests`, one for each live stream, the orchestrator's first. */
+function laidOut(tall, crests, ended = 4) {
+  const day = { orch: crests.length > 0, open: Math.max(0, crests.length - 1), ended, queued: 0 };
+  let n = 0;
+  const rows = streamRows(day, "comfortable").map((r) => (r.kind === "orchestrator" || r.kind === "river" ? { kind: r.kind, ...liveRow("comfortable", crests[n++]) } : r.min ? { ...r, max: mostOf(r.kind, r.h, "comfortable") } : r));
+  shareRoom(rows, tall - 82);
+  const live = rows.filter((r) => r.crest !== undefined);
+  return { rows, live, room: tall - 82, scale: live.length ? liveScale(live, "comfortable") : 0 };
+}
+/** From a live row's name to its water, and from its water to the row's foot: the water stands in the middle. */
+const gapOf = (r, scale) => (r.h - r.strip - r.crest * scale) / 2;
+
+test("#1246: a live row is as high as its water: the gap from name to water is the same on each, at any height, and one scale holds for all", () => {
+  for (const tall of [1047, 700]) for (const crests of [[.62], [.62, .94], [.94, .3], [.62, .94, .3, .5], [.38, .8, .8, .7], [.3, .62, .62, .62], [.3, .94, .94, .94]]) {
+    const { rows, live, room, scale } = laidOut(tall, crests), at = `${tall} px, ${crests.length} live`;
+    assert.equal(live.length, crests.length);
+    assert.ok(total(rows) <= room, `${at}: the rows fit`);
+    const gaps = live.map((r) => gapOf(r, scale));
+    assert.ok(Math.max(...gaps) - Math.min(...gaps) <= 1, `${at}: one gap, ${gaps}`);
+    assert.ok(Math.min(...gaps) >= 4 && Math.max(...gaps) <= 15, `${at}: a small one, ${gaps}`);
+    assert.ok(scale >= 40, `${at}: ${scale}`);
+  }
+  // The room goes to the water first: two live streams fill the taller window all but a finger's height, one alone leaves the rest at the foot.
+  const two = laidOut(1047, [.78, .84]), one = laidOut(1047, [.62]);
+  assert.ok(two.room - total(two.rows) < 44, String(two.room - total(two.rows)));
+  assert.equal(one.scale, SIZES.comfortable.water.at(-1));
+  assert.ok(one.room - total(one.rows) > 100);
+});
+
+test("#1246: a live row's least is under the one Auto judges by, so a day Auto lays out in Comfortable fits", () => {
+  for (const crest of [.3, .5, .62, .8, .94]) for (const kind of ["orchestrator", "river"]) assert.ok(liveRow("comfortable", crest).min <= SIZES.comfortable[kind][1], `${kind}, ${crest}`);
+  assert.equal(liveRow("comfortable", .3).min, 50, "and a face stands whole in it");
+});
+
+test("#1246: with no live stream the finished rows keep the sizes they had", () => {
+  for (const [tall, still, headless] of [[1047, 65, 96], [700, 65, 96], [380, 41, 49]]) {
+    const { rows } = laidOut(tall, []);
+    assert.deepEqual(rows.filter((r) => r.min).map((r) => r.h), [still, still, still, still, headless], String(tall));
+  }
+});
+
+test("#1246: a row holds its height while its water grows a little, then takes one step", () => {
+  assert.equal(holdCrest(undefined, .4), .4);
+  assert.equal(holdCrest(.4, .45), .4, "it has the air to grow in");
+  assert.equal(holdCrest(.4, .35), .4);
+  assert.equal(holdCrest(.4, .5), .5);
+  assert.equal(holdCrest(.4, .2), .2);
+  // From the quietest work to the busiest there is: a handful of steps, and its water inside its row at each.
+  let held, steps = 0;
+  for (let crest = .3; crest <= .94; crest += .002) {
+    const next = holdCrest(held, crest);
+    if (next !== held) steps++;
+    held = next;
+    const row = { ...liveRow("comfortable", held) };
+    row.h = Math.floor(row.at(4));
+    assert.ok(crest * liveScale([row], "comfortable") <= row.h - row.strip, `at ${crest} the water stays in its row`);
+  }
+  assert.ok(steps <= 10, String(steps));
 });
 
 test("the lock is a slim canal until someone queues, and rises with the queue to a limit", () => {
@@ -191,4 +251,14 @@ test("#1067: midnight says its time and its date where both fit, else the date a
     const boxes = [...got.map((l) => [l.x - wide(l.text) / 2, l.x + wide(l.text) / 2]), ...(now ? [[now.left, now.right]] : [])].sort((a, b) => a[0] - b[0]);
     for (let i = 1; i < boxes.length; i++) assert.ok(boxes[i][0] >= boxes[i - 1][1], `${gap}, ${from}: ${JSON.stringify(got)}`);
   }
+});
+
+test("a row is sized by where its water stands for a while, never by a lone spike (#1246)", () => {
+  const steady = Array(95).fill(.4), spiked = [...steady, .9, .9, .9, .9, .9];
+  assert.equal(crestOf(spiked, .3), .4, "one prompt in hours of work");
+  assert.equal(crestOf([...Array(80).fill(.4), ...Array(20).fill(.9)], .3), .9, "as high as it stands for a fifth of the time");
+  assert.equal(crestOf([.5, .6], .3), .6, "a stream minutes old");
+  assert.equal(crestOf([], .3), .3, "one that has not worked yet");
+  assert.equal(crestOf([.1, .1], .3), .3);
+  assert.deepEqual(spiked.slice(-1), [.9], "and its heights are left in their order");
 });

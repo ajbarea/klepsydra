@@ -64,9 +64,9 @@
       <!-- The Timeline's own controls (clock.js seats them over the streams on the phone wall). -->
       <div class="day-ctl" id="day-ctl" role="group" aria-label="Timeline" hidden>
         <nav class="ranges" aria-label="Time range">
-          <button type="button" data-phone data-range="day" aria-pressed="true">Day</button>
-          <button type="button" data-phone data-range="rush" data-tip="The longest queue for the heavy test lock" aria-description="The longest queue for the heavy test lock">Rush</button>
-          <button type="button" data-phone data-range="recent">2 h</button>
+          <button type="button" data-phone id="range-day" data-range="day" aria-pressed="true">Day</button>
+          <button type="button" data-phone id="range-rush" data-range="rush" data-tip="The longest queue for the heavy test lock" aria-description="The longest queue for the heavy test lock">Rush</button>
+          <button type="button" data-phone id="range-recent" data-range="recent">2 h</button>
         </nav>
         <button type="button" class="legend-toggle" id="wc-legend-toggle" data-phone aria-controls="wc-totals wc-still wc-legend" aria-expanded="false">Details</button>
       </div>
@@ -252,6 +252,14 @@
     <button type="button" role="menuitemcheckbox" tabindex="-1" data-for="split" aria-checked="false">Split with terminal</button>
     <button type="button" role="menuitem" tabindex="-1" data-for="ledger-open">Ledger</button>
     <button type="button" role="menuitem" tabindex="-1" data-for="whatsnew-open">What's new</button>
+    <!-- The Timeline's own, where Compact's slim bar is too narrow for them. -->
+    <div role="group" class="more-ranges" aria-labelledby="more-timeline" hidden>
+      <span class="more-head" id="more-timeline">Timeline</span>
+      <button type="button" role="menuitemradio" tabindex="-1" data-for="range-day" aria-checked="true">Day</button>
+      <button type="button" role="menuitemradio" tabindex="-1" data-for="range-rush" aria-checked="false">Rush</button>
+      <button type="button" role="menuitemradio" tabindex="-1" data-for="range-recent" aria-checked="false">2 h</button>
+      <button type="button" role="menuitemcheckbox" tabindex="-1" data-for="wc-legend-toggle" aria-checked="false">Details</button>
+    </div>
     <hr role="separator" />
     <div role="group" class="more-sizes" aria-labelledby="more-density">
       <span class="more-head" id="more-density">Density</span>

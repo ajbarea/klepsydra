@@ -52,6 +52,8 @@ export function wireCaption({ box, follow, invoke, failed, win = window }) {
   // Their place goes once the app has the buttons, which it has once it follows.
   return follow("caption_subscribe", show).finally(() => {
     place(); // said even where the app could not be followed: a click must land on the button it is on
-    new win.ResizeObserver(place).observe(win.document.documentElement); // a scrollbar resizes no window
+    const sizes = new win.ResizeObserver(place);
+    sizes.observe(win.document.documentElement); // a scrollbar resizes no window
+    sizes.observe(box); // nor does Compact's slim bar, with buttons as tall as itself (wall.css)
   });
 }

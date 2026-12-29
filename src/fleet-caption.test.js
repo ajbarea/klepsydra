@@ -74,12 +74,13 @@ function page() {
     innerWidth: 1280,
     document: { hasFocus: () => win.lit, documentElement: root },
     lit: true,
+    watched: [],
     ResizeObserver: class {
       constructor(f) {
         this.f = f;
       }
       observe(what) {
-        assert.equal(what, root);
+        win.watched.push(what === root ? "page" : what === box ? "buttons" : "?");
         win.reflow = this.f;
       }
     },
@@ -105,8 +106,9 @@ test("a press is sent by name, the buttons' place once for each change, and a wi
   win.heard.resize();
   win.devicePixelRatio = 2;
   win.heard.resize();
+  assert.deepEqual(win.watched, ["page", "buttons"], "a bar that gets lower in the same window takes them along");
   box.offsetHeight = 46;
-  win.heard.resize();
+  win.reflow();
   win.reflow();
   win.document.documentElement.clientWidth = 1265;
   win.reflow();

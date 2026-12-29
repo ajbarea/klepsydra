@@ -202,6 +202,10 @@ body[data-view="day"] :is(#wall, #done-strip, #empty, .limits, #queue-file) { di
 #water-clock.is-lines .src .nm { max-width: 102px; }
 #water-clock .src .line { position: absolute; left: 100%; top: 0; bottom: 0; width: max-content; display: flex; align-items: center; gap: 10px; white-space: nowrap; pointer-events: none; }
 #water-clock .src.is-stripped .line { top: 1px; bottom: auto; }
+/* A finished stream's words show while something is on its row (clock.js tellShy), on ground of their own over its water. */
+#water-clock .line.is-shy { box-sizing: border-box; margin-inline: -6px; padding-inline: 6px; border-radius: 5px; background: var(--wall-bg); visibility: hidden; opacity: 0; }
+#water-clock .src.is-told .line.is-shy { visibility: visible; opacity: 1; }
+@media (prefers-reduced-motion: no-preference) { #water-clock .line.is-shy { transition: opacity 120ms ease, visibility 120ms; } }
 #water-clock.is-lines .src.is-lane { left: 48px; padding-left: 0; font-size: 11px; line-height: 15px; }
 #water-clock.is-lines .band .more { left: 160px; }
 
@@ -310,13 +314,13 @@ body[data-view="day"] :is(#wall, #done-strip, #empty, .limits, #queue-file) { di
 /* The one quiet bar over them. A count of none and a chip that says all is well step aside here, and
    come back as soon as they have something to say. */
 .day-ctl[hidden] { display: none; }
-.streams-calm .bar { --wall-pad: var(--space-5); flex-wrap: wrap; gap: 8px 14px; padding-block: 10px 6px; }
+.streams-calm .bar { --wall-pad: var(--space-5); --right-gap: 10px; flex-wrap: wrap; gap: 8px 14px; padding-block: 10px 6px; }
 .streams-calm .bar .lead { gap: 6px 14px; flex: 0 1 auto; }
 .streams-calm .bar .tally { gap: 4px 14px; }
 .streams-calm .bar .tally b { font-size: 20px; }
 .streams-calm .bar .tally :is(.t-idle, .is-zero:not(.t-working)) { display: none; }
 .streams-calm .bar :is(#ci-open, #health-open)[data-tone="ok"]:not(:focus-visible) { display: none; }
-.streams-calm .bar .bar-right, .streams-calm .bar .bar-right:has(#new-session:not([hidden])) { display: flex; align-self: center; align-items: center; gap: 10px; }
+.streams-calm .bar .bar-right, .streams-calm .bar .bar-right:has(#new-session:not([hidden])) { display: flex; align-self: center; align-items: center; gap: var(--right-gap); }
 /* New session is one of the bar's tools here, not its loudest one. */
 .streams-calm .bar #new-session:not(:hover, [aria-expanded="true"]) { background: none; color: var(--text-dim); }
 .day-ctl { display: flex; align-items: center; gap: 2px; }
@@ -338,12 +342,61 @@ body[data-view="day"] :is(#wall, #done-strip, #empty, .limits, #queue-file) { di
 @media (width < 1280px) { .streams-calm .bar .room-pill kbd { display: none; } }
 @media (width < 800px) {
   .streams-calm .bar .day-ctl button { padding: 0 6px; }
-  .streams-calm .bar .bar-right, .streams-calm .bar .bar-right:has(#new-session:not([hidden])) { gap: 5px; }
+  .streams-calm .bar { --right-gap: 5px; }
 }
 @media (width <= 480px) {
   .streams-calm .bar .day-ctl button { padding: 0 4px; }
-  .streams-calm .bar .bar-right, .streams-calm .bar .bar-right:has(#new-session:not([hidden])), .streams-calm .bar .bar-icons { column-gap: 0; }
+  .streams-calm .bar { --right-gap: 0px; }
+  .streams-calm .bar .bar-icons { column-gap: 0; }
 }
+
+/* Compact's bar (#1244): one row as high as Windows' own title bar, 32 px, with every option of the other one, each in
+   26 px of it. No part of it is a target under 24 px (WCAG 2.5.8) or a word under 12. What has no room goes under More (barfit.js slimTries). */
+body.streams-slim .bar {
+  --right-gap: var(--space-2); --free: 48px; /* kept clear beside the window's buttons, to take hold of the window by */
+  box-sizing: border-box; min-height: 32px; flex-wrap: nowrap; gap: 0 var(--space-4); padding-block: 3px;
+}
+body.streams-slim .bar .lead { flex: none; flex-wrap: nowrap; gap: 0 var(--space-4); margin-right: 0; }
+body.streams-slim .bar .bar-right { flex: none; flex-wrap: nowrap; }
+body.streams-slim .bar .rooms-nav { column-gap: var(--space-3); }
+body.streams-slim .bar .tally { flex-wrap: nowrap; gap: 0 var(--space-4); font-size: 12px; line-height: 26px; white-space: nowrap; }
+body.streams-slim .bar .tally b { font-size: 15px; }
+body.streams-slim .bar .tally .t-working .t-word,
+body.streams-slim .bar:not([data-tuck="none"]) .tally .t-word,
+body.streams-slim .bar[data-tuck="tight"] .rp-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* a screen reader still has it */
+/* A number without its word says it in a tooltip, which a place to hold the window by never shows. In the narrowest bar it stays one. */
+.own-bar body.streams-slim .bar:not([data-tuck="tight"]) .tally > [data-tip] { app-region: no-drag; }
+body.streams-slim .bar .room-pill { position: relative; height: 26px; gap: var(--space-2); padding: 0 var(--space-4); font-size: 12px; }
+body.streams-slim .bar .room-pill kbd { display: none; } /* its tooltip has the key */
+body.streams-slim .bar .view-switch { height: 26px; padding: 0; }
+body.streams-slim .bar .vs-seg { width: 30px; }
+body.streams-slim .bar :is(.vs-seg, .bar-icon, .gear) svg { width: 16px; height: 16px; }
+body.streams-slim .bar .size-switch { height: 26px; padding: 0; }
+body.streams-slim .bar .ss-seg { width: 26px; }
+body.streams-slim .bar .ss-seg svg { width: 13px; height: 13px; }
+body.streams-slim .bar :is(#ci-open, #health-open, .wrapup-bar button) { height: 24px; padding: 0 var(--space-4); font-size: 12px; }
+body.streams-slim .bar .wrapup-bar { flex-wrap: nowrap; font-size: 12px; white-space: nowrap; }
+body.streams-slim .bar .day-ctl { gap: 0; }
+body.streams-slim .bar .day-ctl .ranges { gap: 0; }
+body.streams-slim .bar .day-ctl button { min-height: 26px; padding: 0 7px; font-size: 12px; }
+body.streams-slim .bar .bar-icons, body.streams-slim .bar .tools { gap: 0; }
+body.streams-slim .bar :is(.bar-icon, .gear) { width: 26px; height: 26px; margin: 0; align-self: center; }
+body.streams-slim .bar .bi-dot { top: 2px; right: 2px; }
+body.streams-slim .bar .bi-mark { right: -1px; bottom: -1px; }
+body.streams-slim .bar #theme-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+body.streams-slim .bar :focus-visible { outline-offset: 0; } /* its ring stays in the 32 px */
+/* Before anything goes under More, everything stands closer: about 60 px, with nothing hidden or cut. */
+body.streams-slim .bar[data-tuck="snug"], body.streams-slim .bar[data-tuck="snug"] :is(.lead, .tally) { column-gap: var(--space-2); }
+body.streams-slim .bar[data-tuck="snug"] :is(.room-pill, #ci-open, #health-open, .wrapup-bar button) { padding-inline: var(--space-2); }
+body.streams-slim .bar[data-tuck="snug"] .day-ctl button { padding-inline: 5px; }
+body.streams-slim .bar[data-tuck="tight"] { --free: 12px; --right-gap: 0px; } /* the counts are a place to take hold of it by too */
+body.streams-slim .bar[data-tuck="tight"], body.streams-slim .bar[data-tuck="tight"] :is(.lead, .tally) { column-gap: var(--space-2); }
+body.streams-slim .bar[data-tuck="tight"] :is(#ci-open, #health-open) { max-width: 52px; padding: 0 var(--space-3); overflow: hidden; text-overflow: ellipsis; } /* its tooltip has it whole */
+body.streams-slim .bar[data-rows="2"], body.streams-slim .bar[data-rows="2"] :is(.lead, .wrapup-bar) { flex-wrap: wrap; }
+body.streams-slim .bar[data-rows="2"] .lead { flex: 0 1 auto; }
+.own-bar body.streams-slim { --cap-h: 32px; --cap-top: 32px; }
+.own-bar body.streams-slim .bar { padding-right: calc(var(--cap-room) + var(--free)); }
+@media (width >= 1360px) { body.streams-slim .bar .lead { margin-right: auto; } }
 
 /* More: a checkmark column, so a chosen density and a split show without colour. */
 .more-menu { min-width: 208px; }
