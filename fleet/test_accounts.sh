@@ -431,7 +431,7 @@ mv "$rt/accounts/id-b/s.json" "$work/r-b.json"
 check "a Claude account with no reading is not picked" "$(route research | tr '\n' '|' | sed 's/.*; //; s/^/none? /') $(route research | head -1)" "none? id-b unknown (no reading)| none has room"
 mv "$work/r-b.json" "$rt/accounts/id-b/s.json"
 check "no room anywhere: no pick" "$(route draft --json | jq -c '[.pick, .free]') $(route draft | head -1)" '[null,false] none has room'
-check "no KIND, an unknown one and an unknown flag are refused" "$(for a in "" chores "code --x"; do route $a >/dev/null; printf '%s ' $?; done)" "2 2 2 "
+check "no KIND, an unknown one and an unknown flag are refused" "$(for a in "" chores "code --x"; do read -ra w <<<"$a"; route "${w[@]}" >/dev/null; printf '%s ' $?; done)" "2 2 2 "
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))
