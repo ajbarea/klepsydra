@@ -217,7 +217,7 @@ body[data-view="day"] :is(#wall, #done-strip, #empty, .limits, #queue-file) { di
 }
 #water-clock .tip {
   position: absolute; z-index: 5; cursor: default;
-  min-width: 200px; max-width: 320px; padding: 10px 12px;
+  width: max-content; min-width: 200px; max-width: 320px; padding: 10px 12px; /* its own width, wherever it last stood */
   background: color-mix(in oklab, var(--card-bg) 94%, transparent);
   border: 1px solid var(--button-line); border-radius: 8px;
   box-shadow: var(--lift);

@@ -10188,7 +10188,7 @@ def water_clock_labels(wall):
         if name == "took":
             # Compact has no room for the label on the row: the stream's card has it.
             pick_density(page, "compact")
-            page.hover("#water-clock .src[data-key='r:Hesychia']", position={"x": 20, "y": 10})
+            on_face(page, "#water-clock .src[data-key='r:Hesychia']", 20, 10)
             page.wait_for_timeout(150)
             card = page.locator("#wc-tip").inner_text()
             wall.check(re.search(r"Asked you\s+(\d\d:\d\d, .*\s+)*\d\d:\d\d, 2 h 9 m", card), "in Compact the 12-21 ask's whole wait is in its stream's card", card)
@@ -10301,6 +10301,19 @@ STRUCK = """(rows) => { const L = window.__clockLayout, dpr = document.getElemen
   }))); }"""
 
 
+def on_face(page, face, x, y):
+    """The pointer put on a stream's face at once. page.hover waits for the face to hold still over some frames, and new data
+    puts another in its place every few seconds: where a frame takes a third of one, that can go on past its limit."""
+    r = page.evaluate("(q) => { const r = document.querySelector(q).getBoundingClientRect(); return [r.left, r.top]; }", face)
+    page.mouse.move(r[0] + x, r[1] + y, steps=2)
+
+
+# The date stands still, so no label gains a minute in the middle of a case, however slow the machine. Timers, frames
+# and the page's own clock (performance.now) go on.
+STILL = """(() => { const Real = Date, at = 1798474630000;
+  globalThis.Date = class extends Real { constructor(...a) { if (a.length) super(...a); else super(at); } static now() { return at; } }; })()"""
+
+
 def line_day():
     """Eight streams: the orchestrator, one live for the whole day, two for nine hours, and four finished ones, each
     ended its own way. The second one asked twice and made two long tool calls."""
@@ -10327,7 +10340,7 @@ def compact_lines(wall):
     clear of its water; over it only where the row has no room for them."""
     data = line_day()
     for width, height in ((1920, 1080), (958, 1015)):
-        page = open_calm(wall, width, height, data)
+        page = open_calm(wall, width, height, data, init=STILL)
         pick_density(page, "comfortable")
         wide = page.evaluate(LINES)
         pick_density(page, "compact")
@@ -10380,7 +10393,7 @@ def compact_card(wall):
     """#1187: what Compact no longer writes on a row is in its card, on the keyboard as under the pointer: each ask, a long
     tool call, a handover, how it ended; and the card stands whole, in the free room under the last row too."""
     card = "(() => { const t = document.getElementById('wc-tip'), r = t.getBoundingClientRect(), s = document.getElementById('wc-stage').getBoundingClientRect(); return t.hidden ? null : { text: t.innerText.replace(/\\s+/g, ' '), whole: r.top >= s.top - 1 && r.bottom <= s.bottom + 1, under: r.top >= (document.activeElement.closest('#wc-band .src, #water-clock .src')?.getBoundingClientRect().bottom ?? 0) - 1 }; })()"
-    page = open_calm(wall, 1280, 900, line_day())
+    page = open_calm(wall, 1280, 900, line_day(), init=STILL)
     pick_density(page, "compact")
     keys = page.evaluate("[...document.querySelectorAll('#water-clock .src[data-key]')].map((e) => e.dataset.focus)")
     page.focus("#settings-open")
@@ -10398,7 +10411,7 @@ def compact_card(wall):
     wall.check(len(seen) == 10 and all(c and c["whole"] for c in seen.values()), "every row's card opens there, whole, over the free room if need be", {k: c and c["whole"] for k, c in seen.items()})
     wall.check(all(c and c["under"] for c in seen.values()), "and each under its own row, the last one's too, in the free room", {k: c and c["under"] for k, c in seen.items()})
     page.evaluate("document.activeElement.blur()")
-    page.hover(f"#water-clock .src[data-focus='{keys[1]}']", position={"x": 20, "y": 20})
+    on_face(page, f"#water-clock .src[data-focus='{keys[1]}']", 20, 20)
     page.wait_for_timeout(150)
     under = page.evaluate(card)
     wall.check(under and under["text"] == asked["text"], "the pointer on its face opens the same card", under)
@@ -10406,7 +10419,7 @@ def compact_card(wall):
 
     page = open_today(wall, 1920, 1080)
     pick_density(page, "compact")
-    page.hover("#water-clock .src[data-key='r:orchestrator']", position={"x": 20, "y": 20})
+    on_face(page, "#water-clock .src[data-key='r:orchestrator']", 20, 20)
     page.wait_for_timeout(150)
     got = page.evaluate(card)
     wall.check(got and re.search(r"Handed over \d\d:\d\d, Athena to Hephaestus", got["text"]), "the orchestrator's card says who handed over, and when", got)
@@ -10437,12 +10450,12 @@ def compact_ends(wall):
         day["sessions"][f"run-{n}"] = {"states": [[at, "working"], [at + 4000, "done"], [at + 4060, "ended"]], "tools": [], "ships": [], "who": {**who, "engine": "agy", "branch": "main", "pane": False}}
     names = [x["name"] for x in fleet["sessions"]]
     for width in (1920, 958):
-        page = open_calm(wall, width, 1015, (fleet, day))
+        page = open_calm(wall, width, 1015, (fleet, day), init=STILL)
         pick_density(page, "compact")
         g = page.evaluate(LINES)
         by = {x["task"]: x for x in g["rows"]}
         said = [by.get(names[n], {}).get("says") for n in (5, 6, 7)]
-        wall.check(said == ["API error 11 m ago", "Done 5 h ago", "Ended 5 h ago"] or said == ["API error 10 m ago", "Done 5 h ago", "Ended 5 h ago"],
+        wall.check(said == ["API error 10 m ago", "Done 5 h ago", "Ended 5 h ago"],
                    f"{width}: an error at the end of a full day, an earlier session's pull request left to it, and no Done for one that never worked", [said, [[x["name"], x["task"], x["says"]] for x in g["rows"]]])
         wall.check([x["h"] for x in g["streams"]] == [56] + [40] * 3 + [24] * 4 and all(x["inside"] for x in g["rows"]), f"{width}: and no row is any higher for it", [x["h"] for x in g["streams"]])
         wall.check(g["rows"][-1]["says"] == "API jobs not read" and "API jobs not read" in g["rows"][-1]["label"], f"{width}: a day full of runs still says that the API jobs were not read", g["rows"][-1])
@@ -10453,7 +10466,7 @@ def compact_ends(wall):
         wall.check(mark["strip"] == 16 and mark["own"] > 8 and mark["next"] == 0, f"{width}: the mark of its merged pull request stays in its own row", mark)
         page.close()
 
-    page = open_calm(wall, 1280, 900, line_day())
+    page = open_calm(wall, 1280, 900, line_day(), init=STILL)
     pick_density(page, "compact")
     page.focus("#settings-open")
     key = page.evaluate("document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]')[1].dataset.focus")
@@ -10468,7 +10481,7 @@ def compact_ends(wall):
     page.close()
 
     # The size switched with a stream pinned: its panel goes with it, at once.
-    page = open_calm(wall, 1280, 900, line_day())
+    page = open_calm(wall, 1280, 900, line_day(), init=STILL)
     pick_density(page, "comfortable")
     spaced = page.evaluate("[...new Set([...document.querySelectorAll('#water-clock .edge')].map((e) => getComputedStyle(e).fontVariantNumeric))]")
     wall.check(spaced == ["normal"], "Comfortable's state and time keep the digits they had", spaced)
@@ -10482,7 +10495,7 @@ def compact_ends(wall):
     fleet, day = calm_day(4, 4, s1=("needs_you", 2700))
     ask = day["end"]
     day["sessions"][fleet["sessions"][1]["session_id"]].update(states=[[ask - 90000, "working"], [ask - 8 * 3600, "needs_you"], [ask - 8 * 3600 + 1200, "working"], [ask - 2700, "needs_you"]], tools=[])
-    page = open_calm(wall, 1920, 900, (fleet, day))
+    page = open_calm(wall, 1920, 900, (fleet, day), init=STILL)
     page.evaluate("""() => { window.__wrote = []; const p = CanvasRenderingContext2D.prototype, f = p.fillText; p.fillText = function (t, ...a) { window.__wrote.push(t); return f.call(this, t, ...a); }; }""")
     pick_density(page, "compact")
     page.evaluate("window.__wrote.length = 0")
@@ -10498,7 +10511,7 @@ def compact_ends(wall):
     # A task cut on its row is whole in the card: no tooltip over it.
     fleet, day = line_day()
     fleet["sessions"][1]["name"] = "A task with a name so long that no row of this window can hold it on one line, whatever the hour and whatever the state of the stream it stands on"
-    page = open_calm(wall, 700, 900, (fleet, day))
+    page = open_calm(wall, 700, 900, (fleet, day), init=STILL)
     pick_density(page, "compact")
     page.focus("#settings-open")
     both, cut = [], 0
@@ -10518,7 +10531,7 @@ def compact_glide(wall):
     # The last but one is where the now line ends: the lowest pixel drawn in the plot's last column.
     look = "() => { const foot = () => { const o = document.getElementById('wc-ov'), d = o.getContext('2d').getImageData(o.width - 1, 0, 1, o.height).data; let y = o.height; while (y && d[y * 4 - 1] < 128) y--; return y; }, c = document.getElementById('wc-gl'), r = c.getBoundingClientRect(), low = (q) => Math.max(...[...document.querySelectorAll(q)].map((e) => e.getBoundingClientRect().bottom)); return [Math.round(r.left), Math.round(r.right), c.style.scale, c.width, Math.round(low('#wc-band .src') - Math.min(r.bottom, low('#wc-scroll'))), Math.round(r.height) - window.__clockLayout.VH, foot(), Math.round(r.height)]; }"
     for motion in ("no-preference", "reduce"):
-        page = open_calm(wall, 958, 1015, line_day(), motion=motion)
+        page = open_calm(wall, 958, 1015, line_day(), motion=motion, init=STILL)
         pick_density(page, "comfortable")
         was = page.evaluate(look)
         if motion == "reduce":
@@ -10542,7 +10555,7 @@ def compact_glide(wall):
             feet = [x[6] for x in steps[1:]]
             wall.check(feet == sorted(feet, reverse=True) and len(set(feet)) > 5 and abs(feet[-1] - steps[-1][7]) <= 1, "the hours' and the now line come up with the rows, step by step", feet[:30])
         page.close()
-    page = open_calm(wall, 420, 700, line_day())
+    page = open_calm(wall, 420, 700, line_day(), init=STILL)
     pick_density(page, "compact") if page.locator("#size-switch").is_visible() else page.evaluate("document.querySelector('#size-switch [data-value=compact]').click()")
     page.wait_for_timeout(SETTLE_MS)
     rows_rest(page)
@@ -10558,6 +10571,12 @@ def compact_glide(wall):
         page.wait_for_timeout(80)
         met.append(page.evaluate("(y) => [document.elementFromPoint(24, y)?.closest('.src')?.dataset.focus ?? null, !document.getElementById('wc-tip').hidden]", y))
     wall.check(met == [[key, True] for key, _ in faces], "there a card opens for each face the pointer comes to, and hides none of the others", [faces, met])
+    # New data lays the rows out again under a still pointer: the open card stays as it is.
+    page.mouse.move(24, faces[2][1], steps=3)
+    page.wait_for_timeout(80)
+    held = page.evaluate("""async () => { const box = () => { const r = document.getElementById('wc-tip').getBoundingClientRect(); return [r.left, r.width, r.height].map(Math.round); }, all = [box()];
+      for (let i = 0; i < 6; i++) { dispatchEvent(new Event('resize')); await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))); all.push(box()); } return all; }""")
+    wall.check(held[0][1] > 0 and len({tuple(x) for x in held}) == 1, "and one that is open keeps its place and its width as the rows are laid out again", held)
     page.close()
 
 
@@ -10630,7 +10649,7 @@ def calm_streams(wall):
     for density in ("comfortable", "compact"):
         pick_density(page, density)
         for key in ("g", "h"):
-            page.hover(f"#water-clock .src[data-focus='src:{key}']", position={"x": 20, "y": 10})
+            on_face(page, f"#water-clock .src[data-focus='src:{key}']", 20, 10)
             page.wait_for_timeout(150)
             cards[density, key] = page.evaluate("""() => { const t = document.getElementById('wc-tip'), r = t.getBoundingClientRect(), s = document.getElementById('wc-stage').getBoundingClientRect();
               return { shown: !t.hidden, cut: Math.max(0, s.top - r.top, r.bottom - s.bottom), top: t.contains(document.elementFromPoint(r.left + 80, r.top + 40)) }; }""")
