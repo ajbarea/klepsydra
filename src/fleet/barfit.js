@@ -31,6 +31,16 @@ export function barTries(width, tools) {
   return [...tucks.slice(0, 2).map((tuck) => ({ rows: 1, tuck })), ...tucks.map((tuck) => ({ rows: 2, tuck }))];
 }
 
+/**
+ * The same for Compact's slim bar, one row at any width (#1244). First the counts lose their words, their tooltips have
+ * them ("bare"), and everything stands closer ("snug"); then More takes the tools, the sizes and What's new as above, then the range and Details ("ranges");
+ * at last what stays is as short as it can be ("tight"). More rows only where not even that fits, as with a wrap-up on.
+ */
+export function slimTries(tools) {
+  const tucks = ["none", "bare", "snug", ...(tools > 1 ? ["tools"] : []), "all", "news", "ranges", "tight"];
+  return [1, 2].flatMap((rows) => tucks.map((tuck) => ({ rows, tuck })));
+}
+
 /** The first of `tries` that fits, or, where none does, the one in the fewest rows, then the lowest; `lay(t)` lays one out and says { rows, clear, tall }. */
 export function pickBar(tries, lay) {
   let least = null;

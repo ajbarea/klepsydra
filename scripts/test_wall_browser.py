@@ -5673,7 +5673,7 @@ def one_bar(wall):
                 wall.check(got["rows"] <= most, f"{width}, {view}: the bar takes at most {most} rows", got)
                 wall.check(not got["under"] and not got["out"] and not got["sideways"], f"{width}, {view}: nothing of the bar lies under the window's buttons or past the window", got)
                 wall.check(got["free"] >= 60 and not got["held"], f"{width}, {view}: the window has a place to drag it by, and no control is one", [got["free"], got["held"]])
-                tall = 46 if width >= 1360 else 32
+                tall = 46 if width >= 1360 and view == "agents" else 32  # sixteen streams are Compact in Auto, whose bar is 32 px at any width (#1244)
                 wall.check(got["cap"] == [0, 0, 138, tall] and got["named"] == ["Minimize", "Maximize", "Close"], f"{width}, {view}: the window's three buttons stand whole in the corner", [got["cap"], got["named"]])
             page.close()
         page = open_app(wall, 960, 700)
@@ -10796,7 +10796,8 @@ def open_calm(wall, width, height, data, query="", motion="no-preference", init=
     page.route("**/fleet-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(fleet)))
     page.route("**/day-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(day)))
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo&perf{query}")
-    painted(page, f"document.querySelectorAll('#wall > .card').length === {len(fleet['sessions'])}")
+    ended = all(x["status"] == "ended" for x in fleet["sessions"])  # then the empty state stands in the cards' place
+    painted(page, "!document.getElementById('empty').hidden" if ended else f"document.querySelectorAll('#wall > .card').length === {len(fleet['sessions'])}")
     page.evaluate("() => { for (const id of ['new-session', 'split']) document.getElementById(id).hidden = false; }")
     page.keyboard.press("t")
     painted(page, f"document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]').length === {len(fleet['sessions'])}")
@@ -10825,11 +10826,11 @@ CALM = """() => {
 # Compact's rows (#1187): each one's height and middle, its name, the words on its line and where they stand, in the plot's px.
 LINES = """() => {
   const L = window.__clockLayout, v = window.__clockView, r = (e) => e.getBoundingClientRect(), plot = r(document.getElementById('wc-plot')), stage = r(document.getElementById('wc-stage'));
-  const seen = (e) => e?.checkVisibility() ? e : null, words = (e) => seen(e)?.innerText.replace(/\\s+/g, ' ').trim() ?? '';
+  const seen = (e) => e?.checkVisibility() ? e : null, words = (e) => seen(e) ? (e.matches('.says') ? [...e.querySelectorAll('span')].map((x) => x.textContent).join(' ') : e.textContent).replace(/\\s+/g, ' ').trim() : '';
   const rows = [...document.querySelectorAll('#water-clock .src:not(.is-lane)')].map((s) => {
     const row = L.rows.find((x) => x.key === (s.dataset.key ?? 'g')), box = r(s), nm = r(s.querySelector('.nm')), line = seen(s.querySelector('.line')), at = line && r(line);
     return { key: row.key, name: s.querySelector('.nm').textContent, h: Math.round(box.height), strip: row.strip, off: (nm.top + nm.bottom - box.top - box.bottom) / 2, left: Math.round(nm.left),
-      task: words(line?.querySelector('.sub')), says: words(line?.querySelector('.says')), x: at && [at.left - plot.left, at.right - plot.left], inside: !at || (at.top >= box.top - .5 && at.bottom <= box.bottom + .5 && at.right <= plot.right),
+      task: words(line?.querySelector('.sub')), says: words(line?.querySelector('.says')), shown: !!line && getComputedStyle(line).visibility === 'visible', x: at && [at.left - plot.left, at.right - plot.left], inside: !at || (at.top >= box.top - .5 && at.bottom <= box.bottom + .5 && at.right <= plot.right),
       label: s.getAttribute('aria-label') };
   });
   const streams = rows.filter((x) => x.key.startsWith('r:'));
@@ -10914,6 +10915,7 @@ def compact_lines(wall):
         wet = [x["name"] for x, (a, b) in zip([*g["streams"][1:3], *g["streams"][4:]], [(9, 0)] * 2 + [(8, 5)] * 4) if x["x"][1] > g["now"] - a * g["hour"] - 6 and x["x"][0] < g["now"] - b * g["hour"] + 6]
         wall.check(not wet, f"{at}: no word stands on its stream's water", [wet, [x["x"] for x in g["streams"]]])
         unsaid = [x["name"] for x in g["streams"] if not all(w.lower() in x["label"].lower() for w in (x["name"], x["task"], x["says"]))]
+        wall.check([x["shown"] for x in g["streams"]] == [True] * 4 + [False] * 4, f"{at}: a stream at work shows its words, a finished one is a name and its water (#1244)", [[x["name"], x["shown"]] for x in g["streams"]])
         wall.check(not unsaid, f"{at}: the name a screen reader hears holds every word the row shows (WCAG 2.5.3)", [x["label"] for x in g["streams"]])
         if width > 1000:
             page.evaluate("""() => { window.__wrote = []; const p = CanvasRenderingContext2D.prototype, f = p.fillText; p.fillText = function (t, ...a) { window.__wrote.push(t); return f.call(this, t, ...a); }; }""")
@@ -10924,13 +10926,11 @@ def compact_lines(wall):
             wall.check([x["strip"] for x in near["streams"]] == [16] * 4 + [0] * 4 and [x["h"] for x in near["streams"]] == [x["h"] for x in g["streams"]] and all(x["task"] and x["says"] and x["inside"] for x in near["streams"]),
                        "the last two hours: the words of a stream that fills them stand over its water, no row changes height", [[x["name"], x["strip"], x["says"]] for x in near["streams"]])
             struck = page.evaluate(STRUCK, [[x["key"], *x["x"]] for x in near["streams"][4:]])
-            wall.check(all(under < .1 < beside for under, beside in struck), "and no line runs through the words of a finished one, though its dry bed goes on beside them", struck)
+            wall.check(all(abs(under - beside) < .1 and under > .1 for under, beside in struck), "and a finished one's dry bed runs on whole where its words would stand", struck)
             page.click("#day-ctl [data-range=day]")
             page.wait_for_timeout(SETTLE_MS)
             again = page.evaluate(LINES)
             wall.check([[x["strip"], x["x"]] for x in again["streams"]] == [[x["strip"], x["x"]] for x in g["streams"]], "and Day has them where they were", [x["x"] for x in again["streams"]])
-            struck = page.evaluate(STRUCK, [[x["key"], *x["x"]] for x in again["streams"][4:]])
-            wall.check(all(under < .1 < beside for under, beside in struck), "nor the dots of the hours before it began", struck)
             wrote = page.evaluate("[...new Set(window.__wrote)]")
             pick_density(page, "comfortable")
             page.click("#day-ctl [data-range=recent]")
@@ -11017,7 +11017,7 @@ def compact_ends(wall):
           const c = document.createElement('canvas'); c.width = o.width; c.height = o.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(o, 0, 0);
           const gold = (y, h) => { const d = g.getImageData(Math.round((x - 7) * k), Math.round(y * k), Math.round(14 * k), Math.round(h * k)).data; let n = 0; for (let i = 0; i < d.length; i += 4) n += d[i + 3] > 120 && d[i] - d[i + 2] > 60; return n; };
           return { strip: r.strip, own: gold(r.y, r.h), next: gold(r.y + r.h, 8) }; }""", by[names[5]]["key"])
-        wall.check(mark["strip"] == 16 and mark["own"] > 8 and mark["next"] == 0, f"{width}: the mark of its merged pull request stays in its own row", mark)
+        wall.check(mark["strip"] == 0 and mark["own"] > 8 and mark["next"] == 0, f"{width}: the mark of its merged pull request stays in its own row, whose height is all water's", mark)
         page.close()
 
     page = open_calm(wall, 1280, 900, line_day(), init=STILL)
@@ -11131,6 +11131,469 @@ def compact_glide(wall):
     held = page.evaluate("""async () => { const box = () => { const r = document.getElementById('wc-tip').getBoundingClientRect(); return [r.left, r.width, r.height].map(Math.round); }, all = [box()];
       for (let i = 0; i < 6; i++) { dispatchEvent(new Event('resize')); await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))); all.push(box()); } return all; }""")
     wall.check(held[0][1] > 0 and len({tuple(x) for x in held}) == 1, "and one that is open keeps its place and its width as the rows are laid out again", held)
+    page.close()
+
+
+# Where each live stream's name ends and its water starts, and the same at its foot, in px, read from the water as it is drawn.
+WATER_GAPS = """() => { const L = window.__clockLayout, dpr = document.getElementById('wc-gl').width / L.plotW;
+  return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
+    const c = document.createElement('canvas'); c.width = Math.round(L.plotW); c.height = Math.round(L.VH);
+    const x = c.getContext('2d', { willReadFrequently: true });
+    dispatchEvent(new Event('resize'));  // drawn anew in the next frame's own callback, before ours
+    requestAnimationFrame(() => {
+      x.drawImage(document.getElementById('wc-gl'), 0, 0, c.width, c.height);
+      const live = [...document.querySelectorAll('#water-clock .src[data-key^="r:"]')].filter((e) => !/ended/i.test(e.getAttribute('aria-label'))).map((e) => e.dataset.key);
+      const rows = L.rows.filter((r) => live.includes(r.key)).map((r) => { const y = Math.round(r.y + r.strip), h = Math.round(r.h - r.strip), d = x.getImageData(0, y, c.width, h).data;
+        const wet = (i) => { let n = 0; for (let k = i * c.width * 4; k < (i + 1) * c.width * 4; k += 4) n += d[k + 3] > 60 && d[k] + d[k + 1] + d[k + 2] > 120; return n; };
+        const across = Math.max(...Array.from({ length: h }, (_, i) => wet(i)));  // where it stands for a tenth of its length, and its highest tip
+        const from = (n) => { let a = 0, b = h - 1; while (a < h && wet(a) < n) a++; while (b > a && wet(b) < n) b--; return [a, h - 1 - b]; };
+        const [gap, foot] = from(Math.max(4, across / 10)), [tip] = from(4);
+        return { key: r.key, h: Math.round(r.h), gap, foot, tip, water: h - gap - foot }; });
+      done({ density: L.density, rows, free: Math.round(L.foot - L.VH), page: document.scrollingElement.scrollHeight - innerHeight, still: L.rows.filter((r) => r.key && !live.includes(r.key)).map((r) => Math.round(r.h)) }); });
+  }))); }"""
+
+
+def live_rows(wall):
+    """#1246: a live row is as high as its water. From each live stream's name to its water is the same few pixels, at any
+    window height and with one, two or four of them; one that asks you fills its row and does not move it."""
+    for height in (1047, 700):
+        for live in (0, 1, 2, 4):
+            fleet, day = calm_day(live or 1, 4)
+            if not live:  # nobody at work, not the orchestrator either
+                del day["sessions"][fleet["sessions"].pop(0)["session_id"]]
+            ids = [x["session_id"] for x in fleet["sessions"]]
+            for n, busy in ((1, 40), (3, 25)):  # short turns: its water stands higher here and there than one long one's
+                if n < live:
+                    end = day["end"]
+                    day["sessions"][ids[n]]["states"] = [[end - 9 * 3600 + k * busy * 60 + part, state] for k in range(9 * 60 // busy) for part, state in ((0, "working"), (busy * 40, "done"))] + [[end - 300, "working"]]
+            page = open_calm(wall, 964, height, (fleet, day), init=STILL)
+            pick_density(page, "comfortable")
+            g = page.evaluate(WATER_GAPS)
+            at = f"964x{height}, {live} live"
+            gaps = [x["gap"] for x in g["rows"]]
+            wall.check(len(gaps) == live and g["page"] <= 0, f"{at}: all of them are there, and nothing scrolls", g)
+            if live:
+                wall.check(max(gaps) - min(gaps) <= 5 and 2 <= min(gaps) and max(gaps) <= 18, f"{at}: from name to water is one small gap", gaps)
+                wall.check(all(x["tip"] >= 1 for x in g["rows"]), f"{at}: and a spike is whole under the name", g["rows"])
+                wall.check(all(abs(x["gap"] - x["foot"]) <= 4 for x in g["rows"]) and all(x["water"] > x["gap"] + x["foot"] for x in g["rows"]), f"{at}: and most of a row under its name is water", g["rows"])
+            wall.check(all(38 <= h <= 65 for h in g["still"][-5:-1]), f"{at}: a finished row is as it was", g["still"])  # the four before the headless runs
+            page.close()
+    # The same day, its second stream asking for a minute, then for twenty: the pool grows, no row does.
+    seen = []
+    for ago in (60, 1200):
+        page = open_calm(wall, 964, 1047, calm_day(3, 3, s1=("needs_you", ago)), init=STILL)
+        pick_density(page, "comfortable")
+        seen.append(page.evaluate(LINES)["streams"])
+        page.close()
+    heights = [[x["h"] for x in rows] for rows in seen]
+    wall.check(heights[0] == heights[1], "an ask that lasts takes no height from any row", heights)
+    # A quiet orchestrator beside busy workers in a low window: its row is as low as its water too.
+    fleet, day = calm_day(4, 4)
+    end, ids = day["end"], [x["session_id"] for x in fleet["sessions"]]
+    day["sessions"] = {k: v for k, v in day["sessions"].items() if k in ids}  # nobody led before him, whose busy hours would be in his row
+    for one in ids[1:4]:
+        day["sessions"][one]["states"] = [[end - 9 * 3600 + k * 300 + part, state] for k in range(107) for part, state in ((0, "working"), (280, "done"))] + [[end - 300, "working"]]
+    page = open_calm(wall, 964, 700, (fleet, day), init=STILL)
+    pick_density(page, "comfortable")
+    g = page.evaluate(WATER_GAPS)
+    quiet, *busy = [x["water"] for x in g["rows"]]
+    wall.check(quiet * 1.4 < min(busy) and max(x["gap"] for x in g["rows"]) - min(x["gap"] for x in g["rows"]) <= 5, "964x700: a quiet stream's name stands as near its water as a busy one's", g["rows"])
+    page.close()
+    # A long tool call's name stands under the water or not at all: in low rows it would lie on it, and the card has it.
+    fleet, day = calm_day(4, 4)
+    for x in fleet["sessions"][1:4]:
+        day["sessions"][x["session_id"]]["tools"] = [[day["end"] - 5400, day["end"] - 3900, "cargo test --workspace"], [day["end"] - 3000, day["end"] - 1500, "make lint"]]
+    page = open_calm(wall, 964, 1047, (fleet, day), motion="reduce", init=STILL)
+    pick_density(page, "comfortable")
+    said = []
+    for height in (1047, 560):
+        page.set_viewport_size({"width": 964, "height": height})
+        page.click("#day-ctl [data-range=recent]")
+        laid(page)
+        page.wait_for_timeout(200)
+        said.append(page.evaluate("[...window.__clockNotes].filter(([k]) => k !== 'r:orchestrator').map(([, n]) => n.length)")[:3])
+    wall.check(said == [[2] * 3, [0] * 3], "a tool call's name stands clear under the water, and in rows too low for that is left to the card", said)
+    page.close()
+    # In Compact the orchestrator's water leaves that room only once it has run down from the work before the call.
+    chief = fleet["sessions"][0]["session_id"]
+    day["sessions"][chief]["tools"] = day["sessions"][fleet["sessions"][1]["session_id"]]["tools"]
+    day["sessions"][chief]["states"] = [[day["end"] - 9 * 3600, "working"]] + [[day["end"] - at - 60 * n, "working"] for at in (5400, 3000) for n in range(12, 0, -1)]  # turn after turn
+    page = open_calm(wall, 964, 700, (fleet, day), motion="reduce", init=STILL)
+    pick_density(page, "compact")
+    page.click("#day-ctl [data-range=recent]")
+    laid(page)
+    page.wait_for_timeout(200)
+    stands = page.evaluate("""() => { const key = 'r:orchestrator', row = window.__clockLayout.rows.find((r) => r.key === key), hw = window.__clockHW(key), v = window.__clockView, W = window.__clockLayout.plotW;
+      return window.__clockNotes.get(key).map(([note, x, wide]) => { let top = 0; for (let c = x; c < x + wide; c++) top = Math.max(top, hw[Math.round(c)]); return [note, Math.round(x), +((row.h - row.strip) / 2 * (1 - top)).toFixed(1)]; }); }""")
+    wall.check([n for n, *_ in stands] == ["cargo test --workspace", "make lint"] and all(clear >= 12.9 for *_, clear in stands), "and Compact's orchestrator has both names, each from where his water leaves it room", stands)
+    page.close()
+    # A range picked: the rows fit its water in one glide, and Day has them back.
+    page = open_calm(wall, 964, 1047, line_day(), init=STILL)
+    pick_density(page, "comfortable")
+    look = "() => window.__clockLayout.rows.filter((r) => r.key).map((r) => Math.round(r.h))"
+    day, near = page.evaluate(look), None
+    for which in ("recent", "day"):
+        page.click(f"#day-ctl [data-range={which}]")
+        page.wait_for_timeout(SETTLE_MS)
+        rows_rest(page)
+        near = near or page.evaluate(WATER_GAPS)
+    wall.check(max(x["gap"] for x in near["rows"]) <= 18 and max(abs(a - b) for a, b in zip(page.evaluate(look), day, strict=True)) <= 5 < max(abs(x["h"] - h) for x, h in zip(near["rows"], day[1:])), "two hours has its rows as high as the water it shows, and Day has them as they were", [near["rows"], day, page.evaluate(look)])
+    page.close()
+
+
+def comes(page, expression, want):
+    """What `expression` says once it says `want`, or after three seconds, however slow the machine."""
+    with contextlib.suppress(PlaywrightTimeout):
+        page.wait_for_function(f"(want) => JSON.stringify({expression}) === JSON.stringify(want)", arg=want, timeout=3000)
+    return page.evaluate(expression)
+
+
+def still_words(wall):
+    """#1244: a finished stream's words in Compact show with the pointer on its row, with the keyboard on it and after a tap;
+    Escape sends them away, nothing moves for them, and they stand on ground of their own."""
+    shown = "[...document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]')].filter((e) => e.querySelector('.line.is-shy') && getComputedStyle(e.querySelector('.line')).visibility === 'visible').map((e) => e.dataset.key)"
+    page = open_calm(wall, 1280, 900, line_day(), motion="reduce", init=STILL)
+    pick_density(page, "compact")
+    page.mouse.move(2, 2)
+    rest = page.evaluate(LINES)
+    rows = rest["streams"][4:]
+    plot = page.locator("#wc-plot").bounding_box()
+    middle = lambda key: page.evaluate("(k) => { const r = document.querySelector(`#water-clock .src[data-key='${k}']`).getBoundingClientRect(); return r.top + r.height / 2; }", key)  # noqa: E731
+    wall.check(page.evaluate(shown) == [], "at rest no finished stream says a word", page.evaluate(shown))
+    met = []
+    for row in rows:
+        for x in (plot["x"] + 700, 40):  # over its water, and on its name
+            page.mouse.move(x, middle(row["key"]))  # at once: on the way it would open other rows' cards, and stop on one
+            said = comes(page, shown, [row["key"]])
+            now = page.evaluate(LINES)
+            met.append([said == [row["key"]], [[a["h"], a["x"]] for a in now["streams"]] == [[a["h"], a["x"]] for a in rest["streams"]]])
+    wall.check(met == [[True, True]] * 8, "the pointer on a row, over its water or its name, shows that row's words alone, and nothing moves", met)
+    ground = page.evaluate("(k) => { const s = getComputedStyle(document.querySelector(`#water-clock .src[data-key='${k}'] .line`)); return [s.backgroundColor, getComputedStyle(document.body).getPropertyValue('--wall-bg').trim(), s.opacity]; }", rows[-1]["key"])
+    wall.check(not ground[0].endswith(", 0)") and ground[2] == "1", "they stand on ground of their own, no line through them", ground)
+    page.keyboard.press("Escape")
+    comes(page, shown, [])
+    wall.check(page.evaluate(shown) == [], "Escape sends them away with the pointer where it is (WCAG 1.4.13)", page.evaluate(shown))
+    page.mouse.move(2, 2)
+    page.focus("#settings-open")
+    seen = []
+    for _ in range(40):
+        page.keyboard.press("Tab")
+        key = page.evaluate("document.activeElement.dataset.key ?? ''")
+        if key in [x["key"] for x in rows]:
+            if key in [k for k, _ in seen]:  # round the page
+                break
+            seen.append([key, comes(page, shown, [key])])
+    wall.check([k for k, _ in seen] == [x["key"] for x in rows] and all(s == [k] for k, s in seen), "the keyboard on a row shows its words, one row at a time", seen)
+    page.focus("#settings-open")
+    for _ in range(40):
+        page.keyboard.press("Tab")
+        if page.evaluate("document.activeElement.dataset.key ?? ''") == rows[0]["key"]:
+            break
+    before = page.evaluate(shown)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(60)
+    wall.check([before, page.evaluate(shown), page.evaluate("document.activeElement.dataset.key")] == [[rows[0]["key"]], [], rows[0]["key"]], "and Escape sends them away with the focus where it is", [before, page.evaluate(shown)])
+    page.close()
+    # A window too low for the card over or under the row: it stands past the words it would lie on, from the name and from over the water.
+    fleet, day = line_day()
+    for x in fleet["sessions"][4:]:  # each asked and waited on tools, so its card is a long one
+        run, end = day["sessions"][x["session_id"]], day["end"]
+        run["states"][1:1] = [[end - 7 * 3600, "needs_you"], [end - 7 * 3600 + 300, "working"], [end - 6 * 3600, "needs_you"], [end - 6 * 3600 + 300, "working"]]
+        run["tools"] = [[end - int(h * 3600), end - int(h * 3600) + 600, "make"] for h in (7.5, 6.6, 5.6)]
+    def cards():
+        """The card of each finished row, from its name and from over its water: whether it is whole, whether it is clear of
+        the row's words, whether it is too tall to stand over them, and where the words and the card start."""
+        page = open_calm(wall, 963, 368, (fleet, day), motion="reduce", init=STILL)
+        pick_density(page, "compact")
+        got = []
+        for key in [x["key"] for x in page.evaluate(LINES)["streams"] if x["key"] in [y["key"] for y in rows]]:
+            for x in (40, 230):
+                page.mouse.move(2, 2)
+                page.mouse.move(x, page.evaluate("(k) => { const r = document.querySelector(`#water-clock .src[data-key='${k}']`).getBoundingClientRect(); return r.top + r.height / 2; }", key))
+                comes(page, shown, [key])
+                got.append(page.evaluate("""(k) => { const w = document.querySelector(`#water-clock .src[data-key='${k}'] .line`).getBoundingClientRect(), tip = document.getElementById('wc-tip'), c = tip.getBoundingClientRect();
+                  return [!tip.hidden && c.right <= innerWidth, c.left >= w.right || c.right <= w.left || c.top >= w.bottom - 1 || c.bottom <= w.top + 1, c.height > w.top - document.getElementById('water-clock').getBoundingClientRect().top + 1, Math.round(w.left), Math.round(c.left)]; }""", key))
+        page.close()
+        return got
+
+    clear = cards()
+    wall.check(len(clear) == 8 and all(there and apart for there, apart, *_ in clear) and any(x[2] for x in clear), "in a low window the row's card stands clear of the words it came with", clear)
+    # The one finished stream ended long ago: its words stand after its water, far from its name.
+    del fleet["sessions"][6:], fleet["sessions"][4]
+    day["sessions"][fleet["sessions"][4]["session_id"]] = {
+        "states": [[end - 23 * 3600, "working"], *([end - h * 3600 + over, state] for h in (22, 21, 20, 19) for over, state in ((0, "needs_you"), (300, "working"))), [end - 17 * 3600, "ended"]],
+        "tools": [[end - int(h * 3600), end - int(h * 3600) + 600, "make"] for h in (22.7, 21.7, 20.7, 19.7, 18.5, 18)], "ships": []}
+    far = cards()
+    wall.check(far[0][2] and all(there and apart and card < words for there, apart, _, words, card in far), "and beside the pointer where the words are not in its way", far)
+    plain = wall.browser.new_page
+    wall.browser.new_page = lambda *a, **k: plain(*a, **{"has_touch": True, **k})
+    try:
+        page = open_calm(wall, 1280, 900, line_day(), motion="reduce", init=STILL)
+        pick_density(page, "compact")
+        key = page.evaluate(LINES)["streams"][5]["key"]
+        taps = []
+        for x in (40, 700):
+            for _ in range(2):
+                page.touchscreen.tap(x, page.evaluate("(k) => { const r = document.querySelector(`#water-clock .src[data-key='${k}']`).getBoundingClientRect(); return r.top + r.height / 2; }", key))
+                page.wait_for_timeout(SETTLE_MS)
+                taps.append(page.evaluate(shown))
+        wall.check(taps == [[key], []] * 2, "a tap on a finished stream shows its words, a second one puts them away", taps)
+        page.close()
+    finally:
+        wall.browser.new_page = plain
+
+
+# Every option the bar has on Streams: how it is found in the bar, and what More calls it.
+BAR_OPTIONS = {"#needs-pill": None, "#agents-pill": None, "#day-pill": None, "#size-switch [data-value=auto]": "[data-density=auto]", "#size-switch [data-value=comfortable]": "[data-density=comfortable]",
+               "#size-switch [data-value=compact]": "[data-density=compact]", "#range-day": "[data-for=range-day]", "#range-rush": "[data-for=range-rush]", "#range-recent": "[data-for=range-recent]", "#wc-legend-toggle": "[data-for=wc-legend-toggle]",
+               "#work-open": None, "#whatsnew-open": "[data-for=whatsnew-open]", "#split": "[data-for=split]", "#ledger-open": "[data-for=ledger-open]", "#new-session": None, "#settings-open": None}
+
+
+def slim_bar(wall):
+    """#1244: on Compact streams the app's bar is one row of 32 px with every option of the other one, in it or under More,
+    by mouse and by keyboard; the window is still moved by it and its own buttons stay; Agents and Comfortable keep theirs."""
+    plain = wall.browser.new_page
+    wall.browser.new_page = lambda *a, **k: plain(*a, **{"user_agent": ON_WINDOWS, **k})
+    pick = "(d) => document.querySelector(`#size-switch [data-value=${d}]`).click()"
+    # The demo day as the app feeds it, for the queue that Rush shows.
+    rush = "window.__answers = { day_subscribe: (a) => import('/src/fleet/day.js').then((m) => { const d = %s; a.onMessage.onmessage(m.shiftDay(d, Math.floor(Date.now() / 1000) - d.end)); }) };" % (ROOT / "scripts/fixtures/day-demo.json").read_text()
+    hit = "(q) => { const e = document.querySelector(q); if (!e?.checkVisibility()) return false; const r = e.getBoundingClientRect(), t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return e === t || e.contains(t); }"
+    small = """() => [...document.querySelectorAll('.bar button, .bar a')].filter((e) => e.checkVisibility()).map((e) => { const r = e.getBoundingClientRect(); return [e.id || e.dataset.value, r.width, r.height, e.textContent.trim() ? parseFloat(getComputedStyle(e).fontSize) : 12]; }).filter(([, w, h, f]) => w < 24 || h < 24 || f < 12)"""
+    try:
+        for width, inside in ((960, True), (1200, True), (1400, True), (1920, True), (700, False), (500, False), (420, False)):
+            page = open_app(wall, width, 700, motion="reduce", init=rush)
+            page.evaluate("(v) => window.__health.onmessage(v)", HEALTH)
+            page.keyboard.press("t")
+            page.wait_for_function("!document.getElementById('range-rush').hidden")
+            page.evaluate(pick, "comfortable")
+            laid(page)
+            tall = page.evaluate(WINDOW_BAR)["tall"]
+            page.evaluate(pick, "compact")
+            laid(page)
+            laid(page)
+            got = page.evaluate(WINDOW_BAR)
+            wall.check(got["rows"] == 1 and got["tall"] == 32 and tall > 32, f"{width}: one row of 32 px", [got["rows"], got["tall"], tall])
+            wall.check(not got["under"] and not got["out"] and not got["held"] and not got["sideways"] and got["cap"] == [0, 0, 138, 32], f"{width}: clear of the window's own buttons, which stay in their corner", got)
+            wall.check(got["free"] >= (48 if width > 480 else 24), f"{width}: the window has a place to drag it by", got["free"])
+            wall.check(not page.evaluate(small), f"{width}: no target under 24 px and no word under 12", page.evaluate(small))
+            here = {q: page.evaluate(hit, q) for q in BAR_OPTIONS}
+            # A window this narrow has its views and Needs you in the tabs at its foot, at either size.
+            tabs = {"#needs-pill": ".phone-tabs [data-view=needs]", "#agents-pill": ".phone-tabs [data-view=agents]", "#day-pill": ".phone-tabs [data-view=day]"} if width <= 640 else {}
+            here.update({q: page.evaluate(hit, tab) for q, tab in tabs.items()})
+            if inside:
+                wall.check(all(here.values()), f"{width}: every option is in the bar itself", here)
+            else:
+                page.click("#more-open")
+                more = {q: item and page.evaluate(hit, f"#more-menu {item}") for q, item in BAR_OPTIONS.items() if not here[q]}
+                wall.check(more and all(more.values()), f"{width}: every option is in the bar, or a click on More away", [here, more])
+                doubled = [q for q, item in BAR_OPTIONS.items() if here[q] and item and page.evaluate(hit, f"#more-menu {item}")]
+                wall.check(not doubled, f"{width}: and none is in both", doubled)
+                page.keyboard.press("Escape")
+            # The keyboard: Tab goes through the bar, an arrow along the sizes and through More.
+            page.evaluate("document.activeElement.blur()")
+            page.evaluate("() => { const b = document.createElement('button'); b.id = 'before'; b.style.cssText = 'position: fixed; top: 200px'; document.body.prepend(b); b.focus(); }")
+            met = set()
+            for _ in range(24):
+                page.keyboard.press("Tab")
+                at = page.evaluate("(qs) => { const a = document.activeElement; return [qs.find((q) => a.matches(q)) ?? null, a.id, !!a.closest('.bar')]; }", list(BAR_OPTIONS))
+                if not at[2]:
+                    break
+                met.add(at[0])
+                ring = page.evaluate("() => { const a = document.activeElement, r = a.getBoundingClientRect(), s = getComputedStyle(a), o = parseFloat(s.outlineWidth) + parseFloat(s.outlineOffset); return [s.outlineStyle !== 'none', r.top - o >= 0, r.bottom + o <= 32]; }")
+                if ring != [True] * 3:
+                    met.add(f"{at[1]} ring {ring}")
+                if at[0] and at[0].startswith("#size-switch"):
+                    sizes = [page.evaluate("document.activeElement.dataset.value")]
+                    met |= {f"#size-switch [data-value={v}]" for v in ("auto", "comfortable", "compact")} if sizes == ["compact"] else set()
+                if at[1] == "more-open":
+                    page.keyboard.press("Enter")
+                    items = page.evaluate("[...document.querySelectorAll('#more-menu [role^=menuitem]')].filter((i) => i.checkVisibility()).length")
+                    for _ in range(items):
+                        met |= set(page.evaluate("(all) => Object.entries(all).filter(([, i]) => i && document.activeElement.matches(`#more-menu ${i}`)).map(([q]) => q)", BAR_OPTIONS))
+                        page.keyboard.press("ArrowDown")
+                    page.keyboard.press("Escape")
+            met.discard(None)
+            wall.check(met == set(BAR_OPTIONS) - set(tabs), f"{width}: and by keyboard, each with its ring whole in the bar", sorted(met ^ (set(BAR_OPTIONS) - set(tabs))))
+            page.evaluate("document.getElementById('before').remove()")
+            if not inside:
+                now = "[document.querySelector('#day-ctl [aria-pressed=true]').dataset.range, document.getElementById('wc-legend-toggle').getAttribute('aria-expanded'), document.activeElement.id]"
+                steps = []
+                for item in ("range-recent", "wc-legend-toggle", "range-day", "wc-legend-toggle"):
+                    page.click("#more-open")
+                    page.click(f"#more-menu [data-for={item}]")
+                    page.wait_for_timeout(60)
+                    steps.append(page.evaluate(now))
+                wall.check(steps == [["recent", "false", "more-open"], ["recent", "true", "more-open"], ["day", "true", "more-open"], ["day", "false", "more-open"]], f"{width}: a range and Details picked in More are the Timeline's", steps)
+                page.click("#more-open")
+                marks = page.evaluate("[...document.querySelectorAll('.more-ranges [aria-checked]')].filter((i) => i.checkVisibility()).map((i) => [i.textContent, i.getAttribute('aria-checked')])")
+                wall.check(["Day", "true"] in marks and ["2 h", "false"] in marks and ["Details", "false"] in marks, f"{width}: and More marks the one shown", marks)
+                page.keyboard.press("Escape")
+            # The number alone still says what it counts, on hover and to a screen reader.
+            count = page.evaluate("() => { const e = document.querySelector('.tally .t-working'); return [e.textContent.trim(), e.dataset.tip, e.querySelector('.t-word').getBoundingClientRect().width]; }")
+            wall.check(re.fullmatch(r"\d+ working", count[0]) and count[1].strip() == count[0] and count[2] <= 1, f"{width}: working is its number alone, and its tooltip says the rest", count)
+            tip = page.evaluate("() => { const e = document.querySelector('.tally .t-working'), s = getComputedStyle(e); return s.getPropertyValue('app-region') || s.getPropertyValue('-webkit-app-region'); }")
+            wall.check(tip == ("drag" if page.evaluate("document.querySelector('.bar').dataset.tuck") == "tight" else "no-drag"), f"{width}: and the pointer reaches it for that, not the window's handle", tip)
+            if width > 640:
+                page.click("#agents-pill")
+                laid(page)
+                agents = page.evaluate(WINDOW_BAR)
+                wall.check(agents["tall"] > 32 and page.evaluate("[document.body.classList.contains('streams-slim'), document.querySelector('.tally .t-working').dataset.tip ?? '']") == [False, ""], f"{width}: Agents keeps its bar", agents["tall"])
+            page.close()
+    finally:
+        wall.browser.new_page = plain
+
+
+def slim_bar_auto(wall):
+    """#1244: the app hears that the window's own buttons are as low as the slim bar, and Auto does not change its mind for the room that bar makes."""
+    plain = wall.browser.new_page
+    wall.browser.new_page = lambda *a, **k: plain(*a, **{"user_agent": ON_WINDOWS, **k})
+    pick = "(d) => document.querySelector(`#size-switch [data-value=${d}]`).click()"
+    rush = "window.__answers = { day_subscribe: (a) => import('/src/fleet/day.js').then((m) => { const d = %s; a.onMessage.onmessage(m.shiftDay(d, Math.floor(Date.now() / 1000) - d.end)); }) };" % (ROOT / "scripts/fixtures/day-demo.json").read_text()
+    try:
+        # Wide, the window's buttons are as tall as the bar at either size, and the app hears of it with no resize.
+        page = open_app(wall, 1500, 800, motion="reduce")
+        page.keyboard.press("t")
+        placed = "window.__calls.filter(([c]) => c === 'caption_place').map(([, a]) => a.height)"
+        for density in ("compact", "comfortable"):
+            page.evaluate(pick, density)
+            laid(page)
+            page.wait_for_timeout(100)
+        wall.check(page.evaluate(placed) == [46, 32, 46], "the app hears that the window's buttons get lower with the slim bar, and higher again", page.evaluate(placed))
+        page.close()
+
+        # Auto judges the streams' room under Comfortable's bar: at no height does its own slim bar make it change its mind.
+        for wide, step in ((960, 20), (420, 12)):  # in the narrower one its bar saves about 90 px, more than the 68 of Auto's own give
+            page = open_app(wall, wide, 1000, motion="reduce", init=rush, keep=lambda s: s["session_id"].split("-")[1] in ("1", "2", "3", "4", "9"))
+            page.evaluate("(v) => window.__health.onmessage(v)", HEALTH)
+            page.keyboard.press("t")
+            page.wait_for_function("!document.getElementById('range-rush').hidden")
+            page.evaluate(pick, "auto")
+            laid(page)
+            saves = page.evaluate(WINDOW_BAR)["tall"] - 32
+            wall.check(wide > 480 or saves > 68, f"{wide}: Comfortable's bar is taller by more than Auto's own give, or this proves nothing", saves)
+            worn, turns = [], []
+            for height in range(1000, 380, -step):
+                page.set_viewport_size({"width": wide, "height": height})
+                laid(page)
+                steps = page.evaluate("""async () => { const at = () => [document.getElementById('water-clock').dataset.density, document.body.classList.contains('streams-slim')], all = [at()];
+                  for (let i = 0; i < 4; i++) { dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); all.push(at()); } return all; }""")
+                worn.append(steps[-1][0])
+                if any(s != steps[0] or s[1] != (s[0] == "compact") for s in steps):
+                    turns.append([height, steps])
+            wall.check(not turns and worn[0] == "comfortable" and worn[-1] == "compact" and worn == sorted(worn), f"{wide}: Auto changes once as the window gets lower, and never back and forth", [turns[:2], worn])
+            page.close()
+    finally:
+        wall.browser.new_page = plain
+
+
+def slim_bar_late(wall):
+    """#1244: a queue for the heavy lock brings Rush to a slim bar that was fitted without it: it makes room, at any width."""
+    plain = wall.browser.new_page
+    wall.browser.new_page = lambda *a, **k: plain(*a, **{"user_agent": ON_WINDOWS, **k})
+    late = "window.__answers = { day_subscribe: (a) => import('/src/fleet/day.js').then((m) => { const d = %s, at = (x) => a.onMessage.onmessage(m.shiftDay(x, Math.floor(Date.now() / 1000) - x.end)); window.__rush = () => at(d); window.__calm = () => at({ ...d, lock: { ...d.lock, runs: [], held: [], queued: [] } }); window.__calm(); }) };" % (ROOT / "scripts/fixtures/day-demo.json").read_text()
+    # How far its last control stands into the room kept clear before the window's buttons, or past the window.
+    past = "(() => { const b = document.querySelector('.bar'); return Math.round(Math.max(...[...b.querySelectorAll('button, .tally > *')].filter((e) => e.checkVisibility()).map((e) => e.getBoundingClientRect().right)) - b.getBoundingClientRect().right + parseFloat(getComputedStyle(b).paddingRight)); })()"
+    try:
+        page = open_app(wall, 960, 700, motion="reduce", init=late)
+        page.evaluate("(v) => window.__health.onmessage(v)", HEALTH)
+        page.keyboard.press("t")
+        page.wait_for_function("window.__rush && document.querySelectorAll('#water-clock .src').length > 3")
+        page.evaluate("document.querySelector('#size-switch [data-value=compact]').click()")
+        out = []
+        for width in range(560, 961, 16):
+            page.evaluate("window.__calm()")
+            page.set_viewport_size({"width": width, "height": 700})
+            page.wait_for_function("document.getElementById('range-rush').hidden")
+            laid(page)
+            before = page.evaluate(past)
+            page.evaluate("window.__rush()")
+            page.wait_for_function("!document.getElementById('range-rush').hidden")
+            laid(page)
+            if before > 0 or page.evaluate(past) > 0 or page.evaluate("document.querySelector('.bar').offsetHeight") != 32:
+                out.append([width, before, page.evaluate(past)])
+        wall.check(not out, "Rush comes to a bar fitted without it, and the bar makes room for it at every width", out)
+        page.close()
+    finally:
+        wall.browser.new_page = plain
+
+
+def slim_glide(wall):
+    """#1244: the bar goes with the streams from one size to the other in one move, there and back and from halfway;
+    under reduced motion it is there at once."""
+    look = """() => { const r = (q) => document.querySelector(q).getBoundingClientRect(), day = r('#range-day'), pill = r('#needs-pill');
+      return { cut: r('#wc-scroll').top - r('#water-clock .src[data-key="r:orchestrator"]').bottom, top: r('#wc-stage').top, axis: r('#wc-plot').top, day: [day.left, day.top], pill: pill.left, page: document.scrollingElement.scrollHeight - innerHeight, side: document.scrollingElement.scrollWidth - innerWidth,
+        left: [...document.querySelectorAll('.bar *, #water-clock, #main, .bar')].filter((e) => e.style.translate || e.style.clipPath || e.style.opacity || e.style.overflowY).length }; }"""
+    pick = "document.querySelector('#size-switch [data-value=%s]').click()"
+    chip = "() => { const b = document.getElementById('health-open'); b.hidden = false; b.dataset.tone = 'red'; b.textContent = 'Fleet 1 failing'; }"
+    page = open_calm(wall, 800, 1015, line_day(), init=STILL)
+    page.evaluate(chip)
+    pick_density(page, "comfortable")
+    laid(page)
+    page.evaluate(PLAYED)
+    wide = page.evaluate(look)
+    there = page.evaluate("(() => { %s; return [(%s)(), ...window.__second(60, %s)]; })()" % (pick % "compact", look, look))
+    slim = there[-1]
+    wall.check(wide["top"] - slim["top"] >= 45 and slim["day"][1] < 32 < wide["day"][1], "Compact's streams start where its bar ends, 45 px or more higher", [wide, slim])
+    tops = [x["top"] for x in there]
+    wall.check(abs(tops[0] - wide["top"]) <= 1 and tops == sorted(tops, reverse=True) and len({round(t) for t in tops}) > 8, "the hours and the streams go up with the bar's foot, step by step", [round(t) for t in tops[:28]])
+    days = [x["day"] for x in there]
+    wall.check(all(abs(a - b) <= 1 for a, b in zip(days[0], wide["day"])) and [d[1] for d in days] == sorted((d[1] for d in days), reverse=True) and len({round(d[0]) for d in days}) > 8, "and Day goes from the second row to the first", [[round(v) for v in d] for d in days[:28]])
+    share = lambda a, b, x: (x - a) / (b - a)  # noqa: E731
+    apart = max(abs(share(wide["top"], slim["top"], x["top"]) - share(wide["day"][1], slim["day"][1], x["day"][1])) for x in there)
+    wall.check(apart < .03, "one move: at each step both are as far on their way", apart)
+    wall.check(all(x["page"] <= 0 and x["side"] <= 0 for x in there) and slim["left"] == 0, "no scrollbar on the way, and nothing is left on what moved", [max(x["page"] for x in there), slim["left"]])
+    back = page.evaluate("""() => { const at = [], see = %s; %s; window.__second(60, () => { at.push(see()); if (at.length === 8) { %s; at.push(see()); } }); return at; }""" % (look, pick % "comfortable", pick % "compact"))
+    wall.check(abs(back[8]["top"] - back[7]["top"]) <= 1 and abs(back[8]["day"][0] - back[7]["day"][0]) <= 1 and wide["top"] - 1 > back[7]["top"] > slim["top"] + 1, "turned back halfway, both go on from where they are drawn", [back[7], back[8]])
+    wall.check({k: back[-1][k] for k in ("top", "day", "left")} == {k: slim[k] for k in ("top", "day", "left")} and all(x["page"] <= 0 for x in back), "and end where they were", [back[-1], slim])
+    cuts = [x["cut"] for x in [wide, *there, *back]]
+    wall.check(max(cuts) - min(cuts) <= 1, "the streams are cut at the orchestrator's foot all the way, so none is hidden while it moves", [min(cuts), max(cuts)])
+    page.close()
+    page = open_calm(wall, 800, 1015, line_day(), motion="reduce", init=STILL)
+    page.evaluate(chip)
+    pick_density(page, "comfortable")
+    laid(page)
+    once = page.evaluate("(() => { %s; return (%s)(); })()" % (pick % "compact", look))
+    wall.check(once["top"] == slim["top"] and once["day"] == slim["day"] and once["left"] == 0, "reduced motion: the slim bar and the streams are there at once", [once, slim])
+    # A control that goes under More hands it the keyboard.
+    page.set_viewport_size({"width": 700, "height": 900})
+    page.evaluate("document.getElementById('health-open').textContent = 'Fleet 12 workflows failing on main'")
+    page.evaluate(pick % "comfortable")
+    laid(page)
+    page.focus("#ledger-open")
+    held = page.evaluate("document.activeElement.id")
+    page.evaluate(pick % "compact")
+    laid(page)
+    after = page.evaluate("[document.getElementById('ledger-open').checkVisibility(), document.activeElement.id]")
+    wall.check([held, after] == ["ledger-open", [False, "more-open"]], "a focused control that goes under More leaves the focus on More", [held, after])
+    page.close()
+    # Streams scrolled to their foot, and a size at which all of them fit: each goes from where it stood.
+    page = open_calm(wall, 964, 520, calm_day(5, 5), init=STILL)
+    pick_density(page, "comfortable")
+    laid(page)
+    page.evaluate("new Promise((done) => { const s = document.getElementById('wc-scroll'); s.addEventListener('scroll', () => done(), { once: true }); s.scrollTop = 9999; })")
+    page.evaluate(PLAYED)
+    stand = "() => [document.getElementById('wc-scroll').scrollTop, ...[...document.querySelectorAll('#wc-band .src[data-key]')].map((e) => Math.round(e.getBoundingClientRect().top))]"
+    went = page.evaluate("(() => { const was = (%s)(); %s; const now = (%s)(); window.__second(60, () => {}); return [was, now, (%s)()]; })()" % (stand, pick % "compact", stand, stand))
+    jumps = max(abs(a - b) for a, b in zip(went[0][1:], went[1][1:]))
+    wall.check(went[0][0] > 60 and went[2][0] == 0 and jumps <= 1, "scrolled streams go to Compact from where they stood", [jumps, went])
+    page.close()
+    # An orchestrator who comes to a day that had none: the streams come out from under his row, never over it.
+    day = json.loads((ROOT / "scripts/fixtures/day-demo.json").read_text())
+    day["sessions"] = {k: v for k, v in day["sessions"].items() if not (v.get("who") or {}).get("orch")}
+    late = "window.__answers = { day_subscribe: (a) => import('/src/fleet/day.js').then((m) => { const d = %s; window.__day = () => a.onMessage.onmessage(m.shiftDay(d, Math.floor(Date.now() / 1000) - d.end)); window.__day(); }) };" % json.dumps(day)
+    page = open_app(wall, 964, 900, init=late + STILL, path="src/wall.html?perf")
+    alone = {**page.snapshot, "sessions": [x for x in page.snapshot["sessions"] if not x.get("orchestrator")]}
+    page.evaluate("(s) => window.__channel.onmessage(s)", alone)
+    page.keyboard.press("t")
+    page.wait_for_function("window.__day && document.querySelectorAll('#water-clock .src').length > 3")
+    page.evaluate("window.__day()")
+    page.evaluate(pick % "comfortable")
+    laid(page)
+    page.evaluate(PLAYED)
+    over = page.evaluate("""(s) => { const at = () => { const his = document.querySelector('#wc-stage > .src[data-key="r:orchestrator"]'); return [his && Math.round(document.getElementById('wc-scroll').getBoundingClientRect().top - his.getBoundingClientRect().bottom), Math.round(document.querySelector('#wc-band .src[data-key^="r:"]').getBoundingClientRect().top)]; };
+      const none = at(); window.__channel.onmessage(s); window.__day(); return [none, at(), ...window.__second(60, at)]; }""", page.snapshot)
+    came = [cut for cut, _ in over if cut is not None]
+    wall.check(over[0][0] is None and len(came) > 30 and min(came) >= 0 and over[-1][1] > over[0][1] + 40 and len({top for _, top in over}) > 8, "an orchestrator who comes later has his row to himself while the streams move down", over[:40])
     page.close()
 
 
@@ -11648,7 +12111,7 @@ def size_per_view(wall):
         page.click("#more-open")
         seen.append(page.evaluate(worn))
         page.keyboard.press("Escape")
-    wall.check([d for _, d in seen] == ["comfortable", "auto"] and all(t in ("all", "news") for t, _ in seen), "More checks the size of the view on screen", seen)
+    wall.check([d for _, d in seen] == ["comfortable", "auto"] and all(t in ("all", "news", "ranges", "tight") for t, _ in seen), "More checks the size of the view on screen", seen)
     page.close()
 
 
@@ -11974,6 +12437,8 @@ def bar_overflow(wall):
         page = open_app(wall, 1920, 1000, motion="reduce")
         for view in ("agents", "day"):
             page.click(f"#{view}-pill")
+            if view == "day":
+                page.click("#size-switch [data-value=comfortable]")  # Compact's own bar: slim_bar
             whole, held = [], []
             for width in (1920, 1440, *range(1360, 420, -60), *range(460, 1361, 180), 1920):
                 page.set_viewport_size({"width": width, "height": 1000})
@@ -15630,6 +16095,10 @@ def main() -> int:
             compact_ends,
             calm_empty_phone,
             compact_glide,
+            live_rows,
+            still_words,
+            slim_bar, slim_bar_auto, slim_bar_late,
+            slim_glide,
             calm_card,
             calm_moves,
             size_switch,

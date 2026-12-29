@@ -9,9 +9,11 @@ import { resolveDensity } from "./density.js";
  * the letters. `still` is a finished session's row. At its usual size its
  * water keeps 24 px: Heer, Kong and Agrawala (CHI 2009) found small charts
  * read about as well down to there, and worse below. `base` is the strip's
- * line of text, down from the row's top. `grow` is how far a row grows past
- * its usual height to fill a window: a finished stream stays thin, and live
- * ones take the rest.
+ * line of text, down from the row's top. `grow` is how far a finished or a
+ * headless row grows past its usual height to fill a window. A live row takes
+ * what its water needs (#1246): `water` is how high a full stream stands, at
+ * the least, usual and at the most, one scale for them all, since how high it stands says how
+ * busy the agent was and only one scale lets two of them be compared.
  *
  * Compact is one line a stream (#1187): one height, never stretched. The names
  * stand in a column of their own, `names` px with the faces, and the words in
@@ -22,7 +24,7 @@ export const SIZES = {
   compact: { strip: 16, base: 12, names: 152, orchestrator: [56, 56], river: [40, 40], still: [24, 24], headless: [24, 24] },
   comfortable: {
     strip: 21, base: 15, orchestrator: [128, 78], river: [106, 68], still: [50, 38], headless: [60, 46],
-    grow: { orchestrator: 2.2, river: 2.6, still: 1.3, headless: 1.6 },
+    grow: { still: 1.3, headless: 1.6 }, water: [39, 84, 340],
   },
 };
 /** The hours along the top, and the gaps: under the pinned rows and after the last one. */
@@ -91,32 +93,55 @@ export function streamRows({ orch, open, ended, queued }, density, least = 0) {
 /** The most a `kind` of row grows to from `h` at `density`. */
 export const mostOf = (kind, h, density) => h * (SIZES[density].grow?.[kind] ?? 1);
 
+/** Clear of a live stream's crest above and below, px: a flag or a cross stands there, and in a low window touches the water. The same in every row but a quiet one that its face keeps higher. */
+const airAt = (scale) => Math.max(5, Math.min(14, scale * .12));
+/** A live row's height with a full stream `scale` px high: its name's `strip`, its water at its `crest` (0 to 1, a full one) and the air around it. */
+const liveHeight = (strip, crest, scale) => strip + crest * scale + 2 * airAt(scale);
+/** A live stream's row at a `density` that sizes it by its water, for shareRoom: its water at its `crest`, `least` px at the least. Its least is
+ * never over the one in SIZES, by which Auto judges, so what Auto lays out fits. */
+export function liveRow(density, crest, least = 0) {
+  const { strip, water: [low, usual, most] } = SIZES[density];
+  const at = (k) => liveHeight(strip, crest, Math.min(most, usual * k));
+  return { strip, crest, h: at(1), min: Math.max(FACE_ROW, least, liveHeight(strip, crest, low)), max: Infinity, at };
+}
+const FACE_ROW = 50; // px: a face stands whole in it (clock.css --size)
+/** The largest number up to `top` that `fits`, which every smaller one does too. */
+function largest(fits, top) {
+  if (fits(top)) return top;
+  let [lo, hi] = [0, top];
+  for (let i = 0; i < 50; i++) { const mid = (lo + hi) / 2; if (fits(mid)) lo = mid; else hi = mid; }
+  return lo;
+}
+/** The one scale the `live` rows ({ h, strip, crest }) all have room for. */
+export const liveScale = (live, density) => largest((scale) => live.every((r) => liveHeight(r.strip, r.crest, scale) <= r.h + 1), SIZES[density].water.at(-1));
+/**
+ * How high a stream's water stands at its crest, given its `heights` where it worked: what it reaches for a tenth of that
+ * time. A lone spike, as one prompt leaves in hours of work, sizes no row, or its name would stand far over its water.
+ */
+export const crestOf = (heights, least) => Math.max(least, [...heights].sort((a, b) => b - a)[Math.floor(heights.length / 10)] ?? 0);
+/** How far a crest may move before its row does: less than the air it moves in, so a row takes a step now and then and never creeps. */
+const CREST_GIVE = .07;
+/** The crest a row is laid out for, given the one it `held` and the one its water has now. */
+export const holdCrest = (held, crest) => (held !== undefined && Math.abs(crest - held) <= CREST_GIVE ? held : crest);
+
 /**
  * Share `room` px among `rows` by one scale: a row with a `min` shrinks to it
  * at the least and grows to its `max` at the most (1.45 times its height
- * unless it says). Rows held at an end leave the others what is left, the
- * way CSS flexible lengths are resolved. Past every least the rows are
+ * unless it says). `at(k)` is a row's height at `k` times the usual size,
+ * where that is not simply `k` times as high. Past every least the rows are
  * taller than the room.
  */
 export function shareRoom(rows, room) {
-  let free = rows.filter((r) => r.min);
-  const base = new Map(free.map((r) => [r, r.h]));
-  let left = room - rows.filter((r) => !r.min).reduce((a, r) => a + r.h, 0);
-  while (free.length) {
-    const k = Math.max(0, left / free.reduce((a, r) => a + base.get(r), 0));
-    let over = 0; // px the ends add (rows too short) or take away (too tall), in all
-    for (const r of free) {
-      const want = base.get(r) * k;
-      r.h = Math.max(r.min, Math.min(r.max ?? base.get(r) * 1.45, want));
-      over += r.h - want;
-    }
-    const held = Math.abs(over) < 1e-6 ? [] : free.filter((r) => (over > 0 ? r.h > base.get(r) * k : r.h < base.get(r) * k));
-    if (!held.length) break;
-    left -= held.reduce((a, r) => a + r.h, 0);
-    free = free.filter((r) => !held.includes(r));
-  }
-  for (const r of base.keys()) r.h = Math.max(r.min, Math.floor(r.h));
+  const free = rows.filter((r) => r.min).map((r) => {
+    const usual = r.h;
+    return { r, max: r.max ?? usual * 1.45, at: r.at ?? ((k) => usual * k) };
+  });
+  const high = ({ r, max, at }, k) => Math.max(r.min, Math.min(max, at(k)));
+  const left = room - rows.filter((r) => !r.min).reduce((a, r) => a + r.h, 0);
+  const k = largest((k) => free.reduce((a, f) => a + high(f, k), 0) <= left, MOST_K);
+  for (const f of free) f.r.h = Math.floor(high(f, k) + 1e-6);
 }
+const MOST_K = 64; // times the usual size: past any row's most
 
 /**
  * The density the streams wear in `room` px: the streams' saved `choice`,

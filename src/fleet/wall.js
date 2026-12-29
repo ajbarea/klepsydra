@@ -26,7 +26,8 @@ import { idleLoops, loopKind, loopVideo, setFullLoop, setLoop, stillness } from 
 import { shareRoom } from "./calm.js";
 import { columnsFor, pickFit, stepsFor, leadBlock, placeWall } from "./cardfit.js";
 import { autoWords, parseDensity } from "./density.js";
-import { barTries, collide, pickBar, rowsOf } from "./barfit.js";
+import { barTries, collide, pickBar, rowsOf, slimTries } from "./barfit.js";
+import { createBarGlide } from "./barglide.js";
 import { radioGroup } from "./radios.js";
 import { createMenuButton, enterMenu, heldEnter, wireMenuKeys } from "./menu.js";
 import { liftRows } from "./rowlift.js";
@@ -111,6 +112,7 @@ const toast = createToast(document.getElementById("room-toast"));
 const newButton = document.getElementById("new-session");
 const newNote = toast.sink("new");
 const bar = document.querySelector(".bar");
+const barGlide = createBarGlide(bar);
 const startButton = document.getElementById("start-session");
 const clearNote = document.getElementById("clear-note");
 const clearEnded = document.getElementById("clear-ended");
@@ -465,6 +467,7 @@ const clock = createClock({
     paintSizes();
     settingsController?.sync("streams_density"); // it names what Auto picked
   },
+  bar: served ? null : Object.assign(barGlide, { slim: slimBar, spared: barSpared }),
   // Escape is any drawer's the focus is in, and Needs you's from beside it too.
   keyTaken: (e) => rooms.takesKey(e) || (e.key === "Escape" && Boolean(e.target.closest?.("dialog[open]"))),
   onEscape: () => rooms.paintKeys(),
@@ -1040,6 +1043,10 @@ function paintLimits(now) {
   usageSheet.paint(split.all.length > split.now.length);
 }
 
+/** A count that Compact's slim bar shows without its word says it in a tooltip. */
+function tipTally() {
+  for (const span of counts.children) setTip(span, isSlim() && (span.matches(".t-working") || bar.dataset.tuck !== "none") ? span.textContent : "");
+}
 function paintTally() {
   if (served && seenIds === null) return; // no snapshot yet: nothing is known, not even that it is calm
   const t = tally(sessions);
@@ -1051,10 +1058,12 @@ function paintTally() {
       const n = phone ? phone.counts.find((c) => c.key === key).n : t[key];
       const span = Object.assign(document.createElement("span"), { className: `t-${key}` });
       span.classList.toggle("is-zero", !n);
-      span.append(Object.assign(document.createElement("b"), { textContent: String(n) }), ` ${label}`);
+      const word = Object.assign(document.createElement("span"), { className: "t-word", textContent: ` ${label}` });
+      span.append(Object.assign(document.createElement("b"), { textContent: String(n) }), word);
       return span;
     }),
   );
+  tipTally();
 }
 
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1995,10 +2004,13 @@ const more = createMenuButton({
 function drawMore() {
   for (const item of moreMenu.querySelectorAll("[data-for]")) {
     const tool = document.getElementById(item.dataset.for);
-    item.hidden = tool.hidden || usable(tool); // in the bar itself
+    item.hidden = Boolean(tool.closest("[hidden]")) || usable(tool); // of another view, or in the bar itself
     setOff(item, tool.getAttribute("aria-disabled") === "true");
-    if (tool.hasAttribute("aria-pressed")) item.setAttribute("aria-checked", tool.getAttribute("aria-pressed"));
+    const on = tool.getAttribute("aria-pressed") ?? (item.getAttribute("role") === "menuitemcheckbox" && tool.getAttribute("aria-expanded"));
+    if (on) item.setAttribute("aria-checked", on);
   }
+  const ranged = moreMenu.querySelector(".more-ranges");
+  ranged.hidden = ![...ranged.children].some((item) => item.dataset.for && !item.hidden);
   const sized = !usable(sizeSwitch); // else the switch itself is in the bar
   for (const part of moreMenu.querySelectorAll("hr, .more-sizes")) part.hidden = !sized;
   for (const item of moreMenu.querySelectorAll("[data-density]")) {
@@ -2845,10 +2857,28 @@ function paintSizes() {
 }
 
 // What the bar has room for: laid out each way in turn until one fits (barfit.js), before anything is painted.
-const barFits = new Map(); // by density: what the bar was last fitted to, and how
+const barFits = new Map(); // by density, and apart for Compact's slim one: what the bar was last fitted to, and how
+const isSlim = () => document.body.classList.contains("streams-slim");
+/** The bar as Compact's streams have it (#1244), or not: the clock says so as it lays them out, and the bar is fitted before it goes on. */
+function slimBar(on) {
+  if (isSlim() === on) return;
+  document.body.classList.toggle("streams-slim", on);
+  fitBar();
+}
+/** How much lower the bar is than Comfortable's would be in this window: tried on, and off again before anything is painted. */
+function barSpared() {
+  if (!isSlim()) return 0;
+  const slim = bar.offsetHeight;
+  document.body.classList.remove("streams-slim");
+  dressBar();
+  const usual = bar.offsetHeight;
+  document.body.classList.add("streams-slim");
+  dressBar();
+  return usual - slim;
+}
 /** More says something is new while it holds What's new. */
 function markMore() {
-  const news = bar.dataset.tuck === "news" && !document.querySelector("#whatsnew-open > .bi-dot").hidden;
+  const news = !usable(document.getElementById("whatsnew-open")) && !document.querySelector("#whatsnew-open > .bi-dot").hidden;
   moreButton.querySelector(".bi-dot").hidden = !news;
   moreButton.setAttribute("aria-label", news ? "More. Something new" : "More");
 }
@@ -2861,6 +2891,7 @@ function fitBar() {
   if (bar.dataset.tuck !== tuckSeen) more.close(false);
   tuckSeen = bar.dataset.tuck;
   markMore();
+  tipTally();
   if (held && !usable(held)) (moreButton.checkVisibility() ? moreButton : ledgerButton).focus({ preventScroll: true });
 }
 /** The bar as the size it wears needs it, and no more: a look may only be trying that size. */
@@ -2868,17 +2899,20 @@ function dressBar() {
   if (served || !bar.offsetWidth) return;
   const parts = (end) => [...bar.querySelectorAll(end)].flatMap((box) => [...box.querySelectorAll("button, a, .tally > *, .wrapup-bar > span, #link")]).filter((el) => el.checkVisibility()).map((el) => el.getBoundingClientRect());
   const tools = document.querySelectorAll(".tools > button:not([hidden])").length;
-  const key = [bar.clientWidth, tools, newButton.hidden, document.body.className, fontsLoaded, ...[...bar.querySelectorAll(".lead *, .day-ctl")].filter((el) => !el.childElementCount || el.hidden).map((el) => (el.hidden ? 0 : el.textContent))].join("|");
+  const slim = isSlim();
+  const key = [bar.clientWidth, tools, newButton.hidden, document.body.className, fontsLoaded, ...[...bar.querySelectorAll(".lead *, .day-ctl, .day-ctl *")].filter((el) => !el.childElementCount || el.hidden).map((el) => (el.hidden ? 0 : el.textContent))].join("|");
   const wear = (t) => Object.assign(bar.dataset, { rows: t.rows, tuck: t.tuck });
-  const { density } = bar.dataset; // each has its own sizes, and a look may try both
+  const density = `${bar.dataset.density}${slim ? " slim" : ""}`; // each has its own sizes, and a look may try both
   const same = barFits.get(density)?.key === key;
   if (same && ["rows", "tuck"].every((k) => bar.dataset[k] === String(barFits.get(density).fit[k]))) return;
-  const right = bar.getBoundingClientRect().right;
+  // The slim one never wraps to keep off the window's buttons: it is measured to where they start.
+  if (!same) barGlide.step(0); // something came or went on its way to another size: measured where it stands
+  const end = () => bar.getBoundingClientRect().right - (slim ? parseFloat(getComputedStyle(bar).paddingRight) : 0);
   const fit = same ? barFits.get(density).fit
-    : pickBar(barTries(bar.clientWidth, tools), (t) => {
+    : pickBar(slim ? slimTries(tools) : barTries(bar.clientWidth, tools), (t) => {
       wear(t);
       const [lead, tail] = [parts(".lead"), parts(".bar-right")];
-      const boxes = [...lead, ...tail];
+      const boxes = [...lead, ...tail], right = end();
       return { rows: rowsOf(boxes), tall: bar.offsetHeight, clear: !collide(lead, tail) && boxes.every((r) => r.right <= right && r.left >= 0) };
     });
   barFits.set(density, { key, fit });
