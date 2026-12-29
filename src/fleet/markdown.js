@@ -319,7 +319,7 @@ export function watchTables(root) {
 
 const FOCUSABLE = "summary, button, .q-table[data-scrolls], .q-link[tabindex]";
 
-function sameNode(a, b) {
+export function sameNode(a, b) {
   if (a === b) return true;
   if (typeof a !== typeof b || !a || !b || typeof a === "string") return false;
   if (a.tag !== b.tag || a.cls !== b.cls || a.text !== b.text || a.link !== b.link || a.copy !== b.copy || a.start !== b.start || a.key !== b.key || a.open !== b.open) return false;

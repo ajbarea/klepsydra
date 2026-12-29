@@ -403,6 +403,130 @@ test("#276: the Needs you file counts its section's asks, else every top-level l
   assert.equal(asks(readFileSync(new URL("../scripts/fixtures/needs-demo.md", import.meta.url), "utf8")), 7, "the sample");
 });
 
+test("createQueueFile announces Copied and Could not copy in live region and toast", async () => {
+  class QEl extends El {
+    constructor(tag, cls = "") {
+      super(tag);
+      this.className = cls;
+      this.hidden = false;
+      this.open = false;
+      this.parent = null;
+      this.scrollLeft = 0;
+      this.scrollWidth = 600;
+      this.clientWidth = 600;
+      this.classList = { toggle: () => {} };
+    }
+    get ownerDocument() { return qDoc; }
+    get isConnected() { return this._root || Boolean(this.parent?.isConnected); }
+    get children() { return this.kids.filter((k) => k instanceof El); }
+    append(...nodes) {
+      for (const n of nodes) {
+        if (n instanceof QEl && n.tag === "frag") this.append(...n.kids);
+        else {
+          if (n instanceof El) n.parent = this;
+          this.kids.push(n);
+        }
+      }
+    }
+    replaceChildren(...nodes) {
+      for (const k of this.kids) if (k instanceof El) k.parent = null;
+      this.kids = [];
+      this.append(...nodes);
+    }
+    contains(other) {
+      for (let cur = other; cur; cur = cur.parent) if (cur === this) return true;
+      return false;
+    }
+    closest(sel) {
+      const cls = sel.startsWith(".") ? sel.slice(1) : null;
+      for (let cur = this; cur; cur = cur.parent) {
+        if (cls ? cur.className?.split(/\s+/).includes(cls) : cur.tag === sel) return cur;
+      }
+      return null;
+    }
+    querySelectorAll(sel) {
+      const cls = sel.startsWith(".") ? sel.slice(1).split("[")[0] : null;
+      return this.all((e) => (cls ? e.className.split(/\s+/).includes(cls) : e.tag === sel));
+    }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
+  }
+  const qDoc = {
+    createElement: (t) => new QEl(t),
+    createTextNode: (text) => ({ text }),
+    createDocumentFragment: () => new QEl("frag"),
+    write() { throw new Error("document.write"); },
+  };
+  const saved = {
+    window: globalThis.window,
+    document: globalThis.document,
+    location: globalThis.location,
+    fetch: globalThis.fetch,
+    clipboard: Object.getOwnPropertyDescriptor(navigator, "clipboard"),
+  };
+  let allowCopy = true;
+  const copied = [];
+  const toasts = [];
+  const queueMd = "## Running now\n\nSee [guide](https://example.org/docs).\n\n```sh\nls\n```\n";
+  try {
+    globalThis.window ??= {};
+    globalThis.document = qDoc;
+    globalThis.location = { search: "?demo", pathname: "/" };
+    globalThis.fetch = async () => ({ ok: true, text: async () => queueMd });
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (v) => {
+          if (!allowCopy) throw new Error("denied");
+          copied.push(v);
+        },
+      },
+    });
+    const { createQueueFile } = await import("./fleet/queuepanel.js");
+    const section = new QEl("section", "queue-file");
+    section._root = true;
+    const fold = new QEl("details", "qf-fold");
+    const head = new QEl("summary", "qf-head");
+    const pathLine = new QEl("span", "list-path");
+    const kept = new QEl("span", "list-kept");
+    const content = new QEl("div", "queue-content");
+    const problem = new QEl("p", "list-problem");
+    const live = new QEl("p", "queue-live");
+    head.append(new QEl("h2"), pathLine, kept);
+    fold.append(head, content);
+    section.append(fold, problem, live);
+
+    createQueueFile({ section, toast: { show: (msg, opts) => toasts.push([msg, opts]) } });
+    await new Promise((r) => setTimeout(r, 10));
+
+    const link = content.querySelector(".q-link");
+    const codeCopy = content.querySelector(".q-copy");
+    assert.ok(link && codeCopy);
+
+    link.click();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(copied, ["https://example.org/docs"]);
+    assert.equal(live.textContent, "Copied");
+    assert.deepEqual(toasts.at(-1), ["Copied.", { key: "copy" }]);
+
+    allowCopy = false;
+    link.click();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(live.textContent, "Could not copy. The link is https://example.org/docs");
+    assert.deepEqual(toasts.at(-1), ["Could not copy. The link is https://example.org/docs", { key: "copy", error: true }]);
+
+    codeCopy.click();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(live.textContent, "Could not copy. The code is selected: press Ctrl+C.");
+  } finally {
+    if (saved.window === undefined) delete globalThis.window; else globalThis.window = saved.window;
+    if (saved.document === undefined) delete globalThis.document; else globalThis.document = saved.document;
+    if (saved.location === undefined) delete globalThis.location; else globalThis.location = saved.location;
+    if (saved.fetch === undefined) delete globalThis.fetch; else globalThis.fetch = saved.fetch;
+    if (saved.clipboard) Object.defineProperty(navigator, "clipboard", saved.clipboard);
+    else delete navigator.clipboard;
+  }
+});
+
 test("#568: a Needs you file titled by its H1 counts the open items of every H2 section", () => {
   // needs-you.md as the orchestrator writes it, wording swapped: H1 title, H2 Today / Coming up / When convenient.
   const real = readFileSync(new URL("../scripts/fixtures/needs-you-shape.md", import.meta.url), "utf8");
