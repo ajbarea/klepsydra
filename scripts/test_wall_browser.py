@@ -2643,7 +2643,8 @@ def chat_markdown_350(wall):
             "|---|---|---|---|---|---|\n"
             "| klepsydra | Render | 165 ms | 163 ms | a\\|b | Wraps prose cleanly inside cells |\n"
             "| sessionview | Scroll | 5274 ms | 3834 ms | c\\|d | Scrolls horizontally at 350 px |\n"
-            "| queuepanel | Repaint | 14 ms | 11 ms | e\\|f | Preserves focus and horizontal scroll |\n"
+            "| queuepanel | Repaint | 14 ms | 11 ms | e\\|f | Preserves focus and horizontal scroll |\n\n"
+            "```sh\necho view\n```\n"
         )
         typed = "| not | table |\n|---|---|\n| **raw** | `code` |"
         card = snap["sessions"][1]
@@ -2706,6 +2707,12 @@ def chat_markdown_350(wall):
             thColor: th && getComputedStyle(th).color,
             tdColor: td && getComputedStyle(td).color,
             preBg: pre && getComputedStyle(pre).backgroundColor,
+            codeCopyPos: [agent.querySelector('.q-code'), msg.querySelector('.q-code')].map((box) => {
+              const [first, second] = box ? [...box.children] : [];
+              const r0 = first?.getBoundingClientRect();
+              const r1 = second?.getBoundingClientRect();
+              return box ? [first?.className, second?.tagName, r0 && r1 ? Math.round(r1.top - r0.bottom) : null] : null;
+            }),
           };
         }""", typed)
         # Keyboard focus and scroll on the overflowing wide table, then grow the reply below it
@@ -2754,9 +2761,10 @@ def chat_markdown_350(wall):
             got,
         )
         wall.check(
-            copied == [older_md, "| pipe | code |\n|---|---|", "https://example.org/docs"] and note_text == "Copied." and got["thColor"] != got["tdColor"] and got["preBg"],
-            f"350 {scheme}: copy gives raw reply, code text, and link URL with Copied feedback; table and code colours applied",
-            [copied, note_text, got["thColor"], got["tdColor"], got["preBg"]],
+            copied == [older_md, "| pipe | code |\n|---|---|", "https://example.org/docs"] and note_text == "Copied." and got["thColor"] != got["tdColor"] and got["preBg"]
+            and got["codeCopyPos"] == [["q-copy", "PRE", 4], ["q-copy", "PRE", 4]],
+            f"350 {scheme}: copy gives raw reply, code text, and link URL with Copied feedback; table and code colours applied; Copy sits 4 px above pre",
+            [copied, note_text, got["thColor"], got["tdColor"], got["preBg"], got["codeCopyPos"]],
         )
         page.close()
 
@@ -12519,6 +12527,13 @@ def queue_file_renders_as_text_and_copies(wall):
       const ds = [...document.querySelectorAll('#queue-file .queue-content > details')];
       return ds.slice(1).map((d, i) => Math.round(d.getBoundingClientRect().top - ds[i].getBoundingClientRect().bottom));
     }""")
+    code_copy_pos = page.evaluate("""() => {
+      const box = document.querySelector('#queue-file .q-code');
+      const [first, second] = box ? [...box.children] : [];
+      const r0 = first?.getBoundingClientRect();
+      const r1 = second?.getBoundingClientRect();
+      return box ? [first?.className, second?.tagName, r0 && r1 ? Math.round(r1.top - r0.bottom) : null] : null;
+    }""")
     bad = page.inner_text(f"{QF} .queue-content details:has(> summary:has-text('Queued')) li:nth-child(2)")
     page.click(f"{QF} .q-code .q-copy >> nth=0")
     page.wait_for_function("[...document.querySelectorAll('#queue-file .q-copy')].some((b) => b.textContent === 'Copied')")
@@ -12542,6 +12557,7 @@ def queue_file_renders_as_text_and_copies(wall):
     )
     wall.check(ok, "the queue file is folded, renders as text only, opens Running now, and Copy copies code and links", [got, bad, code[:30], link, said])
     wall.check(len(section_gaps) >= 3 and all(g == 12 for g in section_gaps), "queue file sections have 12 px between them", section_gaps)
+    wall.check(code_copy_pos == ["q-copy", "PRE", 4], "queue file code Copy sits 4 px above pre in reading and Tab order", code_copy_pos)
     page.close()
 
     # At 350 px, a five-column table in the Queue panel keeps whole words, scrolls in its box, shows edge shadows only on overflowing sides, and drops scroll attributes when widened

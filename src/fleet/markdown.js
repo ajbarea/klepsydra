@@ -186,7 +186,10 @@ export function build(nodes, doc, { copy, linkButtons = true }) {
     if (n.key !== undefined) el.dataset.key = n.key;
     if (n.tag === "details") el.open = Boolean(n.open);
     if (n.text !== undefined) el.textContent = n.text;
-    else for (const k of build(n.kids, doc, { copy, linkButtons })) el.append(k);
+    else {
+      if (n.copy !== undefined) el.append(copyButton(doc, "Copy", "Copy code", n.copy, copy));
+      for (const k of build(n.kids, doc, { copy, linkButtons })) el.append(k);
+    }
     if (n.link) {
       if (linkButtons) {
         const label = textOf(n).trim();
@@ -223,7 +226,6 @@ export function build(nodes, doc, { copy, linkButtons = true }) {
     } else {
       out.push(el);
     }
-    if (n.copy !== undefined) el.append(copyButton(doc, "Copy", "Copy code", n.copy, copy));
   }
   return out;
 }

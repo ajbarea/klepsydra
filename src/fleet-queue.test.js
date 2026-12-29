@@ -99,7 +99,8 @@ test("every fenced code block has a Copy button that copies its text", () => {
   const blocks = root.all((e) => e.className === "q-code");
   assert.equal(blocks.length, 2);
   for (const b of blocks) {
-    const button = b.kids.find((k) => k.tag === "button");
+    assert.deepEqual(b.kids.map((k) => k.tag), ["button", "pre"], "Copy button sits before pre in reading and Tab order");
+    const button = b.kids[0];
     assert.equal(button.textContent, "Copy");
     assert.equal(button.attrs["aria-label"], "Copy code");
     button.click();
