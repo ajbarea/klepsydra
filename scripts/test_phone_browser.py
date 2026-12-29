@@ -295,7 +295,7 @@ STREAMS = """() => {
   const clock = document.getElementById('water-clock'), tabs = document.getElementById('phone-tabs'), bar = document.querySelector('.bar');
   const head = getComputedStyle(bar).position === 'sticky' ? r(bar).height : 0, foot = shown(tabs) ? r(tabs).top : innerHeight;
   const rows = [...clock.querySelectorAll('.src[data-key^="r:"]')].filter(shown), plot = r(document.getElementById('wc-plot'));
-  const words = [...clock.querySelectorAll('.src .nm, .src .sub:not([hidden]), .edge')].filter(shown);
+  const words = [...clock.querySelectorAll('.src .nm, .src .sub:not([hidden]), .says')].filter(shown);
   const v = window.__clockView, L = window.__clockLayout, line = plot.left + Math.min(L.plotW, L.xs() + 86400 / (v.t1 - v.t0) * L.plotW);
   return {
     density: clock.dataset.density,
@@ -305,8 +305,8 @@ STREAMS = """() => {
     left: Math.round(Math.min(...rows.map((e) => r(e.querySelector('.face')).left))), now: Math.round(plot.right),
     line: Math.round(line), past: words.filter((e) => r(e).left < line - .5 && r(e).right > line + .5).map((e) => e.textContent),
     small: [...clock.querySelectorAll('button')].filter(shown).filter((b) => r(b).width < 44 || r(b).height < 44).map((b) => b.className || b.textContent),
-    over: rows.concat(...clock.querySelectorAll('.src.is-gate')).filter((e) => [...clock.querySelectorAll('.edge')].some((t) => Math.abs(r(t).top - r(e.querySelector('.txt')).top) < 8 && r(e.querySelector('.txt')).right > r(t).left && r(e.querySelector('.txt')).left < r(t).right)).map((e) => e.textContent),
-    tags: [...clock.querySelectorAll('.edge')].filter(shown).length, short: clock.querySelectorAll('.edge.is-short').length,
+    over: [...clock.querySelectorAll('.src .nm')].filter(shown).filter((n) => [...clock.querySelectorAll('.says')].filter(shown).some((t) => r(t).top < r(n).bottom - 2 && r(t).bottom > r(n).top + 2 && r(t).left < r(n).right && r(t).right > r(n).left)).map((e) => e.textContent),
+    tags: [...clock.querySelectorAll('.says')].filter(shown).length, short: clock.querySelectorAll('.says.is-short').length,
     at: (line - plot.left) / plot.width,
     side: document.scrollingElement.scrollWidth - document.documentElement.clientWidth,
   };
@@ -412,13 +412,21 @@ def check_streams(run, browser, addr, folder, snapshot, shot):
             calm(f)
             f["sessions"][1].update(status="needs_you", status_at=f["at"] - 2, reason="approve the merge")  # the server moves them up to now
         snapshot_file(snapshot, ask)
-        up = wait_until(page, "document.querySelector('#wc-needs.is-asking')?.checkVisibility() && document.querySelector('#water-clock .edge.is-needs')?.checkVisibility()", 10)
+        up = wait_until(page, "document.querySelector('#wc-needs.is-asking')?.checkVisibility() && document.querySelector('#water-clock .says.is-needs')?.checkVisibility()", 10)
         said = page.evaluate("[...document.querySelectorAll('#wc-needs button')].filter((b) => b.checkVisibility()).map((b) => b.textContent)")
         run.check(up and said == ["Show"], f"{way}: an ask shows by itself in the pool and on its stream, with Show and no Answer", [up, said])
         page.evaluate("window.scrollTo(0, 0)")
         page.wait_for_timeout(300)
         s = page.evaluate(STREAMS)
         run.check(s["streams"] >= least, f"{way}: and still at least {least} whole streams", s)
+        save("compact")
+        wait_until(page, "document.getElementById('water-clock').dataset.density === 'compact'", 10)
+        page.wait_for_timeout(400)
+        level = page.evaluate("""() => [...document.querySelectorAll('#water-clock .src[data-key^="r:"]')].flatMap((s) => { const a = s.querySelector('.nm'), b = s.querySelector('.says .w');
+          return b?.checkVisibility() ? [[b.textContent, Math.round((b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom) * 10) / 10]] : []; })""")
+        run.check(len(level) > 2 and any(w == "Asking you" for w, _ in level) and all(abs(d) <= .5 for _, d in level), f"{way}: in Compact a row's words stand on one line, one with an icon too", level)
+        save("auto")
+        wait_until(page, "document.getElementById('water-clock').dataset.density === 'comfortable'", 10)
         # The last two hours, dragged on past now as far as it goes: every word stays on its side of the now line, and
         # a tag too long for the room left keeps its word alone. Comfortable says a state on every live stream.
         for choice in ("comfortable", "compact"):
