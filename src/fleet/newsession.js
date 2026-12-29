@@ -1,4 +1,4 @@
-// + New session (#440, Variant A): what the split button starts and what its
+// + New session: what the split button starts and what its
 // menu lists, from the gauge's own rows (toRows over read_usage), the
 // launcher's engine list and agy's models. Pure: wall.js draws it.
 

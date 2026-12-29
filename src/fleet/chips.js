@@ -1,21 +1,31 @@
-// The gauge strip's chips (#421, variant A): one per account and engine,
+// The gauge strip's chips: one per account and engine,
 // built from toRows' rows so the readings and the route have one source.
 // Pure: no DOM, no Tauri, so the floating strip, the wall header and the
 // tests all share it.
-import { ROUTE_ORDER, formatAgeShort, formatCountdownShort, routeGroup, routeLane, windowLabel } from "../gauge.js";
+import {
+  ROUTE_ORDER,
+  STALE_AFTER_MS,
+  ageWords,
+  formatAgeShort,
+  formatCountdownShort,
+  routeGroup,
+  routeLane,
+  unknownRoom,
+  windowLabel,
+} from "../gauge.js";
 
 // Past this age a chip dims and names its age instead of looking live.
-export const STALE_AFTER_MS = 3 * 60 * 60 * 1000;
+export { STALE_AFTER_MS };
 // From this age a reading's age is written out where there is room: the
 // stacked layout and the hover. The linear row names it only once stale.
 export const AGE_TEXT_AFTER_MS = 30 * 60 * 1000;
 
-/** "50m old", "2h old" from AGE_TEXT_AFTER_MS on, else null (also for an unknown age). */
-export function ageText(ms) {
-  return Number.isFinite(ms) && ms >= AGE_TEXT_AFTER_MS ? `${formatAgeShort(ms)} old` : null;
+/** "50m old", "2h old" (agy: "ran 2h ago") from AGE_TEXT_AFTER_MS on, else null (also for an unknown age). */
+export function ageText(ms, harness) {
+  return Number.isFinite(ms) && ms >= AGE_TEXT_AFTER_MS ? ageWords(ms, harness) : null;
 }
 
-// A window's place in the fleet's free-first order (gauge.js ROUTE_ORDER, #411).
+// A window's place in the fleet's free-first order (gauge.js ROUTE_ORDER).
 const laneRank = (row) => ROUTE_ORDER.indexOf(routeLane(row));
 // An unknown reset time sorts last: such a window may not be back soon.
 const resetOf = (row) => (Number.isFinite(row.resetsAt) ? row.resetsAt : Number.POSITIVE_INFINITY);
@@ -43,7 +53,7 @@ function groupsOf(rows) {
 }
 
 const HARNESS_ICON = { claude: "claude", agy: "agy", copilot: "copilot", api: "anthropic" };
-const HARNESS_NAME = { claude: "Claude", agy: "Antigravity", copilot: "Copilot", api: "API" };
+export const HARNESS_NAME = { claude: "Claude", agy: "Antigravity", copilot: "Copilot", api: "API" };
 
 // A Claude account's label that names no organisation: its own logo fits.
 const PLAIN_CLAUDE = /^(personal|claude)$/i;
@@ -54,7 +64,7 @@ const PLAIN_CLAUDE = /^(personal|claude)$/i;
  * so it does not wear the same logo as the personal account. Two
  * organisations whose names start with the same word share a monogram; the
  * chip's name tells them apart. A real logo for such an account is a local
- * file (Settings, #421), never committed.
+ * file (Settings), never committed.
  */
 export function markOf(harness, label) {
   const text = String(label ?? "").trim();
@@ -129,7 +139,7 @@ export function cellWhen(row, nowMs = Date.now()) {
 export const rowAge = (row, nowMs) => nowMs - (row.readAt ?? row.observedAt) * 1000;
 
 /**
- * The rows a closed group hides (#421): its windows with room that reset
+ * The rows a closed group hides: its windows with room that reset
  * before the group is back, since they cannot be used until then, such as a
  * session under a spent week. Keyed to the window the group waits on.
  * Shared by the chips and the phone's limit rows, so both hide the same ones.
@@ -179,6 +189,8 @@ function detailLines(chip, nowMs) {
     return on ? `${windowLabel(r.window)}: hidden until ${WAITS_ON[on.window] ?? windowLabel(on.window)} resets` : windowLine(r, chip, nowMs);
   })];
   lines.push(age === null ? "read at an unknown time" : age === "now" ? "read just now" : `read ${age} ago`);
+  if (chip.harness === "agy" && chip.stale) lines.push("Antigravity reports its usage only while it runs");
+  if (chip.unknown) lines.push("Room unknown: too old to say; fleet accounts reads it again");
   if (chip.route) lines.push(`Route: the fleet's next pick (${windowLabel(chip.route.window)})`);
   return lines;
 }
@@ -187,7 +199,7 @@ function detailLines(chip, nowMs) {
  * One chip per account, in route order (agy, Copilot, API credit, Claude),
  * then by name so chips never trade places between readings. `rows` is
  * toRows' output; `placeholders` adds a labelled chip for each engine in it
- * that has no reading yet (Copilot until #323).
+ * that has no reading yet.
  */
 export function toChips(rows, nowMs = Date.now(), placeholders = ["copilot"]) {
   const byAccount = new Map();
@@ -196,9 +208,30 @@ export function toChips(rows, nowMs = Date.now(), placeholders = ["copilot"]) {
     byAccount.get(row.account).push(row);
   }
 
+  // Two accounts under one name (every personal Claude account is "Personal"):
+  // each gets a number, by its id, so it is the same on the meter and in
+  // Settings, whichever is hidden. A number that would make another's own name is passed over.
+  const alike = new Map();
+  for (const account of [...byAccount.keys()].sort()) {
+    const { harness = "claude", accountLabel } = byAccount.get(account)[0];
+    const name = chipName(harness, accountLabel);
+    alike.set(name, [...(alike.get(name) ?? []), account]);
+  }
+  const numbers = new Map(); // account -> " 2"
+  for (const [name, same] of alike) {
+    let n = 0;
+    if (same.length > 1)
+      for (const account of same) {
+        do n++;
+        while (alike.has(`${name} ${n}`));
+        numbers.set(account, ` ${n}`);
+      }
+  }
+
   const chips = [];
   for (const [account, windows] of byAccount) {
     const first = windows[0];
+    const number = numbers.get(account) ?? "";
     const harness = first.harness ?? "claude";
     const { lead, out, hidden } = leadOf(windows);
     // The chip's number is its lead's, so its age is the lead's own reading.
@@ -206,16 +239,21 @@ export function toChips(rows, nowMs = Date.now(), placeholders = ["copilot"]) {
     const chip = {
       key: account,
       account,
+      id: account,
       harness,
-      name: chipName(harness, first.accountLabel),
+      label: `${String(first.accountLabel ?? "").trim()}${number}`.trim(),
+      name: `${chipName(harness, first.accountLabel)}${number}`,
       mark: markOf(harness, first.accountLabel),
+      numbered: number !== "",
       windows,
       lead,
       out,
       hidden,
       // The pips: the lead first, then the other windows still shown.
       pips: [lead, ...windows.filter((r) => r !== lead && !hidden.includes(r))],
-      value: out ? "out" : `${Math.floor(lead.pct ?? 0)}%`,
+      // A polled engine's stale reading is no number (#849): "?" until it is read again.
+      unknown: !out && unknownRoom(lead, nowMs),
+      value: out ? "out" : unknownRoom(lead, nowMs) ? "?" : `${Math.floor(lead.pct ?? 0)}%`,
       when: cellWhen(lead, nowMs),
       route: windows.find((r) => r.isBestRoute) ?? null,
       ageMs,
@@ -224,7 +262,7 @@ export function toChips(rows, nowMs = Date.now(), placeholders = ["copilot"]) {
       placeholder: false,
     };
     // The linear row names the age once stale; stacked from AGE_TEXT_AFTER_MS.
-    const named = Number.isFinite(ageMs) ? ageText(ageMs) : "age unknown";
+    const named = Number.isFinite(ageMs) ? ageText(ageMs, harness) : "age unknown";
     chip.age = chip.stale ? named : null;
     chip.ageText = named;
     chip.detail = detailLines(chip, nowMs);
@@ -236,9 +274,10 @@ export function toChips(rows, nowMs = Date.now(), placeholders = ["copilot"]) {
     if (chips.some((c) => c.harness === harness)) continue;
     const name = chipName(harness, null);
     chips.push({
-      key: `${harness}:placeholder`, account: null, harness, name, mark: markOf(harness, null),
+      // The account its first reading will name (fleet accounts), so one hidden before it stays hidden.
+      key: `${harness}:placeholder`, account: null, id: `${harness}-primary`, harness, label: "", name, mark: markOf(harness, null),
       windows: [], pips: [], hidden: [], lead: null, out: false, value: "–", when: "no reading yet",
-      route: null, ageMs: Number.NaN, stale: false, age: null, ageText: null, observedAt: Number.NaN, placeholder: true,
+      route: null, ageMs: Number.NaN, stale: false, unknown: false, age: null, ageText: null, observedAt: Number.NaN, placeholder: true,
       detail: [name, "No reading yet"], spoken: `${name}: no reading yet`,
     });
   }
@@ -246,6 +285,63 @@ export function toChips(rows, nowMs = Date.now(), placeholders = ["copilot"]) {
   // Route order by the chip's first lane; a placeholder ranks by its engine's.
   const rank = (c) => Math.min(...(c.windows.length ? c.windows : [{ harness: c.harness }]).map(laneRank));
   return chips.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name) || String(a.key).localeCompare(String(b.key)));
+}
+
+const WHO_MAX = 18; // characters: an organisation's name is free text, and the window is as wide as the meter
+
+/** `name` with its middle left out past WHO_MAX. */
+const cutName = (name) => {
+  const at = [...name];
+  return at.length > WHO_MAX ? `${at.slice(0, 9).join("").trimEnd()}…${at.slice(-8).join("").trimStart()}` : name;
+};
+
+/** `names` ([id, name] each) cut to fit with no two the same: Map id -> name. */
+function cutApart(names) {
+  const met = (cut) => {
+    const by = new Map();
+    for (const [id, name] of cut) by.set(name, [...(by.get(name) ?? []), id]);
+    return [...by.values()].filter((ids) => ids.length > 1);
+  };
+  const cut = new Map(names.map(([id, name]) => [id, cutName(name)]));
+  // Cut to the same: they differ in the middle, so the words they all start with go instead.
+  for (const ids of met(cut)) {
+    const words = ids.map((id) => names.find(([i]) => i === id)[1].split(/\s+/));
+    let same = 0;
+    while (words.every((w) => same < w.length - 1 && w[same] === words[0][same])) same++;
+    ids.forEach((id, i) => cut.set(id, cutName(words[i].slice(same).join(" "))));
+  }
+  // Still the same: numbered by id, so neither number moves as the readings do, past a number another name has.
+  const taken = new Set(cut.values());
+  for (const ids of met(cut)) {
+    let n = 0;
+    for (const id of ids.sort()) {
+      const name = cut.get(id);
+      do n++;
+      while (taken.has(`${name} ${n}`));
+      cut.set(id, `${name} ${n}`);
+    }
+  }
+  return cut;
+}
+
+/**
+ * The chips the meter shows: `chips` less the accounts whose id is in
+ * `hidden`, in the same order. The route was worked out before, on every
+ * account, so hiding one never moves it to another chip. Two Claude chips
+ * side by side each wear the Claude mark and a name (`who`): the
+ * organisation's first word, or its whole name when two start alike or it has
+ * a number. The names are worked out on every Claude chip too, so none changes
+ * as another is hidden. A long one is cut; the chip's hover has it whole.
+ */
+export function shownChips(chips, hidden = []) {
+  const off = new Set(hidden);
+  const shown = chips.filter((c) => !off.has(c.id));
+  if (shown.filter((c) => c.harness === "claude").length < 2) return shown;
+  const claude = chips.filter((c) => c.harness === "claude");
+  const first = (c) => c.label.split(/[\s\-_·/.]+/).find(Boolean) ?? "Claude";
+  const firsts = claude.map(first);
+  const who = cutApart(claude.map((c, i) => [c.id, (c.numbered || firsts.indexOf(firsts[i]) !== firsts.lastIndexOf(firsts[i])) && c.label ? c.label : firsts[i]]));
+  return shown.map((c) => (c.harness === "claude" ? { ...c, mark: { icon: HARNESS_ICON.claude }, who: who.get(c.id) } : c));
 }
 
 /**

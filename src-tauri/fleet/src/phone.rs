@@ -7,6 +7,7 @@
 //! fleet and, from a usage source, the statusLine hook's readings for the
 //! wall's usage-limit gauges.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::pin::Pin;
@@ -64,6 +65,8 @@ pub type Assets = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
 
 /// keryx's latest reply clip for a session id (`reply::read`).
 pub type Clips = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
+/// The whole of a session's latest message, by session id, when its card cuts it.
+pub type Messages = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 /// Every usage reading, as `read_usage` gives the gauge (the app's one
 /// `usage::Reader`).
@@ -94,16 +97,18 @@ pub fn exact_assets<K: AsRef<str>>(
 /// (shown, never acted on: the phone has no wrap-up buttons). The rest (its
 /// tmux pane, Claude process, distro, full launch folder) serve the
 /// desktop's actions alone.
-const SESSION_FIELDS: [&str; 27] = [
+const SESSION_FIELDS: [&str; 30] = [
     "session_id",
     "name",
-    "voice",
+    "task",
+    "face",
     "status",
     "reason",
     "status_at",
     "active_at",
     "where",
     "touched",
+    "helper_places",
     "prompt",
     "said",
     "reply",
@@ -116,16 +121,19 @@ const SESSION_FIELDS: [&str; 27] = [
     "remote_url",
     "account",
     "started_at",
-    "ceded",
-    "pick",
     "reply_at",
     "wrapup",
     "turn_at",
     "asked_after_turn",
+    "browser",
+    // Today's orchestrator row and river kind read these two.
+    "orchestrator",
+    "engine",
 ];
 
 /// The snapshot as the phone gets it: each session cut to `SESSION_FIELDS`,
-/// its launch folder to the folder's own name (a card with no name or voice
+/// whether it runs in a terminal pane (`in_pane`, never the pane itself),
+/// its launch folder to the folder's own name (a card with no name or face
 /// is named by it), the speaking line, and the wall's wrap-up request while
 /// one is shown. The receiver's status stays home.
 pub fn phone_view(snapshot: &Value) -> Value {
@@ -144,6 +152,14 @@ pub fn phone_view(snapshot: &Value) -> Value {
                     if let Some(place) = out.get_mut("where").and_then(Value::as_object_mut) {
                         place.remove("dir");
                     }
+                    // Whether it runs in a terminal pane (a river of its own on the water
+                    // clock) or headless; never the pane itself.
+                    let in_pane = s
+                        .get("tmux")
+                        .and_then(|t| t.get("pane"))
+                        .and_then(Value::as_str)
+                        .is_some_and(|p| !p.is_empty());
+                    out.insert("in_pane".into(), Value::Bool(in_pane));
                     if let Some(dir) = s.get("launch_dir").and_then(Value::as_str) {
                         let base = dir.trim_end_matches(['/', '\\']);
                         let base = base.rsplit(['/', '\\']).next().unwrap_or("");
@@ -178,8 +194,14 @@ enum Route {
     Home,
     Snapshot,
     Events,
+    /// The fleet's day for the water clock (`history::Follower`).
+    Day,
+    /// What changed in klepsydra (`whatsnew::view`).
+    WhatsNew,
     /// A session's latest spoken reply, by its id.
     Clip(String),
+    /// The whole of the message a session's card cuts, by its id.
+    Message(String),
 }
 
 /// The parts of a request that decide its answer.
@@ -232,7 +254,7 @@ fn same_origin(origin: &str, host: &str) -> bool {
 }
 
 /// The frontend files the wall needs, and their types: its page, its
-/// folder, the IPC shim, the wheel steps and the gauge's model and rows it
+/// folder (an idle loop's video too), the IPC shim, the wheel steps and the gauge's model and rows it
 /// shares with the gauge, the vendored markdown-it it imports, the install
 /// files and the icons. The gauge's page, the tests and the dev snapshots
 /// are not among them.
@@ -250,7 +272,8 @@ pub fn asset_type(path: &str) -> Option<&'static str> {
             | "sw.js"
             | "vendor/markdown-it/markdown-it.esm.min.mjs"
     );
-    let folder = path.starts_with("fleet/") || path.starts_with("phone/");
+    let folder =
+        path.starts_with("fleet/") || path.starts_with("phone/") || path.starts_with("settings/");
     let clean = !path.is_empty()
         && path.len() <= 200
         && path
@@ -271,6 +294,8 @@ pub fn asset_type(path: &str) -> Option<&'static str> {
         "webmanifest" => "application/manifest+json",
         "png" => "image/png",
         "webp" => "image/webp",
+        "webm" => "video/webm",
+        "mp4" => "video/mp4",
         "woff2" => "font/woff2",
         _ => return None,
     })
@@ -282,9 +307,15 @@ fn route(path: &str) -> Option<Route> {
         "/wall.html" => Some(Route::Home),
         "/fleet.json" => Some(Route::Snapshot),
         "/events" => Some(Route::Events),
+        "/day.json" => Some(Route::Day),
+        "/whatsnew.json" => Some(Route::WhatsNew),
         _ if path.starts_with("/audio/") => {
             let id = &path["/audio/".len()..];
             crate::session::is_session_id(id).then(|| Route::Clip(id.into()))
+        }
+        _ if path.starts_with("/message/") => {
+            let id = &path["/message/".len()..];
+            crate::session::is_session_id(id).then(|| Route::Message(id.into()))
         }
         _ => {
             let file = path.strip_prefix('/')?;
@@ -426,22 +457,60 @@ struct Shared {
     bound: SocketAddr,
     assets: Assets,
     clips: Clips,
+    messages: Messages,
     snapshots: watch::Receiver<Option<Bytes>>,
+    /// The fleet's day as JSON, once the app has read it.
+    day: Arc<std::sync::Mutex<Option<Bytes>>>,
+    /// What's new as JSON, once the app has read it.
+    whatsnew: Arc<std::sync::Mutex<Option<Bytes>>>,
     streams: Arc<Semaphore>,
     heartbeat: Duration,
 }
 
+/// Name each session's account as the readings name it (`usage::phone_names`),
+/// so the page can match the two; one with no reading gets `x1`, `x2`, ...
+/// No account id leaves the PC.
+fn name_accounts(view: &mut Value, names: &BTreeMap<String, String>) {
+    let Some(sessions) = view.get_mut("sessions").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let id = |s: &Value| Some(s.get("account")?.get("id")?.as_str()?.to_owned());
+    let unread: BTreeSet<String> = sessions
+        .iter()
+        .filter_map(id)
+        .filter(|i| !names.contains_key(i))
+        .collect();
+    for s in sessions {
+        let name = id(s).map(|i| match names.get(&i) {
+            Some(name) => name.clone(),
+            None => format!("x{}", unread.iter().take_while(|u| **u < i).count() + 1),
+        });
+        if let Some(account) = s.get_mut("account").and_then(Value::as_object_mut) {
+            match name {
+                Some(name) => account.insert("id".into(), Value::from(name)),
+                None => account.remove("id"),
+            };
+        }
+    }
+}
+
 /// The parts of the phone's snapshot: the fleet's phone view, the usage
-/// readings' once a usage source has been read, the character theme once
-/// the app has named one, the CI watch's view once `ci.json` was read,
-/// and the fleet's health once `fleet-health.json` was read.
+/// readings' (and what each account is called there) once a usage source has been read, the character theme, the
+/// palette, the density and whether the characters move once the app has named one, the CI watch's view once `ci.json` was read,
+/// the fleet's health once `fleet-health.json` was read, and how much is new once
+/// `whatsnew.json` was.
 #[derive(Default)]
 struct Parts {
     fleet: Option<Value>,
     usage: Option<Value>,
+    accounts: BTreeMap<String, String>,
     theme: Option<&'static str>,
+    palette: Option<Value>,
+    density: Option<String>,
+    motion: Option<bool>,
     ci: Option<Value>,
     health: Option<Value>,
+    whatsnew: Option<Value>,
 }
 
 /// The snapshot every phone gets, made from its parts.
@@ -459,6 +528,7 @@ impl Feed {
         let Some(mut view) = parts.fleet.clone() else {
             return;
         };
+        name_accounts(&mut view, &parts.accounts);
         if let Some(map) = view.as_object_mut() {
             if let Some(usage) = &parts.usage {
                 map.insert("usage".into(), usage.clone());
@@ -466,12 +536,25 @@ impl Feed {
             if let Some(theme) = parts.theme {
                 map.insert("theme".into(), Value::from(theme));
             }
+            // Null too, once named: a phone in a chosen palette must hear it was reset.
+            if let Some(palette) = &parts.palette {
+                map.insert("palette".into(), palette.clone());
+            }
+            if let Some(density) = &parts.density {
+                map.insert("density".into(), Value::from(density.as_str()));
+            }
+            if let Some(motion) = parts.motion {
+                map.insert("motion".into(), Value::from(motion));
+            }
             // Null too, once read: a phone that saw a view must hear it is gone.
             if let Some(ci) = &parts.ci {
                 map.insert("ci".into(), ci.clone());
             }
             if let Some(health) = &parts.health {
                 map.insert("health".into(), health.clone());
+            }
+            if let Some(whatsnew) = &parts.whatsnew {
+                map.insert("whatsnew".into(), whatsnew.clone());
             }
         }
         let Ok(json) = serde_json::to_vec(&view) else {
@@ -495,9 +578,27 @@ async fn follow_usage(read: Usage, feed: Arc<Feed>, every: Duration) {
         let r = read.clone();
         if let Ok(readings) = tokio::task::spawn_blocking(move || r()).await {
             let view = crate::usage::phone_view(&readings);
-            feed.update(|p| p.usage = Some(view));
+            let names = crate::usage::phone_names(&readings);
+            feed.update(|p| {
+                p.usage = Some(view);
+                p.accounts = names;
+            });
         }
         tokio::time::sleep(every).await;
+    }
+}
+
+/// The JSON in `slot`, or that there is none yet.
+fn latest(slot: &std::sync::Mutex<Option<Bytes>>, only_head: bool) -> Reply {
+    match slot.lock().map(|d| d.clone()).unwrap_or(None) {
+        Some(json) => answer(
+            StatusCode::OK,
+            Some("application/json"),
+            "no-store",
+            Some(json),
+            only_head,
+        ),
+        None => refuse(StatusCode::SERVICE_UNAVAILABLE),
     }
 }
 
@@ -516,9 +617,18 @@ fn handle(req: &Request<Incoming>, s: &Shared) -> Reply {
         Err(status) => return refuse(status),
     };
     match route {
+        // A video (an idle loop) in the ranges a browser asks it in; every other
+        // file whole. Range applies to GET only (RFC 9110 14.2).
         Route::Asset(path) => {
             let kind = asset_type(&path);
             match (s.assets)(&path) {
+                Some(bytes) if kind.is_some_and(|k| k.starts_with("video/")) => ranged(
+                    Bytes::from(bytes),
+                    kind,
+                    "no-cache",
+                    header(RANGE).filter(|_| !only_head),
+                    only_head,
+                ),
                 Some(bytes) => answer(
                     StatusCode::OK,
                     kind,
@@ -546,12 +656,29 @@ fn handle(req: &Request<Incoming>, s: &Shared) -> Reply {
             // No snapshot yet: an empty wall would say no session runs.
             None => refuse(StatusCode::SERVICE_UNAVAILABLE),
         },
+        Route::Day => latest(&s.day, only_head),
+        Route::WhatsNew => latest(&s.whatsnew, only_head),
+        // Only for a card the phone shows, and only its latest message: more of what the card says.
+        Route::Message(id) => match s.snapshots.borrow().clone() {
+            Some(json) if shows(&json, &id) => match (s.messages)(&id) {
+                Some(text) => answer(
+                    StatusCode::OK,
+                    Some("text/plain; charset=utf-8"),
+                    "no-store",
+                    Some(Bytes::from(text)),
+                    only_head,
+                ),
+                None => refuse(StatusCode::NOT_FOUND),
+            },
+            _ => refuse(StatusCode::NOT_FOUND),
+        },
         // Only a card the phone shows with a clip: what its wall would offer.
         Route::Clip(id) => match s.snapshots.borrow().clone() {
             Some(json) if offers_clip(&json, &id, req.uri().query()) => match (s.clips)(&id) {
-                // Range applies to GET only (RFC 9110 14.2).
-                Some(bytes) => clip(
+                Some(bytes) => ranged(
                     Bytes::from(bytes),
+                    Some("audio/wav"),
+                    "no-store",
                     header(RANGE).filter(|_| !only_head),
                     only_head,
                 ),
@@ -628,22 +755,22 @@ fn byte_range(header: Option<&str>, len: usize) -> Result<Option<(usize, usize)>
     Ok(Some((start, end)))
 }
 
-/// A reply clip, whole or the range asked for.
-fn clip(bytes: Bytes, range: Option<&str>, head: bool) -> Reply {
+/// A file of type `kind` (a reply clip, an asset), whole or the range asked for.
+fn ranged(
+    bytes: Bytes,
+    kind: Option<&str>,
+    cache: &'static str,
+    range: Option<&str>,
+    head: bool,
+) -> Reply {
     let len = bytes.len();
     let mut r = match byte_range(range, len) {
-        Ok(None) => answer(
-            StatusCode::OK,
-            Some("audio/wav"),
-            "no-store",
-            Some(bytes),
-            head,
-        ),
+        Ok(None) => answer(StatusCode::OK, kind, cache, Some(bytes), head),
         Ok(Some((start, end))) => {
             let mut r = answer(
                 StatusCode::PARTIAL_CONTENT,
-                Some("audio/wav"),
-                "no-store",
+                kind,
+                cache,
                 Some(bytes.slice(start..=end)),
                 head,
             );
@@ -663,6 +790,18 @@ fn clip(bytes: Bytes, range: Option<&str>, head: bool) -> Reply {
     r.headers_mut()
         .insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     r
+}
+
+/// Whether the phone's snapshot `json` shows session `id`.
+fn shows(json: &[u8], id: &str) -> bool {
+    serde_json::from_slice::<Value>(json).is_ok_and(|v| {
+        v.get("sessions")
+            .and_then(Value::as_array)
+            .is_some_and(|all| {
+                all.iter()
+                    .any(|s| s.get("session_id").and_then(Value::as_str) == Some(id))
+            })
+    })
 }
 
 /// Whether the phone's snapshot `json` shows session `id` with a reply clip.
@@ -690,6 +829,8 @@ fn offers_clip(json: &[u8], id: &str, query: Option<&str>) -> bool {
 pub struct Server {
     addr: SocketAddr,
     feed: Arc<Feed>,
+    day: Arc<std::sync::Mutex<Option<Bytes>>>,
+    whatsnew: Arc<std::sync::Mutex<Option<Bytes>>>,
     stop: Option<oneshot::Sender<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -702,9 +843,10 @@ impl Server {
         addr: SocketAddrV4,
         assets: Assets,
         clips: Clips,
+        messages: Messages,
         usage: Option<Usage>,
     ) -> std::io::Result<Server> {
-        Self::spawn_with(addr, LIMITS, assets, clips, usage)
+        Self::spawn_with(addr, LIMITS, assets, clips, messages, usage)
     }
 
     pub fn spawn_with(
@@ -712,6 +854,7 @@ impl Server {
         limits: Limits,
         assets: Assets,
         clips: Clips,
+        messages: Messages,
         usage: Option<Usage>,
     ) -> std::io::Result<Server> {
         let std_listener = bind(addr)?;
@@ -727,11 +870,16 @@ impl Server {
             snapshots,
         });
         let (stop, stopped) = oneshot::channel::<()>();
+        let day = Arc::new(std::sync::Mutex::new(None));
+        let whatsnew = Arc::new(std::sync::Mutex::new(None));
         let shared = Arc::new(Shared {
             bound,
             assets,
             clips,
+            messages,
             snapshots: watcher,
+            day: day.clone(),
+            whatsnew: whatsnew.clone(),
             streams: Arc::new(Semaphore::new(limits.streams)),
             heartbeat: limits.heartbeat,
         });
@@ -753,6 +901,8 @@ impl Server {
         Ok(Server {
             addr: bound,
             feed,
+            day,
+            whatsnew,
             stop: Some(stop),
             thread: Some(thread),
         })
@@ -776,9 +926,25 @@ impl Server {
         self.feed.update(|p| p.theme = Some(theme));
     }
 
-    /// Show every phone the CI watch's view (`ci::view`); null clears it.
+    /// Have every phone wear the palette `id` names; null when none is chosen.
+    pub fn set_palette(&self, id: Value) {
+        self.feed.update(|p| p.palette = Some(id));
+    }
+
+    /// Tell every phone the wall's density `choice`: auto, comfortable or
+    /// compact. A phone whose Density says "Same as PC" wears it.
+    pub fn set_density(&self, choice: &str) {
+        self.feed.update(|p| p.density = Some(choice.to_owned()));
+    }
+
+    /// Tell every phone whether the wall's characters move.
+    pub fn set_motion(&self, on: bool) {
+        self.feed.update(|p| p.motion = Some(on));
+    }
+
+    /// Show every phone the CI watch's view (`ci::view`), as `ci::for_phone` cuts it; null clears it.
     pub fn set_ci(&self, view: &Value) {
-        let view = view.clone();
+        let view = crate::ci::for_phone(view);
         self.feed.update(|p| p.ci = Some(view));
     }
 
@@ -786,6 +952,33 @@ impl Server {
     pub fn set_health(&self, view: &Value) {
         let view = view.clone();
         self.feed.update(|p| p.health = Some(view));
+    }
+
+    /// Serve the fleet's day (`history::Follower`) at `/day.json`. It carries
+    /// session ids, state names, tool words from a fixed list, commit ids,
+    /// repo and branch names, PR numbers and each session's identity (its
+    /// name, face key, engine, and whether it ran in a pane or as the
+    /// orchestrator, crate::who), as the cards already do, and each headless
+    /// job's name, model, result and spend in dollars (#784); never a command,
+    /// a pane id or a lock target.
+    pub fn set_day(&self, view: &Value) {
+        let json = serde_json::to_vec(view).ok().map(Bytes::from);
+        if let Ok(mut d) = self.day.lock() {
+            *d = json;
+        }
+    }
+
+    /// Serve what changed in klepsydra (`whatsnew::view`) at `/whatsnew.json`: each
+    /// pull request's number, one line, time and its maker's face key, the public
+    /// repository they are in, and the commit times in place; how much of it is
+    /// new rides on every snapshot. Null clears both.
+    pub fn set_whatsnew(&self, view: &Value) {
+        let json = serde_json::to_vec(view).ok().map(Bytes::from);
+        if let Ok(mut w) = self.whatsnew.lock() {
+            *w = json.filter(|_| !view.is_null());
+        }
+        let part = crate::whatsnew::phone_part(view);
+        self.feed.update(|p| p.whatsnew = Some(part));
     }
 
     /// Close the port and every connection, and return once they are closed.
@@ -814,7 +1007,7 @@ async fn accept(std_listener: std::net::TcpListener, limits: Limits, shared: Arc
         Ok(l) => l,
         Err(e) => {
             let at = shared.bound;
-            log::error!("phone: wall server on {at} stopped; untick and tick Phone wall to start it again: {e}");
+            log::error!(event = "klepsydra.phone.stopped"; "phone: wall server on {at} stopped; turn Phone wall off and on in Settings to start it again: {e}");
             return;
         }
     };
@@ -831,7 +1024,7 @@ async fn accept(std_listener: std::net::TcpListener, limits: Limits, shared: Arc
             }
             Err(e) => {
                 if pause.is_zero() {
-                    log::warn!("phone: accept on {} failed; retrying: {e}", shared.bound);
+                    log::warn!(event = "klepsydra.phone.accept_failed"; "phone: accept on {} failed; retrying: {e}", shared.bound);
                 }
                 pause = backoff(pause);
                 tokio::time::sleep(pause).await;
@@ -1002,6 +1195,7 @@ mod tests {
             "/",
             "/fleet.json",
             "/events",
+            "/day.json",
             "/fleet/wall.js",
             "/nowhere",
             "/v1/logs",
@@ -1044,6 +1238,18 @@ mod tests {
                 )),
             ),
             (
+                "/fleet/faces/kourai/hephaestus-idle.webm",
+                Some(Route::Asset(
+                    "fleet/faces/kourai/hephaestus-idle.webm".into(),
+                )),
+            ),
+            (
+                "/fleet/faces/kourai/hephaestus-idle-full.mp4",
+                Some(Route::Asset(
+                    "fleet/faces/kourai/hephaestus-idle-full.mp4".into(),
+                )),
+            ),
+            (
                 "/fleet/fonts/cinzel-latin-wght-normal.woff2",
                 Some(Route::Asset(
                     "fleet/fonts/cinzel-latin-wght-normal.woff2".into(),
@@ -1066,6 +1272,8 @@ mod tests {
             ),
             ("/fleet.json", Some(Route::Snapshot)),
             ("/events", Some(Route::Events)),
+            ("/day.json", Some(Route::Day)),
+            ("/whatsnew.json", Some(Route::WhatsNew)),
         ] {
             assert_eq!(route(path), want, "{path}");
         }
@@ -1102,19 +1310,20 @@ mod tests {
     fn the_phone_view_keeps_only_what_the_wall_shows() {
         let snapshot = json!({
             "sessions": [{
-                "session_id": "s1", "name": "n", "launch_dir": "/home/aj/repos/klepsydra/",
-                "voice": "v", "status": "working", "reason": null, "status_at": 1, "active_at": 2,
+                "session_id": "s1", "name": "n", "task": "t", "launch_dir": "/home/aj/repos/klepsydra/",
+                "face": "af_nova", "status": "working", "reason": null, "status_at": 1, "active_at": 2,
                 "where": {"repo": "r", "worktree": null, "branch": "b", "at": 1},
-                "touched": [], "prompt": {"text": "p", "at": 1}, "said": null, "reply": null, "error": null,
+                "touched": [], "helper_places": [{"repo": "h", "branch": "b", "at": 1}], "prompt": {"text": "p", "at": 1}, "said": null, "reply": null, "error": null,
                 "updated_at": 3, "quiet_since": null,
                 "tmux": {"socket": "/tmp/tmux-1000/klepsydra", "pane": "%1"},
                 "distro": "Ubuntu", "claude": {"pid": 42, "start": 7},
                 "background": {"agents": 1, "shells": 0, "tasks": 0},
                 "ledger": {"tokens": {"input": 1}}, "ledger_partial": true,
                 "remote_url": "https://claude.ai/code/session_01ABC",
-                "account": {"id": "a1", "label": "RIT-CS-DQL"}, "started_at": 1, "ceded": "bf_emma", "pick": "af_nova",
+                "account": {"id": "a1", "label": "RIT-CS-DQL"}, "started_at": 1,
                 "wrapup": {"state": "blocked", "reason": "a review is running", "at": 5, "settled_at": 6},
-                "turn_at": 4, "asked_after_turn": true, "reply_at": 8
+                "turn_at": 4, "asked_after_turn": true, "reply_at": 8, "browser": true,
+                "orchestrator": true, "engine": "claude"
             }, {"session_id": "s2", "launch_dir": "C:\\Users\\aj\\proj", "status": "done"}, "junk"],
             "speaking": {"session_id": "s1", "envelope": [0.5], "started_at": 1.0, "ends_at": 2.0},
             "receiver": {"addr": "127.0.0.1:4318", "listening": true, "error": null}
@@ -1125,9 +1334,12 @@ mod tests {
         keys.sort_unstable();
         let mut want: Vec<&str> = SESSION_FIELDS.to_vec();
         want.push("launch_dir");
+        want.push("in_pane");
         want.sort_unstable();
         assert_eq!(keys, want);
         assert_eq!(s["launch_dir"], "klepsydra");
+        assert_eq!(s["in_pane"], true, "a pane is told as a yes, never named");
+        assert_eq!(v["sessions"][1]["in_pane"], false);
         assert_eq!(v["sessions"][1]["launch_dir"], "proj");
         assert_eq!(
             v["sessions"].as_array().unwrap().len(),
@@ -1177,14 +1389,19 @@ mod tests {
 
     /// The one session the stub clip store has a clip for, and the clip.
     const CLIP_ID: &str = "cb9fa591-1514-44d1-a31c-eba4a7cb41ed";
+    const MESSAGE: &str = "the whole message";
     const CLIP: &[u8] = b"RIFF....WAVEfmt  a clip";
 
     /// The stub bundle: the wall, one of its files, and the gauge's page.
-    const BUNDLE: [(&str, &[u8]); 3] = [
+    const BUNDLE: [(&str, &[u8]); 4] = [
         ("wall.html", b"<!doctype html><title>wall</title>"),
         ("fleet/wall.js", b"export {};"),
+        ("fleet/faces/kourai/hephaestus-idle.webm", LOOP),
         ("index.html", b"<!doctype html><title>gauge</title>"),
     ];
+
+    /// An idle loop's bytes, as the bundle holds one.
+    const LOOP: &[u8] = b"\x1aE\xdf\xa3webm-loop-bytes";
 
     /// What Tauri 2's asset resolver answers for `path` (tauri
     /// `manager::AppManager::get_asset`): the file, else `<path>.html`, else
@@ -1230,6 +1447,18 @@ mod tests {
     }
 
     fn serve_usage(limits: Limits, usage: Option<Usage>) -> Probe {
+        serve_on(Ipv4Addr::LOCALHOST, limits, usage)
+    }
+
+    /// A random loopback address, never 127.0.0.1: there another test's server
+    /// can be given a port as soon as it is free.
+    fn own_address() -> Ipv4Addr {
+        use std::hash::{BuildHasher, RandomState};
+        let [a, b, c, ..] = RandomState::new().hash_one(0).to_be_bytes();
+        Ipv4Addr::new(127, a % 254 + 1, b, c)
+    }
+
+    fn serve_on(ip: Ipv4Addr, limits: Limits, usage: Option<Usage>) -> Probe {
         let asked = Arc::new(Mutex::new(Vec::new()));
         let seen = asked.clone();
         // As the app builds it: Tauri's resolver held to the bundle's keys.
@@ -1239,11 +1468,13 @@ mod tests {
             exact(p)
         });
         let clips: Clips = Arc::new(|id: &str| (id == CLIP_ID).then(|| CLIP.to_vec()));
+        let messages: Messages = Arc::new(|id: &str| (id == CLIP_ID).then(|| MESSAGE.into()));
         let server = Server::spawn_with(
-            SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
+            SocketAddrV4::new(ip, 0),
             limits,
             assets,
             clips,
+            messages,
             usage,
         )
         .unwrap();
@@ -1294,7 +1525,13 @@ mod tests {
         let SocketAddr::V4(taken) = p.server.addr() else {
             unreachable!()
         };
-        let again = Server::spawn(taken, Arc::new(tauri_get), Arc::new(|_| None), None);
+        let again = Server::spawn(
+            taken,
+            Arc::new(tauri_get),
+            Arc::new(|_| None),
+            Arc::new(|_| None),
+            None,
+        );
         assert!(again.is_err());
     }
 
@@ -1447,6 +1684,60 @@ mod tests {
     }
 
     #[test]
+    fn whatsnew_json_is_the_list_and_the_snapshot_only_says_how_much_is_new() {
+        let p = serve(QUICK);
+        let addr = p.server.addr();
+        assert_eq!(
+            get(addr, "GET", "/whatsnew.json", "").0,
+            503,
+            "nothing read"
+        );
+        p.server.publish(&serde_json::json!({"sessions": []}));
+        let view = serde_json::json!({
+            "repo": "o/r", "new": 2, "first": false, "mark": true,
+            "held": {"app": 5, "fleet": 6}, "changes": [{"pr": 1}],
+        });
+        p.server.set_whatsnew(&view);
+        let (code, _, body) = get(addr, "GET", "/whatsnew.json", "");
+        assert_eq!(code, 200);
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), view);
+        assert_eq!(get(addr, "POST", "/whatsnew.json", "").0, 405, "read only");
+        let part = |p: &Probe| {
+            let (_, _, body) = get(p.server.addr(), "GET", "/fleet.json", "");
+            serde_json::from_slice::<Value>(&body).unwrap()["whatsnew"].clone()
+        };
+        assert_eq!(
+            part(&p),
+            serde_json::json!({"new": 2, "first": false, "mark": true, "held": {"app": 5, "fleet": 6}})
+        );
+        p.server.set_whatsnew(&Value::Null);
+        assert_eq!(get(addr, "GET", "/whatsnew.json", "").0, 503);
+        assert!(part(&p).is_null());
+    }
+
+    #[test]
+    fn day_json_is_the_latest_day_and_unavailable_before_one() {
+        let p = serve(QUICK);
+        let addr = p.server.addr();
+        assert_eq!(get(addr, "GET", "/day.json", "").0, 503, "no day read yet");
+        p.server
+            .set_day(&serde_json::json!({"v": 1, "start": 1, "end": 2, "sessions": {}}));
+        let day = serde_json::json!({"v": 1, "start": 3, "end": 4, "sessions": {}});
+        p.server.set_day(&day);
+        let (code, headers, body) = get(addr, "GET", "/day.json", "");
+        assert_eq!(code, 200);
+        let lower = headers.to_ascii_lowercase();
+        assert!(
+            lower.contains("content-type: application/json"),
+            "{headers}"
+        );
+        assert!(lower.contains("cache-control: no-store"), "{headers}");
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), day);
+        let (code, _, body) = get(addr, "HEAD", "/day.json", "");
+        assert_eq!((code, body.len()), (200, 0));
+    }
+
+    #[test]
     fn fleet_json_is_the_latest_phone_view() {
         let p = serve(QUICK);
         let addr = p.server.addr();
@@ -1521,6 +1812,42 @@ mod tests {
     }
 
     #[test]
+    fn a_message_is_served_only_for_a_card_the_phone_shows() {
+        let p = serve(QUICK);
+        let addr = p.server.addr();
+        let path = format!("/message/{CLIP_ID}");
+        assert_eq!(get(addr, "GET", &path, "").0, 404, "no snapshot yet");
+        let other = "0b6e1c5a-1111-4222-8333-444455556666";
+        p.server.publish(&json!({"sessions": [
+            {"session_id": CLIP_ID, "status": "done", "status_at": 1},
+            {"session_id": other, "status": "done", "status_at": 1},
+        ]}));
+        let (code, headers, body) = get(addr, "GET", &path, "");
+        let lower = headers.to_ascii_lowercase();
+        assert_eq!((code, body.as_slice()), (200, MESSAGE.as_bytes()));
+        assert!(
+            lower.contains("content-type: text/plain; charset=utf-8"),
+            "{headers}"
+        );
+        assert!(lower.contains("cache-control: no-store"), "{headers}");
+        assert_eq!(
+            get(addr, "GET", &format!("/message/{other}"), "").0,
+            404,
+            "its card already holds it whole"
+        );
+        assert_eq!(get(addr, "POST", &path, "").0, 405, "read-only");
+        for bad in ["/message/", "/message/../wall.html", "/message/x"] {
+            assert_eq!(get(addr, "GET", bad, "").0, 404, "{bad}");
+        }
+        p.server.publish(&json!({"sessions": []}));
+        assert_eq!(
+            get(addr, "GET", &path, "").0,
+            404,
+            "its card has left the wall"
+        );
+    }
+
+    #[test]
     fn a_clip_is_sent_in_the_ranges_safari_asks_for() {
         let p = serve(QUICK);
         let addr = p.server.addr();
@@ -1574,6 +1901,58 @@ mod tests {
             404,
             "an older clip's range"
         );
+    }
+
+    #[test]
+    fn an_idle_loop_is_served_as_video_in_the_ranges_a_browser_asks_for() {
+        let p = serve(QUICK);
+        let addr = p.server.addr();
+        let path = "/fleet/faces/kourai/hephaestus-idle.webm";
+        let len = LOOP.len();
+        let (code, headers, body) = get(addr, "GET", path, "");
+        let lower = headers.to_ascii_lowercase();
+        assert_eq!((code, body.as_slice()), (200, LOOP));
+        assert!(lower.contains("content-type: video/webm"), "{headers}");
+        assert!(lower.contains("cache-control: no-cache"), "{headers}");
+        assert!(lower.contains("accept-ranges: bytes"), "{headers}");
+        let (code, headers, body) = get(addr, "GET", path, "Range: bytes=0-3\r\n");
+        assert_eq!((code, body.as_slice()), (206, &LOOP[..4]));
+        let lower = headers.to_ascii_lowercase();
+        assert!(
+            lower.contains(&format!("content-range: bytes 0-3/{len}")),
+            "{headers}"
+        );
+        assert!(lower.contains("content-type: video/webm"), "{headers}");
+        let (code, _, body) = get(addr, "GET", path, "Range: bytes=-4\r\n");
+        assert_eq!((code, body.as_slice()), (206, &LOOP[len - 4..]));
+        let (code, _, body) = get(addr, "GET", path, &format!("Range: bytes={len}-\r\n"));
+        assert_eq!((code, body.len()), (416, 0));
+        let (code, headers, body) = get(addr, "HEAD", path, "Range: bytes=0-3\r\n");
+        assert!(
+            code == 200
+                && body.is_empty()
+                && headers
+                    .to_ascii_lowercase()
+                    .contains(&format!("content-length: {len}")),
+            "HEAD ignores Range: {headers}"
+        );
+        // Every other file comes whole, whatever range is asked.
+        for range in [
+            "Range: bytes=0-5\r\n",
+            "Range: bytes=5-2\r\n",
+            "Range: bytes=a-b\r\n",
+        ] {
+            let (code, headers, body) = get(addr, "GET", "/fleet/wall.js", range);
+            assert_eq!(
+                (code, body.as_slice()),
+                (200, &b"export {};"[..]),
+                "{range}"
+            );
+            assert!(
+                !headers.to_ascii_lowercase().contains("accept-ranges"),
+                "{headers}"
+            );
+        }
     }
 
     #[test]
@@ -1736,7 +2115,7 @@ mod tests {
 
     #[test]
     fn stopping_closes_the_port_and_open_streams() {
-        let p = serve(QUICK);
+        let p = serve_on(own_address(), QUICK, None);
         let addr = p.server.addr();
         p.server.publish(&snapshot(1));
         let (code, mut r) = open_events(addr);
@@ -1763,8 +2142,9 @@ mod tests {
 
     #[test]
     fn dropping_the_server_closes_the_port() {
-        let p = serve(QUICK);
+        let p = serve_on(own_address(), QUICK, None);
         let addr = p.server.addr();
+        assert!(TcpStream::connect(addr).is_ok());
         drop(p);
         assert!(TcpStream::connect(addr).is_err());
     }
@@ -1812,6 +2192,32 @@ mod tests {
             assert!(started.elapsed() < Duration::from_secs(5), "{what}");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn a_sessions_account_is_named_as_its_readings_are_and_its_id_stays_home() {
+        let other = "00000000-0000-4000-8000-00000000eeee";
+        let p = serve_usage(QUICK, Some(source(vec![reading(57)]).usage));
+        let addr = p.server.addr();
+        p.server.publish(&json!({"sessions": [
+            {"session_id": "s1", "status": "working", "account": {"id": ACCOUNT, "label": "Personal"}},
+            {"session_id": "s2", "status": "working", "account": {"id": other, "label": "Personal"}},
+            {"session_id": "s3", "status": "working", "account": {"id": 7, "label": "Odd"}},
+            {"session_id": "s4", "status": "working", "account": null},
+            {"session_id": "s5", "status": "working"}
+        ]}));
+        let v = wait_for("the readings never reached fleet.json", || {
+            let (code, _, body) = get(addr, "GET", "/fleet.json", "");
+            let v: Value = serde_json::from_slice(&body).ok()?;
+            (code == 200 && v.get("usage").is_some()).then_some(v)
+        });
+        let of = |i: usize| v["sessions"][i]["account"].clone();
+        assert_eq!(of(0)["id"], v["usage"][0]["account"], "the same name");
+        assert_eq!(of(1), json!({"id": "x1", "label": "Personal"}));
+        assert_eq!(of(2), json!({"label": "Odd"}));
+        assert_eq!([of(3), of(4)], [Value::Null, Value::Null]);
+        let text = v.to_string();
+        assert!(!text.contains(ACCOUNT) && !text.contains(other), "{text}");
     }
 
     #[test]
@@ -1921,6 +2327,79 @@ mod tests {
             ": keepalive",
             "the same theme again is nothing new"
         );
+    }
+
+    #[test]
+    fn the_palette_rides_on_the_snapshot_and_a_reset_reaches_open_streams() {
+        let p = serve(QUICK);
+        let addr = p.server.addr();
+        p.server.publish(&snapshot(1));
+        let (_, _, body) = get(addr, "GET", "/fleet.json", "");
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert!(v.get("palette").is_none(), "none named yet");
+        p.server.set_palette(Value::from("ocean"));
+        let (code, mut r) = open_events(addr);
+        assert_eq!(code, 200);
+        assert_eq!(data(&next_item(&mut r))["palette"], "ocean");
+        p.server.set_palette(Value::Null);
+        let back = data(&next_item(&mut r));
+        assert!(
+            back.get("palette").is_some_and(Value::is_null),
+            "a phone in Ocean hears that none is chosen now"
+        );
+    }
+
+    #[test]
+    fn the_density_rides_on_the_snapshot_and_a_new_choice_reaches_open_streams() {
+        let p = serve(QUICK);
+        let addr = p.server.addr();
+        p.server.publish(&snapshot(1));
+        let (_, _, body) = get(addr, "GET", "/fleet.json", "");
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert!(v.get("density").is_none(), "none named yet");
+        p.server.set_density("compact");
+        let (code, mut r) = open_events(addr);
+        assert_eq!(code, 200);
+        assert_eq!(data(&next_item(&mut r))["density"], "compact");
+        p.server.set_density("comfortable");
+        assert_eq!(
+            data(&next_item(&mut r))["density"],
+            "comfortable",
+            "a new choice is the next event, without a new fleet snapshot"
+        );
+    }
+
+    /// The page needs no repo's owner and no unread repo's name, so none is sent.
+    #[test]
+    fn the_ci_view_leaves_its_names_on_the_pc() {
+        let p = serve(QUICK);
+        p.server.publish(&snapshot(1));
+        p.server.set_ci(
+            &json!({"red": [], "backlog": {"unread_repos": ["gone"], "repos": [
+            {"repo": "r", "full_name": "o/r", "issues": 1, "prs": 0}]}}),
+        );
+        let (_, _, body) = get(p.server.addr(), "GET", "/fleet.json", "");
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            v["ci"],
+            json!({"red": [], "backlog": {"repos": [{"repo": "r", "issues": 1, "prs": 0}]}})
+        );
+    }
+
+    #[test]
+    fn whether_characters_move_rides_on_the_snapshot_and_a_change_reaches_open_streams() {
+        let p = serve(QUICK);
+        let addr = p.server.addr();
+        p.server.publish(&snapshot(1));
+        let (_, _, body) = get(addr, "GET", "/fleet.json", "");
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert!(v.get("motion").is_none(), "not said yet");
+        p.server.set_motion(true);
+        let (code, mut r) = open_events(addr);
+        assert_eq!(code, 200);
+        assert_eq!(data(&next_item(&mut r))["motion"], true);
+        p.server.set_motion(false);
+        assert_eq!(data(&next_item(&mut r))["motion"], false);
     }
 
     #[test]

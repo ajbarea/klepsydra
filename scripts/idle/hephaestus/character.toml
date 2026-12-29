@@ -1,0 +1,29 @@
+# Hephaestus's idle loop (klepsydra#388, #783): scripts/idle/build.sh hephaestus TAKE
+# The take is already his loop: kourai-khryseai's 62 frames cut from Vids take 1, square, 24 fps.
+take = "kourai-khryseai assets/avatars/anime/idle/hephaestus/loops/heph-idle-take1-square.mp4"
+take_sha256 = "05875c7c0019a24da4d8d8bb88a4c3ed9e8e7f4b5784ad81471afef1847e64d1"  # build.sh refuses any other file
+grey = 55        # the take's flat backdrop
+smoke = true     # his purple smoke lets the grey through; key.py unmixes it
+frames = 62      # the loop's length
+start = 32       # the card's first frame: his eyes open
+# x0, y0, x1, y1 in the 640 px square: the arm on the oar at the left to the anvil's edge at the
+# right, the top of the frame to its foot (AJ, 12-04: "full width: arm on the oar")
+crop = [20, 0, 638, 640]
+fade = { left = 8, right = 28, foot = 72 }  # px: the anvil at the right, his knees and the forge at the foot
+pockets_above = 0.7  # enclosed flat pockets above this share of the height are backdrop; below, the anvil's greys
+
+# Embers rise from the anvil and one spark burst leaps off the hammer. Their places are in the
+# tall take's pixels (#730's framing), which sits at `origin` in the square at 1 / `scale`.
+[embers]
+seed = 388
+origin = [236, 1]
+scale = 1.67
+anvil = [380, 600, 800, 890]  # x0, x1, y0, y1: where the embers are born
+hammer = [566, 596, 690]      # x0, x1, y: the spark burst
+burst = 18                    # its frame
+
+# check_backdrop.py: the patch #783 named, and each copy's floors (95% of the 12-07 build) of
+# backdrop px measured, overall and inside the patch
+[check]
+watch = { name = "forearm", box = [340, 220, 640, 480] }
+floors = { full = [129400, 6005], 2x = [84000, 2510], 1x = [18600, 375] }

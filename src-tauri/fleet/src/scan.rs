@@ -7,6 +7,7 @@ use std::io::Read;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
+use crate::clear::MARK as CLEARED;
 use crate::memo::{list, Kind, Memo, Stamp};
 use crate::session::{beat_name, is_session_id, parse, SessionFile};
 use crate::speaking::FILE as SPEAKING;
@@ -82,11 +83,11 @@ impl Scanner {
         self.sessions.kept() + self.beats.kept()
     }
 
-    /// Every `<uuid>.json` in `fleet` with its `<uuid>.beat`. Anything else
-    /// there (temp files mid-write, the hook's lock, stray files) is not a
-    /// session and is passed over without a word. A missing directory is an
-    /// empty fleet; one that cannot be listed is `unread`, with a problem
-    /// saying why. The type is checked from the directory entry before
+    /// Every `<uuid>.json` in `fleet` with its `<uuid>.beat`, but none the
+    /// wall's Clear marked (`clear::MARK`). Anything else there (temp files
+    /// mid-write, the hook's lock, stray files) is not a session and is passed
+    /// over without a word. A missing directory is an empty fleet; one that
+    /// cannot be listed is `unread`, with a problem saying why. The type is checked from the directory entry before
     /// opening, so a FIFO named like a session file is never opened (an open
     /// would block); symlinks are not followed.
     pub fn scan(&mut self, fleet: &Path) -> Listing {
@@ -108,6 +109,7 @@ impl Scanner {
         let mut beat_pass = self.beats.pass();
         let mut files = Vec::new();
         let mut beats: HashMap<String, Beat> = HashMap::new();
+        let mut cleared: HashSet<String> = HashSet::new();
         for item in dir {
             let name = item.name.to_string_lossy().into_owned();
             if name == SPEAKING {
@@ -116,6 +118,10 @@ impl Scanner {
             let Some((stem, ext)) = name.rsplit_once('.') else {
                 continue;
             };
+            if is_session_id(stem) && ext == CLEARED {
+                cleared.insert(stem.to_string());
+                continue;
+            }
             if !is_session_id(stem) || !matches!(ext, "json" | "beat") {
                 continue;
             }
@@ -147,7 +153,7 @@ impl Scanner {
                             )
                         })
                     })
-                    .map(|parsed| files.push((name.clone(), parsed)))
+                    .map(|parsed| files.push((stem.to_string(), name.clone(), parsed)))
             };
             match read {
                 Ok(()) | Err(None) => {}
@@ -161,10 +167,11 @@ impl Scanner {
                 }
             }
         }
-        for (name, (mtime, parsed)) in files {
+        files.retain(|(stem, ..)| !cleared.contains(stem));
+        for (stem, name, (mtime, parsed)) in files {
             match parsed {
                 Ok(file) => {
-                    let beat = beats.remove(&file.session_id);
+                    let beat = beats.remove(&stem);
                     out.entries.push(Entry {
                         file,
                         modified: mtime,

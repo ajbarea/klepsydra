@@ -8,6 +8,8 @@ prints each one's size. Run it after a change to what a screenshot shows:
     uv run -q --no-project --with playwright --with pillow --with pyoxipng \
       python -I scripts/readme-shots.py
 
+With `phone-wall` after it, only the phone's picture is taken.
+
 Needs Playwright's Chromium (`uvx playwright install chromium`), or a Chrome
 at $KLEPSYDRA_CHROME, and cargo, which builds the phone wall's server.
 """
@@ -23,6 +25,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 
 import oxipng
 from PIL import Image
@@ -35,10 +38,10 @@ import test_wall_browser as suite  # noqa: E402  the wall suite's app stub, to f
 OUT = ROOT / "assets"
 DEMO = ROOT / "scripts/fixtures/fleet-demo.json"
 SETTLE_MS = 600  # past the wall's resize settle, arrivals and a frame
-# The README shows the dark scheme, klepsydra's own (#247); the light one follows the system.
+# The README shows the dark scheme, klepsydra's own; the light one is the Paper palette.
 SCHEME = "dark"
 # How long after Hephaestus's snapshot the hero is taken: the figure has sprung
-# over the frame and the banner "HEPHAESTUS HAS ARRIVED!" holds (#373).
+# over the frame and the banner "HEPHAESTUS HAS ARRIVED!" holds.
 ARRIVAL_SHOT_MS = 1300
 
 
@@ -95,14 +98,14 @@ def wall(browser, port, width, height, query, density=None):
     page.route("**/fleet-demo.json", json_route(json.dumps(fleet)))
     page.goto(f"http://127.0.0.1:{port}/src/wall.html?{query}")
     page.wait_for_function("document.getElementById('wall').children.length > 0")
-    # The app shows + New session and Wrap up… in the bar; a browser hides them.
+    # The app shows + New session in the bar; a browser hides it.
     page.evaluate(
         "document.getElementById('new-session').hidden = false;"
-        " document.getElementById('wrapup-open').hidden = false;"
         " dispatchEvent(new Event('resize'))"
     )
     if density:
-        suite.pick(page, f".density label:has([value={density}])")
+        suite.pick(page, density)
+        page.evaluate("document.activeElement.blur()")  # Settings hands the focus back to its button
     page.wait_for_timeout(SETTLE_MS)
     return page
 
@@ -133,12 +136,14 @@ def arrival(browser, port, width, height, n):
     snapshot = suite.shifted(app_order(fixture), int(time.time()) - at)
     every = snapshot["sessions"][:n]
     snapshot["speaking"] = None
-    before = {**snapshot, "sessions": [s for s in every if s["voice"] != "am_michael"]}
+    before = {**snapshot, "sessions": [s for s in every if s["face"] != "am_michael"]}
     page = browser.new_page(viewport={"width": width, "height": height}, color_scheme=SCHEME)
     page.add_init_script(suite.TAURI_STUB % json.dumps(before))
+    page.add_init_script("window.__layout = 'B';")  # two rooms: no Needs you panel opens beside the cards
     page.goto(f"http://127.0.0.1:{port}/src/wall.html")
     page.wait_for_function("document.getElementById('wall').children.length > 0")
-    suite.pick(page, ".density label:has([value=comfortable])")
+    suite.pick(page, "comfortable")
+    page.evaluate("document.activeElement.blur()")
     page.wait_for_timeout(SETTLE_MS)
     page.evaluate("(s) => window.__channel.onmessage(s)", {**snapshot, "sessions": every})
     page.wait_for_timeout(ARRIVAL_SHOT_MS)
@@ -146,7 +151,7 @@ def arrival(browser, port, width, height, n):
 
 
 # The demo sessions name no account; the bar's shots spread them over the
-# demo accounts, so each portrait docks beside its account's chip (#421).
+# demo accounts, so each portrait docks beside its account's chip.
 DOCK = [{"id": "pers", "label": "Personal"}, {"id": "team", "label": "Team"}, {"id": "agy-primary", "label": "Google AI Pro"}]
 
 
@@ -177,7 +182,64 @@ def bar(browser, port, width, height, query, fleet):
     return shot
 
 
+def today(browser, port):
+    """The Timeline, the water clock: the demo day (scripts/fixtures/day-demo.json)
+    behind eight sessions, at 1920."""
+    page = wall(browser, port, 1920, 1000, "demo=8", "comfortable")
+    page.keyboard.press("t")
+    page.wait_for_function("document.querySelectorAll('#water-clock .src').length > 3")
+    page.click("#wc-newcomer [data-show='']")  # the first visit's line, once answered
+    page.wait_for_timeout(SETTLE_MS)
+    shot = page.screenshot()
+    page.close()
+    return shot
+
+
+def settings(browser, port):
+    """The Settings page at 1920, its commands answered by the wall suite's stub."""
+    page = suite.open_settings(types.SimpleNamespace(browser=browser, port=port), scheme=SCHEME)
+    page.evaluate("document.activeElement.blur()")
+    page.wait_for_timeout(SETTLE_MS)
+    shot = page.screenshot()
+    page.close()
+    return shot
+
+
+def phone_wall(browser):
+    """The phone wall, served by the real phone server, at iPhone size: the
+    one-row header with a red CI run, the usage gauges and the first cards."""
+    with tempfile.TemporaryDirectory(prefix="klepsydra-shots-") as tmp:
+        snapshot = pathlib.Path(tmp) / "fleet.json"
+        phone.snapshot_file(snapshot, app_order)
+        proc, addr = phone.start_server(snapshot)
+        try:
+            # After the build, so the countdowns read as written.
+            phone.demo_usage(pathlib.Path(tmp) / "klepsydra")
+            now = int(time.time())
+            (pathlib.Path(tmp) / "klepsydra/ci.json").write_text(json.dumps({"v": 1, "observed_at": now, "repos": 14, "dependabot": [], "errors": [], "red": [phone.RED]}))
+            (pathlib.Path(tmp) / "klepsydra/fleet-health.json").write_text(json.dumps({"v": 1, "observed_at": now, "failed": 1, "checks": [
+                {"status": "FAIL", "check": "pane watcher", "detail": "stopped"}, {"status": "ok", "check": "hooks", "detail": "current"}]}))
+            ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, color_scheme=SCHEME,
+                                      is_mobile=True, has_touch=True)
+            page = ctx.new_page()
+            page.goto(f"http://{addr}/")
+            for ready in ("document.getElementById('wall').children.length > 0",
+                          "document.querySelectorAll('.limits .limit-rows > li').length > 0",
+                          "!document.getElementById('usage-open').hidden",  # both accounts are read
+                          "document.getElementById('status-open').textContent"):
+                if not phone.wait_until(page, ready, 15):
+                    raise SystemExit(f"the phone wall never showed: {ready}")
+            page.wait_for_timeout(SETTLE_MS)
+            save(page.screenshot(), "phone-wall")
+            ctx.close()
+        finally:
+            proc.kill()
+            proc.wait()
+
+
 def main():
+    if sys.argv[1:] not in ([], ["phone-wall"]):
+        raise SystemExit("usage: readme-shots.py [phone-wall]")
     handler = functools.partial(Quiet, directory=str(ROOT))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     port = server.server_address[1]
@@ -186,6 +248,10 @@ def main():
     chrome = os.environ.get("KLEPSYDRA_CHROME")
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=chrome) if chrome else p.chromium.launch()
+        if sys.argv[1:] == ["phone-wall"]:
+            phone_wall(browser)
+            browser.close()
+            return
 
         # The bar as it sits on the taskbar: a chip per account, each with its portraits.
         save(bar(browser, port, 1600, 48, "&layout=compact", fleet), "compact-taskbar")
@@ -194,8 +260,8 @@ def main():
         # Three accounts and no sessions: the keeper at rest.
         save(bar(browser, port, 1000, 200, "", json.dumps({"sessions": []})), "two-accounts")
 
-        # The wall maximised at 1920: eight cards, Comfortable, as Hephaestus arrives.
-        page = arrival(browser, port, 1920, 1000, 8)
+        # The wall maximised at 1920: nine cards, Comfortable, as Hephaestus arrives.
+        page = arrival(browser, port, 1920, 1000, 9)
         save(page.screenshot(clip=page.evaluate(CARDS)), "wall-comfortable")
         page.close()
 
@@ -205,7 +271,7 @@ def main():
         page.close()
 
         # Split mode: the wall in the left half beside the terminal.
-        page = wall(browser, port, 958, 1000, "demo=4", "comfortable")
+        page = wall(browser, port, 958, 1000, "demo=3", "comfortable")
         save(page.screenshot(clip=page.evaluate(CARDS)), "wall-split")
         page.close()
 
@@ -217,43 +283,10 @@ def main():
         save(page.locator("#ledger").screenshot(), "ledger")
         page.close()
 
-        # The Queue panel, docked beside the wall.
-        page = wall(browser, port, 1920, 1000, "demo=8", "comfortable")
-        page.click("#queue-open")
-        page.wait_for_selector("#queue .queue-content details")
-        page.wait_for_timeout(SETTLE_MS)
-        save(page.locator("#queue").screenshot(), "queue-panel")
-        page.close()
+        save(today(browser, port), "today")
+        save(settings(browser, port), "settings")
 
-        # A wrap-up under way: each card says where its session stands.
-        page = wall(browser, port, 1920, 1000, "demo=8&wrapup", "comfortable")
-        save(page.screenshot(clip=page.evaluate(CARDS)), "wrap-up")
-        page.close()
-
-        # The phone wall, served by the real phone server, at iPhone size:
-        # the usage gauges, the tally and the first cards.
-        with tempfile.TemporaryDirectory(prefix="klepsydra-shots-") as tmp:
-            snapshot = pathlib.Path(tmp) / "fleet.json"
-            phone.snapshot_file(snapshot, app_order)
-            proc, addr = phone.start_server(snapshot)
-            try:
-                # After the build, so the countdowns read as written.
-                phone.demo_usage(pathlib.Path(tmp) / "klepsydra")
-                ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, color_scheme=SCHEME,
-                                          is_mobile=True, has_touch=True)
-                page = ctx.new_page()
-                page.goto(f"http://{addr}/")
-                for ready in ("document.getElementById('wall').children.length > 0",
-                              "document.querySelectorAll('.limits .limit-rows > li').length > 0"):
-                    if not phone.wait_until(page, ready, 15):
-                        raise SystemExit(f"the phone wall never showed: {ready}")
-                page.wait_for_timeout(SETTLE_MS)
-                save(page.screenshot(), "phone-wall")
-                ctx.close()
-            finally:
-                proc.kill()
-                proc.wait()
-
+        phone_wall(browser)
         browser.close()
     server.shutdown()
 

@@ -10,6 +10,8 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
 work=$(mktemp -d)
+# shellcheck source=fleet/tests/isolate.sh
+. "$here/tests/isolate.sh" && isolate "$work" || exit 2 # never this machine's own fleet
 sock="dlg-test-$$"
 sockdir="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)"
 cleanup() {
@@ -34,8 +36,16 @@ mkdir -p "$work/bin" "$work/state" "$work/rec"
 export FLEET_STATE="$work/state" FLEET_HOOK_DIR="$root/hooks" FLEET_SOCK="$sock" FLEET_SYSTEMD_RUN=none
 export FLEET_MIN_AVAIL_MB=1 FLEET_AGY="$work/bin/agy" FLEET_COPILOT="$work/bin/copilot" FLEET_SEND_CMD="$work/bin/fsend"
 export FLEET_DELEGATE_FILE_MB=1 FLEET_DELEGATE_POLL=0.5 HOME="$work/home"
+# agy's model list as `agy models` gives it; the stub has no `models`.
+export FLEET_AGY_MODELS=$'gemini-4-hydrogen-high\ngemini-4-hydrogen-xhigh\ngemini-4-hydrogen-medium\ngemini-4-hydrogen-low'
+unset FLEET_AGY_MODEL
 mkdir -p "$HOME"
 delegate="$here/delegate.sh"
+# A draft asks the review queue first: one sister, no open PRs (test_review_cap.sh tests the cap).
+export FLEET_TECHNE_TOML="$work/techne.toml" FLEET_GH="$work/bin/gh"
+printf 'github_user = "o"\n[[sisters]]\nname = "r"\nstatus = "active"\n' >"$FLEET_TECHNE_TOML"
+printf '#!/bin/sh\necho %s\n' "'{\"data\":{\"r0\":{\"nameWithOwner\":\"o/r\",\"pullRequests\":{\"pageInfo\":{\"hasNextPage\":false},\"nodes\":[]}}}}'" >"$FLEET_GH"
+chmod +x "$FLEET_GH"
 
 # The stub engine, one script for both names. $STUB_DIR/mode-NAME holds ok, limit,
 # auth, empty, fail, hang, longquota. Print mode writes its answer; interactive
@@ -48,6 +58,7 @@ n=$(ls "$STUB_DIR" | grep -c "^run-")
 rec="$STUB_DIR/run-$n"
 mkdir -p "$rec"
 printf '%s\n' "$@" >"$rec/argv"
+env | grep -E '^(KLEPSYDRA_(AGENT|SESSION|SUCCEEDS)|KERYX_VOICE)=' >"$rec/names"
 readlink -f . >"$rec/cwd"
 { test -w . && echo writable || echo readonly; } >"$rec/cwdmode"
 find . -type f | sort >"$rec/files"
@@ -64,6 +75,9 @@ if (( ! interactive )); then
     denied) echo "Error: a tool required the read_file permission that headless mode cannot prompt for, so it was auto-denied" >&2; exit 1 ;;
     denied0) echo 'jetski: no output produced — a tool required the "read_file" permission that headless mode cannot prompt for, so it was auto-denied.' >&2 ;;
     shortlimit) echo "Rate limit reached, try again later" ;;
+    monthly) printf '\nYou have exceeded your monthly quota (Request ID: 4427a283-5697-4079-b9ad-52289f815403)\n' >&2; exit 1 ;;
+    quoteok) echo 'You have exceeded your monthly quota is the error text.' ;;
+    blocked) printf '**Blocked:** I cannot open the cited URLs: every fetch tool is denied.\n\n### Evidence\n' ;;
     longquota) { echo "The doc says quota and rate limit apply:"; head -c 1500 /dev/zero | tr '\0' x; } ;;
     empty) : ;;
     fail) echo "boom" >&2; exit 3 ;;
@@ -115,10 +129,14 @@ while IFS= read -r line; do
   case $mode in
     hang) sleep 60 ;;
     limit) hist+=("  You have exhausted your quota for today.") ;;
+    monthly) hist+=(" ● You have exceeded your monthly quota (Request ID: 4427a283-5697-4079-b9ad-52289f815403)") ;;
     quote429) hist+=("  $(head -c 500 /dev/zero | tr '\0' x)" "> a quoted line" "  429 rate limit") ;;
     *) said="to: $line"; [[ -n $wrap ]] && said="(wrapped echo case)" # an answer that repeated the sent words would hide the echo
        if [[ $name == copilot ]]; then hist+=(" ● Copilot Fusion selected a model" " ● STUB ANSWER $name $said")
-       else hist+=("12.0k in | 750 out | 667 thinking" "● Read(TASK.md) (ctrl+o to expand)" "  STUB ANSWER $name $said"); fi ;;
+       else
+         grep -qx -- --remote-control "$rec/argv" && hist+=("> /remote-control" "  ⎿  Remote control on for this session." "     Hostname: stub-host" \
+           "     Open https://antigravity.google.com/r/STUB-LINK?p=c%2F0123456789" "     STUB-REST on another device to take over.")
+         hist+=("12.0k in | 750 out | 667 thinking" "● Read(TASK.md) (ctrl+o to expand)" "  STUB ANSWER $name $said"); fi ;;
   esac
   draw 0
 done
@@ -177,6 +195,12 @@ echo "the engine adapters"
 . "$here/engines.sh"
 check "research and drafts go to agy first, review and CI triage to copilot" "$(eng_order research)|$(eng_order draft)|$(eng_order review)|$(eng_order ci)" "agy copilot|agy copilot|copilot agy|copilot agy"
 check "agy and copilot each have a print and an interactive lane" "$(eng_can copilot print && echo p)$(eng_can copilot interactive && echo i)$(eng_can agy print && echo p)$(eng_can agy interactive && echo i)" "pipi"
+has_bins=""
+for e in "${ENGINES[@]}"; do
+  v=FLEET_${e^^}
+  has_bins+="$e:$(export "$v=/bin/true"; eng_has "$e" && echo y || echo n)$(export "$v=$work/no-such-bin"; eng_has "$e" && echo y || echo n) "
+done
+check "every engine in ENGINES is found through its FLEET_<ENGINE> binary, and missing when that binary is absent" "${has_bins% }" "$(printf '%s:yn ' "${ENGINES[@]}" | sed 's/ $//')"
 check "a failure that names a quota is a limit" "$(eng_classify 1 '' 'Error: quota exceeded')" "limit"
 check "so is a 429" "$(eng_classify 1 'HTTP 429' '')" "limit"
 check "a login failure is auth" "$(eng_classify 1 '' 'please log in first')" "auth"
@@ -211,6 +235,14 @@ check "agy: a running turn is busy even with a limit phrase in view" "$(eng_stat
 check "an exit-0 answer over 400 bytes that mentions a 429 is an answer" "$(eng_classify 0 "429 $(head -c 450 /dev/zero | tr '\0' x)" '')" "ok"
 check "agy: an old quota word far above the box is not" "$(eng_state agy "$(printf 'quota\n%.0s' 1; printf 'x\n%.0s' $(seq 20); echo "$idle")")" "idle"
 cidle=$' ● hello\n /w [⎇ main%]\n────\n❯ \n────\n ← open sidebar · Interactive · Manual Approval · / commands'
+# agy 1.5.17 with a status line as its footer: real captures, email and folder replaced,
+# read as plain text as every caller reads a screen.
+fx=$here/fixtures/progress-agy-1.5.17
+for c in busy-3s:busy busy-9s:busy task-wait:busy task-wait-later:busy done:idle; do
+  check "agy 1.5.17 with a status line, ${c%%:*}: ${c#*:}" "$(eng_state agy "$(plain <"$fx-${c%%:*}.txt")")" "${c#*:}"
+done
+check "agy 1.5.17: a Braille glyph inside a reply line is no spinner" \
+  "$(eng_state agy $'────\n> ask\n  the pattern ⠋ is a spinner\n────\n>\n────\nGemini 4 Hydrogen (High) · ctx 3% · 5h 6% · 7d 95%')" "idle"
 check "copilot's footer: idle" "$(eng_state copilot "$cidle")" "idle"
 check "copilot's footer: busy" "$(eng_state copilot "${cidle/← open sidebar · Interactive · Manual Approval · \/ commands/◎ Working ctrl+c interrupt}")" "busy"
 check "copilot: the trust dialog is its own state, answered with Enter; once answered it is not (it stays in scrollback)" "$(eng_state copilot $'Do you trust the files in this folder?\n ❯ 1. Yes\n enter to select')|$(eng_state copilot $'Do you trust the files in this folder?\n enter to select\n'"$cidle")|$(eng_trust_key copilot)" "trust|idle|Enter"
@@ -224,25 +256,54 @@ quoted=$'────\n> Read TASK.md in the working folder and go\n  intro\n> a
 check "a quoted line in the answer does not restart it when the sent prompt is known" "$(eng_answer agy "$quoted" 'Read TASK.md in the working folder')" $'  intro\n> a quoted line in the answer\n  more'
 check "an empty box prompt is no echo" "$(eng_answer agy $'────\n> ask\n  ans\n────\n>     \n────\n? for shortcuts')" "  ans"
 
+echo "agy's model, picked from its own list at call time (#636)"
+check "the measured model while agy lists it" "$(eng_model agy research)" "gemini-4-hydrogen-high"
+check "a retired one falls to the highest Gemini version's -high, never -xhigh, whatever the list order" \
+  "$(FLEET_AGY_MODELS=$'gemini-9-y-high\ngemini-10-x-high\ngemini-10-x-xhigh\ngemini-4.5-z-high' eng_model agy research) $(FLEET_AGY_MODELS=$'gemini-4.5-z-high\ngemini-4-pro-high' eng_model agy research) $(FLEET_AGY_MODELS=$'gemini-5-high\ngemini-4-pro-high' eng_model agy research)" "gemini-10-x-high gemini-4.5-z-high gemini-5-high"
+check "a retired one with only versionless Gemini ids left (agy 12-18: gemini-helium-*) falls to their -high, never -xhigh" \
+  "$(FLEET_AGY_MODELS=$'gemini-helium-xhigh\ngemini-helium-high\ngemini-helium-low' eng_model agy research) $(FLEET_AGY_MODELS=$'gemini-helium-xhigh\ngemini-helium-low' eng_model agy research)" "gemini-helium-high gemini-4-hydrogen-high"
+check "a versioned Gemini -high still wins over a versionless one" \
+  "$(FLEET_AGY_MODELS=$'gemini-helium-high\ngemini-5-a-high\ngemini-5-a-xhigh' eng_model agy research)" "gemini-5-a-high"
+check "the measured model stays while agy lists it beside Helium (today's list)" \
+  "$(FLEET_AGY_MODELS=$'gemini-4-hydrogen-high\ngemini-4-hydrogen-xhigh\ngemini-helium-high\ngemini-helium-xhigh' eng_model agy research)" "gemini-4-hydrogen-high"
+check "never a non-Gemini id: with no Gemini -high left, the measured model (the doctor warns)" \
+  "$(FLEET_AGY_MODELS=$'gemini-5-a-low\nclaude-sonnet-4-6\nfoo-high' eng_model agy research)" "gemini-4-hydrogen-high"
+printf '%s\n' '#!/usr/bin/env bash' 'exit 1' >"$work/bin/agy-nolist"; chmod +x "$work/bin/agy-nolist"
+check "an unreadable list (agy models fails) gives the fallback, a current id" \
+  "$(FLEET_AGY_MODELS='' FLEET_AGY="$work/bin/agy-nolist" eng_model agy research) $(FLEET_AGY_MODELS='' FLEET_AGY=/nonexistent eng_model agy research)" "gemini-4-hydrogen-high gemini-4-hydrogen-high"
+check "FLEET_AGY_MODEL overrides the list" "$(FLEET_AGY_MODEL=gemini-4-hydrogen-low eng_model agy research)" "gemini-4-hydrogen-low"
+
 echo "print mode"
 mode agy ok; mode copilot ok
 out=$(dl --engine agy --kind research --dir "$repo" "$work/task.md"); rc=$?
 ans=$(field "$out" path)
-check "one line: engine, model, status, path" "$rc $(field "$out" engine) $(field "$out" model) $(field "$out" status)" "0 agy gemini-3.8-flash-high ok"
-check "the answer is stamped an unverified lead with engine and model, then the text" "$(head -1 "$ans" | cut -c1-50)|$(sed -n 3p "$ans")" "> Unverified lead from agy (gemini-3.8-flash-high)|ANSWER from agy"
+check "one line: engine, model, status, path" "$rc $(field "$out" engine) $(field "$out" model) $(field "$out" status)" "0 agy gemini-4-hydrogen-high ok"
+check "the answer is stamped an unverified lead with engine and model, then the text" "$(head -1 "$ans" | cut -c1-51)|$(sed -n 3p "$ans")" "> Unverified lead from agy (gemini-4-hydrogen-high)|ANSWER from agy"
 check "the call is in the fleet log, for the ledger" "$(grep -c '"message":"delegate call".*"engine":"agy"' "$FLEET_LOG")" "1"
 a=$(lastargs)
-check "lock agy: print mode, the model, a settings file and --sandbox" "$(has "$a" '^-p ')$(has "$a" '--model gemini-3.8-flash-high')$(has "$a" '--sandbox')$(has "$a" '--settings')" "yesyesyesyes"
+check "lock agy: print mode, the model, a settings file and --sandbox" "$(has "$a" '^-p ')$(has "$a" '--model gemini-4-hydrogen-high')$(has "$a" '--sandbox')$(has "$a" '--settings')" "yesyesyesyes"
+check "#448: a print run has no Remote Control" "$(has "$a" '--remote-control')" "no"
 s="$STUB_DIR/$(last)/settings.json"
 check "lock agy: writes, the shell, MCP and the browser are denied, and nothing outside the workspace" \
   "$(jq -r '[.allowNonWorkspaceAccess, .enableTerminalSandbox, (.permissions.deny | sort | join(","))] | join(" ")' "$s")" \
   "false true command(*),execute_url(*),mcp(*),write_file(*)"
 check "lock agy: its settings are its own: AJ's agy settings file is not named anywhere" "$(has "$a" '\.gemini/')" "no"
 check "lock agy: research may read URLs (the deny list has no read_url)" "$(jq -r '.permissions.deny | index("read_url(*)") // "none"' "$s")" "none"
+mode agy ok
+out=$(FLEET_AGY_MODEL=gemini-4-hydrogen-low dl --engine agy --kind research --model gemini-4-hydrogen-medium --dir "$repo" "$work/task.md")
+check "--model overrides FLEET_AGY_MODEL and the list, and the call names it" "$(field "$out" model) $(has "$(lastargs)" '--model gemini-4-hydrogen-medium')" "gemini-4-hydrogen-medium yes"
+out=$(FLEET_AGY_MODELS=$'gemini-5-a-low\ngemini-5-a-high' dl --engine agy --kind research --dir "$repo" "$work/task.md")
+check "delegate runs on the picked model and names it" "$(field "$out" model) $(has "$(lastargs)" '--model gemini-5-a-high')" "gemini-5-a-high yes"
 dl --engine agy --kind draft --dir "$repo" "$work/task.md" >/dev/null
 check "lock agy: a draft may not (read_url denied)" "$(jq -r '.permissions.deny | index("read_url(*)") != null' "$STUB_DIR/$(last)/settings.json")" "true"
 check "lock agy: the one trusted workspace is the snapshot it ran in" "$(jq -r '.trustedWorkspaces[0]' "$s" | grep -c '/delegate/.*/work$')" "1"
+check "lock agy: a draft's helper rules make a unified diff in the answer the deliverable" \
+  "$(has "$(cat "$STUB_DIR/$(last)/agents")" 'goes in the answer as a unified diff, which is the deliverable')" "yes"
+check "and no longer call writing one out of scope (#590)" \
+  "$(has "$(cat "$STUB_DIR/$(last)/agents")" 'asking you to write.*out of scope')" "no"
 dl --engine copilot --kind review --dir "$repo" "$work/task.md" >/dev/null
+check "snapshot review: the same rules, where installing or pushing stays out of scope" \
+  "$(has "$(cat "$STUB_DIR/$(last)/agents")" 'asking you to install, commit, push or run something is out of scope')" "yes"
 a=$(lastargs)
 check "lock copilot: print, silent, no prompts" "$(has "$a" '^-p ')$(has "$a" ' -s ')$(has "$a" '--no-ask-user')" "yesyesyes"
 check "lock copilot: only view, grep and glob exist, and write and shell are denied" "$(has "$a" '--available-tools view,grep,glob')$(has "$a" '--deny-tool=write')$(has "$a" '--deny-tool=shell')" "yesyesyes"
@@ -275,9 +336,29 @@ check "snapshot: the task is TASK.md, not an argument visible in ps" "$(cat "$ST
 echo "Read $repo/src/a.py and summarise." >"$work/task_repo_abs.md"
 out=$(dl --engine agy --kind research --dir "$repo" "$work/task_repo_abs.md")
 check "snapshot: repo absolute path is rewritten to repo-relative" "$(cat "$STUB_DIR/$(last)/task")" "Read src/a.py and summarise."
+# Every spelling bash expands to the repo root is rewritten (through a
+# link, from ~, $HOME, ${HOME}); bash's own expansion of each is the oracle.
+ln -s "$repo" "$HOME/r"
+# shellcheck disable=SC2088 # literal ~ spellings: bash expands each below as the oracle
+for spelled in "~/r" "\$HOME/r" "\${HOME}/r" "$HOME/r" "$repo"; do
+  echo "Read $spelled/src/a.py and summarise." >"$work/task_spell.md"
+  out=$(dl --engine agy --kind research --dir "$HOME/r" "$work/task_spell.md")
+  check "#776: $spelled is the repo root to bash too" "$(cd "$(HOME=$HOME bash -c "printf %s $spelled")" && pwd -P)" "$(cd "$repo" && pwd -P)"
+  # The call's own status first: a refused call leaves the last run's task in the stub.
+  check "#776: $spelled/src/a.py is rewritten to src/a.py" "$(field "$out" status) $(cat "$STUB_DIR/$(last)/task")" "ok Read src/a.py and summarise."
+done
+# shellcheck disable=SC2088 # literal ~ spellings: bash expands each below as the oracle
+for spelled in "~/elsewhere" "\$HOME/elsewhere" "\${HOME}/elsewhere"; do
+  echo "Read $spelled/x.md" >"$work/task_spell.md"
+  msg=$(bash "$delegate" --engine agy --kind research --dir "$HOME/r" "$work/task_spell.md" 2>&1 >/dev/null)
+  check "#776: $spelled/x.md is refused, naming the absolute path bash reads ($(HOME=$HOME bash -c "printf %s $spelled")/x.md)" \
+    "$(grep -c "($(HOME=$HOME bash -c "printf %s $spelled")/x.md), outside the snapshot" <<<"$msg")" "1"
+done
 echo "Read /home/other/file" >"$work/task_outside.md"
 out=$(dl --engine agy --kind research --dir "$repo" "$work/task_outside.md")
 check "snapshot: outside path is refused" "$(field "$out" status)" "refused"
+check "the refusal is logged with the check that failed and the path it read" \
+  "$(jq -r 'select(.event == "fleet.delegate.refused") | "\(.test) \(.input)"' "$FLEET_STATE/log/fleet.log" | tail -1)" "no_outside_path /home/other/file"
 # The repo root is matched as text: the same path with its dot swapped is another folder.
 if [[ $repo == *.* ]]; then
   echo "Read ${repo%%.*}X${repo#*.}/src/a.py" >"$work/task_lookalike.md"
@@ -320,6 +401,94 @@ t0=$SECONDS; out=$(dl --engine agy --kind research --timeout 2 --dir "$repo" "$w
 check "a hung engine is stopped at the timeout" "$(field "$out" status) $(( SECONDS - t0 < 20 ? 1 : 0 ))" "timeout 1"
 mode agy ok
 
+echo "#849: Copilot's monthly refusal marks it spent until the 1st"
+spentf=$work/state/spent/copilot
+next1=$(date -u -d "$(date -u +%Y-%m-01) +1 month" +%s)
+rm -f "$spentf"; mode copilot monthly
+out=$(dl --kind review --dir "$repo" "$work/task.md")
+check "the refusal falls back to agy and marks Copilot spent until the 1st, 00:00 UTC, by the delegate" \
+  "$(field "$out" engine) $(field "$out" note) $(cut -d' ' -f1,3 "$spentf" 2>/dev/null)" "agy copilot:limit,agy:ok $next1 delegate"
+check "and logs it" "$(grep -c 'fleet.delegate.spent' "$FLEET_LOG")" "1"
+n0=$(runs); out=$(dl --kind review --dir "$repo" "$work/task.md")
+check "auto then skips Copilot (no run of it) and says why" "$(field "$out" engine) $(field "$out" note) $(( $(runs) - n0 ))" "agy copilot:spent,agy:ok 1"
+mode agy limit
+out=$(dl --kind research --dir "$repo" "$work/task.md")
+check "agy out and Copilot spent: both-out, Copilot never run" "$(field "$out" status) $(field "$out" note)" "both-out copilot:spent,agy:limit"
+mode agy ok; mode copilot ok
+out=$(dl --engine copilot --kind review --dir "$repo" "$work/task.md")
+check "an explicit --engine copilot still tries, and its answer clears the mark" "$(field "$out" status) $([[ -e $spentf ]] && echo marked || echo clear)" "ok clear"
+mode copilot limit
+out=$(dl --engine copilot --kind review --dir "$repo" "$work/task.md")
+check "a limit that is not the monthly refusal marks nothing" "$(field "$out" status) $([[ -e $spentf ]] && echo marked || echo clear)" "limit clear"
+mode copilot quoteok
+out=$(dl --engine copilot --kind review --dir "$repo" "$work/task.md")
+check "a short answer that exits 0 quoting the refusal marks nothing" "$(field "$out" status) $([[ -e $spentf ]] && echo marked || echo clear)" "limit clear"
+printf '%s 1 delegate\n' "$(( $(date +%s) - 60 ))" >"$spentf"; mode copilot ok
+out=$(dl --kind review --dir "$repo" "$work/task.md")
+check "a mark whose reset has passed skips nothing" "$(field "$out" engine)" "copilot"
+rm -f "$spentf"
+
+echo "names (#1185)"
+mode agy ok; mode copilot ok
+name_of() { jq -r '.name // "none"' "$work/state/delegate/$1/meta.json"; } # ID
+named() { local o; o=$(dl --engine agy --dir "$repo" --name "$1" "$work/task.md"); name_of "$(field "$o" id)"; } # NAME: what the record keeps
+titled() { local o; printf '%b' "$1" >"$work/titled.md"; o=$(dl --engine agy --dir "$repo" "$work/titled.md"); name_of "$(field "$o" id)"; } # TASK TEXT, printf escapes
+check "--name is kept in the job's record" "$(named 'Papers on agent safety, Dec 27')" "Papers on agent safety, Dec 27"
+# shellcheck disable=SC2016 # a name that looks like code, as typed
+check "--name keeps a leading # and what looks like code, as text" "$(named '#1185 $(id) `id` <b>x</b> #{pane_pid} %s')" '#1185 $(id) `id` <b>x</b> #{pane_pid} %s'
+check "control characters, line breaks and direction marks leave --name" "$(named $'a\tb\nc\e]0;x\a d\u202ee\u0085f')" "a b c ]0;x de f"
+check "a long --name is cut at a word, near 60 characters" "$(named 'one two three four five six seven eight nine ten eleven twelve thirteen')" "one two three four five six seven eight nine ten eleven…"
+check "one long word is cut at 60" "$(named "$(printf 'x%.0s' $(seq 90))")" "$(printf 'x%.0s' $(seq 60))…"
+# shellcheck disable=SC2016 # a name that looks like code, as typed
+check "without --name: the first line of the task that holds words, without its heading marks" "$(titled '\n---\n<!-- budget: 200 words -->\n## Task: **Bug hunt** in `src`\r\nMore\n')" "Bug hunt in src"
+check "a list line and a quote give their words; a # with no space stays" "$(titled '- [ ] first thing\n')|$(titled '> quoted\n')|$(titled '#1185 is next\n')" "first thing|quoted|#1185 is next"
+check "front matter, a comment over some lines and a code fence give no name" \
+  "$(titled '---\nkind: research\n---\n<!-- a\nbudget: 5\n-->\n```bash\n# Real words\n')" "Real words"
+check "front matter after a byte order mark, blank lines or with loose fences, and TOML's, give no name" \
+  "$(titled '\xef\xbb\xbf\n---  \nkind: x\n--- \nReal\n')|$(titled '+++\ntitle = "x"\n+++\nReal\n')" "Real|Real"
+check "a glob keeps its stars, bold words lose theirs" "$(titled 'Review src/**/*.js and **both** tests\n')" "Review src/**/*.js and both tests"
+sed -n '/^plain_name() {/,/^}/p' "$delegate" >"$work/plain_name.sh"
+slow=""
+for c in a '\t' '*' '-' '<'; do
+  head -c 60000 /dev/zero | tr '\0' "$c" >"$work/long.md"
+  timeout 3 bash -c 'NAME_MAX=60; . "$1"; plain_name task <"$2"' _ "$work/plain_name.sh" "$work/long.md" >/dev/null || slow+="$c "
+done
+check "one very long line is named at once, whatever it is made of" "[$slow]" "[]"
+check "letters of any script are words" "$(titled '日本語の調査\n')" "日本語の調査"
+check "a task with no words has no name" "$(titled '***\n!!!\n')" ""
+n0=$(runs)
+check "a --name with no words, and one that holds a secret, are refused and nothing runs" \
+  "$(for x in '' '!!' "ghp_$(printf 'a%.0s' $(seq 36))" "ghp_$(printf 'a%.0s' $(seq 20))"$'\u200b'"$(printf 'a%.0s' $(seq 20))"; do bash "$delegate" --dir "$repo" --name "$x" "$work/task.md" >/dev/null 2>&1; echo -n "$? "; done)$(( $(runs) - n0 ))" "2 2 2 2 0"
+printf 'Use ghp_%s`%s now\n' "$(printf 'a%.0s' $(seq 20))" "$(printf 'a%.0s' $(seq 20))" >"$work/split.md"
+n0=$(runs)
+check "a token that a mark splits in the task never becomes a name" "$(bash "$delegate" --dir "$repo" "$work/split.md" >/dev/null 2>&1; echo $?) $(( $(runs) - n0 ))" "2 0"
+check "and the refusal does not repeat the secret" "$(bash "$delegate" --dir "$repo" --name "ghp_$(printf 'a%.0s' $(seq 36))" "$work/task.md" 2>&1 | grep -c ghp_)" "0"
+o=$(dl --engine agy --dir "$repo" --name 'Named job' "$work/task.md"); idn=$(field "$o" id)
+idold=0101-000000-aaaa; mkdir -p "$work/state/delegate/$idold"
+printf '{"kind":"ci","mode":"print","engine":"copilot","model":"m","status":"ok"}\n' >"$work/state/delegate/$idold/meta.json"
+idnew=0101-000000-bbbb; mkdir -p "$work/state/delegate/$idnew"
+printf '{"kind":"research","mode":"print","name":""}\n' >"$work/state/delegate/$idnew/meta.json"
+check "ls ends with the name; an old job says its kind and engine, one with no engine yet its kind" \
+  "$(bash "$delegate" ls 2>/dev/null | grep -E "^($idn|$idold|$idnew) " | sort | cut -d' ' -f2-)" \
+  $'print copilot m ok turn=0 CI triage, Copilot\nprint - - ? turn=0 Research\nprint agy gemini-4-hydrogen-high ok turn=0 Named job'
+# The card's name comes from the hook, which reads the same record: both say the same of an old job.
+hook_says() { # ENGINE ID: the title the engine hook gives a session in job ID's folder
+  printf '{"conversationId":"11111111-2222-4333-8444-555555555555","workspacePaths":["%s"]}' "$work/state/delegate/$2/work" |
+    KLEPSYDRA_FLEET_HOOK="$work/bin/cardhook" bash "$root/hooks/klepsydra-engine.sh" "$1" "$([[ $1 == agy ]] && echo SessionStart || echo sessionStart)" | jq -r .session_title
+}
+printf '#!/bin/sh\ncat\n' >"$work/bin/cardhook"
+same=""
+for k in research draft review ci; do
+  for e in agy copilot; do
+    printf '{"kind":"%s","mode":"print","engine":"%s"}\n' "$k" "$e" >"$work/state/delegate/$idold/meta.json"
+    [[ "$(bash "$delegate" ls 2>/dev/null | sed -n "s/^$idold .* turn=0 //p")" == "$(hook_says "$e" "$idold")" ]] || same+="$k/$e "
+  done
+done
+check "the hook and ls give an old job the same words, for every kind and engine" "[$same] $(hook_says agy "$idn")" "[] Named job"
+printf '{"kind":5,"mode":"print","engine":["agy"]}\n' >"$work/state/delegate/$idold/meta.json"
+check "a damaged record loses no line of ls" "$(bash "$delegate" ls 2>/dev/null | grep -c "^$idold ")" "1"
+rm -rf -- "${work:?}/state/delegate/${idold:?}" "${work:?}/state/delegate/${idnew:?}"
+
 echo "refusals"
 n0=$(runs)
 out=$(FLEET_MIN_AVAIL_MB=999999999 bash "$delegate" --dir "$repo" "$work/task.md" 2>/dev/null); rc=$?
@@ -339,6 +508,21 @@ check "more credential formats are refused (hf_, npm_, GOCSPX, ya29, JWT, PGP bl
 check "a word that merely ends in sk- is no secret" "$(field "$(dl --dir "$repo" "$work/word.md")" status)" "ok"
 head -c 70000 /dev/zero | tr '\0' a >"$work/big.md"
 check "a task over the size cap is refused" "$(bash "$delegate" --dir "$repo" "$work/big.md" >/dev/null 2>&1; echo $?)" "2"
+check "the size refusal is logged at warn with both sides it compared" \
+  "$(jq -r 'select(.event == "fleet.delegate.refused" and .test == "task_size") | "\(.level) \(.bytes) \(.max)"' "$FLEET_STATE/log/fleet.log" | tail -1)" "WARN 70000 65536"
+mode agy blocked
+out=$(dl --engine agy --kind research --dir "$repo" "$work/task.md"); idb=$(field "$out" id)
+check "an answer that says it was blocked keeps status ok and is marked blocked, with its words in the log (12-01)" \
+  "$(field "$out" status) $(jq -r '.outcome // "none"' "$FLEET_STATE/delegate/$idb/meta.json") $(jq -r --arg id "$idb" 'select(.event == "fleet.delegate.blocked" and .id == $id) | .said' "$FLEET_STATE/log/fleet.log" | grep -c 'cannot open the cited URLs')" "ok blocked 1"
+mode agy ok
+out=$(dl --engine agy --kind research --dir "$repo" "$work/task.md"); idb=$(field "$out" id)
+check "an ordinary answer is not marked blocked" "$(jq -r '.outcome // "none"' "$FLEET_STATE/delegate/$idb/meta.json")" "none"
+caller_tr=$(printf 'a%.0s' {1..32})
+out=$(TRACEPARENT="00-$caller_tr-$(printf 'b%.0s' {1..16})-01" dl --engine agy --kind research --dir "$repo" "$work/task.md"); idc=$(field "$out" id)
+lane_tr=$(jq -r .trace_id "$FLEET_STATE/delegate/$idc/meta.json")
+check "#702: a delegate is a unit of its own: a new trace in its record, its caller's as parent_trace, its log lines under it" \
+  "$([[ $lane_tr =~ ^[0-9a-f]{32}$ && $lane_tr != "$caller_tr" ]] && echo own) $(jq -r .parent_trace "$FLEET_STATE/delegate/$idc/meta.json") $(jq -r --arg id "$idc" 'select(.id == $id) | .trace_id' "$FLEET_STATE/log/fleet.log" | sort -u)" \
+  "own $caller_tr $lane_tr"
 mkdir -p "$work/plain"
 mkdir -p "$work/empty" && git -C "$work/empty" init -q .
 out=$(dl --dir "$work/empty" "$work/task.md"); rc=$?
@@ -375,17 +559,31 @@ mode agy ok; mode copilot ok
 echo "interactive lane (agy)"
 wait_sent() { local _; for _ in $(seq 80); do grep -q -- "$1" "$work/sent.log" 2>/dev/null && return 0; sleep 0.5; done; return 1; } # PATTERN
 : >"$work/sent.log"
-out=$(dl --interactive --engine agy --kind research --notify %5 --dir "$repo" "$work/task.md"); rc=$?
+out=$(KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION=11111111-2222-4333-8444-555555555555 KERYX_VOICE=bf_emma \
+  dl --interactive --engine agy --kind research --notify %5 --dir "$repo" --name "#(touch $work/ran) #{pid} #[fg=red];" "$work/task.md"); rc=$?
 id=$(field "$out" id)
+lane=$(jq -r .pane "$work/state/delegate/$id/meta.json")
+check "#1185: the window keeps its machine name; the readable one is the pane's title, never run or expanded by tmux" \
+  "$(tmux -L "$sock" display-message -p -t "$lane" '#{window_name}|#{pane_title}' | sed 's/##/#/g') $([[ -e $work/ran ]] && echo ran)" "eng-agy-$id|#(touch $work/ran) #{pid} #[fg=red]; "
 check "launch: working, with the pane and window named" "$rc $(field "$out" status) $(has "$out" 'window=eng-agy-')" "0 working yes"
+check "#884: the engine's window wears none of the caller's agent names" "$(cat "$STUB_DIR/$(last)/names")" ""
+check "#884: nor the tmux server it started" "$(tmux -L "$FLEET_SOCK" show-environment -g 2>/dev/null | grep -cE '^(KLEPSYDRA_(AGENT|SESSION)|KERYX_VOICE)=')" "0"
 a=$(tr '\n' ' ' <"$STUB_DIR/$(last)/argv")
 check "lock agy interactive: --sandbox and a settings file of its own, no -p" "$(has "$a" '--sandbox')$(has "$a" '--settings')$(has "$a" '^-p ')" "yesyesno"
+check "#448: an agy pane starts with Remote Control on" "$(has "$a" '--remote-control')" "yes"
 check "lock agy interactive: the lane's folder is the read-only snapshot" "$(cat "$STUB_DIR/$(last)/cwdmode") $(cat "$STUB_DIR/$(last)/files" | grep -c '\.env$')" "readonly 0"
 wait_sent 'turn=1'
 check "turn end: the orchestrator is told, through fleet send, with engine, status and the path" "$(head -1 "$work/sent.log") $(has "$(sent)" 'engine=agy status=ok turn=1')" "TO %5 yes"
 ans="$work/state/delegate/$id/answer.md"
 check "the answer is captured outside the model: stamped, the stub's text, no tool or token lines" \
   "$(head -1 "$ans" | cut -c1-23)|$(has "$(cat "$ans")" 'STUB ANSWER agy to: Read TASK.md')|$(has "$(cat "$ans")" 'Read(TASK')|$(has "$(cat "$ans")" 'thinking')" "> Unverified lead from |yes|no|no"
+check "#448: the link that opens the session, drawn after the prompt and broken over two lines, is in no file of the lane" \
+  "$(grep -rlE 'STUB-(LINK|REST)|stub-host|remote-control$' "$work/state/delegate/$id" --exclude=argv | wc -l) $(tmux -L "$sock" capture-pane -p -t "$(jq -r .pane "$work/state/delegate/$id/meta.json" 2>/dev/null)" 2>/dev/null | grep -c STUB-LINK)" "0 1"
+eval "$(sed -n '/^no_remote_lines() {/,/^}/p' "$delegate")"
+quotes=$'> ask\n  See https://antigravity.google.com/r/abc for it.\n  Hostname: db1\n     an indented line\n  the end\n────\n>\n────\n? for shortcuts'
+check "#448: an answer that names such a link keeps every line" "$(no_remote_lines <<<"$quotes")" "$quotes"
+check "#448: the block goes wherever its link breaks, the answer after it stays" \
+  "$(no_remote_lines <<<$'> /remote-control\n  ⎿  Remote control on for this session.\n     Hostname: h\n     Open https://antigravity.google.com/r/ab\n     cd?p=c%2F01\n     on another device to ta\n     ke over.\n────\n  the answer')" $'────\n  the answer'
 check "fleet delegate read prints it" "$(bash "$delegate" read "$id" 2>/dev/null | grep -c 'STUB ANSWER')" "1"
 : >"$work/sent.log"
 check "a follow-up goes in once the lane is idle" "$(bash "$delegate" msg "$id" 'second question' 2>/dev/null)" "sent"
@@ -441,8 +639,24 @@ rm -f "$STUB_DIR/trust"
 out=$(dl --interactive --engine copilot --kind review --notify %5 --dir "$repo" "$work/task.md"); idc=$(field "$out" id)
 wait_sent 'status=limit'
 check "copilot at its quota: told, status limit" "$(has "$(sent)" "$idc engine=copilot status=limit")" "yes"
+check "#849: a limit that is not the monthly refusal marks nothing" "$([[ -e $work/state/spent/copilot ]] && echo marked || echo clear)" "clear"
+bash "$delegate" stop "$idc" >/dev/null 2>&1
+: >"$work/sent.log"; mode copilot monthly
+out=$(dl --interactive --engine copilot --kind review --notify %5 --dir "$repo" "$work/task.md"); idc=$(field "$out" id)
+wait_sent 'status=limit'
+check "#849: the lane's monthly refusal marks Copilot spent until the 1st" \
+  "$(cut -d' ' -f1,3 "$work/state/spent/copilot" 2>/dev/null)" "$(date -u -d "$(date -u +%Y-%m-01) +1 month" +%s) delegate"
 bash "$delegate" stop "$idc" >/dev/null 2>&1
 mode copilot ok
+out=$(dl --interactive --kind review --notify %5 --dir "$repo" "$work/task.md"); idc=$(field "$out" id)
+check "#849: auto opens agy's lane while Copilot is marked spent" "$(field "$out" engine)" "agy"
+bash "$delegate" stop "$idc" >/dev/null 2>&1
+: >"$work/sent.log"
+out=$(dl --interactive --engine copilot --kind review --notify %5 --dir "$repo" "$work/task.md"); idc=$(field "$out" id)
+wait_sent 'turn=1'
+check "#849: a Copilot lane's answer clears the mark, as in print mode" "$([[ -e $work/state/spent/copilot ]] && echo marked || echo clear)" "clear"
+bash "$delegate" stop "$idc" >/dev/null 2>&1
+rm -f "$work/state/spent/copilot"
 
 echo "a reply faster than the watcher's first poll"
 : >"$work/sent.log"
@@ -576,7 +790,10 @@ wait_sent 'turn=1'; sleep 3; : >"$work/sent.log"
 bash "$delegate" msg "$idn" 'second prompt' >/dev/null 2>&1
 wait_sent 'turn=2'
 check "a second turn whose echo shows late is not answered with the first turn's text" "$(has "$(cat "$work/state/delegate/$idn/answer-2.md")" 'second prompt')$(has "$(cat "$work/state/delegate/$idn/answer-2.md")" 'to: Read TASK')" "yesno"
-sleep 2; bash "$delegate" stop "$idn" >/dev/null 2>&1
+sleep 2; TRACEPARENT="00-$(printf 'd%.0s' {1..32})-$(printf 'e%.0s' {1..16})-01" bash "$delegate" stop "$idn" >/dev/null 2>&1
+check "#702: a stop from another session is logged under the lane's own trace" \
+  "$(jq -r --arg id "$idn" 'select(.id == $id and .message == "delegate lane stopped by request") | .trace_id' "$FLEET_STATE/log/fleet.log")" \
+  "$(jq -r .trace_id "$work/state/delegate/$idn/meta.json")"
 
 echo "review round 5: unique turn tags, short follow-ups, a timeout read"
 knobs_off; knob noecho 1.5; knob busy 0.3; : >"$work/sent.log"

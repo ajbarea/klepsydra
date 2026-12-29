@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # pause.sh pause NAME WHY... | unpause NAME (`fleet pause`, `fleet unpause`):
-# set an agent aside without losing it (#246). Pause moves its panes.tsv row to
+# set an agent aside without losing it. Pause moves its panes.tsv row to
 # paused.tsv (name, note, then the row itself), so `fleet recover` and the
 # doctor leave it alone; only an agent whose session no longer runs can be
 # paused. Unpause puts the row back (and in unpaused.tsv), and the next
@@ -11,21 +11,33 @@ here=$(dirname "$(readlink -f "$0")")
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
 PAUSED=${FLEET_PAUSED:-$FLEET_STATE/paused.tsv}
-cmd=${1:-} name=${2:-}
-shift 2 2>/dev/null
-why="$*"
+cmd=${1:-}
+shift || true
+name="" why=""
 case $cmd in
-  pause) [[ -n $name && -n ${why//[[:space:]]/} ]] || { err "usage: fleet pause NAME WHY..."; exit 2; } ;;
-  unpause) [[ -n $name && $# -eq 0 ]] || { err "usage: fleet unpause NAME"; exit 2; } ;;
+  pause)
+    pause_usage="usage: fleet pause NAME WHY..."
+    fleet_guard_positional "$pause_usage" 0 "${@:1:2}"
+    name=${1:-}
+    shift || true
+    why="$*"
+    [[ -n $name && -n ${why//[[:space:]]/} ]] || { err "$pause_usage"; exit 2; }
+    ;;
+  unpause)
+    unpause_usage="usage: fleet unpause NAME"
+    fleet_guard_positional "$unpause_usage" 0 "$@"
+    name=${1:-}
+    [[ -n $name && $# -eq 1 ]] || { err "$unpause_usage"; exit 2; }
+    ;;
+  -h | --help) echo "usage: fleet pause NAME WHY... | fleet unpause NAME"; exit 0 ;;
+  -*) fleet_unknown_opt "$cmd" "usage: pause.sh pause NAME WHY... | unpause NAME" ;;
   *) err "usage: pause.sh pause NAME WHY... | unpause NAME"; exit 2 ;;
 esac
 [[ $name != *[[:space:]]* ]] || { err "fleet $cmd: a name has no spaces"; exit 2; }
 
-# A refusal: logged with its reason, and said on stderr.
-refuse() { flog WARN "fleet $cmd refused" name="$name" reason="$*"; err "fleet $cmd: $*"; }
-# A write that failed: the work did not happen.
+refuse() { flog WARN "fleet $cmd refused" event=fleet.pause.refused name="$name" reason="$*"; err "fleet $cmd: $*"; }
 failed() { # FILE WHAT
-  flog ERROR "fleet $cmd failed: $2" name="$name" file="$1"
+  flog ERROR "fleet $cmd failed: $2" event=fleet.pause.failed name="$name" file="$1"
   err "fleet $cmd: $2 ($1)"
 }
 
@@ -71,7 +83,7 @@ pause_now() {
     failed "$REGISTRY" "could not rewrite panes.tsv; nothing changed"
     return 1
   fi
-  flog INFO "agent paused" name="$name" pane="$p" session="$sid" why="$why"
+  flog INFO "agent paused" event=fleet.pause.paused name="$name" pane="$p" session="$sid" why="$why"
   echo "paused: $name ($p): fleet unpause $name brings it back"
 }
 
@@ -87,10 +99,9 @@ unpause_now() {
   fi
   awk -F'\t' -v n="$name" '$2 "" == n "" { f = 1 } END { exit !f }' "$REGISTRY" 2>/dev/null &&
     { refuse "panes.tsv already has a row named $name"; return 1; }
-  # Back as it was, and named in unpaused.tsv: its old session ended (pause
-  # wants it ended), and fleet recover launches it fresh, with that session's
-  # last replies as its hint. Its pane id is a past server's, so it holds none
-  # (#261 review 10: a stale id named a live agent's pane twice).
+  # Back as it was, and named in unpaused.tsv: fleet recover launches it fresh,
+  # with its ended session's last replies as its hint. Its pane id is a past
+  # server's, so it holds none (a stale id could name a live agent's pane).
   local old_pane
   old_pane=$(cut -f1 <<<"$row")
   row="-${row#"$old_pane"}"
@@ -102,8 +113,8 @@ unpause_now() {
     failed "$PAUSED" "the row is back in panes.tsv but still in paused.tsv; remove its paused.tsv line by hand"
     return 1
   fi
-  flog INFO "agent unpaused" name="$name" old_pane="$old_pane"
-  echo "unpaused: $name: fleet recover launches it fresh from its brief"
+  flog INFO "agent unpaused" event=fleet.pause.unpaused name="$name" old_pane="$old_pane"
+  echo "unpaused: $name: fleet recover launches it fresh from its brief once its account has a slot under the worker cap"
 }
 
 with_registry "${cmd}_now"

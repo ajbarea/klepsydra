@@ -1,0 +1,16 @@
+{
+  "data": [
+    {"starting_at": "2026-11-01T00:00:00Z", "ending_at": "2026-11-02T00:00:00Z",
+     "results": [
+       {"amount": "1234.5", "currency": "USD", "workspace_id": null, "description": null, "model": null, "cost_type": null, "context_window": null, "inference_geo": null, "service_tier": null, "speed": null, "token_type": null},
+       {"amount": "250", "currency": "USD", "workspace_id": "wrkspc_01FLEETTEST0000000000001", "description": null, "model": null, "cost_type": null, "context_window": null, "inference_geo": null, "service_tier": null, "speed": null, "token_type": null}
+     ]},
+    {"starting_at": "2026-11-02T00:00:00Z", "ending_at": "2026-11-03T00:00:00Z", "results": []},
+    {"starting_at": "2026-11-03T00:00:00Z", "ending_at": "2026-11-04T00:00:00Z",
+     "results": [
+       {"amount": "100.25", "currency": "USD", "workspace_id": "wrkspc_01FLEETTEST0000000000001", "description": null, "model": null, "cost_type": null, "context_window": null, "inference_geo": null, "service_tier": null, "speed": null, "token_type": null}
+     ]}
+  ],
+  "has_more": false,
+  "next_page": null
+}

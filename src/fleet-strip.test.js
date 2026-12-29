@@ -20,7 +20,10 @@ class El {
       toggle: (c, on) => (on ? this.classes.add(c) : this.classes.delete(c)),
     };
   }
-  removeAttribute(k) { delete this.attrs[k]; delete this.src; }
+  // src is an attribute too, as on a real <img>.
+  get src() { return this.attrs.src; }
+  set src(v) { this.attrs.src = v; }
+  removeAttribute(k) { delete this.attrs[k]; }
   get firstChild() { return this.children[0]; }
   get lastChild() { return this.children.at(-1); }
   append(...kids) { kids.forEach((k) => this.insertBefore(k, null)); }
@@ -46,7 +49,7 @@ globalThis.getComputedStyle = () => ({ getPropertyValue: (n) => (n === "--face-s
 const { mountStrip } = await import("./fleet/strip.js");
 
 const session = (id, status, extra = {}) => ({
-  session_id: id, status, status_at: 1000, reason: null, voice: null, name: id, launch_dir: "/x", ...extra,
+  session_id: id, status, status_at: 1000, reason: null, face: null, name: id, launch_dir: "/x", ...extra,
 });
 const NOW = 1_000_000;
 const setup = () => {
@@ -146,7 +149,7 @@ test("a theme switch redraws each portrait in the theme now worn, on the same bu
   const el = new El("div");
   let theme = THEMES.kourai;
   const render = mountStrip(el, { open: () => {}, cast: () => theme });
-  const s = [session("a", "working", { voice: "bm_fable" })];
+  const s = [session("a", "working", { face: "bm_fable" })];
   render(s, NOW);
   const button = el.children[0];
   assert.equal(button.firstChild.src, "fleet/faces/kourai/hermes-192.webp");
@@ -236,7 +239,7 @@ test("a theme switch turns the keeper's face and the plain button into each othe
   assert.equal(b.lastChild.innerHTML, "");
 });
 
-// ── #421: portraits dock beside their account's chip ──
+// ── portraits dock beside their account's chip ──
 const docked = () => {
   const root = new El("div");
   const el = new El("div");
@@ -275,6 +278,26 @@ test("a portrait that changes account leaves its old slot; an emptied strip hide
   assert.deepEqual(ids(slots.get("agy-primary")), ["a"]);
   assert.deepEqual(ids(el), []);
   assert.equal(el.hidden, true, "nothing loose: the strip beside the chips hides");
+});
+
+test("a hidden account's portrait leaves with its part, and no other does (#555)", () => {
+  const el = new El("div");
+  const slot = new El("span");
+  let off = [];
+  const render = mountStrip(el, {
+    open: () => {},
+    cast: () => ({ characters: {} }),
+    dock: { slots: () => new Map([["b", slot]]), of: (item) => (item.account?.id === "b" ? "b" : null), hides: (item) => off.includes(item.account?.id) },
+  });
+  const list = [session("1", "working", { account: { id: "a" } }), session("2", "working", { account: { id: "b" } }), session("3", "working")];
+  render(list, NOW);
+  assert.deepEqual([ids(slot), ids(el)], [["2"], ["1", "3"]]);
+  off = ["a"];
+  render(list, NOW);
+  assert.deepEqual([ids(slot), ids(el)], [["2"], ["3"]]);
+  off = [];
+  render(list, NOW);
+  assert.deepEqual(ids(el), ["1", "3"], "and it comes back with it");
 });
 
 test("the resting keeper never docks, and a click on a docked portrait reaches the root", () => {

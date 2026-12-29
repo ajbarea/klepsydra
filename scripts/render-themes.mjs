@@ -15,11 +15,11 @@ export const PINS = { "@dicebear/core": "9.4.3", "@dicebear/lorelei": "9.4.3", "
 export const GLYPHS = {
   counsellor: "heart", foreman: "hammer", engineer: "wrench", reviewer: "eye", archivist: "archive",
   guide: "compass", inspector: "clipboard-check", editor: "pen-line", architect: "drafting-compass",
-  researcher: "search", timekeeper: "clock", guard: "shield", messenger: "send", mentor: "sprout",
+  researcher: "search", timekeeper: "clock", guard: "shield", messenger: "send", gardener: "sprout",
   librarian: "book-open", strategist: "map",
 };
 
-// The ground DiceBear's Lorelei faces had before #37 (render-lorelei.mjs at 7976bf9^), seeded by the voice id.
+// The ground DiceBear's Lorelei faces had in render-lorelei.mjs (7976bf9^), seeded by the voice id.
 const LORELEI_BACKGROUNDS = ["b6e3f4", "c0aede", "d1d4f9", "ffd5dc", "ffdfbf"];
 const LORELEI = "DiceBear Lorelei, a remix of Lorelei by Lisa Wischofsky (https://www.dicebear.com/styles/lorelei/)";
 const LUCIDE = "Lucide (https://lucide.dev)";

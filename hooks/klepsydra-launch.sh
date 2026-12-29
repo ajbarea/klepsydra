@@ -2,12 +2,13 @@
 # klepsydra's launcher, run by the overlay as
 #   wsl.exe -e bash -l .claude/klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]]
 #   wsl.exe -e bash -l .claude/klepsydra-launch.sh models|engines
+#   wsl.exe -e bash -l .claude/klepsydra-launch.sh signins | signin|signin-name|signin-tab KEY | signout KEY WHO
 #   wsl.exe -e bash .claude/klepsydra-launch.sh jump|end|interrupt|wrapup SOCKET PANE PID START
 # `new` starts claude in DIR as a window of tmux session "fleet" (socket
-# "klepsydra"), or with `agy MODEL` Antigravity's CLI on MODEL (#323), locked
+# "klepsydra"), or with `agy MODEL` Antigravity's CLI on MODEL, locked
 # (read-only, no shell) and once the helper rules are in agy's rules folder, refused while
 # the model's quota group is spent; `claude ACCOUNT` starts claude on the config folder logged
-# in to ACCOUNT (#440), `copilot` Copilot's CLI locked as `fleet delegate` runs it; `models`
+# in to ACCOUNT, `copilot` Copilot's CLI locked as `fleet delegate` runs it; `models`
 # lists agy's models with their quota group; `engines` says which engines and Claude accounts
 # can start here; `jump` brings PANE's window to the front of its session, once
 # PANE still hosts Claude process PID (START = /proc/PID/stat field 22).
@@ -21,6 +22,7 @@ SOCKET_NAME=${KLEPSYDRA_TMUX_SOCKET:-klepsydra} # default is FLEET_SOCKET in lau
 SESSION=fleet
 TAB_TITLE="klepsydra sessions" # also FLEET_TAB in src-tauri/src/launch.rs
 CONF=${KLEPSYDRA_TMUX_CONF:-$HOME/.claude/klepsydra-tmux.conf}
+# --- the tools: identical in hooks/klepsydra-launch.sh and hooks/klepsydra-signin.sh ---
 CLAUDE=${KLEPSYDRA_CLAUDE:-claude}
 AGY=${KLEPSYDRA_AGY:-agy}
 COPILOT=${KLEPSYDRA_COPILOT:-copilot}
@@ -28,7 +30,8 @@ COPILOT=${KLEPSYDRA_COPILOT:-copilot}
 # CLAUDE_CONFIG_DIR unset (fleet/lib.sh FLEET_DEFAULT_CONFIG, FLEET_ACCOUNTS).
 DEFAULT_CONFIG=${FLEET_DEFAULT_CONFIG:-$HOME/.claude}
 ACCOUNT_RE='^[0-9A-Za-z][0-9A-Za-z-]{0,63}$'
-# agy reads AGENTS.md or GEMINI.md, never CLAUDE.md (#323): the short working
+# --- end the tools ---
+# agy reads AGENTS.md or GEMINI.md, never CLAUDE.md: the short working
 # rules for a fleet helper reach it as an always-on rule. Not ~/.gemini/GEMINI.md,
 # which the Antigravity IDE and Gemini CLI also write.
 RULES_SRC=${KLEPSYDRA_RULES_SRC:-$HOME/.claude/klepsydra-engine-rules.md}
@@ -44,17 +47,98 @@ MODEL_RE='^[a-z0-9][a-z0-9.-]{0,63}$'
 # What a folder may ship that an engine loads once the folder is trusted and that
 # runs outside its tool lock (hooks, plugins, skills, MCP), each engine's own
 # names (fleet/delegate.sh ENGINE_CONFIG strips all of them from a snapshot).
-# Copilot's are GitHub's hooks reference and skills docs (11-19); it also reads
+# Copilot's are GitHub's hooks reference and skills docs; it also reads
 # hooks from .claude/settings.json and .claude/settings.local.json (no_copilot_hooks).
 AGY_CONFIG=(.agents .agent _agents _agent)
 COPILOT_CONFIG=(.github/hooks .github/copilot .github/skills .github/agents .github/extensions .github/mcp.json .mcp.json .vscode/mcp.json .copilot .claude/skills .agents/skills)
 AGY_ASK=${KLEPSYDRA_AGY_ASK:-30} # seconds for one agy listing; a launch asks with less
 WT=${KLEPSYDRA_WT:-wt.exe}
 UNDO=()
-LOCK=${XDG_RUNTIME_DIR:-/tmp}/klepsydra-launch-$UID.lock
+# --- lock dir: identical in hooks/klepsydra-fleet.sh, hooks/klepsydra-launch.sh, hooks/klepsydra-browser.sh, statusline/klepsydra-statusline.sh and fleet/lib.sh ---
+# The folder for the locks and stamps every caller must share: one per host and
+# boot in ~/.local/state/klepsydra (KLEPSYDRA_STATE), made with mode 0700 and
+# used only while it and the folder above it are ours, not symlinks and the
+# folder above it is writable by no one else. Sets LOCK_DIR, or empties it,
+# says why in LOCK_WHY and fails; never waits, never prints. Not
+# XDG_RUNTIME_DIR: a WSL boot sets it before logind makes it, and the overlay's
+# shells may lack it, so callers would split between two locks (#517). Making
+# this boot's folder removes this host's folders last changed before this boot
+# began (btime), which only ended boots can be. Another host's are untouched
+# while hostnames differ (same-name hosts on one shared HOME still prune each
+# other). An unusable hostname never prunes, so run-_-* accumulates one small
+# folder per boot. The host is the kernel's hostname, so renaming a host
+# mid-boot moves its lock.
+lock_why() { # PATH [w]: fails with LOCK_WHY set when PATH is no folder of ours (w: or not writable)
+  local mode
+  if [[ -L $1 ]]; then LOCK_WHY="$1 is a symlink"
+  elif [[ ! -e $1 ]]; then LOCK_WHY="$1 is missing"
+  elif [[ ! -d $1 ]]; then LOCK_WHY="$1 is not a folder"
+  elif [[ ! -O $1 ]]; then LOCK_WHY="$1 belongs to another user"
+  elif [[ -n ${2:-} && ! -w $1 ]]; then
+    mode=$(stat -c %A -- "$1" 2>/dev/null)
+    if [[ ${mode:2:1} == w ]]; then LOCK_WHY="$1 cannot be written (a read-only file system, or locked)"
+    else LOCK_WHY="$1 is not writable (mode ${mode:-unknown})"; fi
+  else return 0; fi
+  return 1
+}
+# shellcheck disable=SC2034 # LOCK_WHY is for the caller
+lock_dir() {
+  local base=${KLEPSYDRA_STATE:-} given boot="" host="" run old name mode key val btime="" m err prune=1
+  LOCK_DIR="" LOCK_WHY=""
+  if [[ -z $base ]]; then
+    if [[ -n ${HOME:-} ]]; then base=$HOME
+    else local HOME; unset HOME; base=~; fi # bash reads the password file's home
+    base=$base/.local/state/klepsydra
+  fi
+  given=$base
+  while [[ $base == */ ]]; do base=${base%/}; done
+  if [[ $base != /* ]]; then
+    if [[ $given == /* ]]; then LOCK_WHY="the state folder cannot be /"
+    else LOCK_WHY="the state folder '$given' is not an absolute path"; fi
+    return 1
+  fi
+  # builtin reads: no process
+  { read -r boot <"${KLEPSYDRA_BOOT_ID:-/proc/sys/kernel/random/boot_id}"; } 2>/dev/null
+  [[ $boot =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || boot=unknown prune=0
+  { read -r host <"${KLEPSYDRA_HOSTNAME:-/proc/sys/kernel/hostname}"; } 2>/dev/null
+  [[ ${#host} -le 253 && $host =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || host=_ prune=0 # no hostname has a _, so no host's prune reaches it
+  run=$base/run-$host-$boot
+  if [[ ! -e $run && ! -L $run ]]; then
+    if [[ ! -e $base && ! -L $base ]]; then
+      if ! err=$({ mkdir -p -- "${base%/*}" && mkdir -m 700 -- "$base"; } 2>&1); then
+        if [[ ! -e $base && ! -L $base ]]; then # not another caller's mkdir winning
+          LOCK_WHY="cannot make $base${err:+: ${err##*: }}"; return 1
+        fi
+      fi
+    fi
+    lock_why "$base" || return 1
+    mode=$(stat -c %a -- "$base" 2>/dev/null) # once a boot: others could plant links
+    if [[ ! $mode =~ ^[0-7]{3,4}$ ]] || (( (8#$mode & 8#022) != 0 )); then
+      LOCK_WHY="$base is writable by its group or others (mode ${mode:-unknown})"; return 1
+    fi
+    if err=$(mkdir -m 700 -- "$run" 2>&1); then
+      if (( prune )); then
+        while read -r key val; do [[ $key == btime ]] && { btime=$val; break; }; done 2>/dev/null </proc/stat
+        for old in "$base/run-$host-"*; do
+          name=${old##*/}; name=${name#"run-$host-"}
+          [[ $btime =~ ^[0-9]+$ && $name =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ &&
+            $old != "$run" && -d $old && ! -L $old ]] || continue
+          m=$(stat -c %Y -- "$old" 2>/dev/null) && [[ $m =~ ^[0-9]+$ ]] && (( m < btime )) && rm -rf -- "${old:?}" 2>/dev/null
+        done
+      fi
+    elif [[ ! -e $run && ! -L $run ]]; then # not another caller's mkdir winning
+      LOCK_WHY="cannot make $run${err:+: ${err##*: }}"; return 1
+    fi
+  fi
+  lock_why "$base" && lock_why "$run" w || return 1
+  LOCK_DIR=$run
+}
+# --- end lock dir ---
+lock_dir
+LOCK=${LOCK_DIR:+$LOCK_DIR/klepsydra-launch-$UID.lock}
 PROC_ROOT=${KLEPSYDRA_PROC:-/proc} # tests point this at a fake /proc
 # A tab opened but not yet attached: "EPOCH KEY", KEY its socket args and target.
-PENDING=${XDG_RUNTIME_DIR:-/tmp}/klepsydra-tab-pending-$UID
+PENDING=${LOCK_DIR:+$LOCK_DIR/klepsydra-tab-pending-$UID}
 PENDING_FOR=30
 # A socket path safe to hand wt.exe, which splits its arguments at ";".
 SOCKET_RE='^/[A-Za-z0-9._/-]{1,255}$'
@@ -72,10 +156,19 @@ need() { command -v "$1" >/dev/null 2>&1 || fail "$2"; }
 
 has_client() { [[ -n $(tmux "${@:2}" list-clients -t "$1" -F x 2>/dev/null) ]]; } # target socket-args...
 
+# Stop when lock_dir found no folder of ours to lock in, saying why.
+no_lock_dir() { # [what the click did already] [what it then did not]
+  [[ -n $LOCK_DIR ]] && return 0
+  fail "${1:+$1, but }klepsydra has no lock folder (${LOCK_WHY:-reason unknown}), so ${2:-this click went no further}."
+}
+
 # Serialise launches: one tab per fleet even for back-to-back clicks.
 take_lock() { # [what to say when another holds it for 10 s]
+  no_lock_dir
   { exec {LOCKFD}>>"$LOCK"; } 2>/dev/null || fail "Could not open $LOCK."
-  flock -w 10 "$LOCKFD" || fail "${1:-Another launch is still running.}"
+  local wait=${KLEPSYDRA_LOCK_WAIT:-10}
+  [[ $wait =~ ^[0-9]{1,3}(\.[0-9]{1,3})?$ ]] || wait=10
+  flock -w "$wait" "$LOCKFD" || fail "${1:-Another launch is still running.}"
 }
 
 # Whether this is WSL (a Windows Terminal tab) rather than a native Linux desktop.
@@ -130,9 +223,9 @@ tab_preflight() {
 # Set for the fleet's own tab: its title is fixed, so Jump can find it.
 TITLE_ARGS=()
 
-# Whether the stamp is ours to use: only our own regular file counts, since in
-# the /tmp fallback another user could plant one, or a FIFO that would block
-# its read under the lock. Anything else there is removed when it is ours.
+# Whether the stamp is ours to use: only our own regular file counts, since a
+# FIFO or a link left there would block its read under the lock. Anything else
+# there is removed when it is ours.
 stamp_usable() {
   [[ -f $PENDING && -O $PENDING && ! -L $PENDING ]] && return 0
   [[ -e $PENDING || -L $PENDING ]] && rm -f -- "$PENDING" 2>/dev/null
@@ -159,7 +252,7 @@ open_tab() { # target tmux-socket-args...
   tab_pending "$key" && return 0
   if is_wsl; then
     # The lock fd is closed for wt.exe so a tab never outlives the lock; its
-    # stdin is /dev/null, since WSL interop hands stdin to wt.exe, which drains it (#242).
+    # stdin is /dev/null, since WSL interop hands stdin to wt.exe, which drains it.
     "$WT" -w fleet new-tab "${TITLE_ARGS[@]}" wsl.exe -d "$WSL_DISTRO_NAME" -e tmux "$@" attach -t "$target" \
       </dev/null >/dev/null 2>&1 {LOCKFD}>&- || {
       undo
@@ -295,6 +388,56 @@ engines() {
     '{claude: ([inputs | select(length > 0)] | unique), agy: $agy, copilot: $copilot}'
 }
 
+# --- outside api: identical in hooks/klepsydra-launch.sh and fleet/lib.sh ---
+# What an environment may hold that sends a session's requests elsewhere, or signs them with
+# another credential. A tmux server keeps the environment of whoever started it and gives it to
+# every later pane, so a variable meant for one command would reach sessions started days after.
+# Each start drops these. Claude Code reads the ones meant for it from its config folder's
+# settings.json, `env`, which its docs name as the one place that reaches every session.
+# By purpose, from Claude Code's own list: how a request is signed; which address, cloud or
+# account it goes to; and the way there (proxies, and the certificates that vouch for one).
+# research(2026-12): code.claude.com/docs/en/env-vars, /network-config, /authentication;
+# platform.claude.com/docs/en/manage-claude/wif-reference
+API_ENV=(ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_PROFILE ANTHROPIC_CONFIG_DIR ANTHROPIC_CUSTOM_HEADERS
+  ANTHROPIC_FEDERATION_RULE_ID ANTHROPIC_IDENTITY_TOKEN ANTHROPIC_IDENTITY_TOKEN_FILE ANTHROPIC_ORGANIZATION_ID
+  ANTHROPIC_SERVICE_ACCOUNT_ID ANTHROPIC_WORKSPACE_ID
+  CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_OAUTH_REFRESH_TOKEN CLAUDE_CODE_OAUTH_SCOPES
+  ANTHROPIC_AWS_API_KEY ANTHROPIC_FOUNDRY_API_KEY ANTHROPIC_FOUNDRY_AUTH_TOKEN AWS_BEARER_TOKEN_BEDROCK
+  ANTHROPIC_BASE_URL ANTHROPIC_AWS_BASE_URL ANTHROPIC_AWS_WORKSPACE_ID ANTHROPIC_BEDROCK_BASE_URL
+  ANTHROPIC_BEDROCK_MANTLE_BASE_URL ANTHROPIC_FOUNDRY_BASE_URL ANTHROPIC_FOUNDRY_RESOURCE
+  ANTHROPIC_GOOGLE_CLOUD_BASE_URL ANTHROPIC_GOOGLE_CLOUD_LOCATION ANTHROPIC_GOOGLE_CLOUD_PROJECT
+  ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID ANTHROPIC_VERTEX_BASE_URL ANTHROPIC_VERTEX_PROJECT_ID
+  CLAUDE_CODE_USE_ANTHROPIC_AWS CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD CLAUDE_CODE_USE_BEDROCK
+  CLAUDE_CODE_USE_FOUNDRY CLAUDE_CODE_USE_MANTLE CLAUDE_CODE_USE_VERTEX
+  CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH CLAUDE_CODE_SKIP_BEDROCK_AUTH
+  CLAUDE_CODE_SKIP_FOUNDRY_AUTH CLAUDE_CODE_SKIP_MANTLE_AUTH CLAUDE_CODE_SKIP_VERTEX_AUTH
+  CLAUDE_CODE_GOOGLE_CREDENTIAL_HOSTS CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST)
+NET_ENV=(HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy
+  CLAUDE_CODE_PROXY_RESOLVES_HOSTS CLAUDE_CODE_CERT_STORE NODE_EXTRA_CA_CERTS NODE_TLS_REJECT_UNAUTHORIZED
+  CLAUDE_CODE_CLIENT_CERT CLAUDE_CODE_CLIENT_KEY CLAUDE_CODE_CLIENT_KEY_PASSPHRASE)
+# shellcheck disable=SC2034 # lib.sh's is read by launch.sh and headless.sh
+printf -v NO_KEY_ENV -- '-u %s ' "${API_ENV[@]}" "${NET_ENV[@]}" # as env(1) takes them
+# What agy and Copilot put above the login they keep, and the host or provider they then ask
+# (COPILOT_PROVIDER_* goes with these, by its prefix). A Claude session keeps them: its git and gh
+# may need a token. research(2026-12): `copilot help environment`; agy's help names none, so
+# Google's two usual names are here to be safe.
+ENGINE_ENV=(COPILOT_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN COPILOT_GH_HOST GH_HOST GEMINI_API_KEY GOOGLE_API_KEY)
+# This shell's environment as an engine gets it. agy and Copilot read no settings.json, so the proxy
+# and certificate variables that DIR's (~/.claude) sets are kept for them too, and one file says it
+# for every engine. Exported, never on a command line, which anyone on the PC can read: a proxy's
+# address may hold a password.
+engine_env() { # DIR
+  local v
+  local -a net_kept=()
+  while IFS= read -r v; do [[ -z $v ]] || net_kept+=("$v"); done < <(jq -r '(.env // {}) | to_entries[]
+    | select((.key | IN($ARGS.positional[])) and (.value | tostring | test("\n") | not)) | "\(.key)=\(.value)"' \
+    "$1/settings.json" --args "${NET_ENV[@]}" 2>/dev/null)
+  unset -v "${API_ENV[@]}" "${NET_ENV[@]}" "${ENGINE_ENV[@]}" "${!COPILOT_PROVIDER@}"
+  (( ! ${#net_kept[@]} )) || export "${net_kept[@]}"
+}
+# --- end outside api ---
+
+# --- config folders: identical in hooks/klepsydra-launch.sh and hooks/klepsydra-signin.sh ---
 # The config folders a Claude login may live in, one per line: FLEET_ACCOUNTS
 # when set (the fleet's own list), else the default folder and every ~/.claude-*.
 account_dirs() {
@@ -319,6 +462,7 @@ account_of() { # DIR
   [[ -e $1/.credentials.json ]] || return 1
   jq -er '.oauthAccount.accountUuid // empty' "$(config_json "$1")" 2>/dev/null
 }
+# --- end config folders ---
 
 # The config folder logged in to ACCOUNT, by its login, never by its name.
 folder_of() { # ACCOUNT
@@ -413,7 +557,7 @@ new() { # dir [agy model | claude account [model] | copilot [model]]
     agy_rules
     local settings
     settings=$(agy_settings) || exit 1
-    printf -v cmd '%q --model %s --settings %q --sandbox' "$AGY" "$model" "$settings"
+    printf -v cmd '%q --model %s --settings %q --sandbox --remote-control' "$AGY" "$model" "$settings"
     what="a locked Antigravity session ($model)"
   elif [[ $tool == copilot ]]; then
     local model=${arg:-auto} real
@@ -441,20 +585,26 @@ new() { # dir [agy model | claude account [model] | copilot [model]]
       fi
       [[ -n $cmodel ]] && cmd="$cmd --model $cmodel"
     fi
-    # Subscription only (#260): no API key, token or named profile from this
-    # shell or the tmux server reaches an interactive session. The same list
-    # as NO_KEY_ENV in fleet/lib.sh (test_headless.sh pins the two together).
-    cmd="env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_PROFILE $cmd"
+    # Subscription only, and straight to it: no credential, address or proxy from
+    # this shell or the tmux server reaches an interactive session.
+    cmd="env ${NO_KEY_ENV}$cmd"
     keycheck=1
+  fi
+  # Nor does an engine's; it gets its proxy from the settings, read in the pane (__engine).
+  if [[ $tool == agy || $tool == copilot ]]; then
+    local self
+    self=$(readlink -f -- "$0") || fail "The launcher cannot find itself."
+    printf -v cmd 'env FLEET_DEFAULT_CONFIG=%q bash %q __engine %s' "$DEFAULT_CONFIG" "$self" "$cmd"
   fi
   # The voice is this session's alone: into its command, and out of a tmux
   # server this launch may start, whose environment every later pane copies.
+  # So are the names an agent's shell passes on (docs/faces.md).
   if [[ ${KERYX_VOICE:-} =~ ^[a-z0-9_+().-]+$ ]]; then
     cmd="env KERYX_VOICE=$(printf '%q' "$KERYX_VOICE") $cmd"
   else
     cmd="env -u KERYX_VOICE $cmd"
   fi
-  unset KERYX_VOICE
+  unset KERYX_VOICE KLEPSYDRA_AGENT KLEPSYDRA_SESSION KLEPSYDRA_SUCCEEDS
   take_lock
   local -a t=(-L "$SOCKET_NAME") conf=()
   [[ -r $CONF ]] && conf=(-f "$CONF")
@@ -482,7 +632,7 @@ new() { # dir [agy model | claude account [model] | copilot [model]]
   (( shown )) || tab_preflight
   # The tmux server must not inherit the lock fd, or it holds the lock for good.
   # A fleet launch (KLEPSYDRA_BACKGROUND=1) opens behind the window in view,
-  # so AJ keeps typing where he was (#216); the wall's New session comes forward.
+  # so AJ keeps typing where he was; the wall's New session comes forward.
   local -a behind=()
   [[ ${KLEPSYDRA_BACKGROUND:-} == 1 ]] && behind=(-d)
   # Read once: a server this launch starts copies its environment into every pane.
@@ -518,14 +668,15 @@ new() { # dir [agy model | claude account [model] | copilot [model]]
     TITLE_ARGS=(--title "$TAB_TITLE" --suppressApplicationTitle)
     open_tab "$target" -S "$path"
   fi
-  if (( ATTACHED )); then
-    printf 'Started %s in %s.\n' "$what" "$dir"
-  else
+  # A new card says it. Copilot has none yet (docs/engines.md, Hook adapters), and a tab still to open is not there to show it.
+  if (( ! ATTACHED )); then
     printf 'Started %s in %s. The terminal tab has not attached yet.\n' "$what" "$dir"
+  elif [[ $tool == copilot ]]; then
+    printf 'Started %s in %s.\n' "$what" "$dir"
   fi
 }
 
-# --- proc stat: identical in hooks/klepsydra-fleet.sh, hooks/klepsydra-launch.sh and hooks/klepsydra-browser.sh ---
+# --- proc stat: identical in hooks/klepsydra-fleet.sh, hooks/klepsydra-launch.sh, hooks/klepsydra-browser.sh and fleet/lib.sh ---
 # Fields of $PROC_ROOT/<pid>/stat after the command name, into the caller's
 # `stat`: [0] is the state, [1] the parent pid, [19] the start time (field 22).
 # The name sits in parentheses and may itself contain spaces or ")".
@@ -599,7 +750,8 @@ managed_window() { # pid
   if command -v xprop >/dev/null 2>&1; then
     while read -r wid; do
       [[ $wid =~ ^[0-9]+$ ]] || continue
-      if xprop -id "$wid" WM_STATE 2>/dev/null | grep -Eq 'window state: (Normal|Iconic)'; then
+      # Not piped: grep -q leaves at the match, and under pipefail an xprop still writing would fail it.
+      if grep -Eq 'window state: (Normal|Iconic)' < <(xprop -id "$wid" WM_STATE 2>/dev/null); then
         printf '%s' "$wid"
         return 0
       fi
@@ -643,6 +795,7 @@ jump() { # socket pane pid start
     printf "Selected the session's tmux window.\n"
     return 0
   fi
+  no_lock_dir "Selected the session's tmux window" "no terminal tab opened for it"
   take_lock "Selected the session's tmux window, but another click is still opening a terminal tab. Try again."
   if ! has_client "=$session" "${t[@]}"; then
     tab_preflight
@@ -667,10 +820,16 @@ busy="That session is already being ended or interrupted."
 
 # A pane in copy mode swallows keys as copy-mode commands, so leave it first.
 leave_modes() {
-  local _
-  for _ in $(seq 5); do
+  local n
+  for n in 1 2 3 4 5 6; do
     [[ $(tmux "${t[@]}" display-message -p -t "$pane" '#{pane_in_mode}' 2>/dev/null) == 1 ]] || return 0
-    tmux "${t[@]}" send-keys -t "$pane" -X cancel 2>/dev/null || return 0
+    (( n < 6 )) || break
+    # Copy and view mode take a cancel; another mode (tree-mode) its q. Never
+    # both, so a mode that ended meanwhile gets no q typed into the box.
+    case $(tmux "${t[@]}" display-message -p -t "$pane" '#{pane_mode}' 2>/dev/null) in
+      copy-mode | view-mode) tmux "${t[@]}" send-keys -t "$pane" -X cancel 2>/dev/null ;;
+      ?*) tmux "${t[@]}" send-keys -t "$pane" q 2>/dev/null ;;
+    esac
   done
   fail "The session's pane is in a tmux mode that would not close. Open its terminal to $open_to."
 }
@@ -680,12 +839,13 @@ leave_modes() {
 # just have finished.
 own_pane() { # socket pane pid start
   fleet_pane "$@"
-  local file=${XDG_RUNTIME_DIR:-/tmp}/klepsydra-pane-$UID-${pane#%}.lock
+  no_lock_dir
+  local file=$LOCK_DIR/klepsydra-pane-$UID-${pane#%}.lock
   { exec {PANEFD}>>"$file"; } 2>/dev/null || fail "Could not open $file."
   flock -n "$PANEFD" || fail "$busy"
-  # The fleet's typing lock too (fleet/lib.sh pane_locked, #325), so these keys
+  # The fleet's typing lock too (fleet/lib.sh pane_locked), so these keys
   # never land inside a message a fleet script is typing. Its folder is under
-  # HOME, which every caller shares; XDG_RUNTIME_DIR may differ between them.
+  # HOME, which every caller shares, as lock_dir's is.
   local typing=${FLEET_STATE:-$HOME/.local/state/fleet-orchestrator}/locks
   if [[ -d $typing ]]; then
     { exec {TYPEFD}>>"$typing/send-${pane#%}"; } 2>/dev/null || fail "Could not open $typing/send-${pane#%}."
@@ -800,13 +960,32 @@ interrupt() { # socket pane pid start
   printf 'Sent Esc to the session.\n'
 }
 
-# The tray's Voices change (#273): keryx follows the mode the tray just saved,
+# A Voices change in Settings: keryx follows the mode just saved,
 # at once, through the installed `fleet voices` (no mode: it reads prefs.json,
 # so two quick clicks never race on saving it).
 voices() {
   local fleet=${FLEET_BIN:-$HOME/.local/bin}/fleet
   [[ -x $fleet ]] || fail "The fleet commands are not installed (make install-fleet)."
   "$fleet" voices || fail "fleet voices failed; see fleet log."
+}
+
+# The wall's Ignite the forge: `fleet recover` recovers what a restart
+# stopped, or starts a fresh Heph when there is nothing to bring back. Its
+# launches are a minute apart, so it runs on its own after this answers with
+# its plan (a dry run); the cards show each launch as it lands.
+# The plan comes back as one line, its lines joined by tabs, since the app
+# keeps only a call's last line.
+recover() {
+  local fleet=${FLEET_BIN:-$HOME/.local/bin}/fleet plan lock
+  lock=${FLEET_STATE:-$HOME/.local/state/fleet-orchestrator}/.recover.lock
+  [[ -x $fleet ]] || fail "The fleet commands are not installed (make install-fleet)."
+  if [[ -e $lock ]] && ! flock -n "$lock" true; then fail "fleet recover is already running; the cards show what it brings back."; fi
+  plan=$("$fleet" recover --dry-run 2>/dev/null) || fail "fleet recover --dry-run failed; see fleet log."
+  # Its launches outlive this call's wsl.exe, whose interop socket goes with
+  # it: init's own lives as long as the distro, so a new tab can still open.
+  [[ -S ${FLEET_INIT_INTEROP:-/run/WSL/1_interop} ]] && export WSL_INTEROP=${FLEET_INIT_INTEROP:-/run/WSL/1_interop}
+  setsid -f "$fleet" recover </dev/null >/dev/null 2>&1 || fail "fleet recover did not start."
+  printf '%s\n' "$plan" | paste -sd '\t' -
 }
 
 # Hand `target` (a folder or an https GitHub URL) to the desktop. On WSL that is
@@ -844,20 +1023,128 @@ github() { # url
   open_on_desktop "$1"
 }
 
+link() { # url: an https link from the Needs you file, checked by the app first
+  [[ $1 == https://* && $1 != *[[:space:]]* ]] || fail "Only an https link opens."
+  open_on_desktop "$1"
+}
+
+# The overlay's kept-alive helper. A new wsl.exe session can hang for
+# 15 s or more while sessions already open keep working (microsoft/WSL#40795),
+# so the overlay keeps one wsl.exe running `serve` per distro and sends each
+# Jump down its stdin instead of starting wsl.exe per click. The pipe is the
+# overlay's own: no port and no token, so nothing else can reach it.
+# First line out: SERVE_PROTOCOL. Then one request a line in,
+#   ID TAB jump TAB SOCKET TAB PANE TAB PID TAB START
+# answered with ID TAB ack at once, and later, in any order among calls,
+#   ID TAB EXIT-CODE TAB OUT TAB ERR
+# OUT and ERR being the last line of the call's stdout and stderr. It ends at
+# the end of its input, or before taking a request once this file has changed
+# (an install), so the overlay starts the new one; calls still running answer first.
+SERVE_PROTOCOL="klepsydra-serve 1" # also helper::PROTOCOL in src-tauri/src/helper.rs
+SERVE_WAIT=${KLEPSYDRA_SERVE_WAIT:-12}
+serve() {
+  local self stamp line out
+  local -a w
+  self=$(readlink -f -- "$0") || fail "The launcher cannot find itself."
+  stamp=$(stat -Lc '%i %s %y' -- "$self") || fail "The launcher cannot read itself."
+  [[ $SERVE_WAIT =~ ^[0-9]{1,3}$ ]] || SERVE_WAIT=12
+  # Lines reach stdout through one cat: each is one write of under 4096
+  # bytes to its pipe, so lines written at once never interleave.
+  exec {out}> >(exec cat)
+  printf '%s\n' "$SERVE_PROTOCOL" >&"$out"
+  while IFS= read -r line; do
+    IFS=$'\t' read -r -a w <<<"$line"
+    [[ ${w[0]:-} =~ ^[0-9]{1,18}$ ]] || continue
+    if [[ ${w[1]:-} != jump ]] || (( ${#w[@]} != 6 )); then
+      printf '%s\t2\t\t%s\n' "${w[0]}" "The helper runs only jump SOCKET PANE PID START." >&"$out"
+      continue
+    fi
+    [[ $(stat -Lc '%i %s %y' -- "$self" 2>/dev/null) == "$stamp" ]] || break
+    printf '%s\tack\n' "${w[0]}" >&"$out"
+    serve_one "$self" "$out" "${w[@]}" &
+  done
+  # The calls still running, not the cat: a bare wait would wait for it too.
+  local running
+  running=$(jobs -p)
+  # shellcheck disable=SC2086 # one pid a word
+  [[ -z $running ]] || wait $running
+}
+
+serve_one() { # self out-fd id verb args...
+  local self=$1 out=$2 id=$3 said rc err
+  shift 3
+  if ! err=$(mktemp); then
+    printf '%s\t1\t\t%s\n' "$id" "The helper could not make a temporary file." >&"$out"
+    return
+  fi
+  # The launcher reads itself anew each call, so an install takes effect at once.
+  # The call gets no copy of the answer pipe: a child it leaves running (wt.exe)
+  # would keep the app from seeing serve end.
+  said=$(timeout -k 2 "$SERVE_WAIT" bash "$self" "$@" </dev/null 2>"$err" {out}>&-); rc=$?
+  printf '%s\t%s\t%s\t%s\n' "$id" "$rc" "$(last_of "$said")" "$(last_of "$(<"$err")")" >&"$out"
+  rm -f -- "${err:?}"
+}
+
+last_of() { # text: its last non-blank line, trimmed, tabs and CRs as spaces, at most 500 characters
+  local l i
+  local -a lines
+  mapfile -t lines <<<"$1"
+  for (( i = ${#lines[@]} - 1; i >= 0; i-- )); do
+    l=${lines[i]//[$'\t\r']/ }
+    l=${l#"${l%%[![:space:]]*}"}; l=${l%"${l##*[![:space:]]}"}
+    [[ -n $l ]] && { printf '%s' "${l:0:500}"; return; }
+  done
+}
+
+# Settings' Accounts rows: the tools' own logins, a script of their own.
+signin_ready() { # sets SIGNIN
+  SIGNIN=$(dirname -- "$(readlink -f -- "$0")")/klepsydra-signin.sh
+  [[ -r $SIGNIN ]] || fail "The sign-in script is not installed. Run: fleet install"
+}
+
+# KEY's login in a terminal tab, for a tool that asks for something there
+# (Claude Code may show a code to paste back): typed to the tool, never to klepsydra.
+signin_tab() { # KEY
+  local term
+  tab_preflight
+  bash -- "$SIGNIN" signin-known "$1" || exit 1
+  if is_wsl; then
+    "$WT" -w fleet new-tab --title "Sign in" wsl.exe -d "$WSL_DISTRO_NAME" -e bash -l "$SIGNIN" signin-here "$1" </dev/null >/dev/null 2>&1 ||
+      fail "Windows Terminal did not open a tab."
+  else
+    term=$(find_linux_terminal)
+    case ${term##*/} in
+      xfce4-terminal) set -- "$1" -x ;;
+      gnome-terminal) set -- "$1" -- ;;
+      kitty) ;;
+      *) set -- "$1" -e ;;
+    esac
+    "$term" "${@:2}" bash -l "$SIGNIN" signin-here "$1" </dev/null >/dev/null 2>&1 &
+  fi
+  echo "Finish signing in in the terminal tab."
+}
+
 case ${1:-} in
+  # exit before bash reads past this case: an install may have replaced the file.
+  serve) (( $# == 1 )) || fail "usage: klepsydra-launch.sh serve"; serve; exit ;;
   new)
     if (( $# == 4 )) && [[ $3 == agy ]]; then new "$2" agy "$4"
     elif (( $# == 4 || $# == 5 )) && [[ $3 == claude ]]; then new "$2" claude "$4" "${5:-}"
     elif (( $# == 3 || $# == 4 )) && [[ $3 == copilot ]]; then new "$2" copilot "${4:-}"
     else (( $# == 2 )) || fail "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]]"; new "$2"; fi ;;
+  __engine) shift; engine_env "$DEFAULT_CONFIG"; export -n FLEET_DEFAULT_CONFIG; exec "$@" ;; # CMD...: new's agy or Copilot, in its pane
   models) (( $# == 1 )) || fail "usage: klepsydra-launch.sh models"; models ;;
   engines) (( $# == 1 )) || fail "usage: klepsydra-launch.sh engines"; engines ;;
+  signins | signin | signin-name | signout) signin_ready; exec bash -- "$SIGNIN" "$@" ;;
+  signin-tab) (( $# == 2 )) || fail "usage: klepsydra-launch.sh signin-tab KEY"; signin_ready; signin_tab "$2" ;;
   voices) (( $# == 1 )) || fail "usage: klepsydra-launch.sh voices"; voices ;;
+  recover) (( $# == 1 )) || fail "usage: klepsydra-launch.sh recover"; recover ;;
   folder) (( $# == 2 )) || fail "usage: klepsydra-launch.sh folder DIR"; folder "$2" ;;
   github) (( $# == 2 )) || fail "usage: klepsydra-launch.sh github URL"; github "$2" ;;
+  link) (( $# == 2 )) || fail "usage: klepsydra-launch.sh link URL"; link "$2" ;;
   jump) (( $# == 5 )) || fail "usage: klepsydra-launch.sh jump SOCKET PANE PID START"; jump "$2" "$3" "$4" "$5" ;;
   end) (( $# == 5 )) || fail "usage: klepsydra-launch.sh end SOCKET PANE PID START"; end_session "$2" "$3" "$4" "$5" ;;
   wrapup) (( $# == 5 )) || fail "usage: klepsydra-launch.sh wrapup SOCKET PANE PID START"; wrapup "$2" "$3" "$4" "$5" ;;
   interrupt) (( $# == 5 )) || fail "usage: klepsydra-launch.sh interrupt SOCKET PANE PID START"; interrupt "$2" "$3" "$4" "$5" ;;
-  *) fail "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]] | models | engines | voices | jump|end|interrupt|wrapup SOCKET PANE PID START" ;;
+  *) fail "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL] | copilot [MODEL]] | models | engines | signins | signin|signin-name|signin-tab KEY | signout KEY WHO | voices | recover | jump|end|interrupt|wrapup SOCKET PANE PID START" ;;
 esac

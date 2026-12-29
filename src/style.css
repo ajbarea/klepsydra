@@ -6,24 +6,25 @@
   --bar-radius: 999px;
 
   /* Fill ramp: the colour at 0%, at the midpoint, and at 100%. */
-  --ramp-low: #d9c6a5;   /* parchment: calm (#247: klepsydra is warm bronze, never blue) */
+  --ramp-low: #d9c6a5;   /* parchment: calm (klepsydra never uses blue for healthy) */
   --ramp-mid: #eab308;   /* yellow */
   --ramp-high: #ef4444;  /* red    */
   --ramp-mid-at: 60;     /* blend: where --ramp-mid sits; bands: yellow starts */
   --ramp-high-at: 85;    /* bands only: where red takes over */
   --ramp-mode: bands;    /* blend | bands */
 
-  --track: #322a1f;
-  --panel-alpha: 0.85;  /* the background opacity setting (#438, opacity.js) sets it */
-  --panel-bg: rgb(20 16 11 / var(--panel-alpha));
-  --panel-solid: #14100b; /* --panel-bg's colour, opaque: a spent pip's notch */
+  --track: #2d2b29;
+  --panel-alpha: 0.85;  /* the background opacity setting (opacity.js) sets it */
+  --panel-rgb: 18 16 14; /* palette.js sets it, with --track, --text, --text-dim and --grip-dot */
+  --panel-bg: rgb(var(--panel-rgb) / var(--panel-alpha));
+  --panel-solid: rgb(var(--panel-rgb)); /* opaque: a spent pip's notch */
   --panel-radius: 10px;
   --panel-pad-y: 8px;
   --panel-pad-x: 12px;
 
-  --text: #f2eadf;
-  --text-dim: #b9a993;  /* the wall's dim: the gauge's old #a09079 was too faint see-through */
-  --route: #f3ead7;     /* ivory: the one route mark, never a status hue (#421) */
+  --text: #edeae7;
+  --text-dim: #b3b0ad;
+  --route: #f3ead7;     /* ivory: the one route mark, never a status hue */
   --font: ui-sans-serif, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   --size-label: 13px;
   --size-pct: 15px;     /* a chip's bold value */
@@ -33,7 +34,7 @@
   --waiting-opacity: 0.38;
 
   --grip-width: 12px;
-  --grip-dot: #74624c;
+  --grip-dot: #686664;
   --grip-dot-hover: #d9c6a5;
 
   /* Fleet strip: a portrait per Claude Code session, right of the gauge. */
@@ -51,38 +52,33 @@
   --pip-lead-h: 15px;
 }
 
-/* The light scheme: the wall's parchment tokens (#421 mockups). */
-@media (prefers-color-scheme: light) {
-  :root {
-    --track: #e8dcc8;
-    --panel-bg: rgb(251 246 236 / var(--panel-alpha));
-    --panel-solid: #fbf6ec;
-    --text: #2b2118;
-    --text-dim: #64533f;
-    --route: #2b2118;
-    --ramp-low: #6a5640;
-    --ramp-mid: #9a6b00;
-    --ramp-high: #b3261e;
-    --grip-dot: #a8957a;
-    --grip-dot-hover: #2b2118;
-  }
+/* Paper, the light palette: the wall's own light tokens. */
+:root[data-scheme="light"] {
+  --track: #e0ddda;
+  --panel-rgb: 249 246 243;
+  --text: #242220;
+  --text-dim: #545250;
+  --route: #242220;
+  --ramp-low: #6a5640;
+  --ramp-mid: #9a6b00;
+  --ramp-high: #b3261e;
+  --grip-dot: #9a9794;
+  --grip-dot-hover: #242220;
 }
 
-/* As the panel thins (#438, opacity.js inkFor), the text takes stronger ink.
+/* As the panel thins (opacity.js inkFor), the text takes stronger ink.
    Scoped to #panel: the tray icon reads the theme's own ramp from :root.
    Full ink: the faint words take the main ink. */
 :root[data-ink="full"] #panel { --text-dim: var(--text); }
-@media (prefers-color-scheme: light) {
-  /* A light panel half see-through over a dark desktop needs its darkest ink. */
-  :root[data-ink="full"] #panel { --text: #120c07; --text-dim: #120c07; --route: #120c07; }
-}
+/* A light panel half see-through over a dark desktop needs its darkest ink. */
+:root[data-scheme="light"][data-ink="full"] #panel { --text: #100e0c; --text-dim: #100e0c; --route: #100e0c; }
 /* Halo: the panel no longer carries the text, in either scheme. Light ink
    with a dark halo, never a light one, and a ramp bright enough over it. A
    spent pip's notch is the halo's black, not the missing panel's colour. */
 :root[data-ink="halo"] #panel {
   --panel-solid: #000;
-  --text: #f7f1e6;
-  --text-dim: #efe6d6;
+  --text: #f5f2ef;
+  --text-dim: #eae7e4;
   --route: #ffffff;
   --track: rgb(0 0 0 / 0.45);
   --ramp-low: #f3e6cc;
@@ -104,7 +100,7 @@
 /* Fully clear: no frosted glass behind nothing. */
 :root[data-clear] #panel { backdrop-filter: none; }
 
-/* Compact layout ("Compact" in the tray): the linear strip, one chip per
+/* Compact layout: the linear strip, one chip per
    account in one row, low enough to sit inside a 48px taskbar. */
 :root[data-layout="compact"] {
   --panel-pad-y: 4px;
@@ -187,10 +183,10 @@ html, body {
 #grip:hover { background-image: radial-gradient(var(--grip-dot-hover) var(--dot), transparent var(--dot-edge)); }
 #grip:active { cursor: grabbing; }
 
-/* ── Chips (#421, variant A): text first, like NVIDIA's HUD. Neutral ink and
+/* ── Chips: text first, like NVIDIA's HUD. Neutral ink and
    bold tabular values; colour is status only, on the pips. ── */
 #chips { display: flex; align-items: center; }
-#chips:empty { display: none; }
+#chips[data-layout]:empty, #chips:empty { display: none; } /* over the full layout's grid, whose empty columns keep their gaps */
 .chip {
   display: inline-flex;
   align-items: center;
@@ -230,6 +226,8 @@ html, body {
   border-radius: calc(4px * var(--scale));
   border: calc(1.5px * var(--scale)) solid currentColor;
 }
+/* Two Claude accounts side by side: which one each is. */
+.who { font-size: calc(var(--size-sub) * var(--scale)); font-weight: 600; white-space: nowrap; }
 .val {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -298,7 +296,7 @@ html, body {
 .chip[data-stale] :is(.pips, .mark svg) { opacity: 0.5; }
 .chip[data-stale] .pip i, .pip.old i { background-color: var(--text-dim) !important; }
 
-/* Stacked ("Full" in the tray): a line per account, every window shown, the
+/* Stacked (Compact off in Settings): a line per account, every window shown, the
    values right-aligned like NVIDIA's stacked HUD. */
 #chips[data-layout="stacked"] {
   display: grid;
@@ -342,7 +340,7 @@ html, body {
   padding: calc(2px * var(--scale)) calc(10px * var(--scale));
   border-radius: 999px;
   background: rgba(0, 0, 0, 0.78);
-  color: #f2eadf;
+  color: #edeae7;
   font-size: calc(var(--size-sub) * var(--scale));
   font-variant-numeric: tabular-nums;
   opacity: 0;
@@ -352,6 +350,21 @@ html, body {
 #zoom.on { opacity: 1; transition: none; }
 
 #empty[hidden] { display: none; }
+/* Every account hidden: one word, which opens Settings. */
+#stub {
+  align-self: start;
+  padding: calc(3px * var(--scale)) calc(6px * var(--scale));
+  font: 600 calc(var(--size-sub) * var(--scale)) / 1.4 var(--font);
+  color: var(--text);
+  text-shadow: inherit;
+  background: none;
+  border: 0;
+  border-radius: calc(4px * var(--scale));
+  cursor: pointer;
+}
+#stub[hidden] { display: none; }
+#stub:hover { text-decoration: underline; text-underline-offset: 0.2em; }
+#stub:focus-visible { outline: calc(2px * var(--scale)) solid var(--text); }
 
 /* The window takes this size. */
 #frame {

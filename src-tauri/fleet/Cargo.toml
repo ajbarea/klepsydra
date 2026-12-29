@@ -11,8 +11,8 @@ workspace = true
 # The logging facade only: the app picks where records go.
 log = { version = "0.4.34", features = ["kv", "std"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-notify = "8.2"
+serde_json = { version = "1", features = ["raw_value"] }
+notify = "9.0"
 # The OTLP receiver. Tauri already builds hyper and tokio (through reqwest),
 # so serving needs only hyper's server half on top.
 hyper = { version = "1", features = ["server", "http1"] }
@@ -25,11 +25,11 @@ jiff = "1.0"
 
 [target.'cfg(windows)'.dependencies]
 # memo.rs lists a folder with every entry's change time and file id.
-windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock", "Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.101", features = ["Win32_Networking_WinSock", "Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 # examples/readcost.rs reads the process's I/O counters.
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
+windows-sys = { version = "0.101", features = ["Win32_System_Threading"] }
 
 # The bounded read opens with O_NOFOLLOW | O_NONBLOCK.
 [target.'cfg(unix)'.dependencies]

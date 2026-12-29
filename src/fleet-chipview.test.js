@@ -38,7 +38,7 @@ class El {
 globalThis.document = { createElement: (t) => new El(t) };
 
 const { toRows } = await import("./gauge.js");
-const { toChips } = await import("./fleet/chips.js");
+const { shownChips, toChips } = await import("./fleet/chips.js");
 const { syncChips } = await import("./fleet/chipview.js");
 
 const NOW = Date.UTC(2026, 10, 18, 18, 23);
@@ -118,4 +118,16 @@ test("waiting fades the grip and chips by name: not the portraits, not the zoom 
     const transitions = [...own.matchAll(/transition: ([^;]*);/g)].map((m) => m[1]);
     assert.ok(transitions.length === 1 && /opacity/.test(transitions[0]), `${id}: ${transitions}`);
   }
+});
+
+test("a chip's name is drawn after its mark, and leaves when the other Claude account is hidden (#555)", () => {
+  const box = new El("div");
+  const all = toChips(toRows([PERSONAL, reading("rit", "RIT-CS-DQL", { five_hour: win(2, 17_820) })], NOW), NOW);
+  const names = (hidden, layout) => {
+    syncChips(box, shownChips(all, hidden), { ...OPTS, layout });
+    return box.children.filter((c) => !c.has("placeholder")).map((c) => c.all().find((e) => e.has("who"))?.textContent ?? null);
+  };
+  assert.deepEqual(names(["copilot-primary"], "linear"), ["Personal", "RIT"]);
+  assert.deepEqual(names(["copilot-primary", "rit"], "linear"), [null], "redrawn though its numbers did not change");
+  assert.deepEqual(names(["copilot-primary"], "linear"), ["Personal", "RIT"]);
 });

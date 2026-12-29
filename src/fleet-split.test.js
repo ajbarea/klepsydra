@@ -24,7 +24,7 @@ function control() {
 const pressed = (b) => b.getAttribute("aria-pressed") === "true";
 
 /** An app stand-in: `saved` answers get_split_mode, `answer(on)` set_split_mode; every call is recorded. */
-function app({ saved = Promise.resolve(false), answer = async () => "ok" } = {}) {
+function app({ saved = Promise.resolve(false), answer = async () => "" } = {}) {
   const calls = [];
   const invoke = (cmd, args) => {
     calls.push([cmd, args]);
@@ -37,11 +37,12 @@ function app({ saved = Promise.resolve(false), answer = async () => "ok" } = {})
 
 test("the toggle is a labelled toggle button, off and hidden until the saved choice loads", async () => {
   const html = read("./wall.html");
-  const split = html.match(/<button type="button" id="split" aria-pressed="false" title="[^"]+" hidden>(.*?)<\/button>/);
+  const split = html.match(/<button type="button" id="split" class="bar-icon" aria-label="([^"]+)" aria-pressed="false" data-tip="([^"]+)" hidden>/);
   assert.ok(split, "a toggle button, off and hidden in the markup");
-  assert.equal(split[1].replace(/<[^>]+>/g, ""), SPLIT_LABEL, "its name, part of it visually hidden");
-  assert.match(split[1], /^Split<span class="visually-hidden">/, "the visible word starts the name (WCAG 2.5.3)");
-  assert.match(html, /<span id="split-note" role="status"><\/span>/);
+  assert.equal(split[1], SPLIT_LABEL, "an icon with its name for a screen reader");
+  assert.equal(split[2], SPLIT_LABEL, "and the same words in its tooltip");
+  assert.match(html, /<div id="room-toast" class="room-toast" role="status" aria-live="polite"><\/div>/);
+  assert.doesNotMatch(html, /id="split-note"/);
   assert.equal(SPLIT_LABEL, "Split with terminal");
 
   const button = control();
@@ -62,12 +63,12 @@ test("the toggle is a labelled toggle button, off and hidden until the saved cho
 test("a saved on is applied once the wall loads, and the toggle turns on when it lands", async () => {
   const button = control();
   const note = { textContent: "", title: "" };
-  const { calls, invoke } = app({ saved: Promise.resolve(true), answer: async () => "Split: the wall on the left, the fleet terminal on the right." });
+  const { calls, invoke } = app({ saved: Promise.resolve(true) });
   await wireSplit({ button, note, invoke, app: true });
   await settle();
   assert.deepEqual(calls, [["get_split_mode", undefined], ["set_split_mode", { on: true }]]);
   assert.ok(pressed(button));
-  assert.equal(note.textContent, "Split: the wall on the left, the fleet terminal on the right.");
+  assert.equal(note.textContent, "", "the windows moved: that says it (#1177)");
 });
 
 test("a click turns split on, a second click turns it off, each through the command", async () => {
@@ -116,7 +117,7 @@ test("a click while a call runs is ignored, so one press is one move", async () 
   await wireSplit({ button, note, invoke, app: true });
   button.click();
   button.click();
-  finish("ok");
+  finish("");
   await settle();
   assert.equal(calls.filter(([c]) => c === "set_split_mode").length, 1);
   assert.ok(pressed(button));
@@ -138,7 +139,7 @@ test("off Windows, and outside the app, the toggle stays hidden", async () => {
 
 test("the wall wires the toggle, and the app registers both commands", () => {
   const wall = read("./fleet/wall.js");
-  assert.match(wall, /wireSplit\(\{ button: document\.getElementById\("split"\), note: document\.getElementById\("split-note"\), invoke: tauri, app: inTauri, follow \}\)/);
+  assert.match(wall, /wireSplit\(\{ button: document\.getElementById\("split"\), note: toast\.sink\("split"\), invoke: tauri, app: inTauri, follow \}\)/);
   assert.match(wall, /import \{ follow \} from "\.\.\/ipc\.js";/);
   const main = read("../src-tauri/src/main.rs");
   assert.match(main, /split::get_split_mode,\s*split::set_split_mode,\s*split::split_subscribe,/);
@@ -159,7 +160,7 @@ function follower() {
   return { subs, follow, send: (m) => subs.at(-1)[1](m) };
 }
 
-test("when a window leaves the split the toggle turns off, the note says why, and nothing is called", async () => {
+test("when a window leaves the split the toggle turns off, with no message and nothing called", async () => {
   const button = control();
   const note = { textContent: "", title: "" };
   const { calls, invoke } = app({ saved: Promise.resolve(true) });
@@ -168,10 +169,9 @@ test("when a window leaves the split the toggle turns off, the note says why, an
   await settle();
   assert.deepEqual(f.subs.map(([c]) => c), ["split_subscribe"], "subscribed once, after the saved choice loads");
   assert.ok(pressed(button));
-  const said = "Split off: the fleet terminal was maximized, so both windows stay where they are.";
-  f.send({ on: false, note: said });
-  assert.ok(!pressed(button), "unchecked");
-  assert.equal(note.textContent, said);
+  f.send({ on: false });
+  assert.equal(button.getAttribute("aria-pressed"), "false", "a screen reader hears it from the button's own state");
+  assert.equal(note.textContent, "");
   assert.deepEqual(calls.map(([c]) => c), ["get_split_mode", "set_split_mode"], "no put-back is asked for");
   button.click();
   await settle();
@@ -179,7 +179,7 @@ test("when a window leaves the split the toggle turns off, the note says why, an
   assert.deepEqual(calls.at(-1), ["set_split_mode", { on: true }]);
 });
 
-test("#182: when AJ snaps both windows into the split the toggle turns on and the note says so, with nothing called", async () => {
+test("#182: when AJ snaps both windows into the split the toggle turns on, with no message and nothing called", async () => {
   const button = control();
   const note = { textContent: "", title: "" };
   const { calls, invoke } = app({ saved: Promise.resolve(false) });
@@ -187,10 +187,9 @@ test("#182: when AJ snaps both windows into the split the toggle turns on and th
   await wireSplit({ button, note, invoke, app: true, follow: f.follow });
   await settle();
   assert.ok(!pressed(button));
-  const said = "Split on: the wall and the fleet terminal were snapped side by side.";
-  f.send({ on: true, note: said });
-  assert.ok(pressed(button), "checked");
-  assert.equal(note.textContent, said);
+  f.send({ on: true });
+  assert.equal(button.getAttribute("aria-pressed"), "true");
+  assert.equal(note.textContent, "");
   assert.deepEqual(calls.map(([c]) => c), ["get_split_mode"], "nothing moves: the app already watches the split");
   button.click();
   await settle();
@@ -203,7 +202,7 @@ test("a message that is neither a leave nor a snap changes nothing, and outside 
   const f = follower();
   await wireSplit({ button, note, invoke: app({ saved: Promise.resolve(true) }).invoke, app: true, follow: f.follow });
   await settle();
-  for (const m of [null, {}, { on: "no", note: "x" }, "off"]) f.send(m);
+  for (const m of [null, {}, { on: "no" }, "off"]) f.send(m);
   assert.ok(pressed(button));
   const g = follower();
   await wireSplit({ button: control(), note, invoke: app({ saved: Promise.reject("Split mode works on Windows only.") }).invoke, app: true, follow: g.follow });
@@ -214,30 +213,32 @@ test("the app watches from each split, stops at each unsplit and at exit, and wi
   const rs = code(read("../src-tauri/src/split.rs"));
   const fn = (name) => rs.slice(rs.indexOf(`pub fn ${name}(`), rs.indexOf("\n    }\n", rs.indexOf(`pub fn ${name}(`)));
   const split = fn("split");
-  assert.match(split, /^pub fn split\(wall: isize\) -> Result<String, String> \{\s*let generation = watch::disarm\(\);/, "a split ends the last watch before it moves anything");
-  assert.match(split, /watch::arm\(generation, wall, terminal\);\s*Ok\(ON\.into\(\)\)/, "and watches only once it has landed");
-  assert.match(fn("unsplit"), /^pub fn unsplit\(wall: isize\) -> String \{\s*watch::disarm\(\);\s*if restore\(take\(\), wall\)/, "an unsplit stops watching before it puts anything back");
-  assert.match(rs, /win::when_left\(move \|note\| turned_off\(&to, note\)\);/, "a leave reaches the wall and prefs.json");
+  assert.match(split, /^pub fn split\(wall: isize\) -> Result<\(\), String> \{\s*let generation = watch::disarm\(\);/, "a split ends the last watch before it moves anything");
+  assert.match(split, /watch::arm\(generation, wall, terminal\);\s*Ok\(\(\)\)/, "and watches only once it has landed");
+  assert.match(fn("unsplit"), /^pub fn unsplit\(wall: isize\) \{\s*watch::disarm\(\);\s*restore\(take\(\), wall\);/, "an unsplit stops watching before it puts anything back");
+  assert.match(rs, /win::when_left\(move \|\| turned_off\(&to\)\);/, "a leave reaches the wall and prefs.json");
   const main = code(read("../src-tauri/src/main.rs"));
-  assert.match(main, /if let tauri::RunEvent::Exit = event \{[^}]*\bsplit::quitting\(\);\s*\}/, "quitting stops the watch before Tauri hides the windows");
-  assert.match(rs, /pub fn quitting\(\) \{\s*#\[cfg\(windows\)\]\s*win::stop_watching\(\);\s*\}/);
+  assert.match(main, /if let tauri::RunEvent::Exit = event \{[^}]*\bsplit::quitting\(\);\s*logging::stop\(\);\s*\}/, "quitting stops the watch before Tauri hides the windows, and the run's last line is the log's (doctor.sh)");
+  const doctor = read("../fleet/doctor.sh");
+  assert.ok(doctor.includes('select(.target == "klepsydra" and (.message | startswith("klepsydra quitting")))'), "the line logging.rs's test pins");
+  assert.match(rs, /pub fn quitting\(\) \{\s*#\[cfg\(windows\)\]\s*win::stop_watching\(\);\s*went\(false, "quitting", None\);\s*\}/);
 });
 
 test("the app sends the leave the wall listens for, and saves split off", () => {
   const rs = read("../src-tauri/src/split.rs");
-  assert.match(rs, /json!\(\{ "on": false, "note": note \}\)/);
+  assert.match(rs, /json!\(\{ "on": false \}\)/);
   assert.match(rs, /crate::write_pref\(app, SPLIT_KEY, Value::Bool\(false\)\)/);
 });
 
 test("#182: while split is off the app watches for a hand-made split, sends the snap and saves split on", () => {
   const rs = code(read("../src-tauri/src/split.rs"));
-  assert.match(rs, /json!\(\{ "on": true, "note": SNAPPED \}\)/);
+  assert.match(rs, /json!\(\{ "on": true \}\)/);
   assert.match(rs, /crate::write_pref\(app, SPLIT_KEY, Value::Bool\(true\)\)/);
   assert.match(rs, /if !on \{\s*watch_for_snap\(&app\);\s*\}\s*Ok\(on\)/, "at the wall's load, when saved off");
   assert.match(rs, /if !saved_on\(on, said\.is_ok\(\)\) \{\s*watch_for_snap\(&app\);\s*\}/, "after an unsplit or a split that failed");
   assert.match(rs, /drop\(channel\);\s*#\[cfg\(windows\)\]\s*watch_for_snap\(app\);/, "after a window left the split");
   assert.match(rs, /win::watch_split\(wall, terminal\);/, "a hand-made split is then watched like one the app made");
-  assert.match(rs, /fn callbacks\(app: &tauri::AppHandle\) \{[^}]*win::when_left\(move \|note\| turned_off\(&to, note\)\);[^}]*win::when_snapped/, "both callbacks are set together");
+  assert.match(rs, /fn callbacks\(app: &tauri::AppHandle\) \{[^}]*win::when_left\(move \|\| turned_off\(&to\)\);[^}]*win::when_snapped/, "both callbacks are set together");
   assert.match(rs, /fn watch_for_snap\(app: &tauri::AppHandle\) \{[\s\S]*?callbacks\(app\);\s*win::watch_for_snap\(wall\);/, "so a hand-made split, the first since start, still turns off when left");
   assert.match(rs, /crate::jump::fleet_window_quiet\(\)/, "the watch finds the terminal without selecting its tab");
 });

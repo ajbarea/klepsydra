@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { WINDOW_ORDER, ROUTE_ORDER, FLEET_ROOM_PCT, rampColor, rampPosition, formatCountdown, formatCountdownShort, formatAge, formatAgeShort, evaluate, formatPct, formatPctShort, ringDash, ringCap, ringStyle, entryText, usageRows, toRows, SHOW_AGE_AFTER_MS, DROP_AFTER_MS, WAITING, harnessOf, harnessGroups, routeLane } from "./gauge.js";
+import { WINDOW_ORDER, ROUTE_ORDER, FLEET_ROOM_PCT, rampColor, rampPosition, formatCountdown, formatCountdownShort, formatAge, formatAgeShort, evaluate, formatPct, formatPctShort, ringDash, ringCap, ringStyle, entryText, usageRows, toRows, SHOW_AGE_AFTER_MS, STALE_AFTER_MS, DROP_AFTER_MS, WAITING, harnessOf, harnessGroups, routeLane } from "./gauge.js";
 
 const STOPS = { low: "#3b82f6", mid: "#eab308", high: "#ef4444", midAt: 60, highAt: 85 };
 const NOW = 1_800_000_000_000; // fixed clock
@@ -641,6 +641,26 @@ test("routing is free-first, judges model groups independently, and marks one ro
   assert.deepEqual(noGemini.filter((r) => r.isBestRoute).map((r) => r.key), ["copilot:ai_credits"]);
 });
 
+test("#849: a stale Copilot reading is never the route; a fresh one is", () => {
+  const copilot = (readSecsAgo) => ({
+    account: "copilot-primary", harness: "copilot", label: "GitHub Copilot",
+    written_at: secs(NOW) - readSecsAgo, observed_at: secs(NOW) - readSecsAgo,
+    windows: { ai_credits: { used_percentage: 19.15, resets_at: secs(NOW + 12 * 86400e3) } },
+  });
+  const claude = {
+    account: "claude", harness: "claude", label: "claude", written_at: secs(NOW), observed_at: secs(NOW),
+    windows: { five_hour: { used_percentage: 3, resets_at: secs(NOW + 3600e3) } },
+  };
+  const route = (rows) => rows.filter((r) => r.isBestRoute).map((r) => r.key);
+  // The 12-20 strip: a 12-02 reading, 18 days old, still read 19% and led the route.
+  assert.deepEqual(route(toRows([copilot(18 * 86400), claude], NOW)), ["claude:five_hour"]);
+  assert.deepEqual(route(toRows([copilot(STALE_AFTER_MS / 1000 + 60), claude], NOW)), ["claude:five_hour"]);
+  assert.deepEqual(route(toRows([copilot(STALE_AFTER_MS / 1000 - 60), claude], NOW)), ["copilot-primary:ai_credits"]);
+  // Only polled engines: a Claude reading as old still routes.
+  const oldClaude = { ...claude, written_at: secs(NOW) - 86400, observed_at: secs(NOW) - 86400 };
+  assert.deepEqual(route(toRows([oldClaude], NOW)), ["claude:five_hour"]);
+});
+
 test("routing rejects a spent coupled window and follows real AGY windows", () => {
   const account = (id, harness, windows) => ({
     account: id, harness, label: id, written_at: secs(NOW), observed_at: secs(NOW), windows,
@@ -691,4 +711,14 @@ test("desktop and phone classify a harness-less Copilot reading alike", () => {
   const phone = usageRows({ usage: [{ ...reading, account: "a1", harness: "copilot" }] }, NOW);
   assert.equal(desktop[0].harness, phone[0].harness);
   assert.equal(desktop[0].isBestRoute, phone[0].isBestRoute);
+});
+
+test("a reading marked hidden marks its account's rows and changes no other word of them (#555)", () => {
+  const S = 1_800_000_000;
+  const r = (account, pct, extra = {}) => ({ account, label: account, written_at: S - 5, observed_at: S - 5, windows: { five_hour: { used_percentage: pct, resets_at: S + 900 }, seven_day: { used_percentage: pct, resets_at: S + 90_000 } }, ...extra });
+  const plain = toRows([r("a", 10, { harness: "agy" }), r("b", 40)], S * 1000);
+  const marked = toRows([r("a", 10, { harness: "agy", hidden: true }), r("b", 40)], S * 1000);
+  assert.deepEqual([...new Set(marked.filter((x) => x.hidden).map((x) => x.account))], ["a"]);
+  assert.deepEqual(marked.map(({ hidden, ...x }) => x), plain.map(({ hidden, ...x }) => x), "the route and every number stand");
+  assert.ok(marked.some((x) => x.account === "a" && x.isBestRoute), "the hidden account still holds the route");
 });

@@ -153,7 +153,7 @@ test("a ready answer counts only once its turn has ended and until another begin
 
 test("a background agent's question after the turn ended is not promised a wrap-up after the answer", () => {
   const s = { ...fleet, status: "needs_you", asked_after_turn: true };
-  assert.equal(wrapupLine(s, REQUEST, BEFORE).text, "Answer it, then ask by hand: /klepsydra-wrapup");
+  assert.equal(wrapupLine(s, REQUEST, BEFORE).text, "Answer it, then /klepsydra-wrapup");
   assert.equal(wrapupLine({ ...s, asked_after_turn: false }, REQUEST, BEFORE).text, "Answer it first; it wraps up after");
   assert.equal(wrapupLine(s, REQUEST, AFTER).text, "No answer");
 });

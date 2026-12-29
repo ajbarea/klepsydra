@@ -35,7 +35,7 @@ def session(s, shift, now):
         "name": s.get("name"),
         "launch_dir": s.get("launch_dir"),
         "started_at": at(s["status_at"]) - 3600,
-        "voice": s.get("voice"),
+        "face": s.get("face"),
         "state": s["status"],
         "reason": s.get("reason"),
         "state_at": at(s["status_at"]),

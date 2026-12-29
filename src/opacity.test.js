@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { DEFAULT_OPACITY, FULL_INK_BELOW, HALO_BELOW, REDUCED_TRANSPARENCY, STEP, applyOpacity, inkFor, snap, subscribeOpacity, wantsSolid } from "./opacity.js";
+import { DEFAULT_OPACITY, FULL_INK_BELOW, HALO_BELOW, REDUCED_TRANSPARENCY, STEP, applyOpacity, inkFor, snap, subscribeOpacity, wantsSolid, schemeOf } from "./opacity.js";
+import { ROWS } from "./settings/registry.js";
 
 const root = () => {
   const props = {};
@@ -20,9 +21,9 @@ test("the default matches the app's (klepsydra_fleet::opacity::DEFAULT)", () => 
   assert.equal(Number(rust.match(/pub const STEP: u8 = (\d+);/)[1]), STEP, "the app snaps to the slider's step");
   const css = readFileSync(new URL("./style.css", import.meta.url), "utf8");
   assert.equal(Number(css.match(/--panel-alpha: ([\d.]+);/)[1]), DEFAULT_OPACITY / 100, "the panel before the first message wears the default");
-  const wall = readFileSync(new URL("./wall.html", import.meta.url), "utf8");
-  assert.equal(Number(wall.match(/id="gauge-opacity"[^>]*value="(\d+)"/)[1]), DEFAULT_OPACITY, "the slider before the first message");
-  assert.equal(Number(wall.match(/id="gauge-opacity"[^>]*step="(\d+)"/)[1]), STEP, "the slider steps as the app snaps");
+  assert.equal(ROWS.find((r) => r.id === "gauge_opacity").fallback, DEFAULT_OPACITY, "Settings marks a change from it, and goes back to it");
+  const { min, max, step } = ROWS.find((r) => r.id === "gauge_opacity").control;
+  assert.deepEqual([min, max, step], [0, 100, STEP], "the slider steps as the app snaps");
 });
 
 test("ink: the theme's own at 85% and up, full ink below, a dark halo below 65% (dark) or 50% (light)", () => {
@@ -102,9 +103,14 @@ test("no word fades: every opacity under 1 in the stylesheet dims a part that is
     "#panel[data-state=\"waiting\"] > :is(#grip, #content)", // no reading at all yet
     "#zoom", // the size readout, hidden until a scroll
     ".chip[data-placeholder] .mark", // Copilot's icon until #323
-    ".chip[data-stale] :is(.pips, .mark svg)", // a stale chip's pips and icon; its words and monogram keep their ink (#486)
+    ".chip[data-stale] :is(.pips, .mark svg)", // a stale chip's pips and icon; its words and monogram keep their ink
   ].sort());
-  const lightFull = css.match(/@media \(prefers-color-scheme: light\) \{\s*\/\*[^*]*\*\/\s*:root\[data-ink="full"\] #panel \{([^}]*)\}/);
+  const lightFull = css.match(/:root\[data-scheme="light"\]\[data-ink="full"\] #panel \{([^}]*)\}/);
   assert.ok(lightFull, "the light full-ink rule");
-  for (const token of ["--text", "--text-dim", "--route"]) assert.match(lightFull[1], new RegExp(`${token}: #120c07`), token);
+  for (const token of ["--text", "--text-dim", "--route"]) assert.match(lightFull[1], new RegExp(`${token}: #100e0c`), token);
+});
+
+test("the gauge's scheme is the palette's: light only where the page says so", () => {
+  const win = (dataset) => ({ document: { documentElement: { dataset } } });
+  assert.deepEqual([{ scheme: "light" }, {}, { scheme: "dark" }].map((d) => schemeOf(win(d))), ["light", "dark", "dark"]);
 });

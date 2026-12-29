@@ -1,0 +1,1 @@
+$env:WSLENV=''; C:\Windows\System32\wsl.exe -u root -e /usr/local/sbin/fleet-guard-update

@@ -142,12 +142,12 @@ rm -f "$fixture"
 
 echo "fleet ->"
 # A snapshot as the reader hands it over: one session per status, the cast,
-# medallions for an uncast voice and for a session without one among them.
-fleet_session() { # id, voice, status, reason, age_sec, name, quiet_age_sec
-  jq -nc --arg id "$1" --arg voice "$2" --arg status "$3" --arg reason "$4" --argjson at "$((now - $5))" \
+# medallions for an uncast face and for a session without one among them.
+fleet_session() { # id, face, status, reason, age_sec, name, quiet_age_sec
+  jq -nc --arg id "$1" --arg face "$2" --arg status "$3" --arg reason "$4" --argjson at "$((now - $5))" \
     --arg name "$6" --argjson quiet "${7:-null}" 'def opt: if . == "" then null else . end;
     {session_id: $id, name: ($name | opt), launch_dir: "/home/aj/ajsoftworks",
-      voice: ($voice | opt), status: $status, reason: ($reason | opt), status_at: $at,
+      face: ($face | opt), status: $status, reason: ($reason | opt), status_at: $at,
       active_at: (if $quiet == null then $at else $at - $quiet end),
       where: {repo: "klepsydra", worktree: "fleet", branch: "feat/fleet-visualizer", at: $at},
       touched: [{repo: "ideas", at: ($at - 3600)}, {repo: "keryx", at: ($at - 9000)}],

@@ -1,11 +1,21 @@
 // Pure rendering logic, kept free of Tauri and DOM so it can be unit tested.
-// The desktop gauge and the phone wall both draw from it (gaugeview.js).
+// The desktop gauge and the phone wall both draw from it (fleet/chips.js, gaugeview.js).
 
 /** What a gauge with no reading says. */
 export const WAITING = "waiting for Claude Code";
 
 // Past this age a reading says how old it is.
 export const SHOW_AGE_AFTER_MS = 15 * 60 * 1000;
+// Past this age a reading is stale: its chip dims and names its age (fleet/chips.js).
+export const STALE_AFTER_MS = 3 * 60 * 60 * 1000;
+// Engines whose reading comes only from a poll, never from the runs that spend
+// them: `fleet accounts` writes Copilot's, and keepalive runs it every 10 minutes
+// (#849). A stale one says nothing of the room left, so it is never the route
+// and its chip shows "?" instead of a number.
+export const POLLED_HARNESSES = new Set(["copilot"]);
+/** Whether a row's room is unknown: a polled engine's reading past STALE_AFTER_MS, or of no known age. */
+export const unknownRoom = (row, nowMs) =>
+  POLLED_HARNESSES.has(row?.harness) && !(nowMs - num(row.readAt) * 1000 <= STALE_AFTER_MS);
 // An account unused this long is gone. Short of that it stays, because the
 // account you are not on is the one you may want to switch to.
 export const DROP_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
@@ -204,6 +214,12 @@ export function formatAgeShort(ms) {
   return a === null ? "now" : `${a[0]}${a[1][0]}`;
 }
 
+/**
+ * A reading's age in a few words: "3h old", or for agy "ran 3h ago". Its usage comes only from its own
+ * status line (README), so an old number means nobody has run it since, not that a read failed.
+ */
+export const ageWords = (ms, harness) => (harness === "agy" ? `ran ${formatAgeShort(ms)} ago` : `${formatAgeShort(ms)} old`);
+
 /** When a window's number was read (s): its own stamp, else its reading's. */
 export function readAtOf(payload, win) {
   return num(win?.observed_at ?? payload?.observed_at ?? payload?.written_at);
@@ -240,7 +256,7 @@ export function evaluate(payload, key, nowMs = Date.now()) {
     short += " \u00b7 age unknown";
   } else if (age > SHOW_AGE_AFTER_MS) {
     sub += ` \u00b7 updated ${formatAge(age)}`;
-    short += ` \u00b7 ${formatAgeShort(age)} old`;
+    short += ` \u00b7 ${ageWords(age, payload.harness)}`;
   }
 
   return {
@@ -257,7 +273,7 @@ export function formatPct(pct) {
   return `${Math.floor(pct)}% used`;
 }
 
-/** "73%": formatPct for the compact layout, where the ring says "used". */
+/** "73%": formatPct for the phone wall's rows, where the ring says "used". */
 export function formatPctShort(pct) {
   if (pct === null) return "--";
   return `${Math.floor(pct)}%`;
@@ -293,7 +309,7 @@ export function ringStyle(pct, cap) {
 }
 
 /**
- * A row's words: the compact layout's short forms or the full layout's,
+ * A row's words: the short forms (`compact`, as the phone wall draws) or the full ones,
  * and one sentence for a screen reader, which reads the full forms.
  */
 export function entryText(row, compact) {
@@ -415,6 +431,8 @@ export function toRows(payload, nowMs = Date.now()) {
       // its new name, and dropping older readings never changes it.
       label: (newest.find((s) => s.label) ?? sessions.find((s) => s.label))?.label ?? "Claude",
       harness: harnessOf(newest[0] ?? sessions[0]),
+      // The phone's readings carry the meter's own choice (hidden.rs).
+      hidden: all.some((s) => s.hidden === true),
       written_at: writtenAt,
       windows,
     });
@@ -448,6 +466,7 @@ export function toRows(payload, nowMs = Date.now()) {
         ...r,
         key: `${p.account}:${key}`,
         account: p.account,
+        hidden: p.hidden,
         harness: h,
         window: key,
         accountLabel: p.label,
@@ -483,6 +502,7 @@ export function toRows(payload, nowMs = Date.now()) {
       : [];
     const keys = new Set(group.rows.map((row) => row.window));
     if (required.some((key) => !keys.has(key)) || !group.rows.every(hasRoom)) continue;
+    if (group.rows.some((row) => unknownRoom(row, nowMs))) continue;
     const best = group.rows.reduce((a, b) => (b.pct > a.pct ? b : a));
     const current = bestByLane.get(group.lane);
     if (!current || best.pct < current.pct) bestByLane.set(group.lane, best);
@@ -500,7 +520,7 @@ export function toRows(payload, nowMs = Date.now()) {
 }
 
 /**
- * Group evaluated usage rows by harness for dashboard grouping (#393).
+ * Group evaluated usage rows by harness for dashboard grouping.
  * Returns array of { harness, label, isCapped, isBestRoute, rows }.
  */
 export function harnessGroups(rows) {

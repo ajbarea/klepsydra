@@ -1,21 +1,17 @@
 #!/usr/bin/env bash
-# done.sh [NAME] REPORT: mark a fleet agent finished and tell the orchestrator. Its row leaves panes.tsv for
-# finished.tsv (with the time; the doctor and recover also record there a
-# finish they see, while the row stays until `fleet doctor --prune`), so no
-# relaunch path takes it again: the resume
-# service, fleet recover, fresh-now and the doctor all need a panes.tsv row
-# before they act, and an expected exit is never restarted (#269). With no
-# NAME, the row of the fleet pane it runs in (TMUX_PANE on the fleet's tmux
-# server, whose registered session runs there): an agent's wrap-up runs it
-# last. The pane itself stays, so its final report can still be read, until the
-# orchestrator has read it and runs `fleet close NAME` (#445).
+# done.sh [NAME] REPORT: mark a fleet agent finished and tell the orchestrator.
+# Its row leaves panes.tsv for finished.tsv (with the time), so no relaunch path
+# takes it again: the resume service, fleet recover, fresh-now and the doctor all
+# need a panes.tsv row before they act. With no NAME, the row of the fleet pane it
+# runs in (TMUX_PANE on the fleet's tmux server, whose registered session runs
+# there). The pane itself stays, so its final report can still be read, until the
+# orchestrator runs `fleet close NAME`.
 # REPORT (one line; "-" reads stdin) goes to the pane in orchestrator.pane as
-# `fleet send` sends, so a finish no watcher saw still reaches the orchestrator.
-# One that cannot be delivered (sent and queued are delivered; not-pasted,
-# mixed, held, limited, no orchestrator pane are not) is written to the queue
-# file's Running now section, and the doctor flags it. Every report is kept in
-# done-reports.tsv until `fleet close` retires the pane; the doctor flags a
-# pane left unread for over 30 minutes. A call with no REPORT is refused.
+# `fleet send` sends. One that cannot be delivered (sent and queued are delivered;
+# not-pasted, mixed, held, limited, no orchestrator pane are not) is written to
+# the queue file's Running now section, and the doctor flags it. Every report is
+# kept in done-reports.tsv until `fleet close` retires the pane; the doctor flags
+# a pane left unread for over 30 minutes. A call with no REPORT is refused.
 # Exits 1 when no row matches, 2 on bad usage or outside a fleet pane.
 set -u
 FLEET_TARGET=fleet::done
@@ -24,6 +20,14 @@ here=$(dirname "$(readlink -f "$0")")
 . "$here/lib.sh"
 FINISHED=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
 usage='usage: fleet done [NAME] "REPORT" (a one-line report; - reads stdin), e.g. fleet done "PR #12 open, CI green"'
+if (( $# == 1 )); then
+  fleet_guard_positional "$usage" 1 "$1"
+elif (( $# == 2 )); then
+  fleet_guard_positional "$usage" 0 "$1"
+  fleet_guard_positional "$usage" 1 "$2"
+else
+  fleet_guard_positional "$usage" 0 "$@"
+fi
 (( $# >= 1 && $# <= 2 )) || { err "$usage"; exit 2; }
 name="" pane="" sid=""
 (( $# == 2 )) && name=$1
@@ -58,7 +62,7 @@ if [[ -z $name ]]; then
   # The row's session must be the one running there, not a stale row from an
   # earlier tmux server that reused the pane id.
   if [[ -z $sid ]] || ! pane_runs "$pane" "$sid"; then
-    flog WARN "done: this pane does not run a registered agent's session" pane="$pane" session="${sid:-none}"
+    flog WARN "done: this pane does not run a registered agent's session" event=fleet.done.pane_unregistered pane="$pane" session="${sid:-none}"
     err "$pane does not run a registered agent's session (a fleet done retried after a timeout lands here: its report may already be delivered; see done-reports.tsv and the queue file's Running now)"
     exit 1
   fi
@@ -76,7 +80,7 @@ finish_now() { # NAME PANE SID
   [[ -e $REGISTRY ]] || { echo 0; return; }
   # finished.tsv must take the rows before panes.tsv gives them up.
   if ! : >>"$FINISHED"; then
-    flog ERROR "done: finished.tsv cannot be written; nothing changed" file="$FINISHED"
+    flog ERROR "done: finished.tsv cannot be written; nothing changed" event=fleet.done.not_recorded file="$FINISHED"
     return 1
   fi
   tmp=$(mktemp "$REGISTRY.XXXXXX") || return 1
@@ -92,9 +96,9 @@ finish_now() { # NAME PANE SID
       # finished.tsv refused them: they go back to panes.tsv (the lock is
       # still held), less the time column, and the run fails.
       if sed 's/\t[^\t]*$//' -- "$fin" >>"$REGISTRY"; then
-        flog ERROR "done: finished.tsv could not be written; the rows stay in panes.tsv" file="$FINISHED"
+        flog ERROR "done: finished.tsv could not be written; the rows stay in panes.tsv" event=fleet.done.not_recorded file="$FINISHED"
       else
-        flog ERROR "done: rows left panes.tsv and could not be written anywhere" rows="$(tr '\n' ';' <"$fin")"
+        flog ERROR "done: rows left panes.tsv and could not be written anywhere" event=fleet.done.rows_lost rows="$(tr '\n' ';' <"$fin")"
         cat -- "$fin" >&2
       fi
       rm -f -- "${fin:?}"
@@ -106,15 +110,15 @@ finish_now() { # NAME PANE SID
   rm -f -- "${fin:?}"
   echo "$moved"
 }
-# Sends the report and keeps its record (done-reports.tsv: time, name, pane, result).
+# Sends the report and keeps its record (done-reports.tsv: time, name, pane, result, report).
 deliver_report() {
   local orch got msg at
   msg="$label finished: $report"
   orch=$(orchestrator)
   at=$(date +%s)
   # Recorded before the send: a call the tool's timeout kills mid-send still leaves a row the doctor flags.
-  with_registry dr_append "$at" "$label" "$rpane" pending ||
-    flog ERROR "done: done-reports.tsv cannot be written" file="$DONE_REPORTS"
+  with_registry dr_append "$at" "$label" "$rpane" pending "$report" ||
+    flog ERROR "done: done-reports.tsv cannot be written" event=fleet.done.report_not_recorded file="$DONE_REPORTS"
   if [[ $orch =~ ^%[0-9]+$ && $orch == "${TMUX_PANE:-}" && ${TMUX:-} == *"/$FLEET_SOCK,"* ]]; then
     # The orchestrator closing an agent itself needs no message to itself.
     got=sent
@@ -126,13 +130,15 @@ deliver_report() {
   else
     got=no-orchestrator-pane
   fi
-  with_registry dr_set "$at" "$label" "$got" || flog ERROR "done: the report's result could not be recorded" result="$got"
+  with_registry dr_set "$at" "$label" "$got" || flog ERROR "done: the report's result could not be recorded" event=fleet.done.report_not_recorded result="$got"
   if [[ $got == sent || $got == queued ]]; then
-    flog INFO "done: report delivered to the orchestrator" name="$label" result="$got"
+    flog INFO "done: report delivered to the orchestrator" event=fleet.done.report_delivered name="$label" result="$got"
     [[ $orch == "${TMUX_PANE:-}" ]] || echo "report: $got"
+    with_registry dr_mark_delivered "$label" "$report" "$at" ||
+      flog ERROR "done: done-reports.tsv cannot be updated" event=fleet.done.report_not_recorded file="$DONE_REPORTS"
     return 0
   fi
-  flog WARN "done: report not delivered; written to the queue file" name="$label" result="$got"
+  flog WARN "done: report not delivered; written to the queue file" event=fleet.done.report_not_delivered name="$label" result="$got"
   if queue_note "$label" "$got" "$report"; then
     echo "report: $got; written to the queue file's Running now"
   else
@@ -147,10 +153,10 @@ if (( moved == 0 )); then
     deliver_report
     exit 0
   fi
-  flog WARN "done: no registered agent matched" name="${name:-}" pane="${pane:-}"
+  flog WARN "done: no registered agent matched" event=fleet.done.not_found name="${name:-}" pane="${pane:-}"
   err "no registered agent ${name:+named $name}${pane:+in $pane}"
   exit 1
 fi
-flog INFO "agent marked finished: its row left panes.tsv for finished.tsv" name="${name:-}" pane="${pane:-}" session="${sid:-}" rows="$moved"
+flog INFO "agent marked finished: its row left panes.tsv for finished.tsv" event=fleet.done.recorded name="${name:-}" pane="${pane:-}" session="${sid:-}" rows="$moved"
 echo "finished: ${name:-$pane} ($moved row$( (( moved > 1 )) && echo s)); it will not be relaunched"
 deliver_report
