@@ -7,25 +7,28 @@
 # usage: wslrewrite.sh <stage-name>   (a stage scripts/build-windows.sh --check has mirrored)
 set -uo pipefail
 name=${1:?stage name}
-[[ $name =~ ^klepsydra-build-[A-Za-z0-9._]+$ ]] || { echo "bad stage"; exit 2; }
+[[ $name =~ ^klepsydra-build-[A-Za-z0-9._]+$ ]] || { echo "bad stage: $name" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../.." && pwd)
-work=$(mktemp -d)
-# shellcheck source=fleet/tests/isolate.sh
-. "$repo/fleet/tests/isolate.sh" && isolate "$work" || exit 2 # never this machine's own fleet
-dir=$(mktemp -d "/mnt/c/Users/$USER/klepsydra-perf/wsl-rewrite.XXXXXX") || exit 2
-trap 'rm -rf -- "${work:?}" "${dir:?}"' EXIT
-mkdir -p "$work/team"
-printf '{"oauthAccount":{"accountUuid":"uuid-team","organizationType":"claude_team","organizationName":"Sample"}}\n' >"$work/team/.claude.json"
-
+# The Windows side first: isolate gives the rest another user and its own PATH.
 # shellcheck disable=SC2016  # PowerShell source: $env: must reach pwsh unexpanded.
 tools='$env:Path = "$env:USERPROFILE\.cargo\bin;" + $env:Path'
 timeout 600 powershell.exe -NoProfile -Command "$tools; cd 'C:\Users\\$USER\\$name\src-tauri'; cargo build -q --release -p klepsydra-fleet --example rewritten; exit \$LASTEXITCODE" </dev/null || exit 1
 exe=/mnt/c/Users/$USER/$name/src-tauri/target/release/examples/rewritten.exe
-coproc READER { timeout 120 "$exe" "$(wslpath -w "$dir")" | tr -d '\r'; }
+dir=$(mktemp -d "/mnt/c/Users/$USER/klepsydra-perf/wsl-rewrite.XXXXXX") || exit 2
+windir=$(wslpath -w "$dir")
+coproc READER { timeout 120 "$exe" "$windir"; }
+work=$(mktemp -d)
+trap 'rm -rf -- "${work:?}" "${dir:?}"' EXIT
+# shellcheck source=fleet/tests/isolate.sh
+. "$repo/fleet/tests/isolate.sh" && isolate "$work" || exit 2 # never this machine's own fleet
+mkdir -p "$work/team"
+printf '{"oauthAccount":{"accountUuid":"uuid-team","organizationType":"claude_team","organizationName":"Sample"}}\n' >"$work/team/.claude.json"
+
 look() { # sets seen
   echo >&"${READER[1]}"
-  IFS= read -r -t 20 seen <&"${READER[0]}" || { echo "the reader did not answer"; exit 1; }
+  IFS= read -r -t 20 seen <&"${READER[0]}" || { echo "the reader did not answer: $exe" >&2; exit 1; }
+  seen=${seen%$'\r'}
 }
 part() { [[ $seen =~ (^|\ )$1=([^ ]*) ]] && printf '%s' "${BASH_REMATCH[2]}"; }
 

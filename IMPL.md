@@ -1,10 +1,10 @@
 # IMPL: klepsydra main
 
 ## Branch perf/readers (#501): the app reads only the files that changed
-- **Slice**: `src-tauri/fleet/src/memo.rs` keeps each file's parsed value with its stamp; the scan and the usage readings go through it.
-- **Done**: main merged in; its behaviour kept (cleared cards, hidden accounts, the phone's routes).
-- **Next**: the readers main gained since 11-24, the writers' rules again, a WSL rewrite seen by Windows, fresh numbers, the PR text.
-- **Verify**: `(cd src-tauri && cargo test -p klepsydra-fleet --lib)`; `KLEPSYDRA_STAGE=klepsydra-build-readers bash scripts/build-windows.sh --check`.
+- **Slice**: `src-tauri/fleet/src/memo.rs` keeps each file's value with its stamp. The scan, usage, wrap-up, CI, health, what's new and list readers go through it; `docs/perf/2026-11-19-readers/README.md` lists every reader, why the others do not, and the numbers.
+- **Decided**: a folder is stamped by one listing; a file read by name by `Stamp::at`, which NTFS answers from the file itself, so a list written in place and held open is not served stale. The lists' watch still forces a read.
+- **Next**: PR #510: green CI; a fresh review, merge and install by the orchestrator, then `scripts/perf/io.ps1` on the installed app.
+- **Verify**: `(cd src-tauri && cargo test -p klepsydra-fleet --lib)`; `KLEPSYDRA_STAGE=klepsydra-build-readers bash scripts/build-windows.sh --check`; `mutate.py`, `winmutate.sh` and `wslrewrite.sh` in that folder.
 
 ## Branch feat/streams-compact (#1187): Compact in Streams is one line a stream
 - **Slice**: `SIZES.compact`, `lineSeat`, `emptyParts`, `endWord` and `busyTimes` in `calm.js` (pure, `fleet-calm.test.js`); `seatLines`, `speak`, `saysOf` and `addUnsaid` in `clock.js`; `.says` and `.is-lines` in `clock.css`. The picture AJ approved is the spec; its prototype and script are gone.

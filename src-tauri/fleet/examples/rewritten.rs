@@ -1,8 +1,8 @@
 //! What the app's readers see of files another system rewrites: for each line
 //! on stdin, one look at the data folder through readers held from the start,
-//! as the app holds them, and one line out. For
-//! `docs/perf/2026-11-19-readers/wslrewrite.sh`, which writes from WSL while
-//! this runs natively on Windows.
+//! as the app holds them, and one line out. The rewrite script in
+//! `docs/perf/2026-11-19-readers/` writes from Linux while this runs natively
+//! on Windows.
 //! `cargo run --release --example rewritten -- <data folder>`
 
 #![expect(

@@ -1,0 +1,14 @@
+ok   nothing changed, files opened since the last look: read none
+ok   session, first text: read aaaa
+ok   session, length and write time as before: read 733 bytes, written 2026-12-01 12:00:00.000000000 -0500
+ok   session, second text at the next look: read bbbb
+ok   gauge, first text: read 41
+ok   gauge, length and write time as before: read 254 bytes, written 2026-12-01 12:00:00.000000000 -0500
+ok   gauge, second text at the next look: read 42
+ok   list, first text: read aaaa
+ok   list, length and write time as before: read 5 bytes, written 2026-12-01 12:00:00.000000000 -0500
+ok   list, second text at the next look: read bbbb
+ok   gauge, two writes of one length in one second: read yes
+ok   gauge, the first of them, then the second: read 43 44
+     list, written in place and still held open: read cccc
+ok   list, once its writer closed: read cccc

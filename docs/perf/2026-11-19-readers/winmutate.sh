@@ -4,9 +4,9 @@
 # usage: winmutate.sh <stage-name>
 set -uo pipefail
 name=${1:?stage name}
-[[ $name =~ ^klepsydra-build-[A-Za-z0-9._-]+$ ]] || { echo bad stage; exit 2; }
+[[ $name =~ ^klepsydra-build-[A-Za-z0-9._-]+$ ]] || { echo "bad stage: $name" >&2; exit 2; }
 memo=/mnt/c/Users/ajbar/$name/src-tauri/fleet/src/memo.rs
-[[ -f $memo ]] || { echo "no $memo"; exit 2; }
+[[ -f $memo ]] || { echo "no $memo" >&2; exit 2; }
 # shellcheck disable=SC2016  # PowerShell source: $env: must reach pwsh unexpanded.
 tools='$env:Path = "$env:USERPROFILE\.cargo\bin;" + $env:Path'
 run() {
@@ -27,7 +27,7 @@ orig=$(cat "$memo")
 # Put the file back however the script ends (a timeout included).
 trap 'printf "%s\n" "$orig" >"$memo"' EXIT
 trap "exit 143" TERM INT
-run || { echo "baseline fails"; exit 1; }
+run || { echo "baseline fails: $name" >&2; exit 1; }
 echo "baseline: pass"
 for m in "${muts[@]}"; do
   IFS='|' read -r what old new <<<"${m//\\|/$'\x01'}" # \| is a bar in the code
