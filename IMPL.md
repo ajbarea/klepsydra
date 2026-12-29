@@ -1,5 +1,15 @@
 # IMPL: klepsydra main
 
+## Branch fix/split-stays-1249 (#1249): Split stays on until the user turns it off
+- **Slice**: `src-tauri/fleet/src/splitkeep.rs` holds the rules, free of Tauri and Windows: `Keeper` (off, on, trying, waiting), `Act` (the only things that save `wall_split`), `Host` (the windows, prefs.json, the page). `split.rs` `Desktop` is the real host; its watchers tell `Event::Left { by_user }`, `Snapped` and `Back`. The page follows `split_subscribe` alone (`split.js`).
+- **Decided**: a click that cannot split keeps the choice and tries on, as a failure never writes it; so a click while it tries is off, and one while it waits tries again.
+  Minimizing or maximizing a window is the user's, closing or hiding one is not. A move with the screens changed since the split is Windows', unless the window is in a drag.
+  In use: the window in front is one of the two and had input in the last 2 s, or one is being dragged (`GetLastInputInfo`, `GetGUIThreadInfo`). No keyboard hook.
+  A terminal that opens later gives another minute, however late. A split taken apart within 10 s of landing goes on with the same minute, so a program that moves windows is not fought for longer.
+- **Not in it**: the meter's saved place has a like fault (#1254).
+- **Verify**: `(cd src-tauri && cargo test -p klepsydra-fleet --lib splitkeep)`; `node --test src/fleet-split.test.js`; `KLEPSYDRA_STAGE=klepsydra-build-split_stays fleet heavy bash scripts/build-windows.sh --check` (its windows are the tests' own); `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py split_toggle`.
+- **Next**: review rounds, `make pre-push`, the PR; the orchestrator installs and looks.
+
 ## Branch feat/doctor-tells (#1223, #1247, #963): the orchestrator hears of a new warning by itself
 - **Slice**: `report()` in `fleet/doctor.sh` takes `who=`, `do=` and `about=`; `fleet/doctor_tell.py` holds what is new, what was told and what is put off; `orch_tell` in `fleet/lib.sh` is the one way to his pane, shared with the briefing sync; `fleet/guard_behind.py` tells whether the installed guard lacks a commit that can change a verdict; `failed_units_check` names failed user units.
 - **Decided**: only the run that writes the wall's own report tells. Two runs in a row to tell, two to end (Prometheus' `for` and `keep_firing_for`).

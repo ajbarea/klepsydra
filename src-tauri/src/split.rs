@@ -1,13 +1,17 @@
 //! Split mode: the wall on the left half of its monitor's work area, the
-//! `fleet` Windows Terminal window on the right. Off by default; the wall's
-//! toggle turns it on, and prefs.json remembers it as `wall_split` (written
-//! true only once a split lands). Turning it off puts both windows back where
-//! they were. While on, a watcher turns it off as soon as either window leaves
-//! its half, leaving both where they are; while off, another turns it on once
-//! AJ snaps both into those halves himself, moving nothing. The
-//! arithmetic is `geometry`'s; the win32 calls here stay thin.
+//! `fleet` Windows Terminal window on the right. Off by default; prefs.json
+//! remembers the user's choice as `wall_split`, and only an act of theirs
+//! writes it: the toggle, both windows snapped into those halves by hand
+//! (nothing moves then), or a window moved out of them (both stay where they
+//! are). A split that cannot be made, or that a closing window or a changed
+//! screen took apart, stays chosen and is tried again: when, is
+//! `klepsydra_fleet::splitkeep`'s. Turning it off puts both windows back where
+//! they were. The arithmetic is `geometry`'s; the win32 calls here stay thin.
 
 use crate::geometry::Rect;
+use klepsydra_fleet::splitkeep::Mode;
+#[cfg(windows)]
+use klepsydra_fleet::splitkeep::{Act, Host, Keeper, Look, Pair, Turn};
 use serde_json::{Map, Value};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -18,13 +22,14 @@ pub const SPLIT_KEY: &str = "wall_split";
 /// The wall's note when no Windows Terminal tab is titled `FLEET_TAB`.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub const NOT_OPEN: &str =
-    "The fleet terminal is not open, so nothing moved. Open it with + (New session), then turn Split on.";
+    "The fleet terminal is not open, so nothing moved. Open it with + (New session) and Split follows.";
 
 /// The note when a Windows Terminal window hides its tabs, so the fleet tab
 /// may be among them.
 #[cfg_attr(not(windows), allow(dead_code))]
-const HIDDEN: &str = "Windows Terminal is hiding its tabs (full screen or focus mode), so the fleet terminal could not be found and nothing moved. Show the tabs, then turn Split on.";
+const HIDDEN: &str = "Windows Terminal is hiding its tabs (full screen or focus mode), so the fleet terminal could not be found and nothing moved. Show the tabs: Split tries again for a minute.";
 
+#[cfg(not(windows))]
 const WINDOWS_ONLY: &str = "Split mode works on Windows only.";
 
 /// The note for a failed lookup of the fleet terminal.
@@ -59,10 +64,13 @@ fn changed(since: &mut Option<Instant>, on: bool, now: Instant) -> Option<Option
     Some(began.map(|at| now.saturating_duration_since(at)))
 }
 
-/// Log that split went on or off, once a change. `by` says what did it;
-/// `window` and `how`, which window left it and how.
+/// Which window left the split, how, and how long (ms) after the user's last
+/// input: a window that moved long after it was not moved by them.
+type Gone<'a> = (&'a str, &'a str, Option<u32>);
+
+/// Log that split went on or off, once a change. `by` says what did it.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn went(on: bool, by: &str, left: Option<(&str, &str)>) {
+fn went(on: bool, by: &str, left: Option<Gone>) {
     use klepsydra_fleet::logfmt::{event, ms, Kv};
     let mut since = ON_SINCE.lock().unwrap_or_else(|e| e.into_inner());
     let Some(was_on) = changed(&mut since, on, Instant::now()) else {
@@ -70,8 +78,9 @@ fn went(on: bool, by: &str, left: Option<(&str, &str)>) {
     };
     drop(since);
     let mut kv: Vec<(&str, Kv)> = vec![("on", on.into()), ("by", by.into())];
-    if let Some((window, how)) = left {
+    if let Some((window, how, idle)) = left {
         kv.extend([("window", window.into()), ("how", how.into())]);
+        kv.extend(idle.map(|ms| ("input_ago_ms", ms.into())));
     }
     kv.extend(was_on.map(|d| ("duration_ms", ms(d).into())));
     let said = format_args!("split: {}, by {by}", if on { "on" } else { "off" });
@@ -79,160 +88,183 @@ fn went(on: bool, by: &str, left: Option<(&str, &str)>) {
     event(log::Level::Info, module_path!(), name, &kv, said);
 }
 
-/// The saved choice, or an error off Windows, where the wall hides the toggle.
+/// The wall loaded: a saved split is made, or an error off Windows, where the
+/// wall hides the toggle. Off the main thread, which placing the wall waits for.
 #[tauri::command]
-pub fn get_split_mode(app: tauri::AppHandle) -> Result<bool, String> {
-    if cfg!(windows) {
-        let on = split_of(crate::read_prefs(&app).as_ref());
-        // Saved off: Split turns on when AJ snaps the windows himself.
-        #[cfg(windows)]
-        if !on {
-            watch_for_snap(&app);
-        }
-        Ok(on)
-    } else {
+pub async fn get_split_mode(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(move || {
+            let saved = split_of(crate::read_prefs(&app).as_ref());
+            keep_trying(keeper(&app).loaded(saved));
+        })
+        .await
+        .map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
         Err(WINDOWS_ONLY.into())
     }
 }
 
 #[cfg(windows)]
-fn wall_hwnd(app: &tauri::AppHandle) -> Option<isize> {
-    use tauri::Manager;
-    let wall = app.get_webview_window(crate::fleet::WALL)?;
-    Some(wall.hwnd().ok()?.0 as isize)
+static KEEPER: std::sync::OnceLock<Keeper<Desktop>> = std::sync::OnceLock::new();
+
+/// The app's one keeper; made with what the watchers tell it.
+#[cfg(windows)]
+fn keeper(app: &tauri::AppHandle) -> &'static Keeper<Desktop> {
+    KEEPER.get_or_init(|| {
+        let to = app.clone();
+        win::when_seen(move |seen| match seen {
+            win::Event::Left { by_user } => keep_trying(keeper(&to).left(by_user)),
+            win::Event::Snapped(pair) => keeper(&to).snapped(pair),
+            win::Event::Back => keep_trying(keeper(&to).back()),
+        });
+        Keeper::new(Desktop(app.clone()))
+    })
 }
 
-/// What the watchers do when a window leaves the split or both are snapped
-/// into it: set together, so a split AJ made by hand turns off as one the
-/// toggle made does.
+/// Run a turn of trying, if there is one, on a thread of its own.
 #[cfg(windows)]
-fn callbacks(app: &tauri::AppHandle) {
-    let to = app.clone();
-    win::when_left(move || turned_off(&to));
-    let to = app.clone();
-    win::when_snapped(move |wall, terminal| turned_on(&to, wall, terminal));
-}
-
-/// While split is off, watch for AJ snapping both windows into it.
-#[cfg(windows)]
-fn watch_for_snap(app: &tauri::AppHandle) {
-    let Some(wall) = wall_hwnd(app) else {
+fn keep_trying(turn: Option<Turn>) {
+    let (Some(turn), Some(keeper)) = (turn, KEEPER.get()) else {
         return;
     };
-    callbacks(app);
-    win::watch_for_snap(wall);
+    let spawned = std::thread::Builder::new()
+        .name("split-try".into())
+        .spawn(move || {
+            win::physical_pixels();
+            keeper.run(turn);
+        });
+    if let Err(e) = spawned {
+        log::warn!(event = "klepsydra.split.not_tried"; "split: not tried again by itself: {e}");
+    }
 }
 
-/// AJ snapped both windows into the split: saved on, the wall told, and the
-/// split watched from now on as one klepsydra made. Nothing moves.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn turned_on(app: &tauri::AppHandle, wall: isize, terminal: isize) {
-    use tauri::Manager;
-    crate::write_pref(app, SPLIT_KEY, Value::Bool(true));
-    let follow = app.state::<Follow>();
-    let channel = follow.0.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(c) = channel.as_ref() {
-        if c.send(serde_json::json!({ "on": true })).is_err() {
-            log::warn!(
-                event = "klepsydra.split.not_told";
-                "split: on, but the wall did not hear it; its toggle shows off until it reloads"
-            );
+/// The two windows, prefs.json and the wall's page, for the keeper.
+#[cfg(windows)]
+struct Desktop(tauri::AppHandle);
+
+#[cfg(windows)]
+impl Desktop {
+    fn wall(&self) -> Result<isize, String> {
+        use tauri::Manager;
+        let wall = self.0.get_webview_window(crate::fleet::WALL);
+        let hwnd = wall.ok_or("The wall is not open.")?.hwnd();
+        Ok(hwnd.map_err(|e| e.to_string())?.0 as isize)
+    }
+}
+
+#[cfg(windows)]
+impl Host for Desktop {
+    fn look(&self) -> Look {
+        self.wall().map_or_else(Look::Not, win::look)
+    }
+    fn place(&self) -> Result<(), String> {
+        win::split(self.wall()?)
+    }
+    fn hold(&self, (wall, terminal): Pair) {
+        win::watch_split(wall, terminal);
+    }
+    fn put_back(&self) {
+        if let Ok(wall) = self.wall() {
+            win::unsplit(wall);
         }
     }
-    drop(channel);
-    #[cfg(windows)]
-    win::watch_split(wall, terminal);
-    #[cfg(not(windows))]
-    let _ = (wall, terminal);
+    fn watch(&self, chosen: bool) {
+        if let Ok(wall) = self.wall() {
+            win::watch_for_snap(wall, chosen);
+        }
+    }
+    /// The one place that writes the saved choice: it takes an act of the user.
+    fn save(&self, act: Act) -> bool {
+        let Desktop(app) = self;
+        crate::write_pref(app, SPLIT_KEY, Value::Bool(act.on()))
+    }
+    fn tell(&self, mode: Mode, by: &str) {
+        use tauri::Manager;
+        match mode {
+            Mode::On | Mode::Off => went(mode == Mode::On, by, None),
+            Mode::Trying | Mode::Waiting => {
+                let word = mode.word();
+                log::info!(event = "klepsydra.split.chosen", mode = word, by = by; "split: chosen, not made yet: {word}, by {by}");
+            }
+        }
+        self.0.state::<Follow>().tell(mode);
+    }
+    fn failed(&self, why: &str) {
+        log::warn!(event = "klepsydra.split.failed"; "split: not made: {why}");
+    }
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+    fn pause(&self, how_long: Duration) {
+        std::thread::sleep(how_long);
+    }
 }
 
-/// The wall's end of the split: told when a window left it. One window, the
-/// wall, so the newest subscription replaces the last.
+/// The wall's end of the split: told what Split is as it changes, and once as
+/// it subscribes. One window, the wall, so the newest subscription replaces
+/// the last.
 #[derive(Default)]
-pub struct Follow(Mutex<Option<Channel<Value>>>);
+pub struct Follow(Mutex<(Option<Channel<Value>>, Option<&'static str>)>);
+
+impl Follow {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn tell(&self, mode: Mode) {
+        let mut to = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        to.1 = Some(mode.word());
+        let sent = to.0.as_ref().map(|c| c.send(said(mode.word())));
+        if let Some(Err(e)) = sent {
+            log::warn!(event = "klepsydra.split.not_told"; "split: the wall did not hear that it is {}: {e}", mode.word());
+        }
+    }
+}
+
+fn said(word: &str) -> Value {
+    serde_json::json!({ "split": word })
+}
 
 #[tauri::command]
 pub fn split_subscribe(follow: tauri::State<'_, Follow>, on_message: Channel<Value>) {
-    *follow.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(on_message);
+    let mut to = follow.0.lock().unwrap_or_else(|e| e.into_inner());
+    let now = to.1.unwrap_or(Mode::Off.word());
+    let _ = on_message.send(said(now)); // a page that has gone hears the next one
+    to.0 = Some(on_message);
 }
 
-/// A window left the split, so it is off: saved off and the wall told.
-/// Nothing is put back; both windows stay where AJ put them, and snapping
-/// them back turns it on again.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn turned_off(app: &tauri::AppHandle) {
-    use tauri::Manager;
-    crate::write_pref(app, SPLIT_KEY, Value::Bool(false));
-    let follow = app.state::<Follow>();
-    let channel = follow.0.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(c) = channel.as_ref() {
-        if c.send(serde_json::json!({ "on": false })).is_err() {
-            log::warn!(
-                event = "klepsydra.split.not_told";
-                "split: off, but the wall did not hear it; its toggle shows on until it reloads"
-            );
-        }
-    }
-    drop(channel);
-    #[cfg(windows)]
-    watch_for_snap(app);
-}
-
-/// Stop watching before klepsydra exits: Tauri hides every window on its way
-/// out, which would read as the wall closed and save split off.
+/// Stop trying and watching before klepsydra exits: Tauri hides every window
+/// on its way out, which would read as the wall closed.
 pub fn quitting() {
     #[cfg(windows)]
-    win::stop_watching();
+    {
+        if let Some(keeper) = KEEPER.get() {
+            keeper.stop();
+        }
+        win::stop_watching();
+    }
     went(false, "quitting", None);
 }
 
 /// Split (`on`) or put both windows back. The windows and the toggle show it,
-/// so words come back only when the choice was not saved. Off the main thread,
-/// as Jump is: UI Automation lists every top-level window, the wall's own
-/// among them.
+/// so words come back only when the choice was not saved, or why no split could
+/// be made: it stays chosen then, and is tried again. Off the main thread, as
+/// Jump is: UI Automation lists every top-level window, the wall's own among
+/// them.
 #[tauri::command]
 pub async fn set_split_mode(app: tauri::AppHandle, on: bool) -> Result<String, String> {
     #[cfg(windows)]
     {
-        use tauri::Manager;
-        let wall = app
-            .get_webview_window(crate::fleet::WALL)
-            .ok_or("The wall is not open.")?;
-        let hwnd = wall.hwnd().map_err(|e| e.to_string())?.0 as isize;
-        callbacks(&app);
-        // The wall asks for a saved split when it opens, as the toggle does.
-        let saved = split_of(crate::read_prefs(&app).as_ref());
-        let said = tauri::async_runtime::spawn_blocking(move || {
-            if on {
-                win::split(hwnd)
-            } else {
-                win::unsplit(hwnd);
-                Ok(())
+        tauri::async_runtime::spawn_blocking(move || match keeper(&app).toggled(on) {
+            Ok(kept) => Ok(save_note(kept)),
+            Err((why, turn)) => {
+                keep_trying(Some(turn));
+                Err(why)
             }
         })
         .await
-        .map_err(|e| format!("Could not split: {e}"))
-        .and_then(|said| said);
-        match &said {
-            Ok(_) => went(
-                on,
-                if on && saved {
-                    "saved choice"
-                } else {
-                    "toggle"
-                },
-                None,
-            ),
-            Err(e) => {
-                log::warn!(event = "klepsydra.split.failed"; "split: not made: {e}");
-                went(false, "a failed split", None);
-            }
-        }
-        let kept = crate::write_pref(&app, SPLIT_KEY, Value::Bool(saved_on(on, said.is_ok())));
-        if !saved_on(on, said.is_ok()) {
-            watch_for_snap(&app);
-        }
-        said.map(|()| save_note(kept))
+        .map_err(|e| format!("Could not split: {e}"))?
     }
     #[cfg(not(windows))]
     {
@@ -250,15 +282,6 @@ fn save_note(kept: bool) -> String {
     } else {
         "prefs.json could not be saved, so a restart brings Split back as it was before.".into()
     }
-}
-
-/// The choice to save after a call to split (`on`) or not: on only once a
-/// split has landed, so a saved on that fails when the wall opens (the
-/// terminal not open) is not tried again, and its note not repeated, at every
-/// open.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn saved_on(on: bool, landed: bool) -> bool {
-    on && landed
 }
 
 /// The split's moves in order, as (window, visible frame, stacked under):
@@ -341,23 +364,26 @@ const DRIFT_PX: i32 = 4;
 #[cfg_attr(not(windows), allow(dead_code))]
 const SNAP_PX: i32 = 8;
 
+/// Whether visible frame `f` sits on `half`, each edge within `SNAP_PX`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn on_half(f: Rect, half: Rect) -> bool {
+    [
+        (f.x, half.x),
+        (f.y, half.y),
+        (f.right(), half.right()),
+        (f.bottom(), half.bottom()),
+    ]
+    .iter()
+    .all(|(a, b)| (a - b).abs() <= SNAP_PX)
+}
+
 /// Whether visible frames `wall` and `terminal` sit as Split places them in
-/// `work`: the wall on the left half, the terminal on the right, each edge
-/// within `SNAP_PX`. A reversed or uneven snap is not the split.
+/// `work`: the wall on the left half, the terminal on the right. A reversed or
+/// uneven snap is not the split.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn in_split(work: Rect, wall: Rect, terminal: Rect) -> bool {
     let (left, right) = crate::geometry::halves(work);
-    let near = |f: Rect, half: Rect| {
-        [
-            (f.x, half.x),
-            (f.y, half.y),
-            (f.right(), half.right()),
-            (f.bottom(), half.bottom()),
-        ]
-        .iter()
-        .all(|(a, b)| (a - b).abs() <= SNAP_PX)
-    };
-    near(wall, left) && near(terminal, right)
+    on_half(wall, left) && on_half(terminal, right)
 }
 
 /// Whether a settled look at the windows turns split on: they are in the
@@ -418,6 +444,43 @@ fn left(held: Rect, seen: Seen) -> Option<Left> {
     }
 }
 
+/// Whether the user took a window out of the split, given how it left. One that
+/// closed or was hidden may come back, and as a screen comes, goes or changes
+/// size, Windows moves, maximizes and minimizes windows itself: not while one
+/// is `dragged`, though.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn by_user(how: Left, same_screens: bool, dragged: bool) -> bool {
+    match how {
+        Left::Closed | Left::Hidden => false,
+        Left::Minimized | Left::Maximized | Left::Moved => dragged || same_screens,
+    }
+}
+
+/// How long (ms) after the last key or mouse input a window the user has in
+/// front counts as in use.
+#[cfg_attr(not(windows), allow(dead_code))]
+const IN_USE_MS: u32 = 2000;
+
+/// Whether the user is moving one of `windows` (`dragged`, 0 for none), or has
+/// one in `front` and typed or used the mouse just now (`idle`, ms ago).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn in_use(windows: [isize; 2], dragged: isize, front: isize, idle: Option<u32>) -> bool {
+    windows.contains(&dragged)
+        || (windows.contains(&front) && idle.is_some_and(|ms| ms < IN_USE_MS))
+}
+
+/// How long (ms) ago the tick `last` was at the tick `now`. Ticks wrap after 49
+/// days, and an input's may lie a little ahead (GetLastInputInfo).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn ticks_since(now: u32, last: u32) -> u32 {
+    let d = now.wrapping_sub(last);
+    if d > u32::MAX / 2 {
+        0
+    } else {
+        d
+    }
+}
+
 impl Left {
     /// Its word in the log.
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -443,24 +506,31 @@ fn give_focus_back(before: isize, after: isize, moved: isize) -> bool {
 #[cfg(windows)]
 mod win {
     use super::{
-        give_focus_back, in_split, left, lookup_error, moves, put_back_activates, quiet_show,
-        restore_placement, snapped, terminal_pos_flags, wall_pos_flags, Seen,
+        by_user, give_focus_back, in_split, in_use, left, lookup_error, moves, on_half,
+        put_back_activates, quiet_show, restore_placement, snapped, terminal_pos_flags,
+        ticks_since, wall_pos_flags, Left, Look, Pair, Seen,
     };
-    use crate::geometry::{frame_insets, widen, Insets, Rect};
+    use crate::geometry::{frame_insets, halves, widen, Insets, Rect};
     use std::sync::Mutex;
+    use windows::core::BOOL;
     use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
     use windows::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO,
+        MONITOR_DEFAULTTONEAREST,
     };
+    use windows::Win32::System::SystemInformation::GetTickCount;
     use windows::Win32::UI::HiDpi::{
         GetAwarenessFromDpiAwarenessContext, GetThreadDpiAwarenessContext,
+        SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
         DPI_AWARENESS_PER_MONITOR_AWARE,
     };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetClassNameW, GetForegroundWindow, GetWindowPlacement, GetWindowRect, IsIconic, IsWindow,
-        IsZoomed, SendMessageTimeoutW, SetForegroundWindow, SetWindowPlacement, SetWindowPos,
-        SET_WINDOW_POS_FLAGS, SMTO_ABORTIFHUNG, WINDOWPLACEMENT, WINDOWPLACEMENT_FLAGS, WM_NULL,
+        GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowPlacement, GetWindowRect,
+        IsIconic, IsWindow, IsZoomed, SendMessageTimeoutW, SetForegroundWindow, SetWindowPlacement,
+        SetWindowPos, GUITHREADINFO, GUI_INMOVESIZE, SET_WINDOW_POS_FLAGS, SMTO_ABORTIFHUNG,
+        WINDOWPLACEMENT, WINDOWPLACEMENT_FLAGS, WM_NULL,
     };
 
     const HUNG: &str = "The fleet terminal is not responding, so nothing moved.";
@@ -538,17 +608,95 @@ mod win {
         }
     }
 
-    /// The work area (the monitor less the taskbar) of the monitor `h` is on.
-    fn work_area(h: HWND) -> Result<Rect, String> {
+    /// A monitor's bounds and its work area (less the taskbar).
+    fn monitor(m: HMONITOR) -> Option<(Rect, Rect)> {
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
             ..Default::default()
         };
-        let monitor = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) };
-        if unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
-            Ok(rect(info.rcWork))
+        unsafe { GetMonitorInfoW(m, &mut info) }
+            .as_bool()
+            .then(|| (rect(info.rcMonitor), rect(info.rcWork)))
+    }
+
+    /// The work area of the monitor `h` is on.
+    fn work_area(h: HWND) -> Result<Rect, String> {
+        monitor(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) })
+            .map(|(_, work)| work)
+            .ok_or_else(|| "Could not read the wall's monitor.".into())
+    }
+
+    /// Every monitor's bounds and work area now.
+    type Screens = Vec<(Rect, Rect)>;
+
+    fn screens() -> Screens {
+        unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, to: LPARAM) -> BOOL {
+            let all = unsafe { &mut *(to.0 as *mut Screens) };
+            all.extend(monitor(m));
+            BOOL(1)
+        }
+        let mut all = Screens::new();
+        let to = LPARAM(&mut all as *mut Screens as isize);
+        let _ = unsafe { EnumDisplayMonitors(None, None, Some(each), to) };
+        all
+    }
+
+    /// The window being dragged or resized on `thread` (0: the foreground's).
+    fn dragged(thread: u32) -> isize {
+        let mut info = GUITHREADINFO {
+            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        let read = unsafe { GetGUIThreadInfo(thread, &mut info) }.is_ok();
+        if read && info.flags.contains(GUI_INMOVESIZE) {
+            info.hwndMoveSize.0 as isize
         } else {
-            Err("Could not read the wall's monitor.".into())
+            0
+        }
+    }
+
+    /// How long ago (ms) the user last pressed a key or used the mouse.
+    pub fn idle_ms() -> Option<u32> {
+        let mut last = LASTINPUTINFO {
+            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+            ..Default::default()
+        };
+        unsafe { GetLastInputInfo(&mut last) }
+            .as_bool()
+            .then(|| ticks_since(unsafe { GetTickCount() }, last.dwTime))
+    }
+
+    /// This thread sees every window in physical pixels, whatever the process's
+    /// awareness: the frames and work areas compared agree only in those.
+    pub fn physical_pixels() {
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    }
+
+    /// What a try finds. The user hid, minimized or maximized the wall: it is
+    /// left so.
+    pub fn look(wall: isize) -> Look {
+        if let Err(e) = per_monitor_aware() {
+            return Look::Not(e);
+        }
+        let w = seen(hwnd(wall));
+        if !w.exists || !w.visible || w.iconic || w.zoomed {
+            return Look::Not("The wall is closed, minimized or maximized.".into());
+        }
+        match crate::jump::fleet_window_quiet() {
+            Ok(terminal) => look_at(wall, terminal),
+            Err(e) => Look::Not(lookup_error(e)),
+        }
+    }
+
+    fn look_at(wall: isize, terminal: isize) -> Look {
+        if in_split_now(wall, terminal) {
+            Look::InPlace((wall, terminal))
+        } else if !responds(hwnd(terminal)) {
+            Look::Not(HUNG.into())
+        } else if in_use([wall, terminal], dragged(0), foreground(), idle_ms()) {
+            Look::Busy
+        } else {
+            Look::Free
         }
     }
 
@@ -726,6 +874,10 @@ mod win {
         let generation = watch::disarm();
         per_monitor_aware()?;
         let terminal = crate::jump::fleet_window().map_err(lookup_error)?;
+        place_both(generation, wall, terminal)
+    }
+
+    fn place_both(generation: u64, wall: isize, terminal: isize) -> Result<(), String> {
         let (w, t) = (hwnd(wall), hwnd(terminal));
         let work = work_area(w)?;
         // Both read before either is kept, so a failed read keeps nothing.
@@ -756,25 +908,25 @@ mod win {
         restore(take(), wall);
     }
 
-    pub use watch::{when_left, when_snapped};
+    pub use watch::{when_seen, Event};
 
     pub fn stop_watching() {
         watch::quit();
     }
 
-    /// While split is off: watch for AJ snapping the wall and the fleet
-    /// terminal into the split himself (`watch::arm_snap`).
-    pub fn watch_for_snap(wall: isize) {
+    /// While there is no split: watch for the user making it by hand and, while
+    /// it is `chosen`, for what [`watch::Chosen`] says.
+    pub fn watch_for_snap(wall: isize, chosen: bool) {
         let generation = watch::disarm();
         watch::arm_snap(
             generation,
             wall,
+            chosen,
             Box::new(|| crate::jump::fleet_window_quiet().ok()),
         );
     }
 
-    /// Watch a split AJ made himself, as one klepsydra made: nothing is saved
-    /// to put back, so turning it off later moves nothing.
+    /// Watch windows that stand in the split already, as ones klepsydra placed.
     pub fn watch_split(wall: isize, terminal: isize) {
         let generation = watch::disarm();
         watch::arm(generation, wall, terminal);
@@ -812,14 +964,15 @@ mod win {
 
     /// The watcher: while split is on, a thread of its own hooks the two
     /// windows' location, show-state and destroy events (SetWinEventHook, out
-    /// of context, so the UI thread never wakes for them) and turns split off
-    /// the moment either leaves its half. Each split or unsplit starts a new
-    /// generation, which ends the last watcher, so the app's own moves are
-    /// never seen as AJ's.
+    /// of context, so the UI thread never wakes for them) and tells the moment
+    /// either leaves its half, and whether the user did it. Each split or
+    /// unsplit starts a new generation, which ends the last watcher, so the
+    /// app's own moves are never seen as the user's.
     mod watch {
         use super::{
-            exists, hwnd, in_split_now, is_terminal, left, per_monitor_aware, saved, seen, snapped,
-            Rect,
+            by_user, dragged, exists, halves, hwnd, idle_ms, in_split_now, is_terminal, left,
+            on_half, per_monitor_aware, physical_pixels, saved, screens, seen, snapped, work_area,
+            Left, Pair, Rect, Screens,
         };
         use std::cell::{Cell, RefCell};
         use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -859,21 +1012,30 @@ mod win {
             QUITTING.store(true, Ordering::SeqCst);
             disarm();
         }
-        type OnLeft = Box<dyn Fn() + Send + Sync>;
-        static ON_LEFT: OnceLock<OnLeft> = OnceLock::new();
 
-        /// Set once what to do when a window leaves the split.
-        pub fn when_left(f: impl Fn() + Send + Sync + 'static) {
-            let _ = ON_LEFT.set(Box::new(f));
+        /// What a watcher sees.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Event {
+            /// A window left the split, or, with no split made yet, its half.
+            Left { by_user: bool },
+            /// The user snapped both windows into the split.
+            Snapped(Pair),
+            /// The wall or a terminal the split waits for shows again.
+            Back,
         }
 
-        type OnSnapped = Box<dyn Fn(isize, isize) + Send + Sync>;
-        static ON_SNAPPED: OnceLock<OnSnapped> = OnceLock::new();
+        type OnSeen = Box<dyn Fn(Event) + Send + Sync>;
+        static ON_SEEN: OnceLock<OnSeen> = OnceLock::new();
 
-        /// Set once what to do when AJ snaps both windows into the split
-        /// (given the wall and the terminal).
-        pub fn when_snapped(f: impl Fn(isize, isize) + Send + Sync + 'static) {
-            let _ = ON_SNAPPED.set(Box::new(f));
+        /// Set once what to do with an [`Event`].
+        pub fn when_seen(f: impl Fn(Event) + Send + Sync + 'static) {
+            let _ = ON_SEEN.set(Box::new(f));
+        }
+
+        fn tell(event: Event) {
+            if let Some(f) = ON_SEEN.get() {
+                f(event);
+            }
         }
 
         /// How long (ms) both windows must sit still after a move before the
@@ -882,6 +1044,75 @@ mod win {
         const SNAP_SETTLE_MS: u32 = 1000;
 
         type Find = Box<dyn Fn() -> Option<isize> + Send>;
+
+        /// The windows that stand in their halves: who, the handle, the frame.
+        type Stood = Vec<(&'static str, isize, Rect)>;
+
+        /// While the split is chosen but not made: what the user could still take
+        /// out of it, and what could come back to it.
+        struct Chosen {
+            stood: Stood,
+            screens: Screens,
+            /// The wall or the terminal was gone at the last look.
+            missing: bool,
+            /// A terminal window showed since then. Its fleet tab may get its
+            /// title only later, so it is not asked for one.
+            shown: bool,
+        }
+
+        impl Chosen {
+            fn new(wall: isize, terminal: Option<isize>) -> Self {
+                Chosen {
+                    stood: stood(wall, terminal),
+                    screens: screens(),
+                    missing: missing(wall, terminal),
+                    shown: false,
+                }
+            }
+
+            /// The windows have sat still: a window the user took out of its
+            /// half, or one that came back.
+            fn settled(&mut self, wall: isize, terminal: Option<isize>) -> Option<Found> {
+                let (missing, screens) = (missing(wall, terminal), screens());
+                let shown = std::mem::take(&mut self.shown);
+                let back = shown || (std::mem::replace(&mut self.missing, missing) && !missing);
+                if screens != self.screens {
+                    self.stood = stood(wall, terminal);
+                    self.screens = screens;
+                } else if let Some((who, how)) = self.stood.iter().find_map(|(who, h, at)| {
+                    let how = left(*at, seen(hwnd(*h)))?;
+                    by_user(how, true, false).then_some((*who, how))
+                }) {
+                    return Some(Found::TakenOut(who, how));
+                }
+                back.then_some(Found::Back)
+            }
+        }
+
+        fn missing(wall: isize, terminal: Option<isize>) -> bool {
+            terminal.is_none() || !seen(hwnd(wall)).visible
+        }
+
+        fn stood(wall: isize, terminal: Option<isize>) -> Stood {
+            let on = |who, h: isize, right: bool| {
+                let s = seen(hwnd(h));
+                let at = s.frame.filter(|_| s.visible && !s.iconic && !s.zoomed)?;
+                let (l, r) = halves(work_area(hwnd(h)).ok()?);
+                on_half(at, if right { r } else { l }).then_some((who, h, at))
+            };
+            let terminal = terminal.and_then(|t| on(TERMINAL, t, true));
+            on(WALL, wall, false).into_iter().chain(terminal).collect()
+        }
+
+        /// What a settled look finds.
+        enum Found {
+            Snapped(Pair),
+            TakenOut(&'static str, Left),
+            Back,
+        }
+
+        const WALL: &str = "the wall";
+        const TERMINAL: &str = "the fleet terminal";
 
         struct Snap {
             generation: u64,
@@ -899,6 +1130,8 @@ mod win {
             any: Vec<HWINEVENTHOOK>,
             /// Whether the windows were in the split at the last look.
             was: bool,
+            /// None while split is off.
+            chosen: Option<Chosen>,
         }
 
         thread_local! {
@@ -1010,6 +1243,9 @@ mod win {
                     if let Ok(mut s) = s.try_borrow_mut() {
                         if let Some(snap) = s.as_mut() {
                             hook_snap(snap, h.0 as isize);
+                            if let Some(c) = snap.chosen.as_mut() {
+                                c.shown = true;
+                            }
                         }
                     }
                 });
@@ -1017,31 +1253,26 @@ mod win {
             }
         }
 
-        /// While split is off, watch the wall and the terminal `find` names.
+        /// While there is no split, watch the wall and the terminal `find` names.
         /// Once both have sat still for `SNAP_SETTLE_MS` in the split's halves
-        /// where they were not at the last look, split is on: `ON_SNAPPED`.
-        /// Ended, like the split watcher, by the next generation.
-        pub fn arm_snap(generation: u64, wall: isize, find: Find) {
+        /// where they were not at the last look, split is on. While it is
+        /// `chosen`, see [`Chosen`]. Ended, like the split watcher, by the next
+        /// generation.
+        pub fn arm_snap(generation: u64, wall: isize, chosen: bool, find: Find) {
             if QUITTING.load(Ordering::SeqCst) {
                 return;
             }
             let spawned = std::thread::Builder::new()
                 .name("split-snap".into())
-                .spawn(move || run_snap(generation, wall, find));
+                .spawn(move || run_snap(generation, wall, chosen, find));
             if let Err(e) = spawned {
                 log::warn!(event = "klepsydra.split.snap_unwatched"; "split: not watching for a hand-made split: {e}");
             }
         }
 
-        fn run_snap(generation: u64, wall: isize, find: Find) {
+        fn run_snap(generation: u64, wall: isize, chosen: bool, find: Find) {
             std::thread::sleep(std::time::Duration::from_millis(ARM_AFTER_MS));
-            // The frames and work areas compared agree only in physical pixels:
-            // this thread sees them so, whatever the process's awareness.
-            unsafe {
-                windows::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(
-                    windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-                );
-            }
+            physical_pixels();
             if let Err(e) = per_monitor_aware() {
                 log::warn!(event = "klepsydra.split.snap_unwatched"; "split: not watching for a hand-made split: {e}");
                 return;
@@ -1055,6 +1286,7 @@ mod win {
                 hooks: Vec::new(),
                 any: Vec::new(),
                 was: terminal.is_some_and(|t| in_split_now(wall, t)),
+                chosen: chosen.then(|| Chosen::new(wall, terminal)),
             };
             let mut msg = MSG::default();
             let _ = unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE) };
@@ -1124,8 +1356,8 @@ mod win {
             }
         }
 
-        /// The windows have sat still: read the layout, and turn split on if
-        /// they have just come into it.
+        /// The windows have sat still: read the layout, and tell when they have
+        /// just come into the split, or what [`Chosen`] finds.
         fn settled(find: &Find) {
             let id = TIMER.with(|t| t.replace(0));
             if id != 0 {
@@ -1144,14 +1376,24 @@ mod win {
                     }
                     watch_any_terminal(snap);
                 }
-                let now = snap.terminal.is_some_and(|t| in_split_now(snap.wall, t));
-                let fire = snapped(snap.was, now);
-                snap.was = now;
-                fire.then(|| (snap.generation, snap.wall, snap.terminal.unwrap_or(0)))
+                let now = snap.terminal.filter(|t| in_split_now(snap.wall, *t));
+                let was = std::mem::replace(&mut snap.was, now.is_some());
+                let chosen = snap.chosen.as_mut();
+                let found = match now {
+                    Some(t) if snapped(was, true) => Some(Found::Snapped((snap.wall, t))),
+                    _ => chosen.and_then(|c| c.settled(snap.wall, snap.terminal)),
+                };
+                found.map(|f| (snap.generation, f))
             });
-            let Some((generation, wall, terminal)) = fire else {
+            let Some((generation, found)) = fire else {
                 return;
             };
+            if matches!(found, Found::Back) {
+                if GENERATION.load(Ordering::SeqCst) == generation {
+                    tell(Event::Back); // and watch on
+                }
+                return;
+            }
             // A split or unsplit that starts now either ends this generation
             // first or comes after it.
             let current = {
@@ -1165,7 +1407,7 @@ mod win {
                     )
                     .is_ok();
                 if current {
-                    // AJ placed them: turning split off puts nothing back.
+                    // The user placed them: turning split off puts nothing back.
                     s.wall = None;
                     s.terminal = None;
                 }
@@ -1176,9 +1418,16 @@ mod win {
                 return;
             }
             forget_me();
-            super::super::went(true, "snapping both windows", None);
-            if let Some(f) = ON_SNAPPED.get() {
-                f(wall, terminal);
+            match found {
+                Found::Snapped(pair) => tell(Event::Snapped(pair)),
+                Found::TakenOut(who, how) => {
+                    log::info!(
+                        event = "klepsydra.split.taken_out", window = who, how = how.word();
+                        "split: {who} {} before the split was made, so it is off", how.word()
+                    );
+                    tell(Event::Left { by_user: true });
+                }
+                Found::Back => {}
             }
         }
 
@@ -1187,6 +1436,8 @@ mod win {
         struct Held {
             generation: u64,
             windows: [(&'static str, isize, Rect); 2],
+            /// The monitors then: another set means Windows may move windows.
+            screens: Screens,
         }
 
         thread_local! {
@@ -1225,6 +1476,7 @@ mod win {
 
         fn run(generation: u64, wall: isize, terminal: isize) {
             std::thread::sleep(std::time::Duration::from_millis(ARM_AFTER_MS));
+            physical_pixels();
             let frame = |h: isize| seen(hwnd(h)).frame;
             let (Some(w), Some(t)) = (frame(wall), frame(terminal)) else {
                 log::warn!(
@@ -1236,7 +1488,8 @@ mod win {
             HELD.with(|held| {
                 *held.borrow_mut() = Some(Held {
                     generation,
-                    windows: [("the wall", wall, w), ("the fleet terminal", terminal, t)],
+                    windows: [(WALL, wall, w), (TERMINAL, terminal, t)],
+                    screens: screens(),
                 })
             });
             // A queue for WM_QUIT before this thread is named as the watcher.
@@ -1313,7 +1566,7 @@ mod win {
         }
 
         /// Whether either window left its half, `event` being the one that
-        /// woke the watcher; if so split goes off and the watcher ends.
+        /// woke the watcher; if so that is told and the watcher ends.
         fn check(event: Option<(isize, u32)>) {
             let gone = HELD.with(|held| {
                 // A window call below never pumps messages, but a re-entered
@@ -1329,10 +1582,15 @@ mod win {
                     let destroyed = event == Some((*w, EVENT_OBJECT_DESTROY));
                     let mut now = seen(hwnd(*w));
                     now.exists &= !destroyed;
-                    left(*at, now).map(|how| (held.generation, *who, how))
+                    left(*at, now).map(|how| {
+                        let thread = unsafe { GetWindowThreadProcessId(hwnd(*w), None) };
+                        let dragged = thread != 0 && dragged(thread) == *w;
+                        let user = by_user(how, held.screens == screens(), dragged);
+                        (held.generation, *who, how, user)
+                    })
                 })
             });
-            let Some((generation, who, how)) = gone else {
+            let Some((generation, who, how, user)) = gone else {
                 return;
             };
             // Under the saved placements' lock, so a split that starts now
@@ -1347,7 +1605,7 @@ mod win {
                         Ordering::SeqCst,
                     )
                     .is_ok();
-                if current {
+                if current && user {
                     // Nothing goes back on the next unsplit but what the next
                     // split finds.
                     s.wall = None;
@@ -1365,21 +1623,22 @@ mod win {
                 return;
             }
             forget_me();
-            super::super::went(false, "a window leaving it", Some((who, how.word())));
-            if let Some(f) = ON_LEFT.get() {
-                f();
-            }
+            let by = match how {
+                _ if user => "a window leaving it",
+                Left::Closed | Left::Hidden => "a window closing",
+                _ => "a changed screen",
+            };
+            super::super::went(false, by, Some((who, how.word(), idle_ms())));
+            tell(Event::Left { by_user: user });
         }
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
-        use crate::geometry::halves;
+        use crate::split::SPLIT_KEY;
+        use klepsydra_fleet::splitkeep::{Act, Host, Keeper, Mode};
         use windows::core::w;
-        use windows::Win32::UI::HiDpi::{
-            SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-        };
         use windows::Win32::UI::WindowsAndMessaging::{
             CreateWindowExW, DestroyWindow, ShowWindow, SW_MINIMIZE, SW_SHOWMAXIMIZED,
             WINDOW_EX_STYLE, WPF_RESTORETOMAXIMIZED, WS_OVERLAPPEDWINDOW,
@@ -1395,10 +1654,22 @@ mod win {
             }
         }
 
-        /// How often the watcher turned split off; tests that arm it take
-        /// `ONE` first, since the generation and this are process-wide.
-        static TURNED: Mutex<u32> = Mutex::new(0);
+        /// What the watchers told, in order; tests that arm one take `ONE`
+        /// first, since the generation and this are process-wide.
+        static TOLD: Mutex<Vec<Event>> = Mutex::new(Vec::new());
         static ONE: Mutex<()> = Mutex::new(());
+
+        /// Alone with the watchers, and with nothing told yet.
+        fn alone() -> std::sync::MutexGuard<'static, ()> {
+            let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+            physical_pixels();
+            watch::when_seen(|e| TOLD.lock().unwrap().push(e));
+            TOLD.lock().unwrap().clear();
+            one
+        }
+
+        const BY_USER: Event = Event::Left { by_user: true };
+        const NOT_BY_USER: Event = Event::Left { by_user: false };
 
         fn throwaway(x: i32) -> Own {
             use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE;
@@ -1425,37 +1696,32 @@ mod win {
             own
         }
 
-        /// How often split was turned off within `ms`, once it was at all.
-        fn turned_within(ms: u64) -> u32 {
+        /// What was told within `ms`.
+        fn told_within(ms: u64) -> Vec<Event> {
             let start = std::time::Instant::now();
             while start.elapsed() < std::time::Duration::from_millis(ms) {
-                if *TURNED.lock().unwrap() > 0 {
+                if !TOLD.lock().unwrap().is_empty() {
                     // A second time would come right behind the first.
                     std::thread::sleep(std::time::Duration::from_millis(200));
                     break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
-            std::mem::take(&mut *TURNED.lock().unwrap())
+            std::mem::take(&mut *TOLD.lock().unwrap())
         }
 
         /// Two windows "split" and watched, then `leave` done to them.
-        fn watched(leave: impl FnOnce(HWND, HWND)) -> u32 {
-            let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-            unsafe {
-                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            }
-            watch::when_left(|| *TURNED.lock().unwrap() += 1);
-            *TURNED.lock().unwrap() = 0;
+        fn watched(leave: impl FnOnce(HWND, HWND)) -> Vec<Event> {
+            let _one = alone();
             let (wall, terminal) = (throwaway(100), throwaway(520));
             let generation = watch::disarm();
             watch::arm(generation, wall.0 .0 as isize, terminal.0 .0 as isize);
             // Past the settle and the hooks going in.
             std::thread::sleep(std::time::Duration::from_millis(1200));
             leave(wall.0, terminal.0);
-            let turned = turned_within(2000);
+            let told = told_within(2000);
             watch::disarm();
-            turned
+            told
         }
 
         fn nudge(h: HWND, dx: i32, dw: i32) {
@@ -1465,41 +1731,46 @@ mod win {
         }
 
         #[test]
-        fn each_way_of_leaving_turns_split_off_once() {
+        fn each_way_of_leaving_is_told_once_with_whose_act_it_was() {
             use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
-            for (case, leave) in [
+            for (case, whose, leave) in [
                 (
                     "drag",
+                    BY_USER,
                     Box::new(|_, t| nudge(t, 60, 0)) as Box<dyn FnOnce(HWND, HWND)>,
                 ),
-                ("resize", Box::new(|_, t| nudge(t, 0, -80))),
+                ("resize", BY_USER, Box::new(|_, t| nudge(t, 0, -80))),
                 (
                     "maximize",
+                    BY_USER,
                     Box::new(|_, t| unsafe {
                         let _ = ShowWindow(t, SW_SHOWMAXIMIZED);
                     }),
                 ),
                 (
                     "minimize",
+                    BY_USER,
                     Box::new(|_, t| unsafe {
                         let _ = ShowWindow(t, SW_MINIMIZE);
                     }),
                 ),
                 (
                     "close",
+                    NOT_BY_USER,
                     Box::new(|_, t| unsafe {
                         let _ = DestroyWindow(t);
                     }),
                 ),
-                ("wall dragged", Box::new(|w, _| nudge(w, -60, 0))),
+                ("wall dragged", BY_USER, Box::new(|w, _| nudge(w, -60, 0))),
                 (
                     "wall closed (hidden)",
+                    NOT_BY_USER,
                     Box::new(|w, _| unsafe {
                         let _ = ShowWindow(w, SW_HIDE);
                     }),
                 ),
             ] {
-                assert_eq!(watched(leave), 1, "{case}");
+                assert_eq!(watched(leave), [whose], "{case}");
             }
         }
 
@@ -1520,21 +1791,17 @@ mod win {
                 ),
             ];
             for (case, leave) in quiet {
-                assert_eq!(watched(leave), 0, "{case}");
+                assert_eq!(watched(leave), [], "{case}");
             }
             // A window moved by the split itself, before the watch is armed.
-            let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-            *TURNED.lock().unwrap() = 0;
+            let _one = alone();
             let (wall, terminal) = (throwaway(100), throwaway(520));
             let generation = watch::disarm();
             watch::arm(generation, wall.0 .0 as isize, terminal.0 .0 as isize);
             nudge(terminal.0, 30, 0);
-            assert_eq!(turned_within(1500), 0, "the settle is the split's own");
+            assert_eq!(told_within(1500), [], "the settle is the split's own");
             watch::disarm();
         }
-
-        /// What the snap watcher reported, in order.
-        static SNAPS: Mutex<Vec<(isize, isize)>> = Mutex::new(Vec::new());
 
         /// Two windows, watched for a hand-made split from where `start`
         /// leaves them, then `snap` done to them; what the watcher reported
@@ -1542,28 +1809,23 @@ mod win {
         fn snap_watched(
             start: impl FnOnce(HWND, HWND),
             snap: impl FnOnce(HWND, HWND),
-        ) -> Vec<(isize, isize)> {
-            let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-            unsafe {
-                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            }
-            watch::when_snapped(|w, t| SNAPS.lock().unwrap().push((w, t)));
-            SNAPS.lock().unwrap().clear();
+        ) -> Vec<Event> {
+            let _one = alone();
             let (wall, terminal) = (throwaway(100), throwaway(520));
             start(wall.0, terminal.0);
             let t = terminal.0 .0 as isize;
             let generation = watch::disarm();
-            watch::arm_snap(generation, wall.0 .0 as isize, Box::new(move || Some(t)));
+            watch::arm_snap(
+                generation,
+                wall.0 .0 as isize,
+                false,
+                Box::new(move || Some(t)),
+            );
             std::thread::sleep(std::time::Duration::from_millis(1200));
             snap(wall.0, terminal.0);
-            let start = std::time::Instant::now();
-            while start.elapsed() < std::time::Duration::from_secs(3)
-                && SNAPS.lock().unwrap().is_empty()
-            {
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
+            let told = told_within(3000);
             watch::disarm();
-            std::mem::take(&mut *SNAPS.lock().unwrap())
+            told
         }
 
         fn into_halves(w: HWND, t: HWND) {
@@ -1575,8 +1837,10 @@ mod win {
         #[test]
         fn snapping_both_windows_into_the_split_turns_it_on_once_moving_nothing() {
             let got = snap_watched(|_, _| {}, into_halves);
-            assert_eq!(got.len(), 1, "turned on once");
-            assert_ne!(got[0].1, 0, "with the terminal it found");
+            assert!(
+                matches!(got[..], [Event::Snapped((_, t))] if t != 0),
+                "turned on once, with the terminal it found: {got:?}"
+            );
         }
 
         /// A Windows Terminal-class window on a thread of its own, pumping
@@ -1642,12 +1906,7 @@ mod win {
             use std::sync::Arc;
             use windows::Win32::Foundation::{LPARAM, WPARAM};
             use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_QUIT};
-            let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-            unsafe {
-                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            }
-            watch::when_snapped(|w, t| SNAPS.lock().unwrap().push((w, t)));
-            SNAPS.lock().unwrap().clear();
+            let _one = alone();
             let wall = throwaway(100);
             let (l, r) = halves(work_area(wall.0).unwrap());
             place(wall.0, l, None).unwrap();
@@ -1659,33 +1918,28 @@ mod win {
             watch::arm_snap(
                 generation,
                 wall.0 .0 as isize,
+                false,
                 Box::new(move || Some(seen.load(Ordering::SeqCst)).filter(|h| *h != 0)),
             );
             std::thread::sleep(std::time::Duration::from_millis(1200));
             found.store(term, Ordering::SeqCst);
             place(hwnd(term), r, None).unwrap();
-            let start = std::time::Instant::now();
-            while start.elapsed() < std::time::Duration::from_secs(4)
-                && SNAPS.lock().unwrap().is_empty()
-            {
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
+            let got = told_within(4000);
             watch::disarm();
-            let got = std::mem::take(&mut *SNAPS.lock().unwrap());
             unsafe {
                 let _ = PostThreadMessageW(thread, WM_QUIT, WPARAM(0), LPARAM(0));
             }
             owner.join().unwrap();
             assert_eq!(
                 got,
-                vec![(wall.0 .0 as isize, term)],
+                [Event::Snapped((wall.0 .0 as isize, term))],
                 "seen through every thread's hooks"
             );
         }
 
         #[test]
         fn a_reversed_snap_one_window_alone_or_a_split_already_there_does_not() {
-            let none = Vec::<(isize, isize)>::new();
+            let none = Vec::<Event>::new();
             assert_eq!(
                 snap_watched(|_, _| {}, |w, t| into_halves(t, w)),
                 none,
@@ -1709,15 +1963,181 @@ mod win {
             );
         }
 
+        /// The wall in its half with split chosen and no terminal open, then
+        /// `then` done; what was told.
+        fn waited(then: impl FnOnce(HWND)) -> Vec<Event> {
+            let _one = alone();
+            let wall = throwaway(100);
+            let (l, _) = halves(work_area(wall.0).unwrap());
+            place(wall.0, l, None).unwrap();
+            let generation = watch::disarm();
+            watch::arm_snap(generation, wall.0 .0 as isize, true, Box::new(|| None));
+            std::thread::sleep(std::time::Duration::from_millis(1200));
+            then(wall.0);
+            let told = told_within(3000);
+            watch::disarm();
+            told
+        }
+
+        #[test]
+        fn while_split_waits_the_wall_taken_out_is_the_users_and_a_new_terminal_is_told() {
+            use windows::Win32::Foundation::{LPARAM, WPARAM};
+            use windows::Win32::UI::WindowsAndMessaging::{
+                PostThreadMessageW, SW_HIDE, SW_SHOWNOACTIVATE, WM_QUIT,
+            };
+            assert_eq!(waited(|w| nudge(w, 60, 0)), [BY_USER], "dragged out");
+            assert_eq!(waited(|w| nudge(w, 2, 0)), [], "a rounding");
+            let closed = |w| unsafe {
+                let _ = ShowWindow(w, SW_HIDE);
+            };
+            assert_eq!(waited(closed), [], "closed: it may come back");
+            let mut opened = None;
+            let told = waited(|_| opened = Some(terminal_on_its_own_thread()));
+            let (_, owner, thread) = opened.unwrap();
+            unsafe {
+                let _ = PostThreadMessageW(thread, WM_QUIT, WPARAM(0), LPARAM(0));
+            }
+            owner.join().unwrap();
+            assert_eq!(told, [Event::Back], "a terminal opened");
+
+            // The wall closed beside a terminal that stands elsewhere, and opened.
+            let _one = alone();
+            let (wall, terminal) = (throwaway(100), throwaway(520));
+            closed(wall.0);
+            let t = terminal.0 .0 as isize;
+            let generation = watch::disarm();
+            let find = Box::new(move || Some(t));
+            watch::arm_snap(generation, wall.0 .0 as isize, true, find);
+            std::thread::sleep(std::time::Duration::from_millis(1200));
+            unsafe {
+                let _ = ShowWindow(wall.0, SW_SHOWNOACTIVATE);
+            }
+            assert_eq!(told_within(3000), [Event::Back], "the wall opened");
+            watch::disarm();
+        }
+
+        /// Two windows of the test's own and a prefs.json of its own.
+        struct Bench {
+            wall: isize,
+            terminal: isize,
+            prefs: std::path::PathBuf,
+            told: Mutex<Vec<&'static str>>,
+        }
+
+        impl Host for Bench {
+            fn look(&self) -> Look {
+                look_at(self.wall, self.terminal)
+            }
+            fn place(&self) -> Result<(), String> {
+                place_both(watch::disarm(), self.wall, self.terminal)
+            }
+            fn hold(&self, (w, t): Pair) {
+                watch_split(w, t);
+            }
+            fn put_back(&self) {
+                unsplit(self.wall);
+            }
+            fn watch(&self, _: bool) {}
+            fn save(&self, act: Act) -> bool {
+                let path = &self.prefs;
+                crate::write_pref_at(path, SPLIT_KEY, act.on().into())
+            }
+            fn tell(&self, mode: Mode, _: &str) {
+                self.told.lock().unwrap().push(mode.word());
+            }
+            fn failed(&self, why: &str) {
+                assert_eq!(why, HUNG);
+            }
+            fn now(&self) -> std::time::Instant {
+                std::time::Instant::now()
+            }
+            fn pause(&self, how_long: std::time::Duration) {
+                std::thread::sleep(how_long);
+            }
+        }
+
+        /// #1249: the start of 12-29, with windows of the test's own.
+        #[test]
+        fn a_terminal_that_hangs_at_the_start_is_split_once_it_answers_and_prefs_keep_it() {
+            use std::sync::mpsc;
+            use std::time::Duration;
+            use windows::Win32::UI::WindowsAndMessaging::{
+                DispatchMessageW, PeekMessageW, MSG, PM_REMOVE,
+            };
+            let _one = alone();
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!("klepsydra-split-{nanos}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let prefs = dir.join("prefs.json");
+            std::fs::write(&prefs, r#"{"wall_split":true,"zoom":2}"#).unwrap();
+            let wall = throwaway(100);
+            let (made_tx, made) = mpsc::channel::<isize>();
+            let (end, ended) = mpsc::channel::<()>();
+            // Its thread answers no message for the first 4 s.
+            let owner = std::thread::spawn(move || {
+                physical_pixels();
+                let own = throwaway(520);
+                made_tx.send(own.0 .0 as isize).unwrap();
+                std::thread::sleep(Duration::from_secs(4));
+                while ended.try_recv().is_err() {
+                    let mut msg = MSG::default();
+                    while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+                        unsafe { DispatchMessageW(&msg) };
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            });
+            let terminal = made.recv().unwrap();
+            let wall_h = wall.0 .0 as isize;
+            let before = seen(hwnd(wall_h)).frame;
+            let keeper = Keeper::new(Bench {
+                wall: wall_h,
+                terminal,
+                prefs: prefs.clone(),
+                told: Mutex::default(),
+            });
+            let saved = || crate::split::split_of(crate::read_prefs_at(&prefs).as_ref());
+            assert_eq!(keeper.host().look(), Look::Not(HUNG.into()));
+            assert_eq!(seen(hwnd(wall_h)).frame, before, "a look moves nothing");
+            let turn = keeper.loaded(saved()).expect("saved on");
+            // The test's own thread owns the wall, so it answers for it.
+            let done = std::thread::scope(|s| {
+                let tries = s.spawn(|| {
+                    physical_pixels();
+                    keeper.run(turn);
+                });
+                while !tries.is_finished() {
+                    let mut msg = MSG::default();
+                    while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+                        unsafe { DispatchMessageW(&msg) };
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                tries.join()
+            });
+            let made = in_split_now(wall_h, terminal);
+            watch::disarm();
+            end.send(()).unwrap();
+            owner.join().unwrap();
+            let kept = saved();
+            let _ = std::fs::remove_file(&prefs);
+            let _ = std::fs::remove_dir(&dir);
+            done.unwrap();
+            assert!(kept, "wall_split is still on in prefs.json");
+            assert!(made, "both windows stand in their halves");
+            assert_eq!(*keeper.host().told.lock().unwrap(), ["trying", "on"]);
+        }
+
         #[test]
         fn a_maximized_then_minimized_window_is_placed_normal_without_the_focus() {
             // The watcher tests' windows come and go; one of them could hold the
             // foreground this test reads.
             let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
             // As the app's threads are: physical pixels for both rects.
-            unsafe {
-                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            }
+            physical_pixels();
             let own = Own(unsafe {
                 CreateWindowExW(
                     WINDOW_EX_STYLE(0),
@@ -2000,17 +2420,6 @@ mod tests {
         assert_eq!(changed(&mut since, false, at(6)), None, "off twice");
     }
 
-    #[test]
-    fn only_a_split_that_landed_is_saved_on() {
-        assert!(saved_on(true, true));
-        assert!(
-            !saved_on(true, false),
-            "a saved on that fails at load is not tried again at every open"
-        );
-        assert!(!saved_on(false, true));
-        assert!(!saved_on(false, false));
-    }
-
     fn seen(frame: Rect) -> Seen {
         Seen {
             exists: true,
@@ -2092,6 +2501,42 @@ mod tests {
             None,
             "no frame says nothing"
         );
+    }
+
+    #[test]
+    fn only_a_window_the_user_took_out_counts_as_their_act() {
+        for how in [Left::Moved, Left::Maximized, Left::Minimized] {
+            assert!(by_user(how, true, false), "{how:?}");
+            assert!(
+                !by_user(how, false, false),
+                "{how:?} as a screen came or went is Windows' doing"
+            );
+            assert!(by_user(how, false, true), "{how:?} in a drag");
+        }
+        for how in [Left::Closed, Left::Hidden] {
+            assert!(!by_user(how, true, false), "{how:?}: it may come back");
+        }
+    }
+
+    #[test]
+    fn a_window_is_in_use_while_it_is_dragged_or_in_front_with_input_just_now() {
+        let (wall, terminal, other) = (1, 2, 3);
+        let both = [wall, terminal];
+        assert!(in_use(both, 0, terminal, Some(0)), "typing in the terminal");
+        assert!(in_use(both, 0, wall, Some(IN_USE_MS - 1)), "a short pause");
+        assert!(!in_use(both, 0, wall, Some(IN_USE_MS)), "paused");
+        assert!(!in_use(both, 0, other, Some(0)), "typing elsewhere");
+        assert!(!in_use(both, 0, 0, Some(0)), "no window in front");
+        assert!(in_use(both, wall, other, None), "held still in a drag");
+        assert!(!in_use(both, other, other, Some(0)), "another one dragged");
+        assert!(!in_use(both, 0, wall, None), "Windows does not say");
+    }
+
+    #[test]
+    fn the_time_since_an_input_holds_as_the_ticks_wrap_or_run_ahead() {
+        assert_eq!(ticks_since(5_000, 3_000), 2_000);
+        assert_eq!(ticks_since(500, u32::MAX - 499), 1_000);
+        assert_eq!(ticks_since(3_000, 3_016), 0, "an input a tick ahead");
     }
 
     #[test]
