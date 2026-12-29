@@ -540,6 +540,9 @@ lockers() { # FILE: REPLY, each pid (other than this script) whose open descript
     [[ $l -ef $1 ]] || continue
     q=${l#/proc/}; fd=${q##*/}; q=${q%%/*}
     [[ $q == "$$" || " $s " == *" $q "* ]] && continue
+    # Clear k before reading fdinfo: a closing fd disappears before read
+    # runs, leaving local k unset under set -u or carrying a prior match.
+    k=""
     { while read -r k _; do [[ $k == lock: ]] && break; done <"/proc/$q/fdinfo/$fd"; } 2>/dev/null
     [[ $k == lock: ]] || continue
     s+=" $q" st=""
