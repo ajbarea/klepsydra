@@ -10934,7 +10934,7 @@ def calm_empty_phone(wall):
     got = {}
     for density in ("comfortable", "compact"):
         page.evaluate("(d) => document.querySelector(`#size-switch [data-value=${d}]`).click()", density)
-        page.wait_for_timeout(SETTLE_MS)
+        rows_rest(page)
         got[density] = page.evaluate("""() => { const r = (id) => document.getElementById(id).getBoundingClientRect(), w = r('wc-no-rivers'), n = r('wc-newcomer');
           return { shown: document.getElementById('water-clock').dataset.density, whole: w.bottom <= r('wc-stage').bottom + 1, gap: Math.round(n.top - w.bottom), seen: n.height > 0 && n.bottom < innerHeight }; }""")
     wall.check(all(g["shown"] == d and g["whole"] and g["seen"] and -1 <= g["gap"] <= 40 for d, g in got.items()), "a phone's empty day has its words and the first visit's line in view, one under the other", got)
@@ -12102,6 +12102,7 @@ def water_clock(wall):
     painted(page, "document.querySelectorAll('#wall > .card').length === 16")
     page.keyboard.press("t")
     painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    painted(page, """[...document.querySelectorAll('#water-clock .src[data-key^="r:"]')].some((m) => /, ended .* ago$/.test(m.getAttribute('aria-label')))""")
     page.wait_for_timeout(1000)
     errors = [x for x in page.seen["said"] if x.startswith("pageerror")]
     dry = page.evaluate(
