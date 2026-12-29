@@ -55,7 +55,13 @@ while IFS=$'\t' read -r -u 3 p name brief sid _ account; do
     continue
   fi
   txt="$FLEET_STATE/fresh-$name-$(date +%Y%m%d-%H%M).src"
-  { fresh_preamble "had grown too large to keep resuming" && printf '\n\n' && cat "$brief"; } >"$txt" || {
+  {
+    fresh_preamble "had grown too large to keep resuming" && printf '\n\n' && cat "$brief" &&
+      # A session started before launch.sh passed the rules gets them pasted (#317).
+      if ! rules_in_prompt "$sid" && ! grep -q '^Resources: ' "$brief" 2>/dev/null; then
+        printf '\n\n' && briefing_paths <"$here/brief-tail.md"
+      fi
+  } >"$txt" || {
     cap_repark
     flog ERROR "fresh session skipped: its brief could not be written whole" event=fleet.fresh.skipped pane="$p" name="$name" brief="$txt"
     echo "skipped: $name in $p (its brief could not be written whole)"

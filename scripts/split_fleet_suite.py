@@ -64,6 +64,7 @@ TABLE = [
             r"^resume: review round",
             r"^round 4: AJ resumed",
             r"^live_session$",
+            r"^rules in the system prompt",
             r"^registry session ids",
             r"^resume: menus, the orchestrator",
             r"^resume: a fresh session after a long idle",

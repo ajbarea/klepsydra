@@ -437,6 +437,9 @@ class Handed(unittest.TestCase):
         }.items():
             (cls.bin / name).write_text(f"#!/bin/bash\n{body}\n", encoding="utf-8")
             (cls.bin / name).chmod(0o755)
+        # Short shared rules, which launch.sh writes out first: under SHORT the whole ones would be what is cut, not the brief.
+        STATE.mkdir(exist_ok=True)
+        (STATE / "brief-tail.md").write_text("Resources: a test's own.\n", encoding="utf-8")
         api = TMP / "api"
         api.mkdir()
         (api / "settings.json").write_text('{"apiKeyHelper": "ant token"}', encoding="utf-8")

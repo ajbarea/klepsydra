@@ -1918,7 +1918,7 @@ JSON line in `log/fleet.log`, in the app log's shape.
 | `fleet accounts [--json]` | Every allowance the fleet routes on: each config folder's account and room, agy, Copilot's AI credits and room (spent after a refused run until the 1st), Duet's promo credit as last read, and the API credit: whether it answers a one-token request, and its spend per workspace cap. `accounts sync` makes the second folder behave like `~/.claude`. |
 | `fleet recover` | Relaunches every agent whose session is gone, and Heph: recovered, or fresh when none is on record. The wall's **Ignite the forge** runs it. |
 | `fleet pause NAME WHY` / `unpause NAME` | Sets an agent aside, or puts it back. |
-| `fleet brief NAME BODY-FILE` | Writes `task-NAME.src`: the text of BODY-FILE, then the shared rules. `--check` and `--refresh` keep old briefs current. |
+| `fleet brief NAME BODY-FILE` | Writes `task-NAME.src`: BODY-FILE's text alone. Workers receive `fleet/brief-tail.md` via `--append-system-prompt-file` at launch; `--check` and `--refresh` flag and strip old rules. |
 | `fleet send PANE TEXT` | Sends a message so it is submitted (`-` reads stdin). Control and invisible characters are written out, so it arrives as text. Prints `sent`, `queued`, `limited`, `not-pasted`, `mixed` or `held`. |
 | `fleet done [NAME] "REPORT"` | Marks an agent finished; reports to the orchestrator. |
 | `fleet close NAME` | Closes a finished agent's pane at rest; never kills it. |
