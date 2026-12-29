@@ -22,8 +22,10 @@ def ago(seconds):
     return f"read {int(seconds // 3600)} h ago" if seconds < 86400 else f"read {int(seconds // 86400)} d ago"
 
 
-def left(used, cap, resets, now):
+def left(used, cap, resets, read, now):
     """What is left of CAP in whole dollars: all of it once the window has reset since the reading."""
+    if used < 0 or epoch(resets) <= read:
+        raise ValueError("a use below nothing, or a reset older than the reading: a row half updated")
     return max(0, int(cap if epoch(resets) <= now else cap - used))  # (nan raises ValueError)
 
 
@@ -34,12 +36,10 @@ def judge(row, now, old):
     read = epoch(row["read_at"])
     if read > now + FUTURE_S:
         return "unknown (read in the future)", ""
-    if epoch(row["resets"]) <= read:
-        raise ValueError("the reset is older than the reading")
     cap = float(row["weekly_usd"])
-    week, day = left(float(row["used_usd"]), cap, row["resets"], now), None
+    week, day = left(float(row["used_usd"]), cap, row["resets"], read, now), None
     if row["day_cap_usd"]:
-        day = left(float(row["day_used_usd"] or 0), float(row["day_cap_usd"]), row["day_resets"], now)
+        day = left(float(row["day_used_usd"]), float(row["day_cap_usd"]), row["day_resets"], read, now)
     if now - read > old:
         return f"unknown ({ago(now - read)})", ""
     today = "" if day is None else f", ${day} today"
@@ -49,7 +49,7 @@ def judge(row, now, old):
 def main():
     path, now, old = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
     try:
-        with open(path, encoding="utf-8", newline="") as f:
+        with open(path, encoding="utf-8-sig", newline="") as f:
             rows = list(csv.DictReader(f, delimiter="\t"))
     except (OSError, ValueError, csv.Error):
         rows = []

@@ -50,6 +50,11 @@ ago() { # EPOCH
   elif ((s < 86400)); then echo "read $((s / 3600)) h ago"
   else echo "read $((s / 86400)) d ago"; fi
 }
+# When usage reading FILE was taken; fails when one of its WINDOWS holds no number, when it has none, or when it is from the future.
+read_at() { # FILE WINDOWS (jq, on .windows)
+  jq -er --argjson new "$((now + FUTURE_S))" "select(.windows | objects | $2 | length > 0 and all(.used_percentage | type == \"number\"))
+    | .observed_at // .written_at | numbers | select(. <= \$new) | floor" "$1" 2>/dev/null
+}
 # How many processes named ENGINE run, as ", N running"; nothing with none.
 RUNNING=$("${FLEET_PS:-ps}" -eo pid=,comm= 2>/dev/null)
 running() { awk -v e="$1" '$2 == e { n++ } END { if (n) printf ", %d running", n }' <<<"$RUNNING"; } # ENGINE
@@ -59,7 +64,7 @@ agy() {
   local spent f five seven n at room=""
   if spent=$(spent_until agy "$now"); then
     pool agy "spent until $(date -u -d "@${spent%% *}" '+%b %-d')$(running agy)" "" true ""
-  elif f=$(reading_of agy-primary) && at=$(jq -er 'select([.windows.five_hour, .windows.seven_day] | all(.used_percentage | type == "number")) | .observed_at // .written_at | floor' "$f" 2>/dev/null); then
+  elif f=$(reading_of agy-primary) && at=$(read_at "$f" '[.five_hour, .seven_day]'); then
     # An old reading still counts: a pool nobody works on gets no new one. Its age shows.
     read -r five seven <<<"$(headroom agy-primary "$now")"
     n=$(((five - 100 + FLEET_ROOM_PCT) / JOB_FIVE))
@@ -106,7 +111,9 @@ ldqis() {
   elif out=$(credit_out "$now") && read -r reset _ _ ended <<<"$out" && (($(date -u -d "$ended" +%s 2>/dev/null || echo 0) >= at)); then
     pool LDQIS "at its spend limit until $(date -u -d "@$reset" '+%b %-d')" "" true ""
   elif [[ $state == ok ]]; then pool LDQIS "answers ($(ago "$at"))" 1 true "fleet headless NAME BRIEF"
-  else pool LDQIS "empty ($(ago "$at"))" "" true ""; fi
+  elif [[ $state == empty && $reset == 0 ]]; then pool LDQIS "empty ($(ago "$at"))" "" true ""
+  elif [[ $state == empty ]]; then pool LDQIS "unknown (its limit has ended)" "" true ""
+  else pool LDQIS "unknown (no reading)" "" true ""; fi
 }
 
 case $kind in
@@ -117,7 +124,7 @@ for dir in $FLEET_ACCOUNTS; do
   id=$(account_of "$dir") || { pool "$(basename "$dir")" "signed out" "" false ""; continue; }
   # headroom takes an account with no reading for one with full room; a worker may try it, a pick may not.
   # (A Team seat has no weekly window, so one window is a reading.)
-  f=$(reading_of "$id") && at=$(jq -er 'select([.windows[]? | .used_percentage | numbers] | length > 0) | .observed_at // .written_at | floor' "$f" 2>/dev/null) ||
+  f=$(reading_of "$id") && at=$(read_at "$f" '[.[]]') ||
     { pool "$(account_label "$id")" "unknown (no reading)" "" false ""; continue; }
   read -r five seven <<<"$(headroom "$id" "$now")"
   pool "$(account_label "$id")" "5h $five%, week $seven% ($(ago "$at"))" "$(id_has_room "$id" "$now" && echo 1)" false "fleet brief NAME FILE, then fleet/launch.sh NAME"

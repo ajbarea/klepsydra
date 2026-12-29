@@ -41,7 +41,7 @@ reset=$(date -u -d "$month-01 +1 month" +%Y-%m-%dT00:00:00Z)
 
 unknown() { jq -cn --arg s "$1" --arg why "$2" '{source: $s, unknown: $why}'; } # SOURCE WHY
 # A command's first line of stderr, for a reason: one line, no token-shaped word.
-first_err() { head -n 1 | sed -E 's/(sk-ant-|gh[opsu]_|github_pat_)[A-Za-z0-9_-]+/<redacted>/g' | cut -c1-160; }
+first_err() { head -n 1 | sed -E 's/(sk-ant-|gh[opsu]_|github_pat_)[A-Za-z0-9_-]+/<redacted>/g; s/([Bb]earer) [^ ]+/\1 <redacted>/g' | cut -c1-160; }
 
 # Copilot.
 # research(2026-11): Copilot moved every plan from premium requests to AI
@@ -154,30 +154,33 @@ copilot() {
 CREDIT=$FLEET_STATE/api-credit.json
 credit_probe() (
   asked=${CREDIT%.json}.asked
+  wait=$((secs > 3 ? secs - 2 : 1)) # inside the budget, so the spend still shows; once the lock is had, the other run has asked
   # A kept answer that still stands: of the last hour, not from the future, its reset ahead.
   # shellcheck disable=SC2016 # jq's own $now
-  hour='def hour: type == "number" and . > $now - 3600 and . <= $now + 300;'
+  hour='def hour: . > $now - 3600 and . <= $now + 300;'
   kept() {
     jq -ce --argjson now "$now" "$hour"' select((.observed_at | hour) and (.state | IN("ok", "empty")) and (.resets_at == null or .resets_at > $now))' "$CREDIT" 2>/dev/null
   }
-  keep() { printf '%s\n' "$2" >"$1.$BASHPID" && mv -f -- "$1.$BASHPID" "$1"; } # FILE JSON
+  keep() { printf '%s\n' "$2" >"$1.$BASHPID" && mv -fT -- "$1.$BASHPID" "$1" || { rm -f -- "$1.$BASHPID"; return 1; }; } # FILE JSON
   unknown_for() { # WHY, on one line with no token in it; kept with the time
     jq -cn --arg w "$(first_err <<<"$1")" '{unknown: (if $w == "" then "ant failed" else $w end)}'
   }
   kept && exit
   command -v "${FLEET_ANT:-ant}" >/dev/null 2>&1 || { unknown_for "ant not found"; exit; }
-  exec 9>"${CREDIT%.json}.lock" && flock -w "$secs" 9 || { unknown_for "another run is asking"; exit; }
+  no_state="the state folder cannot be written" # then nothing would stop the next run from asking too
+  { exec 9>"${CREDIT%.json}.lock"; } 2>/dev/null || { unknown_for "$no_state"; exit; }
+  flock -w "$wait" 9 || { unknown_for "another run is asking"; exit; }
   kept && exit
   jq -ce --argjson now "$now" "$hour"' select(.asked_at | hour) | {unknown}' "$asked" 2>/dev/null && exit
   ask() { jq -c --argjson at "$now" '. + {asked_at: $at}' <<<"$1"; }
-  keep "$asked" "$(ask "$(unknown_for "the last request was cut off")")"
+  keep "$asked" "$(ask "$(unknown_for "the last request was cut off")")" || { unknown_for "$no_state"; exit; }
   unsets=() rc=0 until=null
   credential_unsets unsets
-  e=$(timeout $((secs > 3 ? secs - 2 : 1)) env "${unsets[@]}" "${FLEET_ANT:-ant}" --profile "$FLEET_HEADLESS_PROFILE" messages create \
+  e=$(timeout "$wait" env "${unsets[@]}" "${FLEET_ANT:-ant}" --profile "$FLEET_HEADLESS_PROFILE" messages create \
     --model claude-haiku-5-5 --max-tokens 1 --message '{role: user, content: hi}' 2>&1 </dev/null 9>&-) || rc=$? # its reason is on stdout
   if ((rc == 0)); then state=ok
   elif [[ ${e,,} == *"credit balance is too low"* ]]; then state=empty
-  elif [[ $e =~ $CREDIT_RE ]]; then state=empty until=$(credit_reset "$e" "$now") until=${until%% *}
+  elif [[ $e =~ $CREDIT_RE ]]; then state=empty until=$(credit_reset "$e" "$now") until=${until%% *}; ((until > now)) || until=null # an end that has passed says nothing
   else
     if ((rc == 124)); then why="no answer in time"
     else why=$(grep -m1 '"message"' <<<"$e" | sed -E 's/^.*"message": *"([^"]*)".*/\1/' | grep .) || why=$e; fi
