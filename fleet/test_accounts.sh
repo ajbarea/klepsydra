@@ -388,5 +388,40 @@ rc 2"
 check "--help prints the usage and exits 0" "$(acc --help; echo "rc $?")" "$usage
 rc 0"
 
+echo "fleet route"
+rt=$work/route-kd agy=$work/route-kd/accounts/agy-primary/s.json cop=$work/route-kd/accounts/copilot-primary/fleet-accounts.json
+mkdir -p "${agy%/*}" "${cop%/*}" "$rt/accounts/id-a" "$rt/accounts/id-b" "$work/r-a" "$work/r-b"
+route() { KLEPSYDRA_DIR=$rt FLEET_ACCOUNTS="$work/r-a $work/r-b" FLEET_SPENT_DIR="$work/r-spent" bash "$here/fleet" route "$@" 2>&1; }
+reading() { # FILE LABEL FIVE-USED WEEK-USED
+  jq -cn --arg l "$2" --argjson f "$3" --argjson w "$4" --argjson at "$((FLEET_NOW + 3600))" \
+    '{label: $l, windows: {five_hour: {used_percentage: $f, resets_at: $at}, seven_day: {used_percentage: $w, resets_at: $at}}}' >"$1"
+}
+credits() { jq -cn --argjson u "$1" --argjson at "$((FLEET_NOW - $2))" '{observed_at: $at, windows: {ai_credits: {used_percentage: $u}}}' >"$cop"; } # USED AGE
+for x in a b; do
+  touch "$work/r-$x/.credentials.json"
+  jq -n --arg i "id-$x" '{oauthAccount: {accountUuid: $i}}' >"$work/r-$x/.claude.json"
+done
+reading "$rt/accounts/id-a/s.json" "RIT" 0 100
+reading "$rt/accounts/id-b/s.json" "Personal" 12 17
+check "nothing read of the free engines: both unknown, neither picked" "$(route research)" "Personal
+agy unknown (no reading); Copilot unknown (no reading within the hour); RIT 5h 100%, week 0%; Personal 5h 88%, week 83%"
+reading "$agy" "Google" 53 83; credits 20 60
+check "agy with room goes first" "$(route code)" "agy
+agy 5h 47%, week 17%; Copilot month 80%; RIT 5h 100%, week 0%; Personal 5h 88%, week 83%"
+check "--json says it is free" "$(route research --json | jq -c '[.pick, .free, (.rooms | startswith("agy 5h 47%"))]')" '["agy",true,true]'
+reading "$agy" "Google" 95 10
+check "agy's five hours all but gone: Copilot" "$(route research | head -1)" "Copilot"
+reading "$agy" "Google" 10 97
+check "agy's week in its reserve: Copilot" "$(route research | head -1)" "Copilot"
+credits 20 7200
+check "an old Copilot reading is no room" "$(route research --json | jq -c '[.pick, .free]')" '["Personal",false]'
+credits 100 60
+check "nor are spent credits" "$(route research | head -1)" "Personal"
+credits 20 60; mkdir -p "$work/r-spent"; echo "$((FLEET_NOW + 86400)) $FLEET_NOW delegate" >"$work/r-spent/copilot"
+check "nor a reading after a refusal, which names its reset" "$(route research | tr '\n' '|' | cut -d';' -f1,2)" "Personal|agy 5h 90%, week 3%; Copilot spent until Dec 1"
+reading "$rt/accounts/id-b/s.json" "Personal" 99 17
+check "no room anywhere: no pick" "$(route draft --json | jq -c '[.pick, .free]') $(route draft | head -1)" '[null,false] none has room'
+check "no KIND, an unknown one and an unknown flag are refused" "$(for a in "" chores "code --x"; do route $a >/dev/null; printf '%s ' $?; done)" "2 2 2 "
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))

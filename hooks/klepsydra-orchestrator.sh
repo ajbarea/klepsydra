@@ -3,6 +3,11 @@
 # the session orchestrator.session names. Any other session, nothing.
 #   PreToolUse (matcher CronCreate): refused. A session's crons die with it, so a
 #     rotation lost them; `fleet schedule add` keeps them in the fleet instead.
+#   PreToolUse (Agent, and with --git a Bash call that runs git; Edit, Write and
+#     NotebookEdit): his subagents review and look up, and write no code (#781).
+#     fleet/orch_guard.py judges; one that breaks, hangs or is not there lets the
+#     call through, with a line in the fleet log.
+#   SubagentStart: that rule, told to each subagent of his before its first call.
 #   PreCompact: a rotation, not a summary, follows a full context. The first
 #     automatic compaction (idle compaction too) of his session is blocked, unless
 #     the context is past FLEET_ORCH_COMPACT_LET tokens or cannot be read (a
@@ -26,7 +31,7 @@ TAIL=${FLEET_ORCH_TAIL:-4000000}
 orch=""
 { read -r orch <"$FLEET_STATE/orchestrator.session"; } 2>/dev/null
 orch=${orch//[$'\r\t ']/}
-input=$(cat)
+input=$(</dev/stdin) # no cat: this runs at every session's edits
 # SessionStart: the handoff state for the orchestrator on record (after a
 # /clear or a compaction), or a session launched as one (heph, as launch.sh
 # starts a face's name too: the move's new face, not yet on record). Any other
@@ -67,9 +72,21 @@ fi
 # Every other session's event (each worker's Stop) ends here, before any jq.
 [[ $orch =~ ^[0-9a-f-]{36}$ && $input == *"$orch"* ]] || exit 0
 # Fields joined by the unit separator: IFS whitespace (a tab) would fold an empty one away.
-IFS=$'\x1f' read -r sid event tool trigger transcript < <(jq -r '[.session_id // "", .hook_event_name // "",
-  .tool_name // "", .trigger // "", .transcript_path // ""] | map(tostring | gsub("[\u001f\n]"; " ")) | join("\u001f")' <<<"$input" 2>/dev/null)
+IFS=$'\x1f' read -r sid event tool trigger transcript agent < <(jq -r '[.session_id // "", .hook_event_name // "",
+  .tool_name // "", .trigger // "", .transcript_path // "", .agent_id // ""] | map(tostring | gsub("[\u001f\n]"; " ")) | join("\u001f")' <<<"$input" 2>/dev/null)
 [[ -n ${sid:-} && $sid == "$orch" ]] || exit 0
+
+# The subagents' check: what orch_guard.py prints is the answer.
+guard() {
+  local py=${FLEET_ORCH_GUARD:-$FLEET_STATE/orch_guard.py} out rc=0 lib
+  out=$(timeout "${FLEET_ORCH_GUARD_S:-8}" python3 -I "$py" <<<"$input" 2>/dev/null) || rc=$?
+  if (( rc == 0 )); then [[ -z $out ]] || printf '%s\n' "$out"; return; fi
+  lib=$(dirname -- "$(readlink -f -- "${FLEET_STATE}/handoff.py")")/lib.sh
+  [[ -r $lib ]] || return
+  # shellcheck source=/dev/null
+  ( . "$lib" && FLEET_TARGET=fleet::orch-guard flog WARN "the check on the orchestrator's subagents did not run; the call goes on" \
+    event=fleet.orch_guard.skipped tool="$tool" agent_id="$agent" session_id="$sid" code="$rc" ) >/dev/null 2>&1
+}
 
 # Write FILE whole (a temp file renamed) from stdin.
 put() { # FILE
@@ -79,9 +96,19 @@ put() { # FILE
 
 case $event in
   PreToolUse)
-    [[ $tool == CronCreate ]] || exit 0
+    case $tool in
+      CronCreate) ;;
+      Agent) guard; exit 0 ;;
+      Edit | Write | MultiEdit | NotebookEdit) [[ -z $agent ]] || guard; exit 0 ;;
+      Bash) [[ -z $agent || $input != *@(commit|push)* ]] || guard; exit 0 ;; # most git calls only read
+      *) exit 0 ;;
+    esac
     jq -cn --arg r "The orchestrator keeps no session crons: they die with this session at the next rotation. Use \`fleet schedule add ID --cron \"M H DOM MON DOW\" --prompt TEXT\` (or --at \"YYYY-MM-DD HH:MM\" / --in 20m for a one-shot); \`fleet schedule list\` shows them." \
       '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
+    ;;
+  SubagentStart)
+    jq -cn --arg c "You are a subagent of the fleet's orchestrator: you review or look something up, and write no code (klepsydra#781). Edits, commits and pushes are refused but in your scratch folder and in a review worktree of your own with no branch: git -C REPO worktree add --detach SCRATCH/rev-NAME origin/BRANCH. If the task is to change code, say so in your report instead of starting: a worker does it." \
+      '{hookSpecificOutput: {hookEventName: "SubagentStart", additionalContext: $c}}'
     ;;
   PreCompact)
     tokens=0

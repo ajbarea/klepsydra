@@ -33,7 +33,7 @@ fi
 do_() { if (( dry )); then printf 'would: %s\n' "$*"; else "$@"; fi; }
 # A dry run writes nothing, its log included: its events go to stderr only.
 ilog() { if (( dry )); then printf '%s %s %s\n' "$(date '+%F %T')" "$1" "${*:2}" >&2; else flog "$@"; fi; }
-SCRIPTS=(launch.sh delegate.sh headless.sh engines.sh fresh-now.sh resume-at-reset.sh watch-panes.sh tmux-watch.sh keepalive.sh memfrag-log.sh relaunch-fresh.sh done.sh close.sh send.sh inbox.sh voices.sh brief.sh doctor.sh cutover.sh accounts-sync.sh recover.sh pause.sh registry-event.sh sync-briefing.sh push-guard.sh ci_gate.py ci_watch.py prune_shots.py whatsnew.py schedule.py rotate.sh handoff.sh handoff.py watch-loop.sh tidy.py worker-settings.json)
+SCRIPTS=(launch.sh delegate.sh headless.sh engines.sh fresh-now.sh resume-at-reset.sh watch-panes.sh tmux-watch.sh keepalive.sh memfrag-log.sh relaunch-fresh.sh done.sh close.sh send.sh inbox.sh voices.sh brief.sh doctor.sh cutover.sh accounts-sync.sh recover.sh pause.sh registry-event.sh sync-briefing.sh push-guard.sh ci_gate.py ci_watch.py prune_shots.py whatsnew.py schedule.py rotate.sh handoff.sh handoff.py orch_guard.py route.sh watch-loop.sh tidy.py worker-settings.json)
 # Scripts the checkout no longer has: their links in the state folder go.
 RETIRED=(agora.py digest.py)
 UNITS=$FLEET_UNIT_DIR
@@ -163,13 +163,18 @@ register_hook() { # NAME SCRIPT EVENT ENTRY WHICH settings.json (WHICH: a jq reg
     return 1
   fi
 }
-# The orchestrator's hook: CronCreate refused in his session, a
-# compaction there turned into a rotation, and his session crons recorded at
-# each stop for his successor. It acts on his session alone.
+# The orchestrator's hook: CronCreate refused in his session, his subagents
+# kept to reviews and lookups (#781), a compaction there turned into a rotation,
+# and his session crons recorded at each stop for his successor. It acts on his
+# session alone. Its Bash entry has a word of its own (--git), so each entry finds
+# its older self, and an `if`, so a call that runs no git starts no process.
 ORCH_RE='klepsydra-orchestrator\.sh'
-ORCH_CRON_HOOK='{"matcher": "CronCreate", "hooks": [{"type": "command", "command": "~/.claude/klepsydra-orchestrator.sh", "timeout": 10}]}'
+ORCH_TOOL_HOOK='{"matcher": "CronCreate|Agent|Edit|Write|MultiEdit|NotebookEdit", "hooks": [{"type": "command", "command": "~/.claude/klepsydra-orchestrator.sh", "timeout": 10}]}'
 ORCH_HOOK='{"hooks": [{"type": "command", "command": "~/.claude/klepsydra-orchestrator.sh", "timeout": 10}]}'
-register_hook orchestrator klepsydra-orchestrator.sh PreToolUse "$ORCH_CRON_HOOK" "$ORCH_RE" "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
+register_hook orchestrator klepsydra-orchestrator.sh PreToolUse "$ORCH_TOOL_HOOK" "$ORCH_RE\$" "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
+ORCH_GIT_HOOK='{"matcher": "Bash", "hooks": [{"type": "command", "if": "Bash(git *)", "command": "~/.claude/klepsydra-orchestrator.sh --git", "timeout": 10}]}'
+register_hook orchestrator klepsydra-orchestrator.sh PreToolUse "$ORCH_GIT_HOOK" "$ORCH_RE --git\$" "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
+register_hook orchestrator klepsydra-orchestrator.sh SubagentStart "$ORCH_HOOK" "$ORCH_RE" "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
 register_hook orchestrator klepsydra-orchestrator.sh PreCompact "$ORCH_HOOK" "$ORCH_RE" "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
 register_hook orchestrator klepsydra-orchestrator.sh Stop "$ORCH_HOOK" "$ORCH_RE" "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
 # The handoff state given to each new orchestrator session: a new one, after /clear, after a compaction.

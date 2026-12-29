@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # jq programs: their $vars are jq's
-# Tests for the orchestrator's hook (CronCreate refused, compaction turned into a rotation).
+# Tests for the orchestrator's hook (CronCreate refused, compaction turned into a rotation,
+# subagents that review and look up but write no code).
 # Run: bash hooks/test_orchestrator.sh
 set -uo pipefail
 
@@ -99,6 +100,151 @@ check "a worker's stop records nothing" \
 check "nor one whose text only quotes his id" \
   "$(run --arg s "$OTHER" --arg o "$ORCH" '{session_id: $s, hook_event_name: "Stop", last_assistant_message: $o, session_crons: [{id: "w", schedule: "* * * * *", prompt: "x"}]}'; [[ -e $FLEET_STATE/orchestrator.crons ]] && echo recorded || echo none)" "none"
 check "malformed input: nothing, exit 0" "$(printf 'not json' | bash "$hook"; echo "rc=$?")" "rc=0"
+
+# The orchestrator's subagents (#781): they review and look up; a worker or a free engine writes.
+# Everything here lies under mktemp, so what counts as scratch is named, and the repo stands outside it.
+echo "Subagents"
+scratch=$work/scratch repo=$work/home/repo
+mkdir -p "$scratch" "$work/home/notes"
+ln -s "$here/../fleet/handoff.py" "$FLEET_STATE/handoff.py" # as fleet install links it: the hook finds lib.sh by it
+export FLEET_ORCH_GUARD="$here/../fleet/orch_guard.py" FLEET_ORCH_SCRATCH="$scratch" FLEET_ROUTE="$work/route" FLEET_LOG="$work/fleet.log"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+git init -q -b main "$repo" && git -C "$repo" commit -q --allow-empty -m base
+git -C "$repo" worktree add -q -b fix "$repo/.claude/worktrees/fix"
+git -C "$repo" worktree add -q --detach "$repo/.claude/worktrees/rev"
+git -C "$repo" worktree add -q -b other "$scratch/onbranch"
+git init -q -b main "$scratch/toy" && git -C "$scratch/toy" commit -q --allow-empty -m base
+git init -q -b main "$scratch/clone" && git -C "$scratch/clone" remote add origin https://github.com/o/r.git
+fix=$repo/.claude/worktrees/fix rev=$repo/.claude/worktrees/rev
+route() { # JSON: what the stand-in for fleet route answers
+  printf '%s\n' "$1" >"$work/route.json"
+  printf '#!/usr/bin/env bash\necho "$*" >>"%s/route.calls"\ncat "%s/route.json"\n' "$work" "$work" >"$work/route"
+  chmod +x "$work/route"
+}
+FREE='{"pick":"agy","free":true,"rooms":"agy 5h 47%, week 17%; Personal 5h 88%, week 83%"}'
+SPENT='{"pick":"Personal","free":false,"rooms":"agy 5h 0%, week 17%; Personal 5h 88%, week 83%"}'
+route "$FREE"
+# ev TOOL INPUT-JSON [AGENT-ID] [SESSION] [CWD]: sets GOT (deny, pass, or other words) and REASON
+ev() {
+  local out
+  out=$(jq -cn --arg t "$1" --argjson i "$2" --arg a "${3-ag1}" --arg s "${4:-$ORCH}" --arg c "${5:-$work/home}" \
+    '{session_id: $s, cwd: $c, hook_event_name: "PreToolUse", tool_name: $t, tool_input: $i, tool_use_id: "toolu_1"}
+     + (if $a == "" then {} else {agent_id: $a, agent_type: "general-purpose"} end)' | bash "$hook")
+  REASON=$(jq -r '.hookSpecificOutput.permissionDecisionReason // empty' <<<"$out" 2>/dev/null)
+  if [[ -z $out ]]; then GOT=pass; else GOT=$(jq -r '.hookSpecificOutput.permissionDecision' <<<"$out" 2>&1); fi
+}
+file() { jq -cn --arg p "$1" '{file_path: $p}'; }
+sh() { jq -cn --arg c "$1" '{command: $c}'; }
+says() { # WORDS...: yes when REASON holds each
+  local w
+  for w in "$@"; do [[ $REASON == *"$w"* ]] || { echo "no '$w' in: $REASON"; return; }; done
+  echo yes
+}
+
+for t in Edit Write MultiEdit; do
+  ev "$t" "$(file "$fix/a.py")"; check "a subagent's $t in a worktree on a branch is refused" "$GOT" deny
+done
+check "and says what to do instead, with the rooms" "$(says 'worktree add --detach' 'fleet brief NAME FILE' 'launch.sh NAME' 'agy 5h 47%')" yes
+ev NotebookEdit "$(jq -cn --arg p "$fix/a.ipynb" '{notebook_path: $p}')"; check "a NotebookEdit too" "$GOT" deny
+ev Edit "$(file "$repo/a.py")"; check "in the main checkout too" "$GOT" deny
+ev Edit "$(file "$fix/new/dir/a.py")"; check "in a folder not made yet too" "$GOT" deny
+ev Write "$(file "$work/home/notes/a.md")"; check "and in a folder outside any repo" "$GOT" deny
+ev Edit "$(file a.py)" ag1 "$ORCH" "$fix"; check "a relative path is read from the call's folder" "$GOT" deny
+ev Edit "$(file a.py)" ag1 "$ORCH" "$rev"; check "a review worktree's too" "$GOT" pass
+ln -s "$fix" "$scratch/link"
+ev Edit "$(file "$scratch/link/a.py")"; check "a link in scratch to a worktree is that worktree" "$GOT" deny
+ev Write "$(file "$scratch/r1/mut.py")"; check "its scratch folder is its own" "$GOT" pass
+ev Write "$(file "$scratch/../home/repo/a.py")"; check "a path that climbs out of scratch is not in it" "$GOT" deny
+ev Write "$(file "$scratch-2/a.py")"; check "nor is a folder whose name only starts the same" "$GOT" deny
+ev Edit "$(file "$rev/a.py")"; check "a reviewer breaks code in a detached review worktree" "$GOT" pass
+git -C "$repo" checkout -q --detach
+ev Edit "$(file "$repo/a.py")"; check "a detached main checkout is no review worktree" "$GOT" deny
+git -C "$repo" checkout -q main
+mkdir "$repo/.git/worktrees/rev/rebase-merge"
+ev Edit "$(file "$rev/a.py")"; check "nor is a worktree in the middle of a rebase" "$GOT" deny
+rmdir "$repo/.git/worktrees/rev/rebase-merge"
+
+ev Edit "$(file "$fix/a.py")" ""; check "the orchestrator's own edit goes on" "$GOT" pass
+ev Edit "$(file "$fix/a.py")" ag1 "$OTHER"; check "a worker's subagent's edit goes on" "$GOT" pass
+ev Bash "$(sh "git -C $fix push")" ag1 "$OTHER"; check "and its push" "$GOT" pass
+ev Bash "$(sh "git -C $fix push")" ""; check "and the orchestrator's own push" "$GOT" pass
+ev Read "$(file "$fix/a.py")"; check "a subagent's read goes on" "$GOT" pass
+
+deny_sh() { ev Bash "$(sh "$1")" ag1 "$ORCH" "${2:-$work/home}"; check "refused: ${1//"$work"/}" "$GOT" deny; }
+pass_sh() { ev Bash "$(sh "$1")" ag1 "$ORCH" "${2:-$work/home}"; check "goes on: ${1//"$work"/}" "$GOT" pass; }
+deny_sh "cd $fix && git add -A && git commit -F /tmp/m"
+deny_sh "git -C $fix commit -qa --amend --no-edit"
+deny_sh "P=$fix; cd \$P && make; git -C \$P commit -qam 'ci: x'"
+deny_sh "cd $fix || exit 1; git commit -m x"
+deny_sh "git commit -m x" "$fix"
+deny_sh "test -d $fix && cd $fix; git commit -m x" "$rev"
+deny_sh "git -c user.name=x -C $scratch/onbranch commit -m x"
+deny_sh "timeout 60 git push -q origin fix" "$fix"
+deny_sh "bash -c 'cd $fix && git push'"
+deny_sh "git push --force-with-lease origin HEAD:fix" "$rev"
+deny_sh "git push https://github.com/o/r.git HEAD:x" "$scratch/toy"
+deny_sh "git push origin main" "$scratch/clone"
+pass_sh "git commit -qam 'mutant'" "$rev"
+pass_sh "git commit -qm x && git push ../up.git main" "$scratch/toy"
+pass_sh "D=\$(mktemp -d); cd \"\$D\" && git init -q && git commit -qm x"
+pass_sh "cd $scratch/toy || exit 1; git commit -m x" "$fix"
+pass_sh "git -C \"\$1\" commit -m x" "$fix"
+pass_sh "git push --dry-run origin fix" "$fix"
+pass_sh "git log --grep 'git commit' && echo git push" "$fix"
+pass_sh "$(printf 'cat >%s/x <<%s\ngit push\nE\ngit status' "$scratch" "'E'")" "$fix"
+pass_sh "git diff \"unclosed" "$fix"
+
+agent() { # DESCRIPTION [PROMPT] [TYPE] [ISOLATION]
+  jq -cn --arg d "$1" --arg p "${2:-Do it.}" --arg t "${3:-general-purpose}" --arg i "${4:-}" \
+    '{description: $d, prompt: $p, subagent_type: $t, model: "opus"} + (if $i == "" then {} else {isolation: $i} end)'
+}
+ag() { ev Agent "$(agent "${@:3}")" ""; check "$2: $3${5:+ ($5)}" "$GOT" "$1"; } # WANT NAME DESCRIPTION [PROMPT] [TYPE] [ISOLATION]
+ag deny "with room on a free engine, research is refused" "Research ocean data portal QC practice"
+check "and names the lane and the rooms" "$(says 'fleet delegate' '--engine agy' 'Not free:' 'agy 5h 47%')" yes
+ag deny "a lookup too" "Find where the port is set" "Do it." Explore
+ag deny "a draft too" "Draft the outreach letters"
+for d in "Fresh review round 2" "Verify the last small commit" "Elenchus reader r3 for techne #555" "Security round 2, PR 1193" \
+  "Last check of the refused-loop fix" "Re-read Raman's ICML draft" "Check ariadne#116's last commit"; do ag pass "a review goes on" "$d"; done
+ag pass "a tool's own agent goes on" "Read Astral uv docs" "Do it." web-fetch
+ag pass "a skill's own agent goes on" "SEELE chair ruling" "Do it." techne:seele-seat
+ag pass "a stated reason goes on" "Scheduled Duet sync" "$(printf 'Sync both.\nNot free: it needs the signed-in browser, which agy has not.')"
+check "and is on record" "$(jq -r 'select(.event == "fleet.orch_guard.not_free") | .reason' "$FLEET_LOG")" "it needs the signed-in browser, which agy has not."
+ag deny "an empty reason is none" "Scheduled Duet sync" "$(printf 'Not free:\nSync both accounts now.')"
+route "$SPENT"
+ag pass "with every free engine spent, a lookup goes on" "Find where the port is set"
+ag deny "but never one that writes code" "Fix the open Dependabot alerts"
+ag deny "nor one that fixes what a review found" "Fix techne#716 round 6 findings"
+check "which goes to a worker" "$(says 'fleet brief NAME FILE' 'launch.sh NAME' 'agy 5h 0%')" yes
+ag deny "nor one given a worktree to write in" "Sweep techne" "Do it." general-purpose worktree
+ag pass "a reviewer given one goes on" "Review techne 555" "Do it." general-purpose worktree
+ev Agent "$(agent "Research x")" "" "$OTHER"; check "a worker's Agent call is its own" "$GOT" pass
+: >"$work/route.calls"
+ev Agent "$(agent "Review x")" ""; check "a review reads no rooms" "$(wc -l <"$work/route.calls")" 0
+check "each refusal is on record, with who and what" \
+  "$(jq -c 'select(.event == "fleet.orch_guard.refused") | [.tool, .agent_id, .rule]' "$FLEET_LOG" | sort -u | tr '\n' ' ')" \
+  '["Agent",null,"code"] ["Agent",null,"free-engine"] ["Bash","ag1","commit"] ["Bash","ag1","push"] ["Edit","ag1","write"] ["MultiEdit","ag1","write"] ["NotebookEdit","ag1","write"] ["Write","ag1","write"] '
+
+# It must never stop the orchestrator: what fails lets the call through and says so.
+rm -f "$work/route"
+ev Agent "$(agent "Research x")" ""; check "no rooms to read: the lookup goes on" "$GOT" pass
+ev Edit "$(file "$fix/a.py")"; check "but a refusal needs no rooms" "$GOT" deny
+printf 'raise SystemExit(3)\n' >"$work/broken.py"
+printf 'import time\ntime.sleep(9)\n' >"$work/slow.py"
+: >"$FLEET_LOG"
+FLEET_ORCH_GUARD=$work/broken.py ev Edit "$(file "$fix/a.py")"; check "a check that breaks lets the call through" "$GOT" pass
+FLEET_ORCH_GUARD=$work/none.py ev Edit "$(file "$fix/a.py")"; check "and so does one that is not there" "$GOT" pass
+FLEET_ORCH_GUARD_S=1 FLEET_ORCH_GUARD=$work/slow.py ev Edit "$(file "$fix/a.py")"; check "and one that hangs" "$GOT" pass
+check "each on record" "$(jq -r 'select(.event == "fleet.orch_guard.skipped") | .code' "$FLEET_LOG" | tr '\n' ' ')" "3 2 124 "
+ev Edit '{"file_path": 7}'; check "an input it cannot read goes on" "$GOT" pass
+check "on record too" "$(jq -r 'select(.event == "fleet.orch_guard.unread") | .tool' "$FLEET_LOG")" Edit
+ev Edit "$(file "$fix/a.py")" ag1 "$ORCH" /nowhere; check "a call's folder that is gone changes nothing for a full path" "$GOT" deny
+
+start() { # SESSION: what a subagent of SESSION is told at its start
+  jq -cn --arg s "$1" '{session_id: $s, hook_event_name: "SubagentStart", agent_id: "ag1", agent_type: "general-purpose"}' |
+    bash "$hook" | jq -r '.hookSpecificOutput.additionalContext // empty'
+}
+check "his subagent is told at its start" "$([[ $(start "$ORCH") == *"worktree add --detach"* ]] && echo told)" told
+check "a worker's is not" "$(start "$OTHER")" ""
 
 echo
 echo "$pass passed, $fail failed"
