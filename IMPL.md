@@ -13,6 +13,15 @@
   `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py new_session_list new_session_fixes new_session_retries new_session_fits engine_rows`; `scripts/test_signin_browser.py the_list_leads_to_a_sign_in`.
   Before a push, the whole wall and rooms suites: `fleet heavy bash scripts/ci-gate-browser.sh "wall K/8"` and `"rooms K/2"`.
 - **Next**: PR #1069 is open and reviewed clean; the orchestrator merges and installs. Never merged from here.
+## Branch free-pools-guard (#781, first of two): the orchestrator's subagents write no code, and free engines go first
+- **Slice**: `fleet/orch_guard.py` (the rules), called by `hooks/klepsydra-orchestrator.sh`; `fleet/route.sh` (`fleet route KIND`, local readings only); two PreToolUse entries and a SubagentStart one in `fleet/install.sh`.
+- **Decided**: judged when the call happens, by `agent_id` ([hooks reference](https://code.claude.com/docs/en/hooks): a subagent's tool events carry it), not by the prompt. Real events in the fleet log carry the orchestrator's `session_id` with it.
+  Commit and push are the gate, since the code-writing helpers of 12-28 wrote through Bash and never called Edit. The Bash entry has `if: "Bash(git *)"`, so other commands start no process.
+  Only his Agent call's kind is read from its description; a wrong guess costs one reworded call.
+- **Replayed**: 19,069 real git calls of subagents and 1,055 real Agent calls, no error.
+- **Reviewed**: r1 (fresh Opus, ea5088c1): 1 Blocking (a plugin's own agent could not write its answer), 7 Should-fix, 5 nits. Fixed but for two: an old reading of agy still counts as room (its readings come only from a running agy, so an idle pool would never be picked again), and a branch checked out in the same command is not seen (documented). r2 (fresh Opus, 18e5f072): no Blocking, 3 Should-fix (a throwaway repo made in the same command refused, reports into the briefing folder refused, the start message said more than the rule), 7 nits; fixed but for one: a review titled with a verb first ("Patch review") is refused, as the same rule catches "Address review comments". r3 (fresh Opus, 0b7fbcc8): clean, 5 nits; a stopped `git am` in a detached worktree and the docs' list of what is not seen fixed.
+- **Verify**: `bash hooks/test_orchestrator.sh`, `make test-accounts`, `make test-fleet FLEET_SHARD=doctor`.
+- **Next**: a clean review round, green CI, the orchestrator merges and installs, then one live look at a refused subagent commit (the `if` filter runs only in Claude Code itself). Then the second PR: every free pool in `fleet accounts` and `fleet route` (Duet credit, agy's second group, the API credit probe), and room for a day's work told apart from room for a lookup.
 
 ## Branch feat/streams-compact (#1187): Compact in Streams is one line a stream
 - **Slice**: `SIZES.compact`, `lineSeat`, `emptyParts`, `endWord` and `busyTimes` in `calm.js` (pure, `fleet-calm.test.js`); `seatLines`, `speak`, `saysOf` and `addUnsaid` in `clock.js`; `.says` and `.is-lines` in `clock.css`. The picture AJ approved is the spec; its prototype and script are gone.
