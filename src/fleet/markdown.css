@@ -1,6 +1,6 @@
 /* Shared markdown rendering (.md): Queue panel, session view message, and agent replies in chat. */
 .md { --md-bg: var(--card-bg); overflow-wrap: anywhere; }
-.md > :is(p, h3, h4, h5, h6, ul, ol, pre, blockquote, hr, .q-table, .q-code, .q-html, .q-plain) { margin-block: 12px; }
+.md > :is(p, h3, h4, h5, h6, ul, ol, pre, blockquote, hr, details, .q-table, .q-code, .q-html, .q-plain) { margin-block: 12px; }
 .md > :first-child { margin-top: 0; }
 .md > :last-child { margin-bottom: 0; }
 .md h3 { font: 650 17px/1.3 var(--display); }
@@ -10,7 +10,7 @@
 .md li > ol, .md li > ul { margin-top: var(--space-2); }
 .md code { font: 12.5px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace; background: var(--card-quiet); border-radius: 4px; padding: 0 3px; }
 /* Copy sits on its own row above the code, so it never covers a command; long lines wrap rather than scroll. */
-.md .q-code { margin: var(--space-3) 0; }
+.md :is(details, li, blockquote) .q-code { margin: var(--space-3) 0; }
 .md pre { font: 12.5px/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace; background: var(--wall-bg); border: 1px solid var(--card-line); border-radius: 8px; padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .md pre code { background: none; padding: 0; }
 .md .q-code > .q-copy { display: block; margin-left: auto; margin-bottom: var(--space-1); }

@@ -12514,6 +12514,11 @@ def queue_file_renders_as_text_and_copies(wall):
       };
     }""")
     page.evaluate(OPEN_ALL)
+    laid(page)
+    section_gaps = page.evaluate("""() => {
+      const ds = [...document.querySelectorAll('#queue-file .queue-content > details')];
+      return ds.slice(1).map((d, i) => Math.round(d.getBoundingClientRect().top - ds[i].getBoundingClientRect().bottom));
+    }""")
     bad = page.inner_text(f"{QF} .queue-content details:has(> summary:has-text('Queued')) li:nth-child(2)")
     page.click(f"{QF} .q-code .q-copy >> nth=0")
     page.wait_for_function("[...document.querySelectorAll('#queue-file .q-copy')].some((b) => b.textContent === 'Copied')")
@@ -12536,6 +12541,7 @@ def queue_file_renders_as_text_and_copies(wall):
         and toast_said == "Copied."
     )
     wall.check(ok, "the queue file is folded, renders as text only, opens Running now, and Copy copies code and links", [got, bad, code[:30], link, said])
+    wall.check(len(section_gaps) >= 3 and all(g == 12 for g in section_gaps), "queue file sections have 12 px between them", section_gaps)
     page.close()
 
     # At 350 px, a five-column table in the Queue panel keeps whole words, scrolls in its box, shows edge shadows only on overflowing sides, and drops scroll attributes when widened
