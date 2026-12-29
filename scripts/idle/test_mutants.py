@@ -276,7 +276,9 @@ def tree(tmp):
 def failed_cases(idle, test, crashes=False):
     """The test's failed cases, crashes left out unless counted; the scripts' own report lines
     (the check's 'FAIL t: ...', key.py's 'FAIL 8 frames; ...') are not cases."""
-    out = subprocess.run([sys.executable, "-I", str(idle / test)], capture_output=True,
+    # -B: Python tells a cached module from its source by size and whole second only, so of two
+    # mutants of one size in one second, the second would run as the first (#1230).
+    out = subprocess.run([sys.executable, "-I", "-B", str(idle / test)], capture_output=True,
                          text=True, timeout=300)  # fmt: skip
     lines = [
         x for x in out.stdout.splitlines() if x.startswith("FAIL ") and not OWN.match(x)
