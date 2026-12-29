@@ -130,6 +130,11 @@ class Told(Case):
         self.assertEqual(self.run_with(), "fleet-watch: fleet doctor: no longer failing: agents")
         self.assertEqual(self.run_with(), "")
 
+    def test_an_end_that_got_there_leaves_nothing(self):
+        for rows in ([row(status="FAIL")], [row(status="FAIL")], [], []):
+            self.run_with(*rows)
+        self.assertEqual(tell.problems(), [])
+
     def test_a_failure_that_returns_once_its_end_was_told_is_new(self):
         bad = row("agents", "gone: a", "FAIL")
         said = [self.run_with(*r) for r in ([bad], [bad], [], [], [bad], [bad])]
@@ -272,6 +277,24 @@ class Told(Case):
         self.assertEqual(self.run_with(), "fleet-watch: fleet doctor: no longer failing: agents")
         self.assertEqual(self.run_with(), "")
 
+    def test_one_that_fails_anew_while_another_still_does_is_new(self):
+        a, b = (row("failed units", x, "FAIL") for x in ("a.service", "b.service"))
+        self.run_with(a, b)
+        self.run_with(a, b)
+        self.assertEqual([self.run_with(b) for _ in range(3)], [""] * 3)
+        self.at(DAY)
+        said = [self.run_with(a, b) for _ in range(3)]
+        self.assertEqual(["a.service" in x for x in said], [False, True, False])
+        self.assertIn(f"since\tfailed units\ta.service\t{T0 + DAY}\t-", list(tell.given()))
+
+    def test_a_cut_hides_no_new_subject(self):
+        long = "; ".join(f"{x}.service (for 2 h: {x * 150})" for x in "abc")
+        rows = [row("failed units", long, about=f"{x}.service") for x in "abc"]
+        self.run_with(*rows, row("hashes", "w" * 400, about="0123456789ab"))
+        first, second = self.run_with(*rows, row("hashes", "w" * 400, about="0123456789ab")).splitlines()[1:]
+        self.assertIn("… also c.service. For you", first)
+        self.assertNotIn("0123", second)
+
     def test_a_held_lock_is_not_waited_for_without_end(self):
         with tell.LOCK.open("a") as f, mock.patch.object(tell, "WAIT", 0.1):
             fcntl.flock(f, fcntl.LOCK_EX)
@@ -344,6 +367,14 @@ class PutOff(Case):
             self.assertEqual((code, out), (2, ""), args)
             self.assertIn(why, err)
         self.assertFalse(tell.PUT_OFF.exists())
+
+    def test_one_that_has_just_eased_is_said_to_have_ended(self):
+        for status in ("FAIL", "FAIL", "warn"):
+            self.run_with(row(status=status))
+        self.main("put-off", "briefs", "2026-12-26", "later")
+        self.assertEqual([self.run_with(row(status="put")) for _ in range(3)], ["fleet-watch: fleet doctor: no longer failing: briefs", "", ""])
+        self.at(3 * DAY)
+        self.assertEqual([bool(self.run_with(row())) for _ in range(3)], [False, True, False])
 
     def test_a_failure_cannot_be_put_off(self):
         self.run_with(row("agents", "gone", "FAIL"))
@@ -442,6 +473,8 @@ class Behind(unittest.TestCase):
             ("    print(kind)", "    global RULES\n    RULES = ()"),
             ("    print(kind)", "    kind.verdict = None"),
             ("log_refusal(got)", "log_refusal(os._exit(0))"),
+            ("    print(kind)", "    print(kind)\n    os.close(1)"),
+            ("    print(kind)", "    print(kind)\n    time.sleep(60)"),
             ("    return WAYS[name]", "    raise KeyError"),
             ('way("a")', "quit()"),
         ):
@@ -461,7 +494,7 @@ class Behind(unittest.TestCase):
         self.assertTrue(same(SHELL.replace("# why", "# because")))
         self.assertTrue(same(SHELL.replace("echo x", "echo y")))
         self.assertTrue(same(SHELL.replace("echo x", "local v\n  v=$(set -o pipefail; cat a | wc) && v=1\n  echo x")))
-        for more in ("exit 0", "[[ -d x ]] || exit 0", "return 1", "set -e", "echo y", "payload=1", "[[ -d x ]] && tool=1", "cd /"):
+        for more in ("exit 0", "[[ -d x ]] || exit 0", "return 1", "set -e", "set -euo pipefail", "set -o errexit", "read -r payload", "declare -g payload=x", "sleep 60", "echo y", "payload=1", "[[ -d x ]] && tool=1", "cd /"):
             self.assertFalse(same(SHELL.replace("echo x", f"echo x\n  {more}")), more)
         self.assertTrue(guard_behind.differs("fleet-guard.sh", "go\n", "go\r\n"))
         long = SHELL + "run a \\\n  b\n"
@@ -542,10 +575,16 @@ BROKEN = [
     ("one that is back is still gone", '{"gone": 0, "sending": "", "runs"', '{"sending": "", "runs"'),
     ("sent before it got there", '            e["sending"] = e["status"]\n', '            e["sending"] = e["told"] = e["status"]\n'),
     ("an old message is said again", '"sending": "", "runs": e["runs"] + 1', '"runs": e["runs"] + 1'),
-    ("a put-off one is told", 'if e["status"] == "put":', "if False:"),
+    ("a put-off one is told", 'if e["status"] == "put" and', "if False and"),
+    ("an end lost to a put-off", ' and e["told"] != "FAIL":  # the end', ":  # the end"),
+    ("one that is over is known again", 'if not e or (e["gone"] >= RUNS and e["sending"] != "over"):', "if not e:"),
+    ("an end not said is new", ' and e["sending"] != "over"):', "):"),
+    ("a cut hides one", 'if len(a) <= NAME and a in whole and a not in what]', "if False]"),
+    ("a cut names what the line does not", "and a in whole and", "and"),
+    ("a cut says its own words again", "len(a) <= NAME and", ""),
     ("one put off is not new on its day", 'e |= {"told": "", "runs"', 'e |= {"runs"'),
     ("the failure first", 'key=lambda e: e["status"] != "FAIL"', 'key=lambda e: e["status"] == "FAIL"'),
-    ("one line for two subjects", 'lines.setdefault((e["check"], e["detail"]), e)', 'lines.setdefault((e["check"], e["about"]), e)'),
+    ("one line for two subjects", 'lines.setdefault((e["check"], e["detail"]), [])', 'lines.setdefault((e["check"], e["about"]), [])'),
     ("a command said twice", "        what = what.removesuffix(do)\n", "        pass\n"),
     ("a long one", "    if len(what) > WIDTH:", "    if False:"),
     ("the rest is not named", "if rest := told[MOST:]:", "if rest := []:"),

@@ -9,8 +9,8 @@ the reason on stderr, when that cannot be told; the caller then warns as for any
 A commit changes no verdict when what decides is the same before and after it. What decides is the parsed code
 without its comments and docstrings, without what a refusal says after its kind (ctx.deny's further arguments),
 without the line it writes to the log (log_refusal), and without every function and constant that only those
-used. A change there counts only when it brings in what could stop the guard, print or change what it holds.
-Any other change counts as one that can, so a mistake here warns too often, never too seldom."""
+used. A change there counts only when it brings in a known way to stop the guard, print or change what it holds
+(HALTS). Any change elsewhere counts as one that can, so there a mistake warns too often, never too seldom."""
 
 import ast
 import contextlib
@@ -28,10 +28,12 @@ ENTRY = "main"  # what fleet-guard.sh runs
 LOGS = "log_refusal"
 
 
-# What the logging code may not newly do: a verdict is printed after it, on the same output.
+# What the logging code may not newly do: a verdict is printed after it, on the same output. These are names, so
+# another way to stop, stall or print (an endless loop, os.write(1, ...)) is not seen: the guard's review is for that.
 HALTS = {"exit", "_exit", "quit", "abort", "kill", "killpg", "raise_signal", "alarm", "SystemExit", "BaseException", "KeyboardInterrupt"}
 HALTS |= {"execv", "execve", "execvp", "print", "stdout", "stdin", "dup2", "setattr", "delattr", "globals", "chdir", "putenv", "settrace"}
-SHELL_HALTS = r"(?<![\w.$/-])(?:exit|exec|kill|trap|eval|source|unset|return|shopt|cd|echo|printf|set\s+-[^o\s])(?![\w.=-])"
+HALTS |= {"close", "closerange", "sleep", "system", "popen", "Popen", "run", "call", "check_call", "check_output"}
+SHELL_HALTS = r"(?<![\w.$/-])(?:exit|exec|kill|trap|eval|source|unset|return|shopt|cd|echo|printf|read|declare|typeset|export|sleep|set\s+(?!-o pipefail\b)\S+)(?![\w.=-])"
 SHELL_SETS = r"(?:^|[;&|{(]|\bdo|\bthen|\belse)\s*([A-Za-z_]\w*)(?:\[[^]]*\])?\+?="
 
 

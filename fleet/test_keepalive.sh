@@ -104,7 +104,8 @@ M = [
 
     ("dead: never read", "\nengine_events\n", "\n"),
     ("dead: an old report counts", "&& (( now - at <= 1800 ))", ""),
-    ("dead: a fallback counts as dead", '(.detail | test($re))', "true"),
+    ("dead: a fallback counts as dead", '| test($re))', '| true)'),
+    ("dead: the reason of a put-off read as the trouble", '| sub("^put off until .*?\\\\): "; "") ', ""),
     ("dead: its room still counts", "$2 == 1 && !($1 in x)", "$2 == 1"),
     ("dead: told every pass", '    [[ $told == *" $name "* ]] && continue\n', ""),
     ("dead: never dropped", '    [[ $now_dead == *" $e "* ]] && continue\n', '    continue\n'),
@@ -1020,7 +1021,7 @@ ka $((T0 + 600)) >/dev/null
 check "told once" "$(grep -c 'keepalive:agy' "$FLEET_NEEDS_YOU") $(jq -r 'select(.message == "keepalive: an engine is dead; AJ told") | .engine' "$FLEET_LOG" | grep -c .)" "1 1"
 health "put off until 2027-01-04 (after the talk): gemini-x is gone: agy delegates fail" ok; ka $((T0 + 900)) >/dev/null
 check "its warning put off is no recovery: the line stays" "$(grep -c 'keepalive:agy' "$FLEET_NEEDS_YOU") $(state dead_told)" "1 agy"
-health "gemini-4-hydrogen-high" ok; ka $((T0 + 1200)) >/dev/null
+health "put off until 2027-01-04 (AJ is not signed in): gemini-x is gone: delegates run on gemini-y, unmeasured" ok; ka $((T0 + 1200)) >/dev/null
 check "well again: the line goes, the engine is room again" "$(grep -c 'keepalive:agy' "$FLEET_NEEDS_YOU") $(state dead_told)" "0 "
 fresh; health "gemini-x is gone: delegates run on gemini-y, unmeasured" ; ka $T0 >/dev/null
 check "a model gone with a fallback is no dead engine" "$(grep -c 'keepalive:agy' "$FLEET_NEEDS_YOU")" "0"

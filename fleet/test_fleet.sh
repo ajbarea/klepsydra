@@ -2241,9 +2241,9 @@ check "#353: and fails in the workers'" "$(DOC_SLICES="$work/slices" DOC_SCOPES=
 ago() { date -d "$(date +%F) 12:00 $1 days ago" "+${2:-%F}"; }
 ahead() { date -d "$(date +%F) 12:00 $1 days" +%m-%d; }
 mem_days() { local d m; for m; do d=${m%:*}; printf '%s %s\n' "$(ago "$d")" "${m#*:}"; done >"$FLEET_STATE/orchestrator.mem"; DOC_SLICES="$work/slices" doctor | grep 'memory cap'; }
-once="passed the 811 MiB fleet-workers.slice leaves him; nothing to do unless it comes back, and it stops counting on"
+peak_line="passed the 811 MiB fleet-workers.slice leaves him; nothing to do unless it comes back, and it stops counting on"
 check "#1223: one peak past the room is no warning: its day, and the day it stops counting" "$(mem_days 3:900 0:700)" \
-  "ok   memory cap: fleet.slice 8412 MiB, fleet-workers.slice 7601 MiB; the orchestrator's peak, 900 MiB on $(ago 3 %m-%d), $once $(ahead 4)"
+  "ok   memory cap: fleet.slice 8412 MiB, fleet-workers.slice 7601 MiB; the orchestrator's peak, 900 MiB on $(ago 3 %m-%d), $peak_line $(ahead 4)"
 check "#1223: nor is today's, the first" "$(mem_days 0:900 | cut -d: -f1)" "ok   memory cap"
 check "#1223: nor two days past it that are over (12-23 and 12-26, seen on 12-29)" "$(mem_days 6:830 3:900 0:700 | cut -d: -f1)" "ok   memory cap"
 check "#1223: one that comes back warns, with its days and what a resize costs the workers" "$(mem_days 4:900 0:1500)" \
@@ -3070,8 +3070,9 @@ check "#963: no failed unit is ok" "$(fu)" "ok   failed units: no user unit has 
 check "#963: a failed one is a warning with its name and its own last line; the briefing sync has its own check" \
   "$(DOC_FAILED=$'backup.service\nfleet-sync-briefing.service' DOC_SAID=$'[Errno 28] disk \e[31mfull' fu)" "warn failed units: backup.service (for 0 s: \"[Errno 28] disk full\")"
 check "#963: one that printed nothing shows systemd's line" "$(DOC_FAILED=backup.timer fu)" "warn failed units: backup.timer (for 0 s: \"Failed with result 'exit-code'.\")"
-for said in "token ghp_abc" "fatal: https://aj:hunter2@example.org/x" "db password=hunter2" "Authorization: Basic x" "HF_TOKEN=hf_x" "sent 0123456789abcdefghijABCDEFGHIJ-_01"; do
-  check "#963: a line that may hold a secret is not shown (${said%% *})" "$(DOC_FAILED=backup.service DOC_SAID=$said fu)" \
+printf -v login -- '-u %s:%s' aj hunter2 # made here: no login stands in this file
+for said in "token ghp_abc" "fatal: https://aj:hunter2@example.org/x" "db password=hunter2" "Authorization: Basic x" "HF_TOKEN=hf_x" "db_pass=hunter2" "access_key: x" "with password hunter2" "curl $login x" "sent 0123456789abcdefghijABCDEFGHIJ-_01"; do
+  check "#963: a line that may hold a secret is not shown ($said)" "$(DOC_FAILED=backup.service DOC_SAID=$said fu)" \
     "warn failed units: backup.service (for 0 s: its last line may hold a secret, so it is not shown)"
 done
 check "#963: a systemctl that does not answer is unknown, never ok" "$(DOC_FAILED="none answers" fu)" "warn failed units: unknown: systemctl --user did not answer"
@@ -3120,9 +3121,12 @@ timed backup.service
 check "#963: a unit failed for over a day is a failure, and that is told anew" \
   "$(told) $(last_told | grep 'failed units')" "3 - failure, failed units: backup.service (for 25 h: \"disk full\"). For you: journalctl --user -n 20 -u backup.service"
 # It leaves systemd's list while it runs again, and when the PC starts anew: neither is a success.
-DOC_SHOW='ActiveState=activating\nLoadState=loaded\n' timed
+for _ in 1 2 3; do DOC_SHOW='ActiveState=activating\nLoadState=loaded\n' timed; done
+check "#963: one that runs again has not recovered, however long it takes" \
+  "$(told) $(jq -r '.checks[] | select(.check == "failed units") | "\(.status) \(.detail)"' "$KLEPSYDRA_DIR/fleet-health.json")" \
+  "3 FAIL backup.service (for 25 h: it runs again now)"
 DOC_SHOW='ActiveState=inactive\nLoadState=loaded\nTriggeredBy=backup.timer\nExecMainStartTimestampMonotonic=0\n' timed
-check "#963: one that runs again, or has not since the PC started, has not recovered" \
+check "#963: nor has one that has not run since the PC started" \
   "$(told) $(jq -r '.checks[] | select(.check == "failed units") | "\(.status) \(.detail)"' "$KLEPSYDRA_DIR/fleet-health.json")" \
   "3 FAIL backup.service (for 25 h: it has not run since this PC started)"
 timed "none answers"; timed "none answers"; timed backup.service

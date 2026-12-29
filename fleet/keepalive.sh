@@ -303,7 +303,8 @@ dead_engines() {
   at=$(jq -r 'if (.checks | type) == "array" then (.observed_at | numbers | floor) else empty end' "$HEALTH" 2>/dev/null)
   [[ $at =~ ^[0-9]+$ ]] && (( now - at <= 1800 )) || return 1
   DEAD=$(jq -r --arg re "$ENGINE_DEAD_RE" '.checks[] | select((.check | test("^(engine|model) (agy|copilot)$"))
-      and (.status != "ok" or (.detail | startswith("put off until "))) and (.detail | test($re))) |
+      and (.status != "ok" or (.detail | startswith("put off until ")))
+      and (.detail | sub("^put off until .*?\\): "; "") | test($re))) |
     "\(.check | split(" ")[1] | if . == "copilot" then "Copilot" else . end)\t\(.detail // "" | gsub("[\t\n]"; " "))"' "$HEALTH" 2>/dev/null) || { DEAD=""; return 1; }
 }
 # A dead engine is an event: one line under Needs you for each,

@@ -515,7 +515,7 @@ phone() { # CHECK BASE
     if (( rc != 0 )); then
       local quit
       if quit=$(app_quit_at); then
-        report warn "$1" "klepsydra is not running: it was quit at $quit, and the wall returns when it starts" url="$2/fleet.json" quit="$quit" who=nobody
+        report warn "$1" "klepsydra is not running: it was quit at $quit, and the wall returns when it starts" url="$2/fleet.json" quit="$quit" who=nobody about=unread
         return
       fi
       # A stall twice running is as red as a refusal; only a missing program is at once.
@@ -1212,7 +1212,8 @@ fi
 # User units that failed, each with its own last line (#963); the briefing sync has a check
 # of its own. More than a day is a failure: what the unit did has not been done. A unit that runs
 # again, or has not run since the PC started, leaves systemd's list without having succeeded: it stays.
-SECRET_RE='://[^/[:space:]]*@|bearer|authorization|(token|secret|passw|passphrase|pwd|api[_-]?key|credential|cookie)[a-z0-9_-]*["'"'"']?[[:space:]]*[=:]|[a-z0-9_+=-]{32,}'
+# SECRET_RE knows the usual shapes, not every one: a unit should not print its secrets at all.
+SECRET_RE='://[^/[:space:]]*@|bearer|authorization|(token|secret|pass|pwd|(api|access|private)[_-]?key|credential|cookie)[a-z0-9_-]*["'"'"']?[[:space:]]*[=:]|(password|passphrase|passwd)[[:space:]]|(^|[[:space:]])(-u|--user)[[:space:]=]*[^[:space:]]+:|[a-z0-9_+=-]{32,}'
 # shellcheck disable=SC2086 # a test's command may hold its arguments
 unit_unsettled() { # UNIT: why a unit that had failed has not succeeded yet, in UNSETTLED; 1 when it has, or is gone
   local k v act="" load="" by="" ran=""

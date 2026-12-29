@@ -36,6 +36,7 @@ WAIT = 10.0  # seconds for the lock: the timer's run has two minutes for all it 
 SEP = "\x1f"  # between what a line is about
 MOST = 8  # problems spelled out in one message; the others are named
 WIDTH = 320  # characters of what is wrong; a command is never cut
+NAME = 80  # and of a name: a longer subject is the line's own words
 NAMES = {"warn": "warning", "FAIL": "failure"}
 
 
@@ -106,29 +107,31 @@ def one_line(text: str) -> str:
 # --- the message ---
 
 
-def spelled(e: dict) -> str:
-    """One problem: the check, what is wrong, who can act and how."""
+def spelled(e: dict, about: list[str]) -> str:
+    """One problem: the check, what is wrong, who can act and how. ABOUT is what is new in it: a cut never hides one."""
     what, do = one_line(e["detail"]), one_line(e["do"])
     if do:
         what = what.removesuffix(do)
     what = what.rstrip(" :.")
     if len(what) > WIDTH:
-        what = what[: WIDTH - 1] + "…"
+        whole, what = what, what[: WIDTH - 1] + "…"
+        if hid := [a for a in map(one_line, about) if len(a) <= NAME and a in whole and a not in what]:
+            what += f" also {', '.join(hid[:MOST])}" + (f" and {len(hid) - MOST} more" if len(hid) > MOST else "")
     return f"- {NAMES[e['status']]}, {one_line(e['check'])}: {what}. For {'AJ' if e['who'] == 'user' else 'you'}" + (f": {do.removeprefix('AJ runs, ')}" if do else ".")
 
 
 def message(new: list[dict], over: list[str]) -> str:
     """NEW are the problems to tell, OVER the checks whose failure ended. "fleet-watch: " marks the fleet's own
     words (lib.sh, FLEET_PROMPT_RE)."""
-    lines: dict[tuple[str, str], dict] = {}  # one check may find the same thing about several agents: one line
+    lines: dict[tuple[str, str], list[dict]] = {}  # one check may find the same thing about several agents: one line
     for e in sorted(new, key=lambda e: e["status"] != "FAIL"):
-        lines.setdefault((e["check"], e["detail"]), e)
+        lines.setdefault((e["check"], e["detail"]), []).append(e)
     told = list(lines.values())
     out = []
     if told:
-        out = [f"fleet-watch: the fleet doctor found {len(told)} new problem{'s' if len(told) > 1 else ''}:", *map(spelled, told[:MOST])]
+        out = [f"fleet-watch: the fleet doctor found {len(told)} new problem{'s' if len(told) > 1 else ''}:", *(spelled(es[0], [e["about"] for e in es]) for es in told[:MOST])]
         if rest := told[MOST:]:
-            out.append(f"- and {len(rest)} more, which `fleet doctor` spells out: {', '.join(dict.fromkeys(e['check'] for e in rest))}")
+            out.append(f"- and {len(rest)} more, which `fleet doctor` spells out: {', '.join(dict.fromkeys(es[0]['check'] for es in rest))}")
     if over:
         out.append(("- " if out else "fleet-watch: fleet doctor: ") + f"no longer failing: {', '.join(over)}")
     return "\n".join(out)
@@ -149,11 +152,13 @@ def plan(rows: list[str]) -> str:
     at, kept = int(now()), []
     known = {(e["check"], e["about"]): e for e in problems()}
     for key, f in found.items():
-        e = known.pop(key, None) or {"since": at, "runs": 0, "fails": 0, "told": ""}
+        e = known.pop(key, None)
+        if not e or (e["gone"] >= RUNS and e["sending"] != "over"):  # over, though its check still failed: new again
+            e = {"since": at, "runs": 0, "fails": 0, "told": ""}
         e |= f | {"gone": 0, "sending": "", "runs": e["runs"] + 1}
         # Runs in a row as a failure, or below 0 as none.
         e["fails"] = max(e["fails"], 0) + 1 if f["status"] == "FAIL" else min(e["fails"], 0) - 1
-        if e["status"] == "put":
+        if e["status"] == "put" and e["told"] != "FAIL":  # the end of a failure he was told of comes first
             e |= {"told": "", "runs": 0, "fails": 0}  # new on the day it comes back
         elif e["who"] != "nobody" and ((not e["told"] and e["runs"] >= RUNS) or (e["told"] == "warn" and e["fails"] >= RUNS)):
             e["sending"] = e["status"]
