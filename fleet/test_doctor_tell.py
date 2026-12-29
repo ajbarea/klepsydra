@@ -9,6 +9,7 @@ import fcntl
 import io
 import json
 import os
+import random
 import shutil
 import subprocess
 import sys
@@ -287,6 +288,77 @@ class Told(Case):
         self.assertEqual(["a.service" in x for x in said], [False, True, False])
         self.assertIn(f"since\tfailed units\ta.service\t{T0 + DAY}\t-", list(tell.given()))
 
+    def test_two_failures_of_a_check_have_one_end_after_two_runs_without_either(self):
+        a, b = (row("agents", x, "FAIL") for x in "ab")
+        end = "fleet-watch: fleet doctor: no longer failing: agents"
+        for then, said in (([], ["", end, "", ""]), ([[], [b], [], []], ["", "", "", end])):
+            for rows in ([a, b], [a, b], [b], [b]):
+                self.run_with(*rows)
+            self.assertEqual([self.run_with(*rows) for rows in (then or [[]] * 4)], said)
+
+    def test_an_end_that_waited_for_another_failure_is_not_lost(self):
+        a, less, b = row("agents", "a", "FAIL"), row("agents", "a"), row("agents", "b", "FAIL")
+        for rows in ([a], [a], [less], [less, b]):
+            self.run_with(*rows)
+        self.assertIn("no longer failing", self.run_with())
+        self.assertEqual([self.run_with() for _ in range(2)], ["", ""])
+
+    def test_an_end_waits_while_the_check_cannot_look(self):
+        a, b, blind = row("agents", "a", "FAIL"), row("agents", "b", "FAIL"), row("agents", "unknown", about="unread")
+        for rows in ([a], [a], [], [b]):
+            self.assertNotIn("no longer", self.run_with(*rows))
+        self.assertEqual(self.run_with(blind), "")
+        self.assertIn("no longer failing", self.run_with())
+
+    def test_a_run_that_could_not_look_is_not_a_good_one(self):
+        self.run_with(row())
+        self.run_with(row(detail="unknown", about="unread"))
+        self.assertIn("a.src", self.run_with(row()))
+
+    def test_a_warning_that_went_leaves_nothing(self):
+        for rows in ([row()], [row()], [], []):
+            self.run_with(*rows)
+        self.assertEqual(tell.problems(), [])
+
+    def test_an_end_is_owed_across_other_news(self):
+        a, back, *others = row("agents", "a", "FAIL"), row("agents", "a"), *(row("agents", x, "FAIL") for x in "bcd")
+        for rows in ([a], [a], [], [others[0]], [back, others[1]]):
+            self.run_with(*rows)
+        said = self.run_with(back, others[2])
+        self.assertEqual(("warning, agents: a" in said, "no longer" in said), (True, False))
+        self.assertEqual(["no longer failing" in self.run_with() for _ in range(3)], [True, False, False])
+
+    def test_any_sequence_is_told_as_the_rules_say(self):
+        """Two subjects of one check over random runs, every message landing."""
+        rnd = random.Random(1247)
+        for _ in range(120):
+            tell.SEEN.unlink(missing_ok=True)
+            past: list[dict[str, str]] = []
+            open_ = False  # whether the last he heard of the check's failure is that it fails
+            for run in range(20):
+                now = {} if run >= 16 else {x: st for x in "ab" if (st := rnd.choice(["FAIL", "FAIL", "warn", ""]))}
+                past.append(now)
+                said = self.run_with(*(row("agents", f"{x} is gone", st, about=x) for x, st in now.items()))
+                lately = [{x for x, st in p.items() if st == "FAIL"} for p in past[-2:]]
+                both = set.intersection(*lately) if len(lately) == 2 else set()
+                if "- failure" in said:
+                    self.assertTrue(lately[-1], past)
+                    open_ = True
+                if "no longer failing" in said:
+                    self.assertTrue(open_, ("an end of nothing", past))
+                    self.assertFalse(lately[-1], ("an end while it fails", past))
+                    self.assertFalse(both, past)
+                    open_ = False
+                if both:
+                    self.assertTrue(open_, ("a failure of two runs untold", past))
+            self.assertFalse(open_, ("no end", past))
+
+    def test_a_name_is_told_from_a_longer_one(self):
+        first = "agent-10 (" + "x" * 320 + "), agent-1 (y)"
+        rows = [row("agents", first, about="agent-1")]
+        self.run_with(*rows)
+        self.assertIn("… also agent-1. For you", self.run_with(*rows))
+
     def test_a_cut_hides_no_new_subject(self):
         long = "; ".join(f"{x}.service (for 2 h: {x * 150})" for x in "abc")
         rows = [row("failed units", long, about=f"{x}.service") for x in "abc"]
@@ -552,37 +624,44 @@ BROKEN = [
     ("one run is enough", "RUNS = 2", "RUNS = 1"),
     ("three are needed", "RUNS = 2", "RUNS = 3"),
     ("told each run", '(not e["told"] and e["runs"] >= RUNS)', '(e["runs"] >= RUNS)'),
-    ("a good run between", "        if not e[\"told\"]:\n            continue", "        if not e[\"told\"]:\n            kept.append(e)\n            continue"),
-    ("one that could not look has ended", 'if e["check"] in unread:', "if False:"),
     ("a put-off ends unlooked at", 'if p["check"] not in unread:', "if True:"),
-    ("a warning again is no end", 'if e["told"] == "FAIL" and e["fails"] <= -RUNS:', "if False:"),
-    ("a warning again at one run", 'e["fails"] <= -RUNS', 'e["fails"] <= -1'),
-    ("eased while the check fails", '            if e["check"] in failing:\n                e["told"] = "warn"', '            if e["check"] in failing:\n                pass'),
-    ("eased is told each run", '{"eased": "warn", "": e["told"]}', '{"eased": "FAIL", "": e["told"]}'),
+    ("one that could not look has ended", '(e["check"] not in unread)', "1"),
+    ("an end while it could not look", "if c not in failing | unread and", "if c not in failing and"),
+    ("an end while another fails", "if c not in failing | unread and", "if c not in unread and"),
+    ("an end before the other's", "and all(quiet(e) >= RUNS for e in es)", "and any(quiet(e) >= RUNS for e in es)"),
+    ("an end at one run", "and all(quiet(e) >= RUNS for e in es)", "and all(quiet(e) for e in es)"),
+    ("a warning again is no end", 'return e["gone"] - min(e["fails"], 0)', 'return e["gone"]'),
+    ("only a warning is an end", 'return e["gone"] - min(e["fails"], 0)', 'return -min(e["fails"], 0)'),
+    ("a cut hides one", "if len(a) <= NAME and stands(a, whole) and not stands(a, what)]", "if False]"),
+    ("a cut names what the line does not", "and stands(a, whole) and", "and"),
+    ("a cut says its own words again", "len(a) <= NAME and", ""),
+    ("a name inside a longer one", "(?![\\w-])", ""),
+    ("one that could not look drops what it found", 'if e["check"] in unread or e["owes"]', 'if e["owes"]'),
+    ("one that is back is known", '                e |= {"since": at, "runs": 0, "fails": 0, "told": ""}', "                pass"),
+    ("one that fails anew is known", '                e["told"] = "warn"  # its end', "                pass  # its end"),
+    ("an end not said is new", 'if not e["ending"]:', "if True:"),
+    ("a good run between", 'or (e["told"] and e["gone"] < RUNS)', 'or e["gone"] < RUNS'),
+    ("a warning is kept for ever", 'or (e["told"] and e["gone"] < RUNS)', 'or e["told"]'),
+    ("an owed end is dropped", 'in unread or e["owes"] or', "in unread or"),
+    ("one put off is not new on its day", 'e |= {"told": "", "runs": 0}  # new', "pass  # new"),
+    ("one put off is told at its first run back", 'e |= {"told": "", "runs": 0}  # new', 'e |= {"told": ""}  # new'),
+    ("a put-off one is told", 'if e["status"] == "put":', "if False:"),
+    ("eased, its next failure is no news", 'e["told"] = "warn"  # so', "pass  # so"),
+    ("an end is owed for ever", '(e["owes"] and not e["ending"])', 'e["owes"]'),
+    ("a failure owes no end", 'e["told"] == "FAIL" or (e["owes"]', "(e[\"owes\"]"),
+    ("an end he waits for is forgotten", ' or (e["owes"] and not e["ending"])', ""),
+    ("the end is kept", 'if e["ending"] and e["gone"]:', "if False:"),
+    ("one that is back is still gone", 'f | {"gone": 0, ', "f | {"),
+    ("sent before it got there", '            e["sending"] = e["status"]\n', '            e["sending"] = e["told"] = e["status"]\n'),
+    ("an old message is said again", 'f | {"gone": 0, "sending": "", ', 'f | {"gone": 0, '),
+    ("since the last run", 'e = e or {"since": at', 'e = e or {"since": 0'),
     ("the lock without end", "if time.monotonic() > until:", "if False:"),
     ("a list in a put-off", 'if all(isinstance(a, str) for a in p["about"])', "if True"),
     ("a deep file", "ValueError, RecursionError):\n        return []", "ValueError):\n        return []"),
-    ("back at its first run", '"runs": 0, "fails": 0}  # new', '"fails": 0}  # new'),
     ("a failure at one run", '(e["told"] == "warn" and e["fails"] >= RUNS)', '(e["told"] == "warn" and e["fails"])'),
     ("a warning that fails is not told", ' or (e["told"] == "warn" and e["fails"] >= RUNS)', ""),
     ("the count of failures goes on", 'max(e["fails"], 0) + 1 if f["status"] == "FAIL" else min(e["fails"], 0) - 1', 'e["fails"] + 1'),
     ("told what passes by itself", 'elif e["who"] != "nobody" and (', "elif ("),
-    ("the end of a warning", '            if e["told"] != "FAIL":\n                continue\n', ""),
-    ("the end of one of two", 'if e["check"] not in failing:', "if True:"),
-    ("no end", 'e["sending"] = "over"\n                over.append(e["check"])', "pass"),
-    ("an end at one run", '        if e["gone"] >= RUNS:', '        if e["gone"]:'),
-    ("the end is kept", '        if e["sending"] == "over":\n            continue\n', ""),
-    ("one that is back is still gone", '{"gone": 0, "sending": "", "runs"', '{"sending": "", "runs"'),
-    ("sent before it got there", '            e["sending"] = e["status"]\n', '            e["sending"] = e["told"] = e["status"]\n'),
-    ("an old message is said again", '"sending": "", "runs": e["runs"] + 1', '"runs": e["runs"] + 1'),
-    ("a put-off one is told", 'if e["status"] == "put" and', "if False and"),
-    ("an end lost to a put-off", ' and e["told"] != "FAIL":  # the end', ":  # the end"),
-    ("one that is over is known again", 'if not e or (e["gone"] >= RUNS and e["sending"] != "over"):', "if not e:"),
-    ("an end not said is new", ' and e["sending"] != "over"):', "):"),
-    ("a cut hides one", 'if len(a) <= NAME and a in whole and a not in what]', "if False]"),
-    ("a cut names what the line does not", "and a in whole and", "and"),
-    ("a cut says its own words again", "len(a) <= NAME and", ""),
-    ("one put off is not new on its day", 'e |= {"told": "", "runs"', 'e |= {"runs"'),
     ("the failure first", 'key=lambda e: e["status"] != "FAIL"', 'key=lambda e: e["status"] == "FAIL"'),
     ("one line for two subjects", 'lines.setdefault((e["check"], e["detail"]), [])', 'lines.setdefault((e["check"], e["about"]), [])'),
     ("a command said twice", "        what = what.removesuffix(do)\n", "        pass\n"),
@@ -608,7 +687,6 @@ BROKEN = [
     ("a second put-off beside the first", '*(p for p in rows if p["check"] != check), ', "*rows, "),
     ("the case of a name", 'if e["check"].lower() == args[0].lower()', 'if e["check"] == args[0]'),
     ("an end that ends nothing", "if len(left) == len(rows):", "if False:"),
-    ("since the last run", '{"since": at, "runs": 0', '{"since": 0, "runs": 0'),
     ("words count", 'and node.func.attr == "deny"', "and False", B),
     ("a name set in the words", "not any(isinstance(x, ast.NamedExpr) for a in said for x in ast.walk(a))", "True", B),
     ("the kind does not count", "node.args[:1], []", "[], []", B),

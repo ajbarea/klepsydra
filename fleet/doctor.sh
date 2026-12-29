@@ -542,7 +542,7 @@ prefs_get theme >/dev/null
 # as the wall reads it (src-tauri/src/phone.rs: a missing or unreadable file is off).
 pw=$(prefs_get phone_wall)
 case $? in
-  2) report warn "phone wall" "prefs.json does not read as one JSON object, so the wall reads it as off: not checked" prefs="$KLEPSYDRA_DIR/prefs.json" who=nobody ;; # the line above tells it
+  2) report warn "phone wall" "prefs.json does not read as one JSON object, so the wall reads it as off: not checked" prefs="$KLEPSYDRA_DIR/prefs.json" who=nobody about=unread ;; # the line above tells it
   *) [[ $pw == true ]] || report ok "phone wall" "off (prefs.json phone_wall): not checked, nor over Tailscale" phone_wall="${pw:-missing}" switched=off ;;
 esac
 if [[ $pw == true ]]; then
@@ -1213,7 +1213,7 @@ fi
 # of its own. More than a day is a failure: what the unit did has not been done. A unit that runs
 # again, or has not run since the PC started, leaves systemd's list without having succeeded: it stays.
 # SECRET_RE knows the usual shapes, not every one: a unit should not print its secrets at all.
-SECRET_RE='://[^/[:space:]]*@|bearer|authorization|(token|secret|pass|pwd|(api|access|private)[_-]?key|credential|cookie)[a-z0-9_-]*["'"'"']?[[:space:]]*[=:]|(password|passphrase|passwd)[[:space:]]|(^|[[:space:]])(-u|--user)[[:space:]=]*[^[:space:]]+:|[a-z0-9_+=-]{32,}'
+SECRET_RE='://[^/[:space:]]*@|bearer|authorization|(token|secret|pass|pwd|(api|access|private)[ _-]?key|credential|cookie)[a-z0-9_-]*["'"'"']?[[:space:]]*[=:]|(password|passphrase|passwd)[[:space:]]|(^|[[:space:]])(-u|--user)[[:space:]=]*[^[:space:]]+:|[a-z0-9_+=-]{32,}'
 # shellcheck disable=SC2086 # a test's command may hold its arguments
 unit_unsettled() { # UNIT: why a unit that had failed has not succeeded yet, in UNSETTLED; 1 when it has, or is gone
   local k v act="" load="" by="" ran=""
@@ -1247,7 +1247,7 @@ failed_units_check() {
     st=warn
     (( now - since <= 86400 )) || st=FAIL
     n=$((n + 1)) units[$st]+="$unit$SEP"
-    (( n <= 5 )) || { more[$st]=$(( ${more[$st]:-0} + 1 )); continue; }
+    (( n <= 5 )) || { more[$st]+="${more[$st]:+, }$unit"; continue; }
     said=${state_of[$unit]}
     if [[ $said == failed ]]; then
       raw=$(timeout 3 $JOURNALCTL --user "_SYSTEMD_USER_UNIT=$unit" -n 1 -o cat --no-pager 2>/dev/null </dev/null)
@@ -1264,8 +1264,8 @@ failed_units_check() {
   if (( ! n )); then report ok "failed units" "no user unit has failed"; return; fi
   for st in FAIL warn; do # one that failed today is no failure for standing beside one that is
     [[ -n ${units[$st]-} ]] || continue
-    said="${list[$st]-}${more[$st]:+and ${more[$st]} more; }"
-    report "$st" "failed units" "${said%; }" about="${units[$st]}" do="journalctl --user -n 20 -u ${units[$st]%%"$SEP"*}"
+    said="${list[$st]-}${more[$st]:+also ${more[$st]}; }" unit=${units[$st]%"$SEP"}
+    report "$st" "failed units" "${said%; }" about="${units[$st]}" do="journalctl --user -n 20 -u ${unit//$SEP/ -u }"
   done
 }
 failed_units_check

@@ -3071,10 +3071,11 @@ check "#963: a failed one is a warning with its name and its own last line; the 
   "$(DOC_FAILED=$'backup.service\nfleet-sync-briefing.service' DOC_SAID=$'[Errno 28] disk \e[31mfull' fu)" "warn failed units: backup.service (for 0 s: \"[Errno 28] disk full\")"
 check "#963: one that printed nothing shows systemd's line" "$(DOC_FAILED=backup.timer fu)" "warn failed units: backup.timer (for 0 s: \"Failed with result 'exit-code'.\")"
 printf -v login -- '-u %s:%s' aj hunter2 # made here: no login stands in this file
-for said in "token ghp_abc" "fatal: https://aj:hunter2@example.org/x" "db password=hunter2" "Authorization: Basic x" "HF_TOKEN=hf_x" "db_pass=hunter2" "access_key: x" "with password hunter2" "curl $login x" "sent 0123456789abcdefghijABCDEFGHIJ-_01"; do
+for said in "token ghp_abc" "fatal: https://aj:hunter2@example.org/x" "db password=hunter2" "Authorization: Basic x" "HF_TOKEN=hf_x" "db_pass=hunter2" "access_key: x" "private key: x" "with password hunter2" "curl $login x" "sent 0123456789abcdefghijABCDEFGHIJ-_01"; do
   check "#963: a line that may hold a secret is not shown ($said)" "$(DOC_FAILED=backup.service DOC_SAID=$said fu)" \
     "warn failed units: backup.service (for 0 s: its last line may hold a secret, so it is not shown)"
 done
+check "#963: many are all named" "$(DOC_FAILED=$'a.service\nb.service\nc.service\nd.service\ne.service\nf.service\ng.service' DOC_SAID=x fu | grep -o 'also .*')" "also f.service, g.service"
 check "#963: a systemctl that does not answer is unknown, never ok" "$(DOC_FAILED="none answers" fu)" "warn failed units: unknown: systemctl --user did not answer"
 
 # The timer's run tells the orchestrator of each new problem once (#1247); doctor_tell.py's own tests hold the

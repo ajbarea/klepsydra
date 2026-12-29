@@ -9,6 +9,7 @@
 - **Verify**: `python3 -I fleet/test_doctor_tell.py --mutate`; `make test-fleet FLEET_SHARD=doctor`, and `misc` for the sync's alert; `make test-slice`; `bash fleet/test_review_cap.sh`.
 - **Reviewed**: r1 (fresh Opus, on the first commits): 7 Should-fix (a guard commit whose logging code stops the guard, moves a line or turns to CRLF read as harmless; a put-off engine read as well by the keepalive; a check that could not look ended what it had found; a second failure of one subject untold; a unit that runs again counted as recovered; secrets in a unit's last line; three subjects that moved), 7 nits; fixed but for two: `schedule` names its first overdue job alone, and further commits behind on the guard are not told again.
   r2 (fresh Opus, 942bda26): 1 Should-fix (a unit that failed anew while another of its check still failed was untold, with its old age: r1's own fix), 6 nits; all fixed, the limits of the two name lists (`HALTS`, `SECRET_RE`) stated where they stand.
+  r3 (fresh Opus, 7d8813c7, against a model of #1247): 1 Should-fix (a check that failed for two subjects ended a run early, and twice), 5 nits. The end is now one rule for a whole check, and a test holds it over random sequences. Left: with a prefs.json that does not read, a told failure of the phone wall over Tailscale ends.
 - **Next**: review rounds, then the PR. The orchestrator merges and installs.
 
 ## Branch feat/effort-1053 (#1053, #1075): a + with a one-click list, Model and Effort in Settings

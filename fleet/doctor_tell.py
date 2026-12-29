@@ -20,6 +20,7 @@ import datetime as dt
 import fcntl
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -80,7 +81,9 @@ def load(path: Path, needs: dict[str, type]) -> list[dict]:
 
 
 def problems() -> list[dict]:
-    return load(SEEN, {"check": str, "about": str, "status": str, "detail": str, "who": str, "do": str, "since": int, "runs": int, "fails": int, "gone": int, "told": str, "sending": str})
+    """`told` is what he last heard of it and `owes` whether he is to hear the end of its check's failure; `sending`
+    and `ending` are the same for a message on its way."""
+    return load(SEEN, {"check": str, "about": str, "status": str, "detail": str, "who": str, "do": str, "since": int, "runs": int, "fails": int, "gone": int, "told": str, "sending": str, "owes": int, "ending": int})
 
 
 def put_offs() -> list[dict]:
@@ -107,6 +110,11 @@ def one_line(text: str) -> str:
 # --- the message ---
 
 
+def stands(name: str, text: str) -> bool:
+    """Whether NAME is in TEXT as a whole word: agent-1 is not in agent-10."""
+    return bool(re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-])", text))
+
+
 def spelled(e: dict, about: list[str]) -> str:
     """One problem: the check, what is wrong, who can act and how. ABOUT is what is new in it: a cut never hides one."""
     what, do = one_line(e["detail"]), one_line(e["do"])
@@ -115,7 +123,7 @@ def spelled(e: dict, about: list[str]) -> str:
     what = what.rstrip(" :.")
     if len(what) > WIDTH:
         whole, what = what, what[: WIDTH - 1] + "…"
-        if hid := [a for a in map(one_line, about) if len(a) <= NAME and a in whole and a not in what]:
+        if hid := [a for a in map(one_line, about) if len(a) <= NAME and stands(a, whole) and not stands(a, what)]:
             what += f" also {', '.join(hid[:MOST])}" + (f" and {len(hid) - MOST} more" if len(hid) > MOST else "")
     return f"- {NAMES[e['status']]}, {one_line(e['check'])}: {what}. For {'AJ' if e['who'] == 'user' else 'you'}" + (f": {do.removeprefix('AJ runs, ')}" if do else ".")
 
@@ -140,6 +148,11 @@ def message(new: list[dict], over: list[str]) -> str:
 # --- a run of the timer ---
 
 
+def quiet(e: dict) -> int:
+    """For how many runs a failure has been none: a warning, or not found."""
+    return e["gone"] - min(e["fails"], 0)
+
+
 def plan(rows: list[str]) -> str:
     """The message this run gives, and the state it leaves. Each row: STATUS CHECK WHO DO ABOUT DETAIL, with tabs
     between and "-" for no command; STATUS is warn, FAIL, or put for a warning that is put off."""
@@ -153,40 +166,35 @@ def plan(rows: list[str]) -> str:
     known = {(e["check"], e["about"]): e for e in problems()}
     for key, f in found.items():
         e = known.pop(key, None)
-        if not e or (e["gone"] >= RUNS and e["sending"] != "over"):  # over, though its check still failed: new again
-            e = {"since": at, "runs": 0, "fails": 0, "told": ""}
-        e |= f | {"gone": 0, "sending": "", "runs": e["runs"] + 1}
+        e = e or {"since": at, "runs": 0, "fails": 0, "told": "", "owes": 0, "ending": 0, "gone": 0}
+        if not e["ending"]:  # with its end unsaid it is the same failure still
+            if e["gone"] >= RUNS:
+                e |= {"since": at, "runs": 0, "fails": 0, "told": ""}
+            elif e["told"] == "FAIL" and f["status"] == "FAIL" and quiet(e) >= RUNS:
+                e["told"] = "warn"  # its end waits for another's, and it fails anew
+        e |= f | {"gone": 0, "sending": "", "ending": 0, "runs": e["runs"] + 1}
         # Runs in a row as a failure, or below 0 as none.
         e["fails"] = max(e["fails"], 0) + 1 if f["status"] == "FAIL" else min(e["fails"], 0) - 1
-        if e["status"] == "put" and e["told"] != "FAIL":  # the end of a failure he was told of comes first
-            e |= {"told": "", "runs": 0, "fails": 0}  # new on the day it comes back
+        if e["status"] == "put":
+            e |= {"told": "", "runs": 0}  # new on the day it comes back
         elif e["who"] != "nobody" and ((not e["told"] and e["runs"] >= RUNS) or (e["told"] == "warn" and e["fails"] >= RUNS)):
             e["sending"] = e["status"]
         kept.append(e)
-    failing = {e["check"] for e in kept if e["status"] == "FAIL"}
     unread = {check for check, about in found if about == UNREAD}
-    over: list[str] = []
-    for e in kept:
-        if e["told"] == "FAIL" and e["fails"] <= -RUNS:  # a warning now, so its next failure is news
-            if e["check"] in failing:
-                e["told"] = "warn"
-            else:
-                e["sending"] = "eased"
-                over.append(e["check"])
+    failing = {e["check"] for e in kept if e["status"] == "FAIL"}
     for e in known.values():
-        if e["check"] in unread:
-            kept.append(e | {"sending": ""})
-            continue
-        e |= {"gone": e["gone"] + 1, "sending": ""}
-        if not e["told"]:
-            continue  # it did not stand for two runs in a row
-        if e["gone"] >= RUNS:
-            if e["told"] != "FAIL":
-                continue
-            if e["check"] not in failing:  # else it waits for the end of the check's last failure
-                e["sending"] = "over"
-                over.append(e["check"])
-        kept.append(e)
+        e |= {"gone": e["gone"] + (e["check"] not in unread), "sending": "", "ending": 0}
+        # What he was not told of is dropped at once, but for the end of a failure he is owed.
+        if e["check"] in unread or e["owes"] or (e["told"] and e["gone"] < RUNS):
+            kept.append(e)
+    # The end of a check's failure is one line, when all he was told of have been quiet and nothing in it fails.
+    owed: dict[str, list[dict]] = {}
+    for e in kept:
+        if e["owes"]:
+            owed.setdefault(e["check"], []).append(e)
+    over = [c for c, es in owed.items() if c not in failing | unread and all(quiet(e) >= RUNS for e in es)]
+    for e in (e for c in over for e in owed[c]):
+        e["ending"] = 1
     save(SEEN, kept)
     if PUT_OFF.exists():
         standing, left = {k for k, f in found.items() if f["status"] == "put"}, []
@@ -196,15 +204,19 @@ def plan(rows: list[str]) -> str:
             if p["until"] > today() and p["gone"] < RUNS:
                 left.append(p)
         save(PUT_OFF, left)
-    return message([e for e in kept if e["sending"] in NAMES], list(dict.fromkeys(over)))
+    return message([e for e in kept if e["sending"] in NAMES], over)
 
 
 def sent() -> None:
     kept = []
     for e in problems():
-        if e["sending"] == "over":
+        if e["ending"] and e["gone"]:
             continue
-        kept.append(e | {"told": {"eased": "warn", "": e["told"]}.get(e["sending"], e["sending"]), "sending": ""})
+        if e["sending"]:
+            e["told"] = e["sending"]
+        elif e["ending"] and e["told"] == "FAIL":
+            e["told"] = "warn"  # so its next failure is news
+        kept.append(e | {"owes": int(e["told"] == "FAIL" or (e["owes"] and not e["ending"])), "sending": "", "ending": 0})
     save(SEEN, kept)
 
 
