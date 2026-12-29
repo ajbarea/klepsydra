@@ -94,8 +94,9 @@ fleet headless --status
   made from the repo's default branch. The orchestrator's names (`heph`,
   `athena`, `hephaestus`, any case) are refused: the hooks take a session
   named heph for him, and a face's name starts him.
-- **BRIEF** is a file, or `-` for stdin. Its text is the whole prompt, so
-  write it as a full brief (`fleet brief` adds the shared rules).
+- **BRIEF** is a file, or `-` for stdin. Its text is appended to
+  `fleet/headless-rules.md` as the prompt, so include any task-specific
+  instructions in it.
 - **`--budget`** is the hard cap in dollars: default 10, at most 50
   (`FLEET_HEADLESS_MAX_USD`). Claude Code stops the run when it is reached.
 - **`--model`** defaults to `claude-opus-5-5`.

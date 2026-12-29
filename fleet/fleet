@@ -14,12 +14,14 @@
 #   fleet heavy COMMAND [ARGS...]  run a heavy command (suite, build, browser run, measurement) in the
 #                         heavy pool: it waits for a slot and the memory its target needs, logs the run,
 #                         and stops it at FLEET_HEAVY_TIMEOUT seconds (3600)
-#   fleet brief NAME BODY-FILE  write task-NAME.src: BODY-FILE's text plus the shared rules
-#   fleet brief --check   list briefs whose shared rules are out of date
-#   fleet brief --refresh rewrite them with the current shared rules
+#   fleet brief NAME BODY-FILE  write task-NAME.src: BODY-FILE's text (the shared rules load at launch)
+#   fleet brief --check   list briefs that still carry shared rules
+#   fleet brief --refresh strip shared rules from existing briefs
 #   fleet accounts [--json]  every allowance: each config folder's account and room (* where
 #                         a new worker starts; workers prefer the first, Heph the last), agy,
 #                         Copilot's AI credits and the API credit's spend per workspace cap
+#   fleet route KIND [--jobs N] [--json]  the first pool with room for research, draft, review, ci or code, free
+#                         engines first, and every pool's room, from this machine's readings alone (#781)
 #   fleet accounts sync   make the second config folder behave like ~/.claude
 #   fleet recover         relaunch every agent whose session is gone, and Heph (fresh when none is on record)
 #   fleet keepalive [on | off | status]  one keepalive pass (the timer's, every 10 min): nudge the
@@ -69,6 +71,7 @@ case $cmd in
   headless) exec bash "$here/headless.sh" "$@" ;;
   delegate) exec bash "$here/delegate.sh" "$@" ;;
   prs) exec bash "$here/prs.sh" "$@" ;;
+  route) exec bash "$here/route.sh" "$@" ;;
   pr-wait) exec python3 -I "$here/pr_wait.py" "$@" ;;
   brief) exec bash "$here/brief.sh" "$@" ;;
   install) exec bash "$here/install.sh" "$@" ;;

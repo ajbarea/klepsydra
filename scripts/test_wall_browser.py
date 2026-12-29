@@ -158,6 +158,18 @@ def laid(page):
     page.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))))")
 
 
+def at_last(page, read):
+    """What the expression `read` gives once it has left nought and stood still for 200 ms: a key's or a wheel's scroll
+    glides, and a look on the way gives a place it only passes."""
+    return page.wait_for_function(f"""() => {{
+      const w = window.__atLast ??= {{ is: undefined, since: 0 }}, now = {read}, t = performance.now();
+      if (now !== w.is) {{ w.is = now; w.since = t; }}
+      if (!now || t - w.since < 200) return false;
+      delete window.__atLast;
+      return {{ is: now }};
+    }}""").json_value()["is"]
+
+
 def resized(page, width, height):
     """Resize the window and wait for Auto's own look at it, not for a time: a timer set in the page once the new size has
     reached it, and due after the wall's own (RESIZE_SETTLE_MS, 100), runs after the look, however slow the machine."""
@@ -1864,9 +1876,13 @@ def cards_read(wall, look):
             page.locator('#session-menu [data-act="end"]').click()
             page.wait_for_selector("#end-dialog .end-confirm:not([aria-disabled='true'])")
             page.wait_for_timeout(600)
+            # Reading the cards can outlast the undo window on a busy machine, so the window does not run out here.
+            page.evaluate("""() => { const real = window.setTimeout; window.__setTimeout = real;
+              window.setTimeout = (f, ms, ...rest) => (ms >= 5000 ? 0 : real.call(window, f, ms, ...rest)); }""")
             page.locator("#end-dialog .end-confirm").click()
             page.wait_for_selector(f"{card} .undo", state="visible")
             read(f"light, {'asking' if card == asking else 'in error'}, its End to undo")
+            page.evaluate("() => { window.setTimeout = window.__setTimeout; }")
             page.locator(f"{card} .undo").click()
             page.evaluate("(q) => { document.querySelector(q + ' .note').textContent = 'That window is gone'; }", card)
             page.wait_for_timeout(SETTLE_MS)  # the undo's own line is off the screen by then, on a busy machine too
@@ -2723,8 +2739,7 @@ def chat_markdown_350(wall):
         page.locator("#portrait .view-message .q-table").focus()
         page.keyboard.press("ArrowRight")
         page.keyboard.press("ArrowRight")
-        laid(page)
-        scrolled = page.evaluate("document.querySelector('#portrait .view-message .q-table').scrollLeft")
+        scrolled = at_last(page, "document.querySelector('#portrait .view-message .q-table').scrollLeft")
         page.evaluate("""([snap, grown]) => {
           window.__keptWrap = document.querySelector('#portrait .view-message .q-table');
           window.__answers.session_message = async () => grown;
@@ -7726,6 +7741,18 @@ LEDGER_SHUT = "!document.getElementById('ledger').open && document.getElementByI
 LEDGER_READ = "#ledger[open] .ledger-content table"
 
 
+def stepped(page, read, step=20, most=6000):
+    """Wait for `read` on a page whose clock is paused, moving that clock `step` ms at a time: a slow
+    machine takes more real time here, and never more than `most` ms of the page's. The page's ms it took."""
+    for gone in range(0, most + 1, step):
+        if gone:
+            page.clock.run_for(step)
+            page.wait_for_timeout(100)
+        if page.evaluate(f"Boolean({read})"):
+            return gone
+    raise AssertionError(f"never came in {most} ms of the page's time: {read}")
+
+
 def press_ledger(page):
     """Press the Ledger's button, in the bar or, where the bar has no room for it, under More; the id of the one in the bar, which has the focus again when the Ledger shuts."""
     if page.locator("#ledger-open").is_visible():
@@ -8382,8 +8409,13 @@ def github_links_open_through_the_app(wall):
 
 def ledger_reads_bounded(wall):
     """An open Ledger reads the ledger at most once every 5 s however fast
-    snapshots come, and catches up once after a burst."""
-    page = open_app(wall, 1920, 1000)
+    snapshots come, and catches up once after a burst. The page's clock is
+    paused first, so 2 s of snapshots are 2 s on a slow machine too."""
+    import datetime
+
+    now = datetime.datetime.now(datetime.UTC)
+    page = open_app(wall, 1920, 1000, before=lambda p: p.clock.install(time=now))
+    page.clock.pause_at(now + datetime.timedelta(minutes=10))
     page.evaluate("""() => {
       const inv = window.__TAURI__.core.invoke;
       window.__reads = 0;
@@ -8398,16 +8430,16 @@ def ledger_reads_bounded(wall):
     opened = page.evaluate("window.__reads")
     for _ in range(20):
         page.evaluate("(s) => window.__channel.onmessage(s)", page.snapshot)
-        page.wait_for_timeout(100)
+        page.clock.run_for(100)
     burst = page.evaluate("window.__reads") - opened
-    page.wait_for_timeout(4000)
+    page.clock.run_for(4000)
     caught = page.evaluate("window.__reads") - opened
     press_ledger(page)
     page.wait_for_function(LEDGER_SHUT)
     shut = page.evaluate("window.__reads")
     for _ in range(5):
         page.evaluate("(s) => window.__channel.onmessage(s)", page.snapshot)
-    page.wait_for_timeout(5500)
+    page.clock.run_for(5500)
     after = page.evaluate("window.__reads") - shut
     wall.check(
         opened == 1 and burst == 0 and caught == 1 and after == 0,
@@ -8425,11 +8457,11 @@ def ledger_rolls_over_at_midnight(wall):
     never reads again; a page coming back into view after another sleep reads
     at once. A shut Ledger does not read.
 
-    The page loads at 23:59:22 and the clock is paused at 23:59:30, so real
-    time spent loading (under 8 s, or pause_at raises) cannot move it. The
-    wall's 15 s ticks then fall that load time after :37, :52, :07 and :22,
-    never at 00:00:00 to 00:00:02, so only the midnight timer can read there. After a
-    fast_forward the ticks restart from where it lands."""
+    The page loads on a clock paused at 23:59:22 and moved by `stepped`, at most
+    6 s, so a slow machine's loading time cannot move it. The wall's 15 s ticks
+    then fall that much after :37, :52, :07 and :22, never at 00:00:00 to
+    00:00:02, so only the midnight timer can read there. After a fast_forward
+    the ticks restart from where it lands."""
     import datetime
     import time
 
@@ -8438,7 +8470,8 @@ def ledger_rolls_over_at_midnight(wall):
     snapshot = shifted(fixture, int(time.time()) - at)
     utc = datetime.UTC
     page = wall.browser.new_page(viewport={"width": 1920, "height": 1000}, timezone_id="UTC")
-    page.clock.install(time=datetime.datetime(2026, 10, 27, 23, 59, 22, tzinfo=utc))
+    page.clock.install(time=datetime.datetime(2026, 10, 27, 23, 59, 21, tzinfo=utc))
+    page.clock.pause_at(datetime.datetime(2026, 10, 27, 23, 59, 22, tzinfo=utc))
     page.add_init_script(TAURI_STUB % json.dumps(snapshot))
     page.add_init_script("""(() => {
       const inv = window.__TAURI__.core.invoke;
@@ -8450,7 +8483,7 @@ def ledger_rolls_over_at_midnight(wall):
       };
     })()""")
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html")
-    page.wait_for_function("document.querySelectorAll('#wall > .card').length > 0")
+    stepped(page, "document.querySelectorAll('#wall > .card').length > 0")
     press_ledger(page)
     page.wait_for_selector(LEDGER_READ)
     page.clock.pause_at(datetime.datetime(2026, 10, 27, 23, 59, 30, tzinfo=utc))
@@ -10019,104 +10052,100 @@ def theme_stale_load_leaves_the_choice(wall):
 THEME_WAIT_MS = int(re.search(r"THEME_WAIT_MS = (\d+)", (ROOT / "src/fleet/theme.js").read_text()).group(1))
 
 
+def theme_held(wall, theme, path, size=(1920, 1000), scripts=()):
+    """A page on a paused clock, and the requests for `theme`'s file, which get no answer until the test gives one."""
+    import datetime
+
+    held, now = [], datetime.datetime.now(datetime.UTC)
+    page = wall.browser.new_page(viewport={"width": size[0], "height": size[1]})
+    page.clock.install(time=now)
+    page.clock.pause_at(now + datetime.timedelta(seconds=1))
+    for script in scripts:
+        page.add_init_script(script)
+    watch(page)
+    page.route(f"**/fleet/themes/{theme}.json", lambda r: held.append(r))
+    page.goto(f"http://127.0.0.1:{wall.port}/{path}")
+    return page, held
+
+
+def theme_asked(page, held):
+    """The page has asked for its theme's file."""
+    for _ in range(300):
+        if held:
+            return
+        page.clock.run_for(20)
+        page.wait_for_timeout(100)
+    raise AssertionError("the page never asked for its theme's file")
+
+
 def theme_file_that_never_answers(wall):
     """A theme file that never answers holds no surface blank: the wall
     paints within THEME_WAIT_MS (and a little) in Kourai, the note says the
     theme is still loading, and the theme takes over when its file comes,
     from the app's saved choice and from ?theme=; the gauge strip draws in
     Kourai and turns too. A theme picked before the app names one, which
-    then fails, still lets the wall paint."""
-    slack = 2.5
-    for how in ("app", "page"):
-        held = []
-        t0 = time.monotonic()
-        if how == "app":
-            page = open_app(wall, 1920, 1000, theme="professions", before=lambda p: p.route("**/fleet/themes/professions.json", lambda r: held.append(r)))
-        else:
-            page = wall.browser.new_page(viewport={"width": 1920, "height": 1000})
-            watch(page)
-            page.route("**/fleet/themes/professions.json", lambda r: held.append(r))
-            page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=8&theme=professions")
-            painted(page, "document.querySelectorAll('#wall > .card').length === 8")
-        took = time.monotonic() - t0
-        got = page.evaluate("[document.documentElement.dataset.theme, document.querySelector('#wall .card .face').getAttribute('src'), document.getElementById('theme-note').textContent]")
-        wall.check(held and took < THEME_WAIT_MS / 1000 + slack and got[0] == "kourai" and got[1].startswith("fleet/faces/kourai/") and got[2] == "Loading the Professions theme…",
-                   f"{how}: a theme file that never answers: the wall paints in {took:.1f} s, in Kourai, and says it is loading", [took, got])
-        for r in held:
-            r.continue_()
-        page.wait_for_timeout(600)
-        got = page.evaluate("[document.documentElement.dataset.theme, document.querySelector('#wall .card .face').getAttribute('src'), document.getElementById('theme-note').textContent]")
-        wall.check(got[0] == "professions" and got[1].startswith("fleet/faces/professions/") and got[2] == "",
-                   f"{how}: when the file comes, the theme takes over and the note goes", got)
-        page.close()
-    # Picked before the app's word, then failed after it: the wall still paints.
-    held = []
-    t0 = time.monotonic()
-    page = wall.browser.new_page(viewport={"width": 1920, "height": 1000})
+    then fails, still lets the wall paint. All in the page's own time, which a
+    busy PC cannot stretch, and short of the next tick of the wall (15 s) and of
+    the gauge (5 s), which would paint a theme that forgot to."""
+    limit = THEME_WAIT_MS + 300
+    cards = "document.querySelectorAll('#wall > .card').length"
+    look = "[document.documentElement.dataset.theme, document.querySelector('#wall .card .face')?.getAttribute('src'), document.getElementById('theme-note').textContent]"
+
+    def within(page, read, wait=0):
+        """The page's ms until `read`: `wait` ms, then 300 more in steps of 2, which leave the files still loading
+        15 s of real time. None when it never came."""
+        for before, step, most in ((0, 100, wait), (wait, 2, 300)):
+            with contextlib.suppress(AssertionError):
+                return before + stepped(page, read, step, most)
+        return None
+
     fixture = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
     at = fixture.pop("at")
-    page.add_init_script(TAURI_STUB % json.dumps(shifted(fixture, int(time.time()) - at)))
-    page.add_init_script("window.__themeDelay = 500;")
-    watch(page)
-    page.route("**/fleet/themes/dicebear.json", lambda r: held.append(r))
-    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html")
-    page.wait_for_function("window.__theme !== undefined")  # the wall's script has run
-    wear(page, "dicebear")
-    page.wait_for_timeout(900)
-    for r in held:
-        r.abort()
-    try:
-        page.wait_for_function("document.querySelectorAll('#wall > .card').length > 0", timeout=int((THEME_WAIT_MS / 1000 + slack) * 1000))
-        cards = page.evaluate("document.querySelectorAll('#wall > .card').length")
-    except Exception:
-        cards = 0
-    note = page.evaluate("document.getElementById('theme-note').textContent")
-    wall.check(cards > 0 and note == "Not switched: the DiceBear theme could not be loaded.", "a theme picked before the app's word that fails after it: the wall still paints, and says why", [cards, note, round(time.monotonic() - t0, 1)])
-    page.close()
-    # Picked before the app's word, its file never answering: the wall paints within THEME_WAIT_MS.
-    held = []
-    t0 = time.monotonic()
-    page = wall.browser.new_page(viewport={"width": 1920, "height": 1000})
-    page.add_init_script(TAURI_STUB % json.dumps(shifted(fixture, int(time.time()) - at)))
-    page.add_init_script("window.__themeDelay = 500;")
-    watch(page)
-    page.route("**/fleet/themes/dicebear.json", lambda r: held.append(r))
-    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html")
-    page.wait_for_function("window.__theme !== undefined")  # the wall's script has run
-    wear(page, "dicebear")
-    try:
-        page.wait_for_function("document.querySelectorAll('#wall > .card').length > 0", timeout=int((THEME_WAIT_MS / 1000 + slack) * 1000))
-        cards = page.evaluate("document.querySelectorAll('#wall > .card').length")
-    except Exception:
-        cards = 0
-    took = time.monotonic() - t0
-    note = page.evaluate("document.getElementById('theme-note').textContent")
-    wall.check(held and cards > 0 and took < THEME_WAIT_MS / 1000 + slack and note == "Loading the DiceBear theme…",
-               f"a theme picked before the app's word whose file never answers: the wall paints in {took:.1f} s and says it is loading", [cards, note])
-    for r in held:
-        r.continue_()
-    page.wait_for_timeout(600)
-    got = page.evaluate("[document.documentElement.dataset.theme, document.getElementById('theme-note').textContent]")
-    wall.check(got == ["dicebear", ""], "and wears it when the file comes", got)
-    page.close()
+    stub = TAURI_STUB % json.dumps(shifted(fixture, int(time.time()) - at))
+    for how, path, drawn_all, scripts in (("app", "src/wall.html", "> 0", (stub, "window.__savedTheme = 'professions';")), ("page", "src/wall.html?demo=8&theme=professions", "=== 8", ())):
+        page, held = theme_held(wall, "professions", path, scripts=scripts)
+        theme_asked(page, held)
+        took = within(page, f"{cards} {drawn_all}", THEME_WAIT_MS)
+        got = page.evaluate(look) if took is not None else None
+        wall.check(got and got[0] == "kourai" and got[1].startswith("fleet/faces/kourai/") and got[2] == "Loading the Professions theme…",
+                   f"{how}: a theme file that never answers: the wall paints within {limit} ms, in Kourai, and says it is loading", [took, got])
+        for r in held:
+            r.continue_()
+        turned = within(page, "document.querySelector('#wall .card .face')?.getAttribute('src')?.startsWith('fleet/faces/professions/') && !document.getElementById('theme-note').textContent")
+        got = page.evaluate(look)
+        wall.check(turned is not None and got[0] == "professions" and got[2] == "", f"{how}: when the file comes, the theme takes over and the note goes", [turned, got])
+        page.close()
+    # Picked before the app's word, then failed after it: the wall still paints. And its file never answering: it paints all the same.
+    for fails in (True, False):
+        page, held = theme_held(wall, "dicebear", "src/wall.html", scripts=(stub, "window.__themeDelay = 500;"))
+        page.wait_for_function("window.__theme !== undefined")  # the wall's script has run
+        wear(page, "dicebear")
+        theme_asked(page, held)
+        if fails:
+            page.clock.run_for(900)  # past the app's word
+            for r in held:
+                r.abort()
+        took = within(page, f"{cards} > 0", THEME_WAIT_MS)
+        note = page.evaluate("document.getElementById('theme-note').textContent")
+        if fails:
+            wall.check(took is not None and note == "Not switched: the DiceBear theme could not be loaded.", "a theme picked before the app's word that fails after it: the wall still paints, and says why", [took, note])
+        else:
+            wall.check(took is not None and note == "Loading the DiceBear theme…", f"a theme picked before the app's word whose file never answers: the wall paints within {limit} ms and says it is loading", [took, note])
+            for r in held:
+                r.continue_()
+            worn = within(page, "document.documentElement.dataset.theme === 'dicebear' && document.querySelector('#wall .card .face')?.getAttribute('src')?.startsWith('fleet/faces/dicebear/') && !document.getElementById('theme-note').textContent")
+            wall.check(worn is not None, "and wears it when the file comes", [worn, page.evaluate(look)])
+        page.close()
     # The gauge strip.
-    held = []
-    t0 = time.monotonic()
-    page = wall.browser.new_page(viewport={"width": 1200, "height": 400})
-    page.route("**/fleet/themes/professions.json", lambda r: held.append(r))
-    page.goto(f"http://127.0.0.1:{wall.port}/src/index.html?demo&theme=professions")
-    try:
-        page.wait_for_function("!!document.querySelector('#strip .face img[src]')", timeout=int((THEME_WAIT_MS / 1000 + slack) * 1000))
-        first = page.evaluate("document.querySelector('#strip .face img').getAttribute('src')")
-    except Exception:
-        first = None
-    took = time.monotonic() - t0
-    wall.check(held and first and first.startswith("fleet/faces/kourai/"), f"the strip draws in {took:.1f} s, in Kourai, while its theme's file never answers", first)
+    page, held = theme_held(wall, "professions", "src/index.html?demo&theme=professions", size=(1200, 400))
+    theme_asked(page, held)
+    took = within(page, "document.querySelector('#strip .face img[src]')", THEME_WAIT_MS)
+    first = page.evaluate("document.querySelector('#strip .face img')?.getAttribute('src')")
+    wall.check(took is not None and first.startswith("fleet/faces/kourai/"), f"the strip draws within {limit} ms, in Kourai, while its theme's file never answers", [took, first])
     for r in held:
         r.continue_()
-    page.wait_for_timeout(600)
-    now = page.evaluate("document.querySelector('#strip .face img')?.getAttribute('src')")
-    wall.check(bool(now) and now.startswith("fleet/faces/professions/"), "and turns when the file comes", now)
+    turned = within(page, "document.querySelector('#strip .face img')?.getAttribute('src')?.startsWith('fleet/faces/professions/')")
+    wall.check(turned is not None, "and turns when the file comes", [turned, page.evaluate("document.querySelector('#strip .face img')?.getAttribute('src')")])
     page.close()
 
 
@@ -14971,12 +15000,13 @@ CUT = """() => { let n = 0; return [...document.querySelectorAll('body *')].flat
 def cut_texts(page):
     """Rest the pointer on each text that is cut now: how many there are, and those not said whole, in a box inside the window."""
     found, bad = page.evaluate(CUT), []
-    for n, name, words, x, y in found:
+    for _, name, words, x, y in found:
         page.mouse.move(1, 1)
         page.wait_for_timeout(160)
         page.mouse.move(x, y)
         with contextlib.suppress(PlaywrightTimeout):
-            page.wait_for_function("(n) => document.querySelector(`[data-cut='${n}']`).closest('[data-tip-on]') !== null", arg=str(n), timeout=1500)
+            # Asked at the pointer: a paint meanwhile may have put a new element where the marked one was.
+            page.wait_for_function("([x, y]) => Boolean(document.elementFromPoint(x, y)?.closest('[data-tip-on]'))", arg=[x, y], timeout=1500)
         tip = page.evaluate(browser_suite.TIP)
         if not tip or not tip["whole"] or " ".join(tip["says"].split()) != " ".join(words.split()):
             bad.append([name, words, tip])
@@ -15396,9 +15426,14 @@ def main() -> int:
         # the layout without status lanes; scripts/test_rooms_browser.py
         # checks the lanes of the other two.
         plain_page = browser.new_page
+        # KLEPSYDRA_SLOW=6 draws a page opened here six times slower, as a busy runner does (one from new_context keeps
+        # its speed): a case that waits a fixed time and then looks once goes red here before it does on CI (#1233).
+        slow = float(os.environ.get("KLEPSYDRA_SLOW") or 1)
 
         def new_page(*args, **kwargs):
             page = plain_page(*args, **kwargs)
+            if slow > 1:
+                page.context.new_cdp_session(page).send("Emulation.setCPUThrottlingRate", {"rate": slow})
             page.add_init_script("window.__layout ??= 'E'; try { localStorage.getItem('klepsydra.needs.layout') ?? localStorage.setItem('klepsydra.needs.layout', 'E'); } catch {}")
             return page
 

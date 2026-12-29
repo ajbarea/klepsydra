@@ -1070,6 +1070,23 @@ rm -f -- "${KLEPSYDRA_DIR:?}/fleet/88888888-2222-4333-8444-555555555555.json"
 check "one is the answer" "$(live_session "$p")" "$SID"
 t kill-window -t "$p"
 
+echo "rules in the system prompt (#317)"
+R1=aaaaaaaa-0000-4000-8000-000000000317
+rules_proc() { # [ARG...]: a stand-in claude whose argv holds ARG; its pid in $rp, its session file at $R1
+  python3 -I -c 'import time; time.sleep(60)' "$@" & rp=$!
+  for _ in $(seq 50); do grep -qa 'time.sleep' "/proc/$rp/cmdline" 2>/dev/null && break; sleep 0.1; done
+  jq -n --argjson pid "$rp" --arg st "$(proc_start "$rp")" --arg b "$(cat "${FLEET_BOOT_ID:-/proc/sys/kernel/random/boot_id}")" \
+    '{ended: null, claude: {pid: $pid, start: $st}, host: {boot: $b}}' >"$KLEPSYDRA_DIR/fleet/$R1.json"
+}
+rules_proc --append-system-prompt-file "$here/brief-tail.md"
+check "a session whose claude has the flag has the rules" "$(rules_in_prompt "$R1" && echo yes)" "yes"
+kill "$rp" 2>/dev/null; wait "$rp" 2>/dev/null
+check "and once that process is gone, it has not" "$(rules_in_prompt "$R1" || echo no)" "no"
+rules_proc --append-system-prompt "x"
+check "a session started without the file flag has not" "$(rules_in_prompt "$R1" || echo no)" "no"
+kill "$rp" 2>/dev/null; wait "$rp" 2>/dev/null
+rm -f -- "${KLEPSYDRA_DIR:?}/fleet/$R1.json"
+
 echo "registry session ids (S-1, S-2)"
 p=$(pane clr '{"above":["idle"]}'); settle
 live "$p"
@@ -1081,7 +1098,45 @@ NEW_SID=99999999-2222-4333-8444-555555555555
 FLEET_START_WAIT=2 FLEET_TURN_WAIT=2 bash "$here/fresh-now.sh" "$p" >/dev/null 2>&1
 wait
 check "S-1: after /clear the registry follows the new session id" "$(cut -f4 "$REGISTRY")" "$NEW_SID"
-rm -f -- "${KLEPSYDRA_DIR:?}/fleet/$NEW_SID.json"
+check "#317: a session started without the rules flag gets them pasted with its fresh brief" \
+  "$(cat "$FLEET_STATE"/fresh-clr-*.src 2>/dev/null | grep -c '^Resources: ')" "1"
+rm -f -- "${KLEPSYDRA_DIR:?}/fleet/$NEW_SID.json" "$FLEET_STATE"/fresh-clr-*.src
+# Session started WITH --append-system-prompt-file keeps its launch flags on /clear: no duplicate rules pasted.
+t kill-window -t "$p"
+p=$(pane clr '{"above":["idle"]}'); settle
+rules_proc_pane() {
+  python3 -I -c 'import time; time.sleep(60)' "$@" & rp=$!
+  for _ in $(seq 50); do grep -qa 'time.sleep' "/proc/$rp/cmdline" 2>/dev/null && break; sleep 0.1; done
+  jq -n --arg p "$p" --argjson pid "$rp" --arg st "$(proc_start "$rp")" --arg b "$(cat /proc/sys/kernel/random/boot_id)" \
+    '{v: 1, ended: null, tmux: {pane: $p}, claude: {pid: $pid, start: $st}, host: {boot: $b}}' >"$KLEPSYDRA_DIR/fleet/$SID.json"
+}
+rules_proc_pane --append-system-prompt-file "$here/brief-tail.md"
+: >"$work/clr.log"
+printf '%s\tclr\t%s\t%s\t/w\n' "$p" "$work/brief.src" "$SID" >"$REGISTRY"
+( for _ in $(seq 50); do grep -q '^SUBMIT /clear' "$work/clr.log" 2>/dev/null && break; sleep 0.2; done
+  jq -c '.ended = {reason: "clear"}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/e.json" && mv "$work/e.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
+  jq -c -n --arg p "$p" '{v: 1, ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$NEW_SID.json" ) &
+FLEET_START_WAIT=2 FLEET_TURN_WAIT=2 bash "$here/fresh-now.sh" "$p" >/dev/null 2>&1
+wait
+kill "$rp" 2>/dev/null; wait "$rp" 2>/dev/null
+check "#317: a session started with --append-system-prompt-file gets only its brief on /clear" \
+  "$(cut -f4 "$REGISTRY") $(cat "$FLEET_STATE"/fresh-clr-*.src 2>/dev/null | grep -c '^Resources: ')" "$NEW_SID 0"
+rm -f -- "${KLEPSYDRA_DIR:?}/fleet/$NEW_SID.json" "$FLEET_STATE"/fresh-clr-*.src
+# Unrefreshed brief (still carries Resources:) on a session without the flag: pasted once, not twice.
+{ cat "$work/brief.src"; printf '\n\n'; cat "$here/brief-tail.md"; } >"$work/brief-with-rules.src"
+t kill-window -t "$p"
+p=$(pane clr '{"above":["idle"]}'); settle
+live "$p"
+: >"$work/clr.log"
+printf '%s\tclr\t%s\t%s\t/w\n' "$p" "$work/brief-with-rules.src" "$SID" >"$REGISTRY"
+( for _ in $(seq 50); do grep -q '^SUBMIT /clear' "$work/clr.log" 2>/dev/null && break; sleep 0.2; done
+  jq -c '.ended = {reason: "clear"}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/e.json" && mv "$work/e.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
+  jq -c -n --arg p "$p" '{v: 1, ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$NEW_SID.json" ) &
+FLEET_START_WAIT=2 FLEET_TURN_WAIT=2 bash "$here/fresh-now.sh" "$p" >/dev/null 2>&1
+wait
+check "#317: a pre-flag session with an unrefreshed brief still gets the rules only once on /clear" \
+  "$(cut -f4 "$REGISTRY") $(cat "$FLEET_STATE"/fresh-clr-*.src 2>/dev/null | grep -c '^Resources: ')" "$NEW_SID 1"
+rm -f -- "${KLEPSYDRA_DIR:?}/fleet/$NEW_SID.json" "$FLEET_STATE"/fresh-clr-*.src "$work/brief-with-rules.src"
 live "$p"
 printf '%s\tclr\t%s\n' "$p" "$work/brief.src" >"$REGISTRY"
 FLEET_SYSTEMCTL="$work/bin/systemctl" FLEET_UNITS="$work/units" FLEET_CUTOVER_WAIT=1 bash "$here/cutover.sh" >/dev/null 2>&1
@@ -1775,36 +1830,52 @@ echo "briefs"
 printf 'Do X.\nThen Y.' >"$work/body"
 out=$(bash "$here/brief.sh" demo "$work/body" 2>/dev/null)
 check "brief.sh writes task-NAME.src in the state folder" "$out" "$FLEET_STATE/task-demo.src"
-check "the body, a blank line, then the shared rules word for word, with this machine's briefing folder (#531)" \
-  "$(head -3 "$out" | tr '\n' '|')$(tail -n +4 "$out" | cmp -s - <(sed "s|/mnt/c/Users/ajbar/fleet-briefing|$FLEET_BRIEFING|g" "$here/brief-tail.md") && echo same)" "Do X.|Then Y.||same"
-check "the tail carries the one-change experiment line (#157)" "$(grep -c '^Subagent use (experiment klepsydra#157' "$out")" "1"
+check "#317: the brief is the body alone; the shared rules ride in the system prompt" "$(cmp -s "$out" "$work/body" && echo same)" "same"
+check "the tail carries the one-change experiment line (#157)" "$(grep -c '^Subagent use (experiment klepsydra#157' "$here/brief-tail.md")" "1"
 bash "$here/brief.sh" demo "$work/body" >/dev/null 2>&1
 check "a brief it replaces is archived" "$(find "$FLEET_STATE/archive/briefs" -name 'task-demo.*.src' | wc -l)" "1"
-check "a body that already has the rules is refused" "$(bash "$here/brief.sh" demo "$out" >/dev/null 2>&1; echo $?)" "2"
+{ cat "$work/body"; printf '\n\n'; cat "$here/brief-tail.md"; } >"$work/body-with-rules"
+check "a body that already has the rules is refused" "$(bash "$here/brief.sh" demo "$work/body-with-rules" >/dev/null 2>&1; echo $?)" "2"
 check "a name that is not a plain slug is refused" "$(bash "$here/brief.sh" '../x' "$work/body" >/dev/null 2>&1; echo $?)" "2"
-FLEET_BRIEFING="$work/custom-briefing" bash "$here/brief.sh" custom "$work/body" >/dev/null 2>&1
-check "#531: a brief rendered with FLEET_BRIEFING names it for the queue, needs-you and shots, and no /mnt/c/ path" \
-  "$(grep -c '/mnt/c/' "$FLEET_STATE/task-custom.src") $(grep -o "$work/custom-briefing/[a-z-]*" "$FLEET_STATE/task-custom.src" | sort -u | tr '\n' ' ')" \
+: >"$work/empty-body"
+check "#317: an empty body is refused and nothing is written" \
+  "$(bash "$here/brief.sh" demo5 "$work/empty-body" >/dev/null 2>&1; echo $?) $([[ -e $FLEET_STATE/task-demo5.src ]] && echo written)" "1 "
+check "--check passes a current brief" "$(bash "$here/brief.sh" --check "$out" 2>/dev/null; echo $?)" "0"
+{ cat "$work/body"; printf '\n\n'; sed 's/^Usage cap: .*/Usage cap: an old wording./' "$here/brief-tail.md"; } >"$FLEET_STATE/task-old.src"
+check "--check names a brief that still carries shared rules" "$(bash "$here/brief.sh" --check "$FLEET_STATE/task-old.src" "$out" 2>/dev/null)" "stale: task-old.src"
+printf 'Last item (AJ 10-28): ship the thing.\n' >>"$FLEET_STATE/task-old.src"
+bash "$here/brief.sh" --refresh "$FLEET_STATE/task-old.src" >/dev/null 2>&1
+check "#317: --refresh strips the rules, a reworded one by its label, keeping the body and a line added after them" \
+  "$(grep . "$FLEET_STATE/task-old.src" | tr '\n' '|') $(bash "$here/brief.sh" --check "$FLEET_STATE/task-old.src" >/dev/null 2>&1; echo $?)" \
+  "Do X.|Then Y.|Last item (AJ 10-28): ship the thing.| 0"
+cp "$here/brief-tail.md" "$FLEET_STATE/task-allrules.src"
+check "#317: a brief that is all rules is never stripped to nothing" \
+  "$(bash "$here/brief.sh" --refresh "$FLEET_STATE/task-allrules.src" >/dev/null 2>&1; echo $?) $(cmp -s "$here/brief-tail.md" "$FLEET_STATE/task-allrules.src" && echo same)" "1 same"
+rm -f -- "$FLEET_STATE/task-allrules.src"
+# #531: briefing_paths fills in FLEET_BRIEFING (even with &, |, \1 or space), and --check/--refresh see tails rendered for it.
+custom_tail=$(FLEET_BRIEFING="$work/custom-briefing" bash -c '. "'"$here"'/lib.sh"; briefing_paths <"'"$here"'/brief-tail.md"')
+check "#531: briefing_paths renders FLEET_BRIEFING for queue, needs-you and shots, and no /mnt/c/ path" \
+  "$(grep -c '/mnt/c/' <<<"$custom_tail") $(grep -o "$work/custom-briefing/[a-z-]*" <<<"$custom_tail" | sort -u | tr '\n' ' ')" \
   "0 $work/custom-briefing/needs-you $work/custom-briefing/queue $work/custom-briefing/shots "
+{ cat "$work/body"; printf '\n\n%s\n' "$custom_tail"; } >"$FLEET_STATE/task-custom.src"
+check "#531, #317: --check flags a brief rendered with custom FLEET_BRIEFING and --refresh strips it" \
+  "$(FLEET_BRIEFING="$work/custom-briefing" bash "$here/brief.sh" --check "$FLEET_STATE/task-custom.src" 2>/dev/null) | $(FLEET_BRIEFING="$work/custom-briefing" bash "$here/brief.sh" --refresh "$FLEET_STATE/task-custom.src" >/dev/null 2>&1; echo $?) | $(grep . "$FLEET_STATE/task-custom.src" | tr '\n' '|')" \
+  "stale: task-custom.src | 0 | Do X.|Then Y.|"
 odd='/tmp/a&b|c\1 d'
-FLEET_BRIEFING=$odd bash "$here/brief.sh" odd "$work/body" >/dev/null 2>&1
 check "#531: a folder with &, |, a backslash or a space is filled in as written" \
-  "$(grep -cF "$odd/queue.md" "$FLEET_STATE/task-odd.src")" "1"
-check "#531: a brief rendered for another folder is still current there (--check)" \
-  "$(FLEET_BRIEFING="$work/custom-briefing" bash "$here/brief.sh" --check "$FLEET_STATE/task-custom.src" 2>/dev/null; echo $?)" "0"
+  "$(FLEET_BRIEFING=$odd bash -c '. "'"$here"'/lib.sh"; briefing_paths <"'"$here"'/brief-tail.md"' | grep -cF "$odd/queue.md")" "1"
 check "#531: fresh_preamble and heph_note each name FLEET_BRIEFING's queue" \
   "$(for f in 'fresh_preamble why' 'heph_note why sid heph doing'; do FLEET_BRIEFING="$work/custom-briefing" bash -c '. "'"$here"'/lib.sh"; '"$f" | grep -cF "$work/custom-briefing/queue.md"; done | paste -sd' ')" "1 1"
 # The resolver's matrix: FLEET_BRIEFING unset, the WSL clone and ~/fleet-briefing each there or not.
 # shellcheck disable=SC2016  # Inner bash -c command: $FLEET_BRIEFING expands inside the subshell.
 resolve() { env -u FLEET_BRIEFING HOME="$work/rh$2" FLEET_WSL_BRIEFING="$work/rw$1" bash -c '. "'"$here"'/lib.sh"; printf %s "$FLEET_BRIEFING"'; }
-mkdir -p "$work/rw1" "$work/rh1/fleet-briefing" "$work/rh0" 
+mkdir -p "$work/rw1" "$work/rh1/fleet-briefing" "$work/rh0"
 check "#531: unset, the WSL clone wins over ~/fleet-briefing; without it ~/fleet-briefing; with neither the WSL path" \
   "$(resolve 1 1) $(resolve 1 0) $(resolve 0 1) $(resolve 0 0)" "$work/rw1 $work/rw1 $work/rh1/fleet-briefing $work/rw0"
 check "#531: a set FLEET_BRIEFING wins, even over an existing WSL clone" \
   "$(FLEET_BRIEFING=/elsewhere FLEET_WSL_BRIEFING="$work/rw1" bash -c '. "'"$here"'/lib.sh"; printf %s "$FLEET_BRIEFING"')" "/elsewhere"
-check "#1118: a brief rendered under FLEET_WINDOWS_HOME names its briefing folder, and no /mnt/c/ path" \
-  "$(env -u FLEET_BRIEFING FLEET_WINDOWS_HOME="$work/win" bash "$here/brief.sh" win "$work/body" >/dev/null 2>&1; grep -c '/mnt/c/' "$FLEET_STATE/task-win.src") $(grep -o "$work/win/[a-z-]*/[a-z-]*" "$FLEET_STATE/task-win.src" | sort -u | tr '\n' ' ')" \
-  "0 $work/win/fleet-briefing/needs-you $work/win/fleet-briefing/queue $work/win/fleet-briefing/shots "
+check "#1118: FLEET_WINDOWS_HOME resolves FLEET_BRIEFING to its briefing folder" \
+  "$(env -u FLEET_BRIEFING FLEET_WINDOWS_HOME="$work/win" bash -c '. "'"$here"'/lib.sh"; printf %s "$FLEET_BRIEFING"')" "$work/win/fleet-briefing"
 mkdir -p "$work/pybin"
 # shellcheck disable=SC2016  # Script written literally: $FLEET_BRIEFING expands at run time.
 printf '#!/bin/sh\nprintf "%%s" "$FLEET_BRIEFING"\n' >"$work/pybin/python3"; chmod +x "$work/pybin/python3"
@@ -1812,15 +1883,7 @@ check "#531: fleet shots hands prune_shots.py the folder lib.sh resolves" \
   "$(env -u FLEET_BRIEFING HOME="$work/rh1" FLEET_WSL_BRIEFING="$work/rw0" PATH="$work/pybin:$PATH" bash "$here/fleet" shots)" "$work/rh1/fleet-briefing"
 check "#621: and fleet tidy hands it to tidy.py" \
   "$(env -u FLEET_BRIEFING HOME="$work/rh1" FLEET_WSL_BRIEFING="$work/rw0" PATH="$work/pybin:$PATH" bash "$here/fleet" tidy report)" "$work/rh1/fleet-briefing"
-check "--check passes a current brief" "$(bash "$here/brief.sh" --check "$out" 2>/dev/null; echo $?)" "0"
-sed 's/^Usage cap: .*/Usage cap: an old wording./' "$out" >"$FLEET_STATE/task-old.src"
-check "--check names a brief whose shared rules drifted" "$(bash "$here/brief.sh" --check "$FLEET_STATE/task-old.src" "$out" 2>/dev/null)" "stale: task-old.src"
-printf 'Last item (AJ 10-28): ship the thing.\n' >>"$FLEET_STATE/task-old.src"
-bash "$here/brief.sh" --refresh "$FLEET_STATE/task-old.src" >/dev/null 2>&1
-check "--refresh brings the rules up to date, keeping the body and a line added after them" \
-  "$(head -2 "$FLEET_STATE/task-old.src" | tr '\n' '|')$(grep -cxF "$(grep '^Usage cap: ' "$here/brief-tail.md")" "$FLEET_STATE/task-old.src") $(grep -c 'an old wording' "$FLEET_STATE/task-old.src") $(grep -c '^Last item (AJ 10-28): ship the thing.$' "$FLEET_STATE/task-old.src") $(bash "$here/brief.sh" --check "$FLEET_STATE/task-old.src" >/dev/null 2>&1; echo $?)" \
-  "Do X.|Then Y.|1 0 1 0"
-# A rule without a colon, or under a label the tail has since renamed, is
+# #262: a rule without a colon, or under a label the tail has since renamed, is
 # still an old rule. A throwaway repo holds an old tail and the current one, so
 # the history is there however shallow this checkout is.
 hist=$work/briefhist
@@ -1837,10 +1900,10 @@ git -C "$hist" commit -qam new
   printf 'Engage full auto mode (memory x). Stop when done.\n'; printf 'Engage full auto mode (memory x). Stop when done.\n'
 } >"$FLEET_STATE/task-hist.src"
 bash "$hist/fleet/brief.sh" --refresh "$FLEET_STATE/task-hist.src" >/dev/null 2>&1
-check "#262: a colon-less rule is kept once, a renamed label's old line goes, an added line stays" \
-  "$(grep -c '^Engage full auto' "$FLEET_STATE/task-hist.src") $(grep -c "^Keep AJ's to-do" "$FLEET_STATE/task-hist.src") $(grep -c '^Keep the fleet queue current' "$FLEET_STATE/task-hist.src") $(grep -c '^Also (AJ 10-28): a real added line.$' "$FLEET_STATE/task-hist.src")" "1 0 1 1"
-check "#262: the refreshed brief is the body, the tail, then the added line" \
-  "$(tr '\n' '|' <"$FLEET_STATE/task-hist.src")" "Do Z.||Resources: new wording.|Keep the fleet queue current: the new label.|Engage full auto mode (memory x). Stop when done.|Also (AJ 10-28): a real added line.|"
+check "#262, #317: every rule goes, colon-less, renamed or current; the added line stays" \
+  "$(grep -c '^Engage full auto' "$FLEET_STATE/task-hist.src") $(grep -c "^Keep AJ's to-do" "$FLEET_STATE/task-hist.src") $(grep -c '^Keep the fleet queue current' "$FLEET_STATE/task-hist.src") $(grep -c '^Also (AJ 10-28): a real added line.$' "$FLEET_STATE/task-hist.src")" "0 0 0 1"
+check "#262, #317: the refreshed brief is the body, then the added line" \
+  "$(tr '\n' '|' <"$FLEET_STATE/task-hist.src")" "Do Z.||Also (AJ 10-28): a real added line.|"
 cp "$FLEET_STATE/task-hist.src" "$work/hist.once"
 bash "$hist/fleet/brief.sh" --refresh "$FLEET_STATE/task-hist.src" >/dev/null 2>&1
 check "#262: a second refresh leaves it byte for byte" "$(cmp -s "$work/hist.once" "$FLEET_STATE/task-hist.src" && echo same)" "same"
@@ -2560,6 +2623,16 @@ printf '%s\tworker\t%s\t%s\n' "$w" "$FLEET_STATE/task-demo.src" "$(sid_of w1)" >
 state wpane '{"above":["idle"]}'
 printf 'parked\tPAUSED 11-01 07:16: no room\n' >"$FLEET_STATE/paused.tsv"
 check "#246: paused agents are listed, never a failure" "$(doctor | grep '^ok   paused agents')" "ok   paused agents: parked: fleet unpause NAME brings one back"
+printf 'clean body\n' >"$work/doc-clean.src"
+printf 'body\n\n' >"$work/doc-stale.src"; cat "$here/brief-tail.md" >>"$work/doc-stale.src"
+printf '%s\tworker\t%s\t%s\n' "$w" "$work/doc-clean.src" "$(sid_of w1)" >"$REGISTRY"
+check "#317: doctor reports ok when no registered brief carries shared rules" \
+  "$(doctor | grep '^ok   briefs:')" "ok   briefs: no registered brief carries shared rules (launch.sh puts them in the system prompt)"
+printf '%s\tworker\t%s\t%s\n' "$w" "$work/doc-stale.src" "$(sid_of w1)" >"$REGISTRY"
+check "#317: doctor warns and names a registered brief that still carries shared rules" \
+  "$(doctor | grep '^warn briefs:')" "warn briefs: stale: doc-stale.src (fleet brief --check)"
+printf '%s\tworker\t%s\t%s\n' "$w" "$FLEET_STATE/task-demo.src" "$(sid_of w1)" >"$REGISTRY"
+rm -f -- "$work/doc-clean.src" "$work/doc-stale.src"
 rm -f "$FLEET_STATE/paused.tsv"
 trunc_id="00000000-0000-4000-8000-000000000099"
 printf '{"v":1,"tmux":' >"$KLEPSYDRA_DIR/fleet/$trunc_id.json"
@@ -3020,7 +3093,9 @@ printf '%s\n' '{"model":"opus","hooks":{"PreToolUse":[{"matcher":"Bash","hooks":
   "SessionEnd":[{"hooks":[{"type":"command","command":"~/.claude/klepsydra-browser.sh","timeout":5}]}]}}' >"$inst/dotfiles/settings.json"
 chmod 600 "$inst/dotfiles/settings.json"; ln -s "$inst/dotfiles/settings.json" "$inst/cfg/settings.json"
 check "#533 / #444: the old blocking entry is replaced by README's where it stood, other hooks kept, the orchestrator's added last" "$(binst) $(bhooks)" \
-  '0 [["Bash",["guard.sh"]],["mcp__.*playwright.*__browser_.*",["~/.claude/klepsydra-browser.sh --pre-tool || true"]],["CronCreate",["~/.claude/klepsydra-orchestrator.sh"]]]'
+  '0 [["Bash",["guard.sh"]],["mcp__.*playwright.*__browser_.*",["~/.claude/klepsydra-browser.sh --pre-tool || true"]],["CronCreate|Agent|Edit|Write|MultiEdit|NotebookEdit",["~/.claude/klepsydra-orchestrator.sh"]],["Bash",["~/.claude/klepsydra-orchestrator.sh --git"]]]'
+check "#781: the Bash entry runs for git alone, and a subagent's start has one" \
+  "$(jq -c '[(.hooks.PreToolUse[].hooks[] | select(.command | endswith("--git")) | .if), (.hooks.SubagentStart[].hooks[].command | select(test("orchestrator")))]' "$inst/cfg/settings.json")" '["Bash(git *)","~/.claude/klepsydra-orchestrator.sh"]'
 check "#444: and the orchestrator's PreCompact and Stop entries" "$(jq -c '[.hooks.PreCompact, .hooks.Stop | map(.hooks | map(.command))]' "$inst/cfg/settings.json")" '[[["~/.claude/klepsydra-orchestrator.sh"]],[["~/.claude/klepsydra-orchestrator.sh"]]]'
 check "#1011: the agent card's hook at both start events, once each, in place of one set up by hand" "$(jq -c '[.hooks.SessionStart, .hooks.SubagentStart | [.[].hooks[].command | select(test("agent-card"))]]' "$inst/cfg/settings.json")" '[["~/.claude/klepsydra-agent-card.sh"],["~/.claude/klepsydra-agent-card.sh"]]'
 check "#533: a linked settings file stays a link, its file 0600, no temp file left, the rest kept" \
@@ -3048,6 +3123,7 @@ check "#244 nit: a dry run that meets an error writes no log, and says it on std
   "$(FLEET_STATE="$inst/dl" FLEET_HOOK_DIR="$inst/dc" bash "$work/dryfail/fleet/install.sh" --dry-run --hooks --force 2>&1 >/dev/null | grep -c "ERROR a copy's source is missing") $(find "$inst/dl" "$inst/dc" -mindepth 1 2>/dev/null | wc -l)" "${#HOOK_COPIES[@]} 0"
 rm -rf -- "${work:?}/dryfail" "${inst:?}/dl" "${inst:?}/dc"
 check "each script is linked from the checkout" "$(readlink "$inst/state/resume-at-reset.sh")" "$here/resume-at-reset.sh"
+check "#317: brief-tail.md is linked into the state folder too" "$(readlink "$inst/state/brief-tail.md")" "$here/brief-tail.md"
 check "the copy a link replaced is archived" "$(cat "$inst/state/archive/fleet-scripts-$(date +%Y%m%d)/launch.sh")" "old copy"
 check "the fleet command is linked" "$(readlink "$inst/bin/fleet")" "$here/fleet"
 check "the resume service is a unit that restarts and comes back at boot" \
@@ -5784,6 +5860,8 @@ cat >"$work/ho-accounts.json" <<'JSON'
  {"source":"reading","account":"agy-primary","label":"Google AI Pro","windows":{"five_hour":100,"seven_day":4},"resets_at":{"five_hour":1796470153,"seven_day":1796718740}},
  {"source":"copilot","user":"ajbarea","month":"2026-12","unit":"AI credits","used":200,"in_plan":200,"room_pct":null},
  {"source":"api","org":"LDQIS","credit":{"unknown":"x"},"spend":{"unknown":"y"}},
+ {"source":"api","org":"Lab","answers":{"state":"empty","observed_at":1796400000,"resets_at":1798761600},"credit":{"unknown":"x"},"spend":{"unknown":"y"}},
+ {"source":"duet","name":"Duet RIT","text":"$256 of $500 (read 2 h ago)","room":true},
  {"source":"claude","dir":"/r","logged_in":false,"hint":"claude /login"},
  {"source":"reading","account":"x","label":"No windows"},
  {"source":"review","count":1,"cap":10,"refuse":false}]
@@ -5800,11 +5878,14 @@ printf '%s\tkv-larger\t/b.src\t%s\t/w\t/cfg-a\n%s\tfix-304\t/c.src\t%s\t/w\t/cfg
 FLEET_NOW=$noon ho --note "AJ asleep." >/dev/null 2>&1
 check "#582: each worker's state: running, at a limit (its reset), gone" \
   "$(hj '[.workers[] | "\(.name)=\(.state)"] | join(" ")') | $(hj '.workers[1].note')" "kv-larger=running fix-304=limited gone-one=gone | resets 1:10pm"
+check "#781: Duet's credit and the API credit's end are in the capacity" \
+  "$(hj '[.capacity[] | select(.label | test("^(API credit|Duet)")) | "\(.label): \(.note)"] | join("; ")')" \
+  "API credit (LDQIS): unknown: the Console Billing page shows it; API credit (Lab): empty until 2027-01-01; Duet RIT credit: \$256 of \$500 (read 2 h ago)"
 check "#582: next slots are cap.conf's order names after the last one running" "$(hj '.next_slots | join(" ")')" "heph-388b mermaid-ssr"
 check "#786: every needs-you line not done, with its heading (the real file's shape)" \
   "$(hj '[.asks[] | "\(.section)=\(.text)"] | join("|")')" "Needs you=🔴 IAAI registration Tue 12-15|Today, Fri 12-04=📋 SMORES Doodle|Coming up=📋 Wed 12-09: tell Reznik|Waiting on others=**Dima:** picks the CEDAR topic|Waiting on others=📋 a star bullet|Waiting on others=📋 an indented one|Later=📋 under a third-level heading|Later=📋 after an arrow comment|Later=📋 after a fenced comment"
 check "#786: capacity reads each source's own fields; unknown says so; the review cap is no capacity" \
-  "$(FLEET_NOW=$noon ho --show | sed -n '/^Capacity/,/^$/p' | grep -c . ) $(FLEET_NOW=$noon ho --show | grep -c 'Google AI Pro: 5-hour room 100%, week room 4%') $(FLEET_NOW=$noon ho --show | grep -c '^- GitHub Copilot use (ajbarea): 200 AI credits used in 2026-12, allowance unknown$') $(FLEET_NOW=$noon ho --show | grep -c '^- /r: signed out: claude /login$') $(FLEET_NOW=$noon ho --show | grep -c 'None%\|review')" "7 1 1 1 0"
+  "$(FLEET_NOW=$noon ho --show | sed -n '/^Capacity/,/^$/p' | grep -c . ) $(FLEET_NOW=$noon ho --show | grep -c 'Google AI Pro: 5-hour room 100%, week room 4%') $(FLEET_NOW=$noon ho --show | grep -c '^- GitHub Copilot use (ajbarea): 200 AI credits used in 2026-12, allowance unknown$') $(FLEET_NOW=$noon ho --show | grep -c '^- /r: signed out: claude /login$') $(FLEET_NOW=$noon ho --show | grep -c 'None%\|review')" "9 1 1 1 0"
 cp "$work/ho-accounts.json" "$work/ho-accounts.keep"
 jq '(.[] | select(.source == "copilot")) += {room_pct: 0, room_source: "refusal"}' "$work/ho-accounts.keep" >"$work/ho-accounts.json"
 check "#849: Copilot's room says which source gave it" \
@@ -7817,11 +7898,71 @@ chmod +x "$work/envclaude.sh"
 for _ in $(seq 50); do [[ -s $work/claude-env ]] && break; sleep 0.1; done
 check "#309: a worker's claude runs with the mark in its environment, so the stale-PR list skips it" \
   "$(tr '\n' ' ' <"$work/claude-env")$(grep -c -- '--settings' "$work/cmd")" "ran KLEPSYDRA_WORKER=1 1"
+check "#317: a worker starts with the shared rules appended to its system prompt" \
+  "$(grep -cF -- "--append-system-prompt-file $FLEET_STATE/brief-tail.rendered.md" "$work/cmd")" "1"
+# #317 review: rendered with FLEET_BRIEFING, left in the state folder for /clear, untouched when unchanged, refused when unwritable.
+: >"$work/cmd"
+mkdir -p "$work/b317-state"
+FLEET_STATE="$work/b317-state" FLEET_BRIEFING="$work/b317-briefing" FLEET_SETTINGS='' FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 \
+  FLEET_LAUNCHER="$work/launcher-rec.sh" FLEET_DIR="$work" FLEET_CLAUDE="python3 -I $fake $work/nosettings.json $work/nosettings.log" \
+  bash "$here/launch.sh" b317w "$work/task.src" >/dev/null 2>&1
+b317_file=$(awk '{ for (i = 1; i < NF; i++) if ($i == "--append-system-prompt-file") print $(i + 1) }' "$work/cmd" | tail -n 1)
+check "#317: the file passed to --append-system-prompt-file renders FLEET_BRIEFING and drops /mnt/c/Users/ajbar" \
+  "$b317_file $(grep -cF "$work/b317-briefing/queue.md" "$b317_file" 2>/dev/null) $(grep -c '/mnt/c/Users/ajbar' "$b317_file" 2>/dev/null)" \
+  "$work/b317-state/brief-tail.rendered.md 1 0"
+b317_ino=$(stat -c %i -- "$b317_file" 2>/dev/null)
+FLEET_STATE="$work/b317-state" FLEET_BRIEFING="$work/b317-briefing" FLEET_SETTINGS='' FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 \
+  FLEET_LAUNCHER="$work/launcher-rec.sh" FLEET_DIR="$work" FLEET_CLAUDE="python3 -I $fake $work/nosettings.json $work/nosettings.log" \
+  bash "$here/launch.sh" b317w2 "$work/task.src" >/dev/null 2>&1
+check "#317: an unchanged rendered rules file is not rewritten" \
+  "$(stat -c %i -- "$b317_file" 2>/dev/null)" "$b317_ino"
+mkdir -p "$work/bad-rules-state/brief-tail.rendered.md"; : >"$work/cmd"
+check "#317: an unwritable rendered rules file refuses the launch" \
+  "$(FLEET_STATE="$work/bad-rules-state" FLEET_SETTINGS='' FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/launcher-rec.sh" \
+    FLEET_DIR="$work" FLEET_CLAUDE="python3 -I $fake $work/nosettings.json $work/nosettings.log" \
+    bash "$here/launch.sh" badrules "$work/task.src" >/dev/null 2>&1; echo $?) $(wc -c <"$work/cmd")" "2 0"
+rm -rf -- "${work:?}/b317-state" "${work:?}/bad-rules-state"
 : >"$work/claude-env"
 KLEPSYDRA_WORKER=1 FLEET_SETTINGS='' FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/launcher-rec.sh" FLEET_DIR="$work" \
   FLEET_CLAUDE="$work/envclaude.sh" bash "$here/launch.sh" nosettings "$work/task.src" >/dev/null 2>&1
 for _ in $(seq 50); do [[ -s $work/claude-env ]] && break; sleep 0.1; done
 check "#310 review 1: the orchestrator's claude drops a mark inherited from its caller" "$(tr '\n' ' ' <"$work/claude-env")" "ran "
+: >"$work/cmd"
+FLEET_SETTINGS='' FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/launcher-rec.sh" FLEET_DIR="$work" \
+  FLEET_CLAUDE="python3 -I $fake $work/nosettings.json $work/nosettings.log" bash "$here/launch.sh" heph "$work/task.src" >/dev/null 2>&1
+check "#317: the orchestrator starts without them (HEPH.md is its brief)" \
+  "$(grep -c -- '--append-system-prompt-file' "$work/cmd") $(grep -c -- '--session-id' "$work/cmd")" "0 1"
+: >"$work/cmd"
+FLEET_SETTINGS='' FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/launcher-rec.sh" FLEET_DIR="$work" \
+  FLEET_CLAUDE="python3 -I $fake $work/nosettings.json $work/nosettings.log" bash "$here/launch.sh" athena "$work/task.src" >/dev/null 2>&1
+check "#317: a face's name starts the orchestrator without them too" \
+  "$(grep -c -- '--append-system-prompt-file' "$work/cmd") $(grep -c -- '--session-id' "$work/cmd")" "0 1"
+# Installed via fleet install (links) and via copies: the path holds in both, reading the installed brief-tail.md.
+mkdir -p "$work/inst-l/state" "$work/inst-l/units" "$work/inst-l/bin" "$work/inst-l/claude"
+FLEET_STATE="$work/inst-l/state" FLEET_UNITS="$work/inst-l/units" FLEET_BIN="$work/inst-l/bin" FLEET_HOOK_DIR="$work/inst-l/claude" \
+  bash "$here/install.sh" --force --no-cutover >/dev/null 2>&1
+: >"$work/cmd"
+FLEET_STATE="$work/inst-l/state" FLEET_SETTINGS='' FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/launcher-rec.sh" FLEET_DIR="$work" \
+  FLEET_CLAUDE="python3 -I $fake $work/nosettings.json $work/nosettings.log" bash "$work/inst-l/state/launch.sh" linkw "$work/task.src" >/dev/null 2>&1
+check "#317: after fleet install (links), launch renders the installed brief-tail.md to the state folder" \
+  "$(grep -cF -- "--append-system-prompt-file $work/inst-l/state/brief-tail.rendered.md" "$work/cmd") $(grep -c '^Resources: ' "$work/inst-l/state/brief-tail.rendered.md" 2>/dev/null)" "1 1"
+mkdir -p "$work/inst-c"
+cp "$here"/*.sh "$here"/*.py "$here"/*.jq "$work/inst-c/"
+sed 's|^Resources: .*|Resources: copied rules for /mnt/c/Users/ajbar/fleet-briefing.|' "$here/brief-tail.md" >"$work/inst-c/brief-tail.md"
+: >"$work/cmd"
+FLEET_STATE="$work/inst-c" FLEET_BRIEFING="$work/inst-c-briefing" FLEET_SETTINGS='' FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/launcher-rec.sh" FLEET_DIR="$work" \
+  FLEET_CLAUDE="python3 -I $fake $work/nosettings.json $work/nosettings.log" bash "$work/inst-c/launch.sh" copyw "$work/task.src" >/dev/null 2>&1
+check "#317: with scripts copied, launch renders the copied brief-tail.md to the state folder" \
+  "$(grep -cF -- "--append-system-prompt-file $work/inst-c/brief-tail.rendered.md" "$work/cmd") $(grep -cF 'Resources: copied rules for '"$work/inst-c-briefing" "$work/inst-c/brief-tail.rendered.md" 2>/dev/null)" "1 1"
+# Missing file, or one with no Resources: line, refuses the launch.
+mkdir -p "$work/norules"; cp "$here"/*.sh "$here"/*.py "$here"/*.jq "$work/norules/"; : >"$work/cmd"
+check "#317: with no shared rules file a worker is not launched" \
+  "$(FLEET_SETTINGS='' FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/launcher-rec.sh" FLEET_DIR="$work" \
+    FLEET_CLAUDE="python3 -I $fake $work/nosettings.json $work/nosettings.log" bash "$work/norules/launch.sh" norules "$work/task.src" >/dev/null 2>&1; echo $?) $(wc -c <"$work/cmd")" "2 0"
+printf 'no resources line\n' >"$work/norules/brief-tail.md"; : >"$work/cmd"
+check "#317: with no Resources: line in brief-tail.md a worker is not launched" \
+  "$(FLEET_SETTINGS='' FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/launcher-rec.sh" FLEET_DIR="$work" \
+    FLEET_CLAUDE="python3 -I $fake $work/nosettings.json $work/nosettings.log" bash "$work/norules/launch.sh" norules "$work/task.src" >/dev/null 2>&1; echo $?) $(wc -c <"$work/cmd")" "2 0"
 
 echo "fleet voices: keryx follows the saved mode, live (#273)"
 # Stub keryx installs laid out as the plugin's (bin/ beside src/keryx), keeping
