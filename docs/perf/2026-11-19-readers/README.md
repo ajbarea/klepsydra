@@ -1,4 +1,4 @@
-<!-- budget: 1300 words -->
+<!-- budget: 1500 words -->
 # Reading only the files that changed (#501)
 
 Measured on 2026-12-29. Before is origin/main ed186cee; after is this branch at 0d812048. The
@@ -121,4 +121,6 @@ These are the 11-19 round's figures, not measured again.
 ## Mutations
 
 `mutate.py` (Linux) changes the shared logic and each reader's use of it, on copies of the
-checkout: MUT_L. `winmutate.sh` (native NTFS) changes the Windows listing and stamps: MUT_W.
+checkout: 28 of 29 killed. The other drops the Unix inode from the stamp, which tells two files
+apart only when one replaces the other within a single tick of the clock, so a run may kill it or
+not. `winmutate.sh` (native NTFS) changes the Windows listing and stamps: 8 of 8 killed.
