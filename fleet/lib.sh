@@ -1653,13 +1653,14 @@ pane_dead_why() { # PANE
 }
 
 # The sessions PANE runs, one id a line: files that name it on the fleet's own server and whose process
-# still runs. AJ's own tmux hands out the same pane ids, and a killed session never writes "ended".
+# still runs, or whose file records no process. AJ's own tmux hands out the same pane ids, and a killed
+# session never writes "ended".
 running_sessions() { # PANE
-  local f pane ended
-  while IFS=$'\t' read -r f pane _ ended _; do
+  local f pane ended pid
+  while IFS=$'\t' read -r f pane _ ended _ pid _; do
     [[ $pane == "$1" && $ended == 0 ]] || continue
     f=${f%.json}
-    pane_runs "$1" "$f" && session_alive "$f" && printf '%s\n' "$f"
+    pane_runs "$1" "$f" && { [[ $pid == - ]] || session_alive "$f"; } && printf '%s\n' "$f"
   done < <(fleet_sessions_tsv)
   return 0
 }
@@ -3355,13 +3356,13 @@ retask_clean_backups() {
   return 0
 }
 
-# panes.tsv with SID's row naming PANE: its own row, or ROW at the end when it has none. PANE runs SID, so
+# panes.tsv with one row for SID, naming PANE: its first, or ROW at the end when it has none. PANE runs SID, so
 # any other row naming PANE is a stale one; left there, it would make the next `fleet done` ambiguous.
 retask_rows() { # PANE SID ROW
   local from=$REGISTRY
   [[ -e $from ]] || from=/dev/null
   RP=$1 RS=$2 RR=$3 awk -F'\t' 'BEGIN { OFS = "\t"; p = ENVIRON["RP"]; s = ENVIRON["RS"] }
-    $4 == s { if (!f) $1 = p; f = 1; print; next }
+    $4 == s { if (!f) { $1 = p; print }; f = 1; next }
     $1 == p { $1 = "-" }
     { print }
     END { if (!f) print ENVIRON["RR"] }' "$from"
@@ -3380,7 +3381,7 @@ retask_finished() { # PANE SID
   retask_clean_backups
   [[ -e $fin ]] || return 0
   [[ -r $fin && ! -d $fin ]] || return 1
-  pane_runs "$p" "$sid" && session_alive "$sid" || return 3
+  [[ $(running_sessions "$p") == "$sid" ]] || return 3
   meta=$(RP=$p RS=$sid awk -F'\t' 'BEGIN { OFS = "\t"; p = ENVIRON["RP"]; s = ENVIRON["RS"] }
     $4 == s {
       op = $1

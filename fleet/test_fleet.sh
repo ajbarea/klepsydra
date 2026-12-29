@@ -9607,6 +9607,16 @@ check "#1206 (r4): a dead session's file brings no row back" \
   "$rc|$out|$(grep -c 'still marked finished (no live session' "$rt/r4.err")|$rc2|$out2|$(rt_tables rt9)" "0|sent|1|1||0|1|0"
 ( with_registry retask_finished "$w_r4" "$RT_R4" ) >/dev/null 2>&1; rc=$?
 check "#1206 (r4): a session that ends before the lock is taken stays finished" "$rc|$(rt_tables rt9)" "3|0|1|0"
+rt_r4 "$w_r4" 4242
+rt_sfile "$RT_R4" %975 claude "done" 4242 777
+( with_registry retask_finished "$w_r4" "$RT_R4" ) >/dev/null 2>&1; rc=$?
+check "#1206 (r4): a session that moves to another pane before the lock is taken stays finished" "$rc|$(rt_tables rt9)" "3|0|1|0"
+rt_r4 "$w_r4" 4242
+jq -c 'del(.claude.pid, .claude.start)' "$rt_r4card" >"$rt/card"; cp "$rt/card" "$rt_r4card"
+check "#1206 (r4): a file that records no process says nothing against its session" \
+  "$(bash "$here/fleet" send --task "$w_r4" 2>/dev/null)|$(rt_tables rt9)" "retasked|1|0|0"
+rm -f -- "$rt_r4card"
+rt_r4 "$w_r4" 4999
 printf '%s\trt9b\t%s\t%s\t/w\t%s\n' "$w_r4" "$work/brief.src" "$RT_R4B" "$work/cfg-a" >"$REGISTRY"
 check "#1206 (r4): a registered worker whose file is not written yet is not called finished" \
   "$(bash "$here/fleet" send --task "$w_r4" 2>&1)" "not-finished"
@@ -9614,10 +9624,11 @@ check "#1206 (r4): a registered worker whose file is not written yet is not call
 # r4: the stale row in his pane, and a report recorded with no pane.
 rt_r4 "$w_r4" 4242
 printf '%s\trt9b\t%s\t%s\t/w\t%s\n' "$w_r4" "$work/brief.src" "$RT_R4B" "$work/cfg-a" >"$REGISTRY"
+printf -- '-\trt9\told brief\t%s\t/w\t%s\n%%974\trt9\told brief\t%s\t/w\t%s\n' "$RT_R4" "$work/cfg-a" "$RT_R4" "$work/cfg-a" >>"$REGISTRY"
 printf '1700000020\trt9\t-\tnot-pasted\tthe lost words\n1700000021\trt9\t%%976\tnot-pasted\tanother pane\n' >"$DONE_REPORTS"
 : >"$FLEET_LOG"
 out=$(bash "$here/fleet" send --task "$w_r4" 2>/dev/null)
-check "#1206 (r4): a stale row gives up the pane; his report with no pane is dropped, and the log keeps its words" \
+check "#1206 (r4): a stale row gives up the pane and his two rows become one; his report with no pane is dropped, and the log keeps its words" \
   "$out|$(awk -F'\t' '{ print $1, $2 }' "$REGISTRY" | tr '\n' ';')|$(cut -f3 "$DONE_REPORTS")|$(jq -r 'select(.event == "fleet.send.report_dropped") | .report' "$FLEET_LOG")" \
   "retasked|- rt9b;$w_r4 rt9;|%976|the lost words"
 rt_r4 "$w_r4" 4242
@@ -9626,10 +9637,12 @@ printf '1700000022\trt9\t%s\tnot-pasted\tkept\n' "$w_r4" >"$DONE_REPORTS"
 ( forget_finished() { return 1; }; with_registry retask_finished "$w_r4" "$RT_R4" ) >/dev/null 2>&1; rc=$?
 check "#1206 (r4): a finish that cannot be dropped brings the report back too" "$rc|$(rt_tables rt9)" "1|0|1|1"
 : >"$FLEET_STATE/finished.tsv"
+rt_baks() { find "$FLEET_STATE" -maxdepth 1 -name '*.retask-bak.*' | wc -l; }
 : >"$REGISTRY.retask-bak.AAAAAA"; : >"$DONE_REPORTS.retask-bak.AAAAAA"
-bash "$here/fleet" send --task "$w_r4" >/dev/null 2>&1
-check "#1206 (r4): a killed run's backups go even when nobody is finished" \
-  "$(find "$FLEET_STATE" -maxdepth 1 -name '*.retask-bak.*' | wc -l)" "0"
+bash "$here/fleet" send --task "$w_r4" >/dev/null 2>&1; baks=$(rt_baks)
+: >"$REGISTRY.retask-bak.AAAAAA"; : >"$DONE_REPORTS.retask-bak.AAAAAA"
+bash "$here/fleet" send --task "$w_r4" "with words" >/dev/null 2>&1
+check "#1206 (r4): a killed run's backups go even when nobody is finished, with no text and with text" "$baks|$(rt_baks)" "0|0"
 rm -f -- "$rt_r4card"; t kill-window -t "$w_r4" 2>/dev/null
 unset FLEET_PROC FLEET_BOOT_ID
 
