@@ -272,13 +272,16 @@ const tableRegionName = (wrap) => {
 };
 
 const syncTable = (wrap) => {
+  if (wrap.isConnected === false && typeof ResizeObserver === "function") return;
   const scrolls = (wrap.scrollWidth ?? 0) > (wrap.clientWidth ?? 0) + 1;
   if (scrolls) {
-    wrap.dataset.scrolls = "true";
-    wrap.setAttribute("role", "region");
-    wrap.setAttribute("aria-label", tableRegionName(wrap));
-    wrap.tabIndex = wrap.closest?.("[data-chat-inert]") ? -1 : 0;
-  } else {
+    const tab = wrap.closest?.("[data-chat-inert]") ? -1 : 0;
+    const name = tableRegionName(wrap);
+    if (wrap.dataset.scrolls !== "true") wrap.dataset.scrolls = "true";
+    if (wrap.getAttribute("role") !== "region") wrap.setAttribute("role", "region");
+    if (wrap.getAttribute("aria-label") !== name) wrap.setAttribute("aria-label", name);
+    if (wrap.getAttribute("tabindex") !== String(tab)) wrap.setAttribute("tabindex", String(tab));
+  } else if (wrap.dataset.scrolls !== undefined) {
     delete wrap.dataset.scrolls;
     wrap.removeAttribute("role");
     wrap.removeAttribute("aria-label");
@@ -286,21 +289,24 @@ const syncTable = (wrap) => {
   }
 };
 
-const observedRoots = new WeakSet();
+const observedTables = new WeakSet();
 let tableObserver = null;
 
 /** Make any wide `.q-table` inside `root` reachable by keyboard when it overflows, and keep it in sync across resizes. */
 export function watchTables(root) {
   if (!root?.querySelectorAll) return;
-  for (const wrap of root.querySelectorAll(".q-table")) syncTable(wrap);
-  if (typeof ResizeObserver !== "function" || observedRoots.has(root)) return;
-  observedRoots.add(root);
-  tableObserver ??= new ResizeObserver((entries) => {
-    for (const entry of entries) {
-      for (const wrap of entry.target.querySelectorAll(".q-table")) syncTable(wrap);
+  const wraps = root.querySelectorAll(".q-table");
+  if (!wraps.length) return;
+  for (const wrap of wraps) {
+    syncTable(wrap);
+    if (typeof ResizeObserver === "function" && !observedTables.has(wrap)) {
+      observedTables.add(wrap);
+      tableObserver ??= new ResizeObserver((entries) => {
+        for (const entry of entries) syncTable(entry.target);
+      });
+      tableObserver.observe(wrap);
     }
-  });
-  tableObserver.observe(root);
+  }
 }
 
 const FOCUSABLE = "summary, button, .q-table[data-scrolls], .q-link[tabindex]";

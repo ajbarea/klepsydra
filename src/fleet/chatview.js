@@ -51,6 +51,8 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
   let unread = false; // whether the first piece could not be read: the next message asks for it again
   let due = false; // whether a message came while the words were hidden: it is read once they are back
   let laid = ""; // the shape the place was taken in
+  let inert = null; // whether the history list is currently inert to Tab
+  let drew = false; // whether entries in the list changed since inert tab stops were last synced
 
   const on = () => talk !== EMPTY;
   /** Whether the words are there to be read: the character can stand alone, with a question that waits. */
@@ -200,6 +202,11 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     list.hidden = !on();
     view.toggleAttribute("data-chat", on());
     list.dataset.start = talk.start;
+    if (inert) {
+      for (const b of list.querySelectorAll(".chat-copy, .q-copy, .q-table[data-scrolls], .q-link[role='button']")) {
+        if (b.getAttribute("tabindex") !== "-1") b.setAttribute("tabindex", "-1");
+      }
+    } else drew = true;
     fit(); // before the place is held: an observer would tell a frame late
     return became;
   }
@@ -232,8 +239,15 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     const words = here ? "Earlier messages" : n ? `Jump to newest (${n} new)` : "Jump to newest";
     if (newest.textContent !== words) newest.textContent = words;
     // From the current message Tab goes on to the view's own buttons, not up into the history.
-    list.toggleAttribute("data-chat-inert", here);
-    for (const b of list.querySelectorAll(".chat-copy, .q-copy, .q-table[data-scrolls], .q-link[role='button']")) b.tabIndex = here ? -1 : 0;
+    if (here !== inert || drew) {
+      inert = here;
+      drew = false;
+      list.toggleAttribute("data-chat-inert", here);
+      const tab = here ? "-1" : "0";
+      for (const b of list.querySelectorAll(".chat-copy, .q-copy, .q-table[data-scrolls], .q-link[role='button']")) {
+        if (b.getAttribute("tabindex") !== tab) b.setAttribute("tabindex", tab);
+      }
+    }
   }
 
   async function ask(what) {
@@ -311,7 +325,8 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
   function begin(c) {
     opening++;
     [id, card, talk, asking, again, prepended, carried, place] = [c?.id ?? null, c, EMPTY, null, false, 0, [], null];
-    [seen, unread, due] = [UNSEEN, false, false];
+    [seen, unread, due, inert, drew] = [UNSEEN, false, false, true, false];
+    list.setAttribute("data-chat-inert", "");
     list.replaceChildren();
     draw();
     laid = shape();

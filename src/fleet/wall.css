@@ -1322,6 +1322,7 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 #portrait .view-chat[hidden] { display: none; }
 #portrait .view-chat[data-start="true"]::before { content: "The conversation begins here."; color: var(--text-dim); font-size: 13px; }
 #portrait .chat-words { font-size: 16px; line-height: 1.6; }
+#portrait .chat-agent { contain: layout style; }
 #portrait .chat-you .chat-words { white-space: pre-wrap; }
 #portrait .chat-you { padding: var(--space-4) var(--space-6); border-radius: 8px; background: color-mix(in oklab, var(--text) 7%, transparent); }
 #portrait .chat-tools { color: var(--text-dim); font-size: 13px; }
