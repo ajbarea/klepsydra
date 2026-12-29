@@ -1,9 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { asksCount, build, EMPTY, EMPTY_NEEDS, headerCount, parse, present, queueLabel, render, renderAsks, safeHref, sections, textOf, toTree } from "./fleet/queue.js";
+import { asksCount, build, EMPTY, parse, present, render, safeHref, sections, textOf, toTree } from "./fleet/queue.js";
 
 const FIXTURE = readFileSync(new URL("../scripts/fixtures/queue-demo.md", import.meta.url), "utf8");
+
+// process.threadCpuUsage needs Node 23.9; process.cpuUsage would count the GC helper threads.
+const NO_THREAD_CPU = process.threadCpuUsage ? false : "needs process.threadCpuUsage (Node 23.9+)";
 
 /**
  * This thread's CPU time for `f()`, in ms: neither a loaded machine's waits
@@ -40,7 +43,6 @@ class El {
     this.dataset = {};
     this.listeners = {};
     this.className = "";
-    this.title = "";
   }
   set innerHTML(_) { throw new Error("innerHTML assigned"); }
   set outerHTML(_) { throw new Error("outerHTML assigned"); }
@@ -49,6 +51,8 @@ class El {
   get textContent() { return this.kids.map((k) => (k instanceof El ? k.textContent : k.text)).join(""); }
   append(...k) { this.kids.push(...k); }
   setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return this.attrs[k] ?? null; }
+  removeAttribute(k) { delete this.attrs[k]; }
   addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
   click() { (this.listeners.click ?? []).forEach((fn) => fn({ target: this })); }
   all(pred, out = []) {
@@ -95,7 +99,8 @@ test("every fenced code block has a Copy button that copies its text", () => {
   const blocks = root.all((e) => e.className === "q-code");
   assert.equal(blocks.length, 2);
   for (const b of blocks) {
-    const button = b.kids.find((k) => k.tag === "button");
+    assert.deepEqual(b.kids.map((k) => k.tag), ["button", "pre"], "Copy button sits before pre in reading and Tab order");
+    const button = b.kids[0];
     assert.equal(button.textContent, "Copy");
     assert.equal(button.attrs["aria-label"], "Copy code");
     button.click();
@@ -108,17 +113,21 @@ test("every fenced code block has a Copy button that copies its text", () => {
   assert.deepEqual(c2, ["make all"]);
 });
 
-test("a safe link is its text with the address on hover and a Copy link button; nothing has an href", () => {
+test("a safe link copies its address on click, has its address on hover and a copy name; nothing has an href", () => {
   const { root, copied } = dom(FIXTURE);
-  const link = byText(root, "span", /^help page$/);
-  assert.equal(link.className, "q-link");
-  assert.equal(link.title, "https://support.example.com/calendar/export");
-  const buttons = root.all((e) => e.tag === "button" && e.textContent === "Copy link");
+  const links = root.all((e) => e.className === "q-link");
+  assert.equal(root.all((e) => e.tag === "button" && e.textContent === "Copy link").length, 0);
+  const help = links.find((l) => l.textContent === "help page");
+  assert.ok(help);
+  assert.equal(help.attrs["data-tip"], "https://support.example.com/calendar/export");
+  assert.equal(help.attrs.role, "button");
+  assert.equal(help.attrs.tabindex, "0");
   assert.deepEqual(
-    buttons.map((b) => b.attrs["aria-label"]),
-    ["Copy link: https://support.example.com/calendar/export", "Copy link: mailto:desk@example.com", "Copy link: https://tracker.example.com/items/42"],
+    links.map((l) => l.attrs["aria-label"]),
+    ["Copy link: help page", "Copy link: the desk", "Copy link: the tracker"],
   );
-  buttons[1].click();
+  assert.equal(links[1].attrs["data-tip"], "mailto:desk@example.com", "the keyboard reads the address on the link");
+  links[1].click();
   assert.deepEqual(copied, ["mailto:desk@example.com"]);
   assert.ok(root.all((e) => "href" in e.attrs || "src" in e.attrs || Object.keys(e.attrs).some((a) => /^on|^style$/i.test(a))).length === 0);
   assert.ok(root.all((e) => e.tag === "a" || e.tag === "img" || e.tag === "script").length === 0);
@@ -201,13 +210,6 @@ test("the Needs you count is its top-level items less the done ones, and null wi
   assert.equal(count("## Not needs you\n\n- a\n"), null);
 });
 
-test("the header label cannot be read as the sessions' needs-you tally", () => {
-  assert.equal(queueLabel(null), "Queue");
-  assert.equal(queueLabel(3), "Queue · 3 for you");
-  assert.equal(queueLabel(0), "Queue · 0 for you");
-  for (const n of [null, 0, 1, 9]) assert.doesNotMatch(queueLabel(n), /needs/i);
-});
-
 test("the renderer never writes markup, even from hostile text", () => {
   const hostile = "<script>x</script>\n\n[a](javascript:x) <img src=x onerror=y> <!-- c --> `<b>` ```\n<i>\n```\n";
   assert.doesNotThrow(() => dom(hostile));
@@ -219,7 +221,7 @@ test("textOf reads a node's whole text", () => {
   assert.equal(textOf(h.kids[0]), "A b c");
 });
 
-test("a file at the size cap parses and renders quickly, and its cost grows linearly", () => {
+test("a file at the size cap parses and renders quickly, and its cost grows linearly", { skip: NO_THREAD_CPU }, () => {
   const show = (bytes) => {
     const root = new El("div");
     for (const n of build(render(FIXTURE.repeat(Math.ceil(bytes / FIXTURE.length)).slice(0, bytes)).nodes, doc, { copy() {} })) root.append(n);
@@ -231,7 +233,7 @@ test("a file at the size cap parses and renders quickly, and its cost grows line
 
 test("the docked width keeps to its bounds and leaves the cards room; no number is the default", async () => {
   globalThis.window ??= {};
-  const { clampWidth, WIDTH } = await import("./fleet/queuepanel.js");
+  const { clampWidth, WIDTH } = await import("./fleet/sidepanel.js");
   assert.equal(clampWidth(NaN, 1920), WIDTH.initial);
   assert.equal(clampWidth(Number(undefined), 1920), WIDTH.initial);
   assert.equal(clampWidth(Infinity, 1920), WIDTH.max);
@@ -267,7 +269,7 @@ test("the Needs you count agrees with the panel, whatever the markup", () => {
   }
 });
 
-test("a long Needs you list counts in linear time", () => {
+test("a long Needs you list counts in linear time", { skip: NO_THREAD_CPU }, () => {
   assert.equal(render("## Needs you\n\n" + "- a\n".repeat(65000)).count, 65000);
   assertLinear((n) => assert.equal(render("## Needs you\n\n" + "- a\n".repeat(n)).count, n), 1000);
 });
@@ -301,25 +303,17 @@ test("comments are left out wherever they sit, and the text between them stays",
   assert.equal(dom("<!-- a -->\n").root.kids.length, 0);
   assert.equal(dom("a <!-- x --> b\n").root.textContent, "a  b");
   assert.equal(dom("<div><!-- x --></div>\n").root.textContent, "<div></div>");
-  // An unclosed comment shows as written, and many of them stay linear.
+  // An unclosed comment shows as written.
   assert.equal(dom("<!-- open\n").root.textContent, "<!-- open");
-  assertLinear((n) => dom("<!--".repeat(n)), 4096);
 });
 
-test("the Queue label hides its words below exactly the dock breakpoint", () => {
-  const js = readFileSync(new URL("./fleet/queuepanel.js", import.meta.url), "utf8");
-  const side = readFileSync(new URL("./fleet/sidepanel.js", import.meta.url), "utf8");
-  const DOCK_MIN_PX = Number(side.match(/export const DOCK_MIN_PX = (\d+);/)?.[1]);
-  const css = readFileSync(new URL("./fleet/wall.css", import.meta.url), "utf8");
-  const m = css.match(/@media \(width < (\d+)px\) \{\s*#queue-open \.for-you \{/);
-  assert.ok(m, "the narrow rule for the label's words");
-  assert.equal(Number(m[1]), DOCK_MIN_PX);
-  assert.match(js, /more\.className = "for-you"/);
+test("many unclosed comments stay linear", { skip: NO_THREAD_CPU }, () => {
+  assertLinear((n) => dom("<!--".repeat(n)), 4096);
 });
 
 test("text sizes step as browsers zoom, stay in bounds, and read a stored value back safely", async () => {
   globalThis.window ??= {};
-  const { TEXT_SIZES, stepText, textKey, textSize } = await import("./fleet/queuepanel.js");
+  const { TEXT_SIZES, stepText, textKey, textSize } = await import("./fleet/sidepanel.js");
   assert.equal(TEXT_SIZES[0], 0.75);
   assert.equal(TEXT_SIZES.at(-1), 2);
   assert.ok(TEXT_SIZES.includes(1), "100% is a step, so reset lands on one");
@@ -346,7 +340,7 @@ test("text sizes step as browsers zoom, stay in bounds, and read a stored value 
 
 test("a drag snaps shut past half the panel's minimum and full past half the cards' minimum", async () => {
   globalThis.window ??= {};
-  const { snap, WIDTH, WALL_MIN, clampWidth } = await import("./fleet/queuepanel.js");
+  const { snap, WIDTH, WALL_MIN, clampWidth } = await import("./fleet/sidepanel.js");
   assert.equal(WALL_MIN, 700, "the room clampWidth leaves the cards");
   assert.equal(clampWidth(Infinity, 1920), Math.min(WIDTH.max, 1920 - WALL_MIN));
   const shutBelow = WIDTH.min / 2;
@@ -367,24 +361,17 @@ test("a drag snaps shut past half the panel's minimum and full past half the car
   assert.equal(snap(NaN, 1920), "docked", "no number snaps nowhere");
 });
 
-test("the stored view reads back safely, an older build's open flag standing in for a missing one", async () => {
+test("the stored view reads back safely", async () => {
   globalThis.window ??= {};
-  const { parseView } = await import("./fleet/queuepanel.js");
-  assert.equal(parseView("shut", null), "shut");
-  assert.equal(parseView("docked", null), "docked");
-  assert.equal(parseView("full", "0"), "full", "the view wins over the old flag");
-  assert.equal(parseView(null, "1"), "docked", "an older build left it open");
-  assert.equal(parseView(null, "0"), "shut");
-  assert.equal(parseView(null, null), "shut", "first run: shut, its tab showing");
-  assert.equal(parseView("banana", null), "shut", "corrupt");
-  assert.equal(parseView("banana", "1"), "docked", "corrupt, with the old flag");
-  assert.equal(parseView("toString", null), "shut", "no value reads through to the prototype");
-  assert.equal(parseView(" full", null), "shut");
+  const { parseView } = await import("./fleet/sidepanel.js");
+  for (const view of ["shut", "docked", "full"]) assert.equal(parseView(view), view);
+  assert.equal(parseView(null), "shut", "first run: shut, its tab showing");
+  for (const bad of ["banana", "toString", " full"]) assert.equal(parseView(bad), "shut", bad);
 });
 
 test("the separator's keys: arrows step, Home and End reach the bounds then snap past them, Enter shuts or restores", async () => {
   globalThis.window ??= {};
-  const { separatorKey, WIDTH } = await import("./fleet/queuepanel.js");
+  const { separatorKey, WIDTH } = await import("./fleet/sidepanel.js");
   const max = 900; // at 1920
   const k = (key, view, width) => separatorKey(key, view, width, max);
   assert.deepEqual(k("ArrowLeft", "docked", 480), { view: "docked", width: 480 + WIDTH.step });
@@ -407,65 +394,154 @@ test("the separator's keys: arrows step, Home and End reach the bounds then snap
   assert.equal(k("Enter", "shut", 480), null, "a shut panel's separator is hidden");
 });
 
-test("Ctrl+Alt+B toggles the panel, as VS Code's secondary side bar; nothing else does", async () => {
-  globalThis.window ??= {};
-  const { toggleKey } = await import("./fleet/queuepanel.js");
-  const key = (k, code, mods = {}) => toggleKey({ key: k, code, ctrlKey: true, altKey: true, metaKey: false, shiftKey: false, repeat: false, ...mods });
-  assert.equal(key("b", "KeyB"), true);
-  assert.equal(key("B", "KeyB"), true, "with Caps Lock");
-  assert.equal(key("b", "KeyN"), true, "Dvorak: the letter, not the place");
-  assert.equal(key("x", "KeyB"), false, "Dvorak's x sits where QWERTY's b is");
-  assert.equal(key("и", "KeyB"), true, "a non-Latin layout: its place, as browsers fall back");
-  assert.equal(key("{", "KeyB"), true, "AltGr+B typing a character: its place");
-  assert.equal(key("b", "KeyB", { repeat: true }), false, "a held key toggles once");
-  assert.equal(key("b", "KeyB", { altKey: false }), false, "Ctrl+B alone is not it");
-  assert.equal(key("b", "KeyB", { ctrlKey: false }), false);
-  assert.equal(key("b", "KeyB", { shiftKey: true }), false);
-  assert.equal(key("b", "KeyB", { metaKey: true }), false);
-  assert.equal(key("n", "KeyN"), false);
-});
-
 test("#276: the Needs you file counts its section's asks, else every top-level list's, less done", () => {
-  const asks = (text) => renderAsks(text).count;
+  const asks = (text) => asksCount(sections(toTree(parse(text)))) ?? 0;
   assert.equal(asks("# Needs you\n\nIntro.\n\n## Needs you\n- a\n- ✅ b\n- c\n\n## Later\n- d\n"), 2, "its section only");
   assert.equal(asks("- a\n- b\n  - nested\n- ✅ c\n\n1. d\n"), 3, "no section: every top-level list");
   assert.equal(asks("# Title\n\nNothing waiting.\n"), 0, "a file with no list asks nothing");
   assert.equal(asksCount([]), null);
-  assert.equal(asks(readFileSync(new URL("../scripts/fixtures/needs-demo.md", import.meta.url), "utf8")), 3, "the sample");
+  assert.equal(asks(readFileSync(new URL("../scripts/fixtures/needs-demo.md", import.meta.url), "utf8")), 7, "the sample");
 });
 
-test("#276: the header counts the Needs you file's asks, else the queue file's own section", () => {
-  assert.equal(headerCount(2, 5), 2);
-  assert.equal(headerCount(0, 5), 0, "none for you is a count, not a fallback");
-  assert.equal(headerCount(null, 5), 5, "no Needs you file shown: one file held both");
-  assert.equal(headerCount(undefined, null), null);
-  assert.equal(queueLabel(headerCount(null, null)), "Queue");
-});
-
-test("#276: the Needs you list names its own file in its empty and fault lines", () => {
-  const doc = { createElement: () => ({ append() {}, setAttribute() {}, addEventListener() {}, dataset: {} }), createTextNode: (t) => t };
-  const opt = { empty: EMPTY_NEEDS, what: "Needs you file" };
-  const missing = present({ path: "/n.md", text: null, problem: "No Needs you file at this path.", missing: true }, () => undefined, doc, () => {}, renderAsks, opt);
-  assert.deepEqual([missing.problem, missing.empty], [EMPTY_NEEDS, true]);
-  const boom = () => {
-    throw new Error("x");
+test("createQueueFile announces Copied and Could not copy in live region and toast", async () => {
+  class QEl extends El {
+    constructor(tag, cls = "") {
+      super(tag);
+      this.className = cls;
+      this.hidden = false;
+      this.open = false;
+      this.parent = null;
+      this.scrollLeft = 0;
+      this.scrollWidth = 600;
+      this.clientWidth = 600;
+      this.classList = { toggle: () => {} };
+    }
+    get ownerDocument() { return qDoc; }
+    get isConnected() { return this._root || Boolean(this.parent?.isConnected); }
+    get children() { return this.kids.filter((k) => k instanceof El); }
+    append(...nodes) {
+      for (const n of nodes) {
+        if (n instanceof QEl && n.tag === "frag") this.append(...n.kids);
+        else {
+          if (n instanceof El) n.parent = this;
+          this.kids.push(n);
+        }
+      }
+    }
+    replaceChildren(...nodes) {
+      for (const k of this.kids) if (k instanceof El) k.parent = null;
+      this.kids = [];
+      this.append(...nodes);
+    }
+    contains(other) {
+      for (let cur = other; cur; cur = cur.parent) if (cur === this) return true;
+      return false;
+    }
+    closest(sel) {
+      const cls = sel.startsWith(".") ? sel.slice(1) : null;
+      for (let cur = this; cur; cur = cur.parent) {
+        if (cls ? cur.className?.split(/\s+/).includes(cls) : cur.tag === sel) return cur;
+      }
+      return null;
+    }
+    querySelectorAll(sel) {
+      const cls = sel.startsWith(".") ? sel.slice(1).split("[")[0] : null;
+      return this.all((e) => (cls ? e.className.split(/\s+/).includes(cls) : e.tag === sel));
+    }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
+  }
+  const qDoc = {
+    createElement: (t) => new QEl(t),
+    createTextNode: (text) => ({ text }),
+    createDocumentFragment: () => new QEl("frag"),
+    write() { throw new Error("document.write"); },
   };
-  assert.equal(present({ path: "/n.md", text: "a", problem: null }, () => undefined, doc, () => {}, boom, opt).problem, "The Needs you file could not be shown: x");
-  assert.equal(present({ path: "/q.md", text: "a", problem: null }, () => undefined, doc, () => {}, boom).problem, "The queue file could not be shown: x", "the queue's line unchanged");
+  const saved = {
+    window: globalThis.window,
+    document: globalThis.document,
+    location: globalThis.location,
+    fetch: globalThis.fetch,
+    clipboard: Object.getOwnPropertyDescriptor(navigator, "clipboard"),
+  };
+  let allowCopy = true;
+  const copied = [];
+  const toasts = [];
+  const queueMd = "## Running now\n\nSee [guide](https://example.org/docs).\n\n```sh\nls\n```\n";
+  try {
+    globalThis.window ??= {};
+    globalThis.document = qDoc;
+    globalThis.location = { search: "?demo", pathname: "/" };
+    globalThis.fetch = async () => ({ ok: true, text: async () => queueMd });
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (v) => {
+          if (!allowCopy) throw new Error("denied");
+          copied.push(v);
+        },
+      },
+    });
+    const { createQueueFile } = await import("./fleet/queuepanel.js");
+    const section = new QEl("section", "queue-file");
+    section._root = true;
+    const fold = new QEl("details", "qf-fold");
+    const head = new QEl("summary", "qf-head");
+    const pathLine = new QEl("span", "list-path");
+    const kept = new QEl("span", "list-kept");
+    const content = new QEl("div", "queue-content");
+    const problem = new QEl("p", "list-problem");
+    const live = new QEl("p", "queue-live");
+    head.append(new QEl("h2"), pathLine, kept);
+    fold.append(head, content);
+    section.append(fold, problem, live);
+
+    createQueueFile({ section, toast: { show: (msg, opts) => toasts.push([msg, opts]) } });
+    await new Promise((r) => setTimeout(r, 10));
+
+    const link = content.querySelector(".q-link");
+    const codeCopy = content.querySelector(".q-copy");
+    assert.ok(link && codeCopy);
+
+    link.click();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(copied, ["https://example.org/docs"]);
+    assert.equal(live.textContent, "Copied");
+    assert.deepEqual(toasts.at(-1), ["Copied.", { key: "copy" }]);
+
+    allowCopy = false;
+    link.click();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(live.textContent, "Could not copy. The link is https://example.org/docs");
+    assert.deepEqual(toasts.at(-1), ["Could not copy. The link is https://example.org/docs", { key: "copy", error: true }]);
+
+    codeCopy.click();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(live.textContent, "Could not copy. The code is selected: press Ctrl+C.");
+  } finally {
+    if (saved.window === undefined) delete globalThis.window; else globalThis.window = saved.window;
+    if (saved.document === undefined) delete globalThis.document; else globalThis.document = saved.document;
+    if (saved.location === undefined) delete globalThis.location; else globalThis.location = saved.location;
+    if (saved.fetch === undefined) delete globalThis.fetch; else globalThis.fetch = saved.fetch;
+    if (saved.clipboard) Object.defineProperty(navigator, "clipboard", saved.clipboard);
+    else delete navigator.clipboard;
+  }
 });
 
-test("#276: the split between the lists keeps both in view and moves by the APG splitter keys", async () => {
-  const { SPLIT, clampShare, splitKey } = await import("./fleet/queuepanel.js");
-  assert.ok(SPLIT.min > 0 && SPLIT.max < 100 && SPLIT.min < SPLIT.start && SPLIT.start < SPLIT.max, "neither list can close");
-  assert.equal(clampShare(NaN), SPLIT.start, "a stored value that is no number");
-  assert.equal(clampShare(-20), SPLIT.min);
-  assert.equal(clampShare(140), SPLIT.max);
-  assert.equal(clampShare(42.4), 42);
-  assert.equal(splitKey("ArrowDown", 40), 40 + SPLIT.step);
-  assert.equal(splitKey("ArrowUp", 40), 40 - SPLIT.step);
-  assert.equal(splitKey("PageDown", 40), 40 + SPLIT.page);
-  assert.equal(splitKey("ArrowUp", SPLIT.min), SPLIT.min, "held at the bound");
-  assert.equal(splitKey("Home", 50), SPLIT.min);
-  assert.equal(splitKey("End", 50), SPLIT.max);
-  for (const k of ["ArrowLeft", "Enter", "a", "Tab"]) assert.equal(splitKey(k, 40), null, k);
+test("#568: a Needs you file titled by its H1 counts the open items of every H2 section", () => {
+  // needs-you.md as the orchestrator writes it, wording swapped: H1 title, H2 Today / Coming up / When convenient.
+  const real = readFileSync(new URL("../scripts/fixtures/needs-you-shape.md", import.meta.url), "utf8");
+  assert.deepEqual(
+    real.split("\n").filter((l) => l.startsWith("#")),
+    ["# Needs you", "## Today (Wed 11-25)", "## Coming up", "## When convenient"],
+    "the fixture keeps the real file's shape",
+  );
+  const open = real.split("\n").filter((l) => l.startsWith("- 📋")).length;
+  assert.equal(open, 18);
+  const asks = (text) => asksCount(sections(toTree(parse(text)))) ?? 0;
+  assert.equal(asks(real), open, "every open step, at any section");
+  assert.equal(asks("# Needs you\n\n## Today\n- a\n- ✅ b\n  - nested\n\n## Later\n1. c\n"), 2, "done and nested items are not asks");
+  assert.equal(asks("# Needs you\n- top\n\n## Today\n- a\n"), 2, "a list above the first section counts too");
+  assert.equal(asks("# Needs you\n\n## Today\nNothing today.\n"), 0, "sections with no list ask nothing");
+  assert.equal(asksCount(sections(toTree(parse("# Needs you\n\n## Today\nNothing today.\n")))), null, "no list anywhere: no count");
 });
+

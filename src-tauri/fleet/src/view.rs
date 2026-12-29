@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::ledger::{Receiver, Totals};
-use crate::session::{Claude, Kind, Place, Said, SessionFile, State, Tmux, Touched};
+use crate::session::{Claude, HelperPlace, Kind, Place, Said, SessionFile, State, Tmux, Touched};
 use crate::speaking::Speaking;
 
 /// No heartbeat and no event for this long, and a session is silent: three
@@ -65,8 +65,11 @@ pub struct Entry {
 pub struct View {
     pub session_id: String,
     pub name: Option<String>,
+    /// What it was last given to do; `name` is what it was first given.
+    pub task: Option<String>,
     pub launch_dir: Option<String>,
-    pub voice: Option<String>,
+    /// The face its record names (docs/faces.md); none draws a medallion.
+    pub face: Option<String>,
     pub status: Status,
     pub reason: Option<String>,
     pub status_at: i64,
@@ -76,7 +79,10 @@ pub struct View {
     #[serde(rename = "where")]
     pub place: Option<Place>,
     pub touched: Vec<Touched>,
+    /// Where its subagents worked, by repo and branch.
+    pub helper_places: Vec<HelperPlace>,
     pub prompt: Option<Said>,
+    pub said: Option<Said>,
     pub reply: Option<Said>,
     pub error: Option<String>,
     pub updated_at: i64,
@@ -112,38 +118,32 @@ pub struct View {
     /// the Claude app; none while Remote Control is off or the session ended.
     pub remote_url: Option<String>,
     /// When it started, as the hook stamped it (not skew-corrected, so the
-    /// order never moves); the wall casts a character for a session with none
-    /// of its own oldest first, so a card keeps its face. None from a hook
-    /// that never stamped it.
+    /// order never moves). None from a hook that never stamped it.
     pub started_at: Option<i64>,
-    /// The voice this card gave up to another card that keeps it
-    /// (keep_faces_distinct), live or ended; the wall counts it in this card's
-    /// place so no other card's face moves (castPicks). Left out when none.
+    /// Last request context tokens from its transcript.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ceded: Option<String>,
-    /// The character the wall gives a session with no cast voice of its own
-    /// (crate::picks), kept while it stays on the wall. Left out when none.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pick: Option<String>,
+    pub call_tokens: Option<u64>,
     /// The account it runs on; left out of the JSON when the hook never said.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account: Option<crate::session::Account>,
-    /// The fleet agent it was started as: its pick follows the agent across
-    /// a relaunch (crate::picks). Left out when none.
+    /// The engine running this session (e.g. "agy", "copilot", "claude").
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fleet_name: Option<String>,
-    /// Heph, the orchestrator: the only session wearing Heph's face. Left
-    /// out when false.
+    pub engine: Option<String>,
+    /// The model running this session if recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<serde_json::Value>,
+    /// The orchestrator: of the live ones wearing one face, the newest
+    /// (`one_orchestrator_a_face`). Left out when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub orchestrator: bool,
-    /// The orchestrator's chosen face (crate::picks::orchestrator_face); the
-    /// wall reads the result as `pick`, so it stays out of the JSON.
-    #[serde(skip)]
-    pub orchestrator_face: Option<String>,
     /// When keryx last kept this session's spoken reply (`reply::written_at`),
     /// so the card can play it; left out of the JSON without one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_at: Option<i64>,
+    /// It holds the shared Playwright MCP browser open; left out of
+    /// the JSON when it does not.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub browser: bool,
     #[serde(skip)]
     pub marks: Marks,
 }
@@ -182,6 +182,15 @@ pub struct Snapshot {
     pub wrapup: Option<crate::wrapup::Request>,
 }
 
+/// The name a session shows: its heartbeat's, else its file's.
+pub fn shown_name(entry: &Entry) -> Option<String> {
+    entry
+        .beat
+        .as_ref()
+        .and_then(|b| b.1.clone())
+        .or_else(|| entry.file.name.clone())
+}
+
 /// What to show for one session at `now`, or None once it has ended long enough ago.
 pub fn view(entry: &Entry, now: i64) -> Option<View> {
     let f = &entry.file;
@@ -198,9 +207,9 @@ pub fn view(entry: &Entry, now: i64) -> Option<View> {
         .beat
         .as_ref()
         .map_or(entry.modified, |b| b.0.max(entry.modified));
-    // A prompt hides the status line, so a waiting session sends no beats.
-    let silent = !matches!(f.state, State::Ended | State::NeedsYou)
-        && now.saturating_sub(last_word) > SILENT_AFTER;
+    // agy lists no background work; its live child shells are its crew.
+    let agy = f.engine.as_deref() == Some("agy");
+    let live = f.shells_live.unwrap_or(0);
     let mut crew = Crew::default();
     if matches!(f.state, State::Working | State::NeedsYou) {
         for b in &f.background {
@@ -215,13 +224,24 @@ pub fn view(entry: &Entry, now: i64) -> Option<View> {
         }
         // A finished background run stays in the set until Stop; fewer shells
         // running than it names means some have ended.
-        if let Some(live) = f.shells_live {
+        if agy {
+            crew.shells = crew.shells.max(live);
+            if f.shells_live == Some(0) {
+                crew.tasks = 0; // a task agy listed has no process left
+            }
+        } else if let Some(live) = f.shells_live {
             crew.shells = crew.shells.min(live);
         }
     }
     // A turn that ended with work out: once all of it is stale, it is done.
     let after_turn = f.state == State::Working && f.reason.as_deref() == Some("background");
     let crew_out = crew.agents + crew.shells + crew.tasks > 0;
+    // A prompt hides the status line, so a waiting session sends no beats.
+    // agy beats only when its screen changes (the resume service), so an idle
+    // agy, or one waiting on a live child, is quiet by design, not silent.
+    let silent = !matches!(f.state, State::Ended | State::NeedsYou)
+        && !(agy && (f.state == State::Done || live > 0 || (after_turn && !crew_out)))
+        && now.saturating_sub(last_word) > SILENT_AFTER;
     let (status, reason, status_at) = if silent {
         (Status::Silent, None, last_word)
     } else {
@@ -230,6 +250,7 @@ pub fn view(entry: &Entry, now: i64) -> Option<View> {
             State::Working if after_turn && !crew_out => Status::Done,
             State::Working => Status::Working,
             State::NeedsYou => Status::NeedsYou,
+            State::Done if agy && live > 0 => Status::Working,
             State::Done => Status::Done,
             State::Error => Status::Error,
             State::Ended => Status::Ended,
@@ -241,6 +262,8 @@ pub fn view(entry: &Entry, now: i64) -> Option<View> {
         };
         let reason = if status == Status::Done {
             None
+        } else if agy && f.state == State::Done && live > 0 {
+            Some("background".into())
         } else {
             f.reason.clone()
         };
@@ -258,11 +281,13 @@ pub fn view(entry: &Entry, now: i64) -> Option<View> {
         ..p.clone()
     });
     let prompt = shift_said(&f.prompt);
+    let said = shift_said(&f.said);
     let reply = shift_said(&f.reply);
     let updated_at = [
         Some(state_at),
         place.as_ref().map(|p| p.at),
         prompt.as_ref().map(|s| s.at),
+        said.as_ref().map(|s| s.at),
         reply.as_ref().map(|s| s.at),
         f.ended.as_ref().map(|e| at(e.at)),
     ]
@@ -282,12 +307,13 @@ pub fn view(entry: &Entry, now: i64) -> Option<View> {
         }
         _ => None,
     };
-    let beat_name = entry.beat.as_ref().and_then(|b| b.1.clone());
+    let beat_name = shown_name(entry);
     Some(View {
         session_id: f.session_id.clone(),
-        name: beat_name.or_else(|| f.name.clone()),
+        name: beat_name,
+        task: f.task.clone(),
         launch_dir: f.launch_dir.clone(),
-        voice: f.voice.clone(),
+        face: f.face.clone(),
         status,
         reason,
         status_at,
@@ -301,7 +327,16 @@ pub fn view(entry: &Entry, now: i64) -> Option<View> {
                 at: at(t.at),
             })
             .collect(),
+        helper_places: f
+            .helper_places
+            .iter()
+            .map(|p| HelperPlace {
+                at: at(p.at),
+                ..p.clone()
+            })
+            .collect(),
         prompt,
+        said,
         reply,
         error: f.error.clone(),
         updated_at,
@@ -326,13 +361,13 @@ pub fn view(entry: &Entry, now: i64) -> Option<View> {
             f.remote_url.clone()
         },
         started_at: f.started_at,
-        ceded: None,
-        pick: None,
+        call_tokens: f.call_tokens,
         account: f.account.clone(),
-        fleet_name: f.fleet_name.clone(),
+        engine: f.engine.clone(),
+        model: f.model.clone(),
         orchestrator: f.orchestrator,
-        orchestrator_face: f.orchestrator_face.clone(),
         reply_at: None,
+        browser: f.browser && f.ended.is_none(),
         marks: Marks {
             state_at: f.state_at,
             turns: f.counted_turns(),
@@ -340,88 +375,30 @@ pub fn view(entry: &Entry, now: i64) -> Option<View> {
     })
 }
 
-/// The orchestrator's faces are its alone (#172, #222, #244): a worker holding
-/// Hephaestus's or Athena's voice gives it up, and the orchestrator gives up
-/// any voice but its own face's, so it wears that face by its pick
-/// (crate::picks) whatever voice keryx gave it. Runs before
-/// keep_faces_distinct, so a worker's claim on those voices never costs it.
-fn reserve_heph(shown: &mut [(&SessionFile, View)]) {
-    // Each face's orchestrator is the newest live session flagged so that wears
-    // it, so an active one and its warm backup show side by side (#244); an
-    // ended old one (after a /clear or a move) and any other are workers here.
-    let mut newest: HashMap<&'static str, (i64, String)> = HashMap::new();
-    for (f, v) in shown.iter() {
-        if v.orchestrator && v.status != Status::Ended {
-            let key = (f.started_at.unwrap_or(0), v.session_id.clone());
-            let best = newest
-                .entry(crate::picks::orchestrator_face(v))
-                .or_insert_with(|| key.clone());
+/// The orchestrator's role goes to the newest live session of each face that
+/// has it, so the active one and its warm backup (the other face) both show it,
+/// while one it replaced, or one that ended, shows as a worker. Faces stay as
+/// their records name them. A record with no face yet (one written before
+/// faces) is a face of its own.
+fn one_orchestrator_a_face(shown: &mut [View]) {
+    let group = |v: &View| {
+        v.face
+            .clone()
+            .unwrap_or_else(|| format!("session {}", v.session_id))
+    };
+    let mut newest: HashMap<String, (i64, String)> = HashMap::new();
+    for v in shown.iter_mut() {
+        v.orchestrator = v.orchestrator && v.status != Status::Ended;
+        if v.orchestrator {
+            let key = (v.started_at.unwrap_or(0), v.session_id.clone());
+            let best = newest.entry(group(v)).or_insert_with(|| key.clone());
             if key > *best {
                 *best = key;
             }
         }
     }
-    for (_, v) in shown.iter_mut() {
-        v.orchestrator = v.orchestrator
-            && v.status != Status::Ended
-            && newest
-                .get(crate::picks::orchestrator_face(v))
-                .is_some_and(|(_, id)| *id == v.session_id);
-    }
-    for (_, v) in shown.iter_mut() {
-        let keep = match v.voice.as_deref() {
-            None => true,
-            Some(voice) if v.orchestrator => voice == crate::picks::orchestrator_face(v),
-            Some(voice) => !crate::picks::ORCHESTRATORS.contains(&voice),
-        };
-        if !keep {
-            v.ceded = v.voice.take();
-        }
-    }
-}
-
-/// A face follows a voice, so sessions sharing one keep it by claim: a session
-/// that has not ended before one that has, then a hold before a repo's home
-/// voice, then the earlier start, then the lower session id. The keeper shows
-/// the face; the others show a medallion, except a hold that has not
-/// ended, since two holds of one voice are keryx's own choice once every voice
-/// is in use. Only ending counts, never silence, so a held face changes with
-/// its session's status at most once and never flips back; a session on a
-/// repo's home voice also changes face when an edit moves it to another
-/// repo's home voice.
-fn keep_faces_distinct(shown: &mut [(&SessionFile, View)]) {
-    let live = |v: &View| v.status != Status::Ended;
-    let held = |f: &SessionFile| f.voice_from.as_deref() != Some("home");
-    let claim = |f: &SessionFile, v: &View| {
-        (
-            !live(v),
-            !held(f),
-            f.started_at.unwrap_or(i64::MAX),
-            f.session_id.clone(),
-        )
-    };
-    let mut keeper: HashMap<String, (bool, bool, i64, String)> = HashMap::new();
-    for (f, v) in shown.iter() {
-        if let Some(voice) = &v.voice {
-            let c = claim(f, v);
-            keeper
-                .entry(voice.clone())
-                .and_modify(|k| {
-                    if c < *k {
-                        *k = c.clone();
-                    }
-                })
-                .or_insert(c);
-        }
-    }
-    for (f, v) in shown.iter_mut() {
-        let keeps = match &v.voice {
-            Some(voice) => keeper[voice].3 == f.session_id || (live(v) && held(f)),
-            None => true,
-        };
-        if !keeps {
-            v.ceded = v.voice.take();
-        }
+    for v in shown.iter_mut().filter(|v| v.orchestrator) {
+        v.orchestrator = newest[&group(v)].1 == v.session_id;
     }
 }
 
@@ -429,13 +406,8 @@ fn keep_faces_distinct(shown: &mut [(&SessionFile, View)]) {
 /// errors, work in progress, finished work newest first, not started,
 /// silent and ended.
 pub fn snapshot(entries: &[Entry], now: i64) -> Snapshot {
-    let mut shown: Vec<(&SessionFile, View)> = entries
-        .iter()
-        .filter_map(|e| view(e, now).map(|v| (&e.file, v)))
-        .collect();
-    reserve_heph(&mut shown);
-    keep_faces_distinct(&mut shown);
-    let mut sessions: Vec<View> = shown.into_iter().map(|(_, v)| v).collect();
+    let mut sessions: Vec<View> = entries.iter().filter_map(|e| view(e, now)).collect();
+    one_orchestrator_a_face(&mut sessions);
     sessions.sort_by(|a, b| {
         a.status
             .rank()
@@ -465,16 +437,18 @@ mod tests {
         SessionFile {
             session_id: id.into(),
             name: None,
+            task: None,
             launch_dir: Some("/home/aj/ajsoftworks".into()),
             started_at: Some(state_at),
-            voice: Some("am_fenrir".into()),
-            voice_from: None,
+            face: Some("am_fenrir".into()),
             state,
             reason: None,
             state_at,
             place: None,
             touched: vec![],
+            helper_places: vec![],
             prompt: None,
+            said: None,
             reply: None,
             error: None,
             ended: None,
@@ -485,14 +459,16 @@ mod tests {
             background: vec![],
             shells_live: None,
             turns: None,
+            call_tokens: None,
             turns_at: None,
             turn_at: None,
             needs: None,
             remote_url: None,
             account: None,
-            fleet_name: None,
             orchestrator: false,
-            orchestrator_face: None,
+            engine: None,
+            model: None,
+            browser: false,
         }
     }
 
@@ -507,6 +483,33 @@ mod tests {
 
     fn ids(s: &Snapshot) -> Vec<&str> {
         s.sessions.iter().map(|v| v.session_id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_view_carries_its_engine_and_model() {
+        let mut e = entry("a", State::Working, NOW - 5, NOW - 5);
+        e.file.engine = Some("agy".into());
+        e.file.model = Some(serde_json::json!({
+            "id": "gemini-3.8-pro",
+            "display_name": "Gemini 3.8 Pro"
+        }));
+        let v = view(&e, NOW).unwrap();
+        assert_eq!(v.engine.as_deref(), Some("agy"));
+        assert_eq!(v.model.as_ref().unwrap()["id"], "gemini-3.8-pro");
+        let json = serde_json::to_value(&v).unwrap();
+        assert_eq!(json["engine"], "agy");
+        assert_eq!(json["model"]["display_name"], "Gemini 3.8 Pro");
+    }
+
+    #[test]
+    fn call_tokens_comes_through_from_session_file() {
+        let mut e = entry("a", State::Working, NOW - 5, NOW - 5);
+        assert_eq!(view(&e, NOW).unwrap().call_tokens, None);
+        e.file.call_tokens = Some(245_000);
+        let v = view(&e, NOW).unwrap();
+        assert_eq!(v.call_tokens, Some(245_000));
+        let json = serde_json::to_value(&v).unwrap();
+        assert_eq!(json["call_tokens"], 245_000);
     }
 
     #[test]
@@ -747,6 +750,111 @@ mod tests {
         e.modified = NOW - SILENT_AFTER - 1;
         let v = view(&e, NOW).unwrap();
         assert_eq!((v.status, v.background), (Status::Silent, Crew::default()));
+    }
+
+    fn agy(mut e: Entry) -> Entry {
+        e.file.engine = Some("agy".into());
+        e
+    }
+
+    #[test]
+    fn the_exact_file_the_resume_service_writes_for_a_running_agy_task_reads_working() {
+        // What resume-at-reset.sh writes while an agy child shell runs:
+        // no background entries, the live count only.
+        let text = format!(
+            r#"{{"v":1,"session_id":"cb9fa591-1514-44d1-a31c-eba4a7cb41ed","engine":"agy","state":"working","reason":"background","state_at":{},"written_at":{},"shells_live":1}}"#,
+            NOW - 300,
+            NOW - 300
+        );
+        let file = crate::session::parse(&text, "cb9fa591-1514-44d1-a31c-eba4a7cb41ed", NOW - 300)
+            .unwrap();
+        let e = Entry {
+            file,
+            modified: NOW - 300,
+            beat: None,
+        };
+        let v = view(&e, NOW).unwrap();
+        assert_eq!(
+            v.status,
+            Status::Working,
+            "a live child is agy's crew, and no beat makes it silent"
+        );
+        assert_eq!(v.background.shells, 1);
+        let mut gone = e.clone();
+        gone.file.shells_live = Some(0);
+        assert_eq!(
+            view(&gone, NOW).unwrap().status,
+            Status::Done,
+            "the child ended: the turn is done"
+        );
+    }
+
+    #[test]
+    fn a_claude_file_with_live_shells_but_no_entries_keeps_main_s_reading() {
+        // A fresh beat, so the crew decides and not the silence rule.
+        let mut e = entry("a", State::Working, NOW - 300, NOW - 5);
+        e.file.reason = Some("background".into());
+        e.file.shells_live = Some(1);
+        assert_eq!(
+            view(&e, NOW).unwrap().status,
+            Status::Done,
+            "Claude names its shells; a count alone is no crew"
+        );
+        let mut d = entry("a", State::Done, NOW - 300, NOW - 5);
+        d.file.shells_live = Some(1);
+        assert_eq!(view(&d, NOW).unwrap().status, Status::Done);
+    }
+
+    #[test]
+    fn an_idle_agy_with_an_old_beat_is_done_not_silent_and_claude_still_goes_silent() {
+        let mut e = entry("a", State::Done, NOW - 300, NOW - 300);
+        e.beat = Some((NOW - SILENT_AFTER - 10, None));
+        e.modified = NOW - SILENT_AFTER - 10;
+        assert_eq!(view(&agy(e.clone()), NOW).unwrap().status, Status::Done);
+        assert_eq!(
+            view(&e, NOW).unwrap().status,
+            Status::Silent,
+            "a crashed Claude session reads silent, as on main"
+        );
+
+        let mut w = agy(entry("a", State::Working, NOW - 300, NOW - 300));
+        w.beat = Some((NOW - SILENT_AFTER - 10, None));
+        w.modified = NOW - SILENT_AFTER - 10;
+        assert_eq!(
+            view(&w, NOW).unwrap().status,
+            Status::Silent,
+            "a mid-turn agy whose screen froze goes silent"
+        );
+    }
+
+    #[test]
+    fn an_agy_done_file_with_a_live_child_reads_working_a_claude_one_does_not() {
+        let mut e = entry("a", State::Done, NOW - 300, NOW - 300);
+        e.file.shells_live = Some(1);
+        let v = view(&agy(e.clone()), NOW).unwrap();
+        assert_eq!(
+            (v.status, v.reason.as_deref()),
+            (Status::Working, Some("background"))
+        );
+        e.beat = Some((NOW - 5, None)); // a live Claude: its status line beats
+        assert_eq!(view(&e, NOW).unwrap().status, Status::Done);
+    }
+
+    #[test]
+    fn an_agy_task_with_no_process_left_is_done_a_claude_workflow_task_still_runs() {
+        let mut e = entry("a", State::Working, NOW - 300, NOW - 300);
+        e.file.reason = Some("background".into());
+        e.file.background = vec![crew_entry("t1", Kind::Task, NOW - 60)];
+        e.file.shells_live = Some(0);
+        let v = view(&agy(e.clone()), NOW).unwrap();
+        assert_eq!((v.status, v.background), (Status::Done, Crew::default()));
+        e.beat = Some((NOW - 5, None)); // a live Claude: its status line beats
+        let c = view(&e, NOW).unwrap();
+        assert_eq!(
+            (c.status, c.background.tasks),
+            (Status::Working, 1),
+            "Claude's task list is its own word"
+        );
     }
 
     #[test]
@@ -1117,6 +1225,11 @@ mod tests {
             repo: "t".into(),
             at: NOW - 350 + 600,
         }];
+        e.file.helper_places = vec![HelperPlace {
+            repo: "h".into(),
+            branch: Some("feat/h".into()),
+            at: NOW - 355 + 600,
+        }];
         e.file.reply = Some(Said {
             text: "r".into(),
             at: NOW - 360 + 600,
@@ -1125,6 +1238,14 @@ mod tests {
         assert_eq!(v.status_at, NOW - 400);
         assert_eq!(v.place.as_ref().unwrap().at, NOW - 300);
         assert_eq!(v.touched[0].at, NOW - 350);
+        assert_eq!(
+            v.helper_places,
+            vec![HelperPlace {
+                repo: "h".into(),
+                branch: Some("feat/h".into()),
+                at: NOW - 355
+            }]
+        );
         assert_eq!(v.reply.as_ref().unwrap().at, NOW - 360);
         assert_eq!(v.updated_at, NOW - 300, "place is the newest");
         e.file.state = State::Ended;
@@ -1185,19 +1306,6 @@ mod tests {
             }
         }
     }
-    /// A session started at `started` with `voice`, held or from a home.
-    fn voiced(id: &str, started: i64, voice: &str, from: &str) -> Entry {
-        let mut e = entry(id, State::Working, NOW - 10, NOW - 5);
-        e.file.started_at = Some(started);
-        e.file.voice = Some(voice.into());
-        e.file.voice_from = Some(from.into());
-        e
-    }
-
-    fn voice_of<'a>(s: &'a Snapshot, id: &str) -> Option<&'a str> {
-        let v = s.sessions.iter().find(|v| v.session_id == id).unwrap();
-        v.voice.as_deref()
-    }
 
     #[test]
     fn fewer_shells_running_than_the_set_names_caps_the_count() {
@@ -1228,262 +1336,126 @@ mod tests {
         assert_eq!(view(&e, NOW).unwrap().background.shells, 0);
     }
 
+    /// A live orchestrator's session, started at `started`, wearing `face`.
+    fn orchestrator(id: &str, started: i64, face: &str) -> Entry {
+        let mut e = entry(id, State::Working, NOW - 10, NOW - 5);
+        e.file.started_at = Some(started);
+        e.file.face = Some(face.into());
+        e.file.orchestrator = true;
+        e
+    }
+
+    fn card<'a>(s: &'a Snapshot, id: &str) -> &'a View {
+        s.sessions.iter().find(|v| v.session_id == id).unwrap()
+    }
+
     #[test]
-    fn two_homes_of_one_voice_the_first_started_keeps_it() {
+    fn a_card_wears_the_face_its_record_names_whatever_the_others_wear() {
+        // Alone, beside a live twin, beside an ended one, silent or ended: the
+        // record's face, always (#884, #882, #877).
+        let twin = |id: &str, at: i64| {
+            let mut e = entry(id, State::Working, at, at);
+            e.file.face = Some("bm_george".into());
+            e
+        };
+        let mut ended = twin("c", NOW - 60);
+        ended.file.state = State::Ended;
+        ended.file.ended = Some(crate::session::Ended { at: NOW - 60 });
+        let mut none = twin("n", NOW - 5);
+        none.file.face = None;
+        let s = snapshot(
+            &[twin("a", NOW - 900), twin("b", NOW - 5), ended, none],
+            NOW,
+        );
+        for id in ["a", "b", "c"] {
+            assert_eq!(card(&s, id).face.as_deref(), Some("bm_george"), "{id}");
+        }
+        assert_eq!(card(&s, "a").status, Status::Silent);
+        assert_eq!(card(&s, "c").status, Status::Ended);
+        assert_eq!(card(&s, "n").face, None, "no face is no guess");
+        let json = serde_json::to_value(card(&s, "a")).unwrap();
+        for gone in ["voice", "ceded", "pick", "orchestrator_face"] {
+            assert!(json.get(gone).is_none(), "{gone}");
+        }
+    }
+
+    #[test]
+    fn the_newest_live_orchestrator_of_a_face_has_the_role_and_every_face_stays() {
+        use crate::faces::{ATHENA, HEPH};
+        let mut late_end = orchestrator("late", NOW - 10, HEPH);
+        late_end.file.state = State::Ended;
+        late_end.file.ended = Some(crate::session::Ended { at: NOW - 5 });
         let s = snapshot(
             &[
-                voiced("b", NOW - 100, "bf_isabella", "home"),
-                voiced("a", NOW - 200, "bf_isabella", "home"),
+                late_end,
+                orchestrator("old", NOW - 600, HEPH),
+                orchestrator("new", NOW - 60, HEPH),
+                orchestrator("backup", NOW - 900, ATHENA),
+                orchestrator("promoted", NOW - 300, "bm_george"),
             ],
             NOW,
         );
-        assert_eq!(voice_of(&s, "a"), Some("bf_isabella"));
-        assert_eq!(voice_of(&s, "b"), None, "the later one shows a medallion");
-    }
-
-    #[test]
-    fn hephs_voice_is_the_orchestrators_alone() {
-        let mut worker = voiced("w", NOW - 900, crate::picks::HEPH, "hold");
-        worker.file.fleet_name = Some("techne-evals".into());
-        let mut orch = voiced("h", NOW - 100, "am_puck", "hold");
-        orch.file.orchestrator = true;
-        let s = snapshot(&[worker, orch], NOW);
-        let card = |id: &str| s.sessions.iter().find(|v| v.session_id == id).unwrap();
-        assert_eq!(
-            voice_of(&s, "w"),
-            None,
-            "a worker gives Heph's voice up, however early"
-        );
-        assert_eq!(card("w").ceded.as_deref(), Some(crate::picks::HEPH));
-        assert_eq!(card("w").fleet_name.as_deref(), Some("techne-evals"));
-        assert_eq!(voice_of(&s, "h"), None, "Heph gives up any other voice");
-        assert!(card("h").orchestrator);
-        let mut orch = voiced("h", NOW - 100, crate::picks::HEPH, "hold");
-        orch.file.orchestrator = true;
-        let s = snapshot(&[orch], NOW);
-        assert_eq!(
-            voice_of(&s, "h"),
-            Some(crate::picks::HEPH),
-            "and keeps his own"
-        );
-    }
-
-    #[test]
-    fn athenas_voice_is_the_orchestrators_alone_and_athena_gives_up_hephs() {
-        let worker = voiced("w", NOW - 900, crate::picks::ATHENA, "hold");
-        let mut orch = voiced("a", NOW - 100, crate::picks::HEPH, "hold");
-        orch.file.orchestrator = true;
-        orch.file.orchestrator_face = Some(crate::picks::ATHENA.into());
-        let s = snapshot(&[worker, orch], NOW);
-        let card = |id: &str| s.sessions.iter().find(|v| v.session_id == id).unwrap();
-        assert_eq!(voice_of(&s, "w"), None, "a worker gives Athena's voice up");
-        assert_eq!(card("w").ceded.as_deref(), Some(crate::picks::ATHENA));
-        assert_eq!(voice_of(&s, "a"), None, "Athena gives up Heph's voice");
-        let mut orch = voiced("a", NOW - 100, crate::picks::ATHENA, "hold");
-        orch.file.orchestrator = true;
-        orch.file.orchestrator_face = Some(crate::picks::ATHENA.into());
-        let s = snapshot(&[orch], NOW);
-        assert_eq!(
-            voice_of(&s, "a"),
-            Some(crate::picks::ATHENA),
-            "and keeps her own"
-        );
-    }
-
-    #[test]
-    fn only_the_newest_live_orchestrator_is_heph() {
-        let mut old = gone("old", NOW - 900, crate::picks::HEPH, "hold", true);
-        old.file.orchestrator = true;
-        let mut new = voiced("new", NOW - 30, "am_puck", "hold");
-        new.file.orchestrator = true;
-        let s = snapshot(&[old, new], NOW);
-        let card = |id: &str| s.sessions.iter().find(|v| v.session_id == id).unwrap();
-        assert!(
-            card("new").orchestrator && !card("old").orchestrator,
-            "an ended Heph is not Heph"
-        );
-        assert_eq!(voice_of(&s, "old"), None, "so it gives up Heph's voice");
-        // An ended one started later than the live one, and two live ones: the newest live.
-        let mut late_end = gone("late", NOW - 10, crate::picks::HEPH, "hold", true);
-        late_end.file.orchestrator = true;
-        let mut live_old = voiced("live1", NOW - 600, "am_puck", "hold");
-        live_old.file.orchestrator = true;
-        let mut live_new = voiced("live2", NOW - 60, "am_puck", "hold");
-        live_new.file.orchestrator = true;
-        let s = snapshot(&[late_end, live_old, live_new], NOW);
-        let heph: Vec<&str> = s
+        let mut role: Vec<&str> = s
             .sessions
             .iter()
             .filter(|v| v.orchestrator)
             .map(|v| v.session_id.as_str())
             .collect();
-        assert_eq!(heph, ["live2"]);
+        role.sort_unstable();
+        assert_eq!(role, ["backup", "new", "promoted"]);
+        assert_eq!(
+            card(&s, "old").face.as_deref(),
+            Some(HEPH),
+            "a worker's card now, his face still"
+        );
+        assert_eq!(card(&s, "late").face.as_deref(), Some(HEPH));
+        assert_eq!(card(&s, "promoted").face.as_deref(), Some("bm_george"));
     }
 
     #[test]
-    fn hephaestus_and_athena_each_keep_a_live_orchestrator_card() {
-        let mut heph = voiced("h", NOW - 600, crate::picks::HEPH, "hold");
-        heph.file.orchestrator = true;
-        heph.file.orchestrator_face = Some(crate::picks::HEPH.into());
-        let mut athena = voiced("a", NOW - 30, crate::picks::ATHENA, "hold");
-        athena.file.orchestrator = true;
-        athena.file.orchestrator_face = Some(crate::picks::ATHENA.into());
+    fn orchestrators_with_no_face_yet_each_keep_the_role() {
+        let mut heph = orchestrator("heph", NOW - 100, "x");
+        let mut athena = orchestrator("athena", NOW - 900, "x");
+        heph.file.face = None;
+        athena.file.face = None;
         let s = snapshot(&[heph, athena], NOW);
-        let card = |id: &str| s.sessions.iter().find(|v| v.session_id == id).unwrap();
+        assert!(card(&s, "heph").orchestrator && card(&s, "athena").orchestrator);
+    }
+
+    #[test]
+    fn a_tie_on_start_goes_to_one_orchestrator() {
+        let two = [
+            orchestrator("a", NOW - 100, "bf_emma"),
+            orchestrator("b", NOW - 100, "bf_emma"),
+        ];
+        let s = snapshot(&two, NOW);
+        assert_eq!(s.sessions.iter().filter(|v| v.orchestrator).count(), 1);
+        assert!(card(&s, "b").orchestrator);
+    }
+
+    #[test]
+    fn view_carries_said() {
+        let mut e = entry("a", State::Working, NOW - 400, NOW - 5);
+        e.file.said = Some(Said {
+            text: "narrating".into(),
+            at: NOW - 350,
+        });
+        let v = view(&e, NOW).unwrap();
+        assert_eq!(v.said.as_ref().unwrap().text, "narrating");
+        assert_eq!(v.said.as_ref().unwrap().at, NOW - 350);
+    }
+
+    #[test]
+    fn view_carries_the_browser_mark_only_when_open() {
+        let mut e = entry("a", State::Working, NOW - 400, NOW - 5);
+        let json = |e: &Entry| serde_json::to_value(view(e, NOW).unwrap()).unwrap();
+        assert!(json(&e).get("browser").is_none());
+        e.file.browser = true;
+        assert_eq!(json(&e)["browser"], serde_json::Value::Bool(true));
+        e.file.ended = Some(crate::session::Ended { at: NOW - 10 });
         assert!(
-            card("h").orchestrator && card("a").orchestrator,
-            "the active one and its backup are both orchestrators (#244)"
+            json(&e).get("browser").is_none(),
+            "an ended card never shows the chip"
         );
-        assert_eq!(voice_of(&s, "h"), Some(crate::picks::HEPH));
-        assert_eq!(voice_of(&s, "a"), Some(crate::picks::ATHENA));
-    }
-
-    #[test]
-    fn a_hold_beats_a_home_however_late_it_started() {
-        let s = snapshot(
-            &[
-                voiced("home", NOW - 900, "bf_isabella", "home"),
-                voiced("held", NOW - 100, "bf_isabella", "hold"),
-            ],
-            NOW,
-        );
-        assert_eq!(voice_of(&s, "held"), Some("bf_isabella"));
-        assert_eq!(voice_of(&s, "home"), None);
-    }
-
-    /// `voiced`, ended or gone silent: a file and a beat both long past.
-    fn gone(id: &str, started: i64, voice: &str, from: &str, ended: bool) -> Entry {
-        let mut e = voiced(id, started, voice, from);
-        if ended {
-            e.file.state = State::Ended;
-            e.file.ended = Some(Ended { at: NOW - 60 });
-        } else {
-            e.modified = NOW - 3600;
-            e.file.state_at = NOW - 3600;
-            e.file.written_at = Some(NOW - 3600);
-            e.beat = Some((NOW - 3600, None));
-        }
-        e
-    }
-
-    #[test]
-    fn after_clear_the_live_session_keeps_the_face_not_the_ended_one() {
-        let s = snapshot(
-            &[
-                gone("old", NOW - 900, "bf_isabella", "home", true),
-                voiced("new", NOW - 30, "bf_isabella", "home"),
-            ],
-            NOW,
-        );
-        assert_eq!(voice_of(&s, "new"), Some("bf_isabella"));
-        assert_eq!(voice_of(&s, "old"), None);
-        let ceded = |id: &str| {
-            s.sessions
-                .iter()
-                .find(|v| v.session_id == id)
-                .unwrap()
-                .ceded
-                .clone()
-        };
-        assert_eq!(
-            ceded("old").as_deref(),
-            Some("bf_isabella"),
-            "the card that gave its voice names it, so the wall counts it in that card's place"
-        );
-        assert_eq!(ceded("new"), None);
-    }
-
-    #[test]
-    fn silence_never_moves_a_face() {
-        // The first started keeps the face whether it is live or silent, so a
-        // session missing beats does not swap faces back and forth.
-        for quiet in [false, true] {
-            let first = if quiet {
-                gone("a", NOW - 900, "bf_isabella", "home", false)
-            } else {
-                voiced("a", NOW - 900, "bf_isabella", "home")
-            };
-            let s = snapshot(&[first, voiced("b", NOW - 30, "bf_isabella", "home")], NOW);
-            let a = s.sessions.iter().find(|v| v.session_id == "a").unwrap();
-            assert_eq!(
-                a.status,
-                if quiet {
-                    Status::Silent
-                } else {
-                    Status::Working
-                }
-            );
-            assert_eq!(voice_of(&s, "a"), Some("bf_isabella"), "silent: {quiet}");
-            assert_eq!(voice_of(&s, "b"), None, "silent: {quiet}");
-        }
-    }
-
-    #[test]
-    fn a_silent_hold_keeps_its_face_beside_a_live_hold() {
-        let s = snapshot(
-            &[
-                gone("quiet", NOW - 900, "am_fenrir", "hold", false),
-                voiced("busy", NOW - 30, "am_fenrir", "hold"),
-            ],
-            NOW,
-        );
-        assert_eq!(voice_of(&s, "quiet"), Some("am_fenrir"));
-        assert_eq!(voice_of(&s, "busy"), Some("am_fenrir"));
-    }
-
-    #[test]
-    fn an_ended_hold_gives_way_to_the_live_hold_of_its_terminal() {
-        let s = snapshot(
-            &[
-                gone("old", NOW - 900, "am_fenrir", "hold", true),
-                voiced("new", NOW - 30, "am_fenrir", "hold"),
-            ],
-            NOW,
-        );
-        assert_eq!(voice_of(&s, "new"), Some("am_fenrir"));
-        assert_eq!(voice_of(&s, "old"), None);
-    }
-
-    #[test]
-    fn two_holds_of_one_voice_both_stay() {
-        let s = snapshot(
-            &[
-                voiced("a", NOW - 200, "am_fenrir", "hold"),
-                voiced("b", NOW - 100, "am_fenrir", "hold"),
-            ],
-            NOW,
-        );
-        assert_eq!(voice_of(&s, "a"), Some("am_fenrir"));
-        assert_eq!(
-            voice_of(&s, "b"),
-            Some("am_fenrir"),
-            "keryx repeats a voice once all are in use"
-        );
-    }
-
-    #[test]
-    fn homes_of_different_voices_both_stay() {
-        let s = snapshot(
-            &[
-                voiced("a", NOW - 200, "bf_isabella", "home"),
-                voiced("b", NOW - 100, "am_adam", "home"),
-            ],
-            NOW,
-        );
-        assert_eq!(voice_of(&s, "a"), Some("bf_isabella"));
-        assert_eq!(voice_of(&s, "b"), Some("am_adam"));
-    }
-
-    #[test]
-    fn a_tie_on_start_goes_to_the_lower_session_id() {
-        let s = snapshot(
-            &[
-                voiced("b", NOW - 100, "bf_isabella", "home"),
-                voiced("a", NOW - 100, "bf_isabella", "home"),
-            ],
-            NOW,
-        );
-        assert_eq!(voice_of(&s, "a"), Some("bf_isabella"));
-        assert_eq!(voice_of(&s, "b"), None);
     }
 }

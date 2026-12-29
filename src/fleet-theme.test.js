@@ -1,14 +1,14 @@
-// The character themes (#135): Kourai, Professions and DiceBear, as data.
+// The character themes: Kourai, Professions and DiceBear, as data.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_THEME, THEME_LABELS, keeperName, keeperOf, loadTheme, loadedTheme, themeId } from "./fleet/theme.js";
 import { castFiles } from "./fleet/cast.js";
-import { card, identity, stripItems } from "./fleet/model.js";
-import { characterOf, tokensByCharacter } from "./fleet/ledger.js";
-import { contrast, markerWidth, MARKER_PX, oklab } from "./fleet/contrast.js";
-import { BUTTON_BGS } from "./fleet/model.js";
+import { drawerCharacters, card, identity, stripItems } from "./fleet/model.js";
+import { tokensByCharacter } from "./fleet/ledger.js";
+import { contrast, oklab } from "./fleet/contrast.js";
+import { accentLight, BUTTON_BGS } from "./fleet/model.js";
 import { GLYPHS, LICENSE_FILE, PINS, featherIcons, glyphInk, glyphLicense } from "../scripts/render-themes.mjs";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -41,9 +41,9 @@ test("a page loads the default theme with itself and any other once, the first t
 });
 
 test("every theme has cast.json's shape and covers every voice in the cast, and no other", () => {
-  const ALLOWED = ["accent", "epithet", "face", "gender", "head", "name"];
+  const ALLOWED = ["accent", "epithet", "face", "gender", "head", "idle", "motif", "name", "stand"];
   for (const [id, t] of Object.entries(THEMES)) {
-    assert.deepEqual(Object.keys(t).sort(), ["characters", "faces", "keeper", "label", "v"], id);
+    assert.deepEqual(Object.keys(t).sort(), ["backdrop", "characters", "faces", "keeper", "label", "v"], id);
     assert.equal(t.v, 1, id);
     assert.equal(t.faces, id, `${id}: its faces folder is its id`);
     assert.deepEqual(Object.keys(t.characters).sort(), VOICES, `${id} covers every voice`);
@@ -54,6 +54,20 @@ test("every theme has cast.json's shape and covers every voice in the cast, and 
       for (const k of ["name", "face", "accent", "gender"]) assert.ok(typeof c[k] === "string" && c[k], `${id} ${voice} ${k}`);
       assert.deepEqual(Object.keys(c).filter((k) => !ALLOWED.includes(k)), [], `${id} ${voice}`);
       assert.ok(castFiles(c, t), `${id} ${voice}: its face is a plain path segment`);
+    }
+  }
+});
+
+test("every theme declares its living backdrop and every character has a valid arrival motif", () => {
+  const MOTIFS = ["burst", "sparks", "shimmer", "eyes", "sand", "fade"];
+  const BACKDROPS = ["forge", "studio", "geometric"];
+  for (const [id, t] of Object.entries(THEMES)) {
+    assert.ok(t.backdrop, `${id} has backdrop`);
+    assert.ok(BACKDROPS.includes(t.backdrop.motif), `${id} backdrop motif`);
+    assert.match(t.backdrop.glow, /^#[0-9A-Fa-f]{6}$/, `${id} glow hex`);
+    assert.match(t.backdrop.secondary, /^#[0-9A-Fa-f]{6}$/, `${id} secondary hex`);
+    for (const [voice, c] of Object.entries(t.characters)) {
+      assert.ok(typeof c.motif === "string" && MOTIFS.includes(c.motif), `${id} ${voice} motif ${c.motif}`);
     }
   }
 });
@@ -108,7 +122,6 @@ test("each theme has its own accents; Professions' and DiceBear's clear 3:1 on e
     assert.equal(new Set(list).size, 16, `${id}: sixteen accents`);
     for (const a of list) {
       for (const bg of surfaces) assert.ok(contrast(a, bg) >= 3, `${id} ${a} on ${bg}: ${contrast(a, bg).toFixed(2)} (WCAG 1.4.11)`);
-      assert.equal(markerWidth(a, BUTTON_BGS), MARKER_PX, `${id} ${a}: the plain marker`);
       for (const st of statuses) assert.ok(apart(a, st) >= 0.05, `${id} ${a} looks like the status tone ${st}`);
     }
     // Hue tells them apart; lightness, in three steps, still does where hue fails.
@@ -120,14 +133,27 @@ test("each theme has its own accents; Professions' and DiceBear's clear 3:1 on e
   }
 });
 
+test("Aletheia's green stands apart from every other accent and from done and working, in both schemes (#1225)", () => {
+  const all = Object.values(THEMES.kourai.characters);
+  const hers = all.find((c) => c.face === "aletheia").accent;
+  const others = all.filter((c) => c.face !== "aletheia").map((c) => c.accent);
+  const schemes = { dark: [hers, [...others, "#009e73", "#d9c6a5"]], light: [accentLight(hers), [...others.map(accentLight), "#00805c", "#6a5640"]] };
+  for (const [scheme, [green, rest]] of Object.entries(schemes)) {
+    for (const o of rest) {
+      assert.ok(apart(green, o) >= 0.07, `${scheme}: ${green} and ${o}: ${apart(green, o).toFixed(3)}`);
+      for (const [kind, m] of Object.entries(CVD)) assert.ok(apart(seenAs(green, m), seenAs(o, m)) >= 0.015, `${scheme}, ${kind}: ${green} and ${o}`);
+    }
+  }
+});
+
 test("every character in every theme has its face files, and a full picture for the portrait and the keeper", () => {
   const licenses = JSON.parse(read("src/fleet/faces/LICENSES.json"));
   for (const [id, t] of Object.entries(THEMES)) {
     for (const c of Object.values(t.characters)) {
       const base = castFiles(c, t).replace(/^fleet\//, "src/fleet/");
       const kinds = ["96", "192", "full", ...(c.head ? ["figure"] : [])];
-      for (const kind of kinds) {
-        const file = `${base}-${kind}.webp`;
+      const files = [...kinds.map((kind) => `${base}-${kind}.webp`), ...(c.idle ? ["idle.webm", "idle-1x.webm", "idle.mp4", "idle.webp"].map((f) => `${base}-${f}`) : [])];
+      for (const file of files) {
         assert.ok(existsSync(join(ROOT, file)), file);
         assert.ok(licenses[file.replace("src/fleet/faces/", "")]?.license, `${file} licence`);
       }
@@ -142,7 +168,7 @@ test("only Kourai places a figure; the others fall back to the round portrait an
   for (const [id, t] of Object.entries(THEMES)) {
     for (const c of Object.values(t.characters)) assert.equal("head" in c, id === "kourai", `${id} ${c.name}`);
   }
-  const s = { session_id: "x", voice: "am_michael" };
+  const s = { session_id: "x", face: "am_michael" };
   for (const id of ["professions", "dicebear"]) {
     const who = identity(s, THEMES[id]);
     assert.equal(who.figure, null, id);
@@ -167,7 +193,7 @@ test("the theme ids and names are the fleet crate's (theme.rs THEMES), the defau
 });
 
 /** A card's fields that may differ between two themes: who the session is, never what it does. */
-const LOOK = new Set(["name", "face", "face2x", "full", "epithet", "figure", "accent", "accentInk", "ringColor", "jumpMark", "label", "remoteLabel", "playLabel", "stopLabel", "menuLabel", "jumpLabel"]);
+const LOOK = new Set(["name", "face", "face2x", "full", "epithet", "figure", "loop", "accent", "accentInk", "accentLight", "accentInkLight", "ringColor", "jumpMark", "label", "remoteLabel", "playLabel", "stopLabel", "menuLabel", "jumpLabel"]);
 
 test("switching themes changes only each card's look (name, face, epithet, accent); rings, tone, actions and order stay", () => {
   const cards = (id) => shifted.map((s) => card(s, THEMES[id], NOW));
@@ -185,28 +211,27 @@ test("switching themes changes only each card's look (name, face, epithet, accen
   }
 });
 
-test("a voice outside the cast is the same medallion in every theme", () => {
-  for (const voice of ["bm_lewis", null, "af_heart(0.5)+af_bella(0.5)"]) {
-    const s = { session_id: "cb9fa591-1514-44d1-a31c-eba4a7cb41ed", name: "Fix the build", voice };
+test("a face outside the cast is the same medallion in every theme", () => {
+  for (const face of ["bm_lewis", null, "af_heart(0.5)+af_bella(0.5)"]) {
+    const s = { session_id: "cb9fa591-1514-44d1-a31c-eba4a7cb41ed", name: "Fix the build", face };
     const looks = IDS.map((id) => identity(s, THEMES[id]));
-    for (const who of looks) assert.deepEqual(who, looks[0], String(voice));
+    for (const who of looks) assert.deepEqual(who, looks[0], String(face));
     assert.match(looks[0].face, /^data:image\/svg\+xml,/);
   }
 });
 
-test("the strip and the ledger drawer name a voice by the theme worn", () => {
-  const s = { session_id: "a", voice: "bm_fable", status: "working", status_at: NOW / 1000 };
+test("the strip and the Ledger name a face by the theme worn", () => {
+  const s = { session_id: "a", face: "bm_fable", status: "working", status_at: NOW / 1000 };
   for (const id of IDS) {
     const name = THEMES[id].characters.bm_fable.name;
     const [item] = stripItems([s], THEMES[id], NOW, null);
     assert.match(item.label, new RegExp(`^${name},`), id);
-    assert.equal(characterOf("a", { a: "bm_fable" }, THEMES[id]).name, name, id);
-    assert.equal(tokensByCharacter([["a", { tokens: { input: 1 } }]], { a: "bm_fable" }, THEMES[id])[0].name, name, id);
+    assert.equal(tokensByCharacter([["a", { tokens: { input: 1 } }]], drawerCharacters([], THEMES[id], { faces: { a: "bm_fable" } }))[0].name, name, id);
   }
 });
 
 test("a face folder or face that is not a plain path segment shows the medallion, never a path", () => {
-  const s = { session_id: "x", voice: "am_michael" };
+  const s = { session_id: "x", face: "am_michael" };
   const good = { faces: "kourai", characters: { am_michael: { name: "H", face: "hephaestus", accent: "#DA8C20" } } };
   assert.equal(identity(s, good).face, "fleet/faces/kourai/hephaestus-96.webp");
   for (const faces of ["../kourai", "Kourai", "", "a/b", "kourai/", null, 1, ".hidden"]) {
@@ -275,7 +300,7 @@ test("one loader: only theme.js names a theme's file, and no frontend code branc
   const theme = read("src/fleet/theme.js");
   // Only the default is part of the page; the others are fetched by id when first worn.
   assert.deepEqual([...theme.matchAll(/from "\.\/themes\/([a-z]+)\.json"/g)].map((m) => m[1]), ["kourai"]);
-  assert.match(theme, /import\(`\.\/themes\/\$\{key\}\.json`, \{ with: \{ type: "json" \} \}\)/);
+  assert.match(theme, /import\(`\.\/themes\/\$\{key\}\.json\$\{retryQuery\(key\)\}`, \{ with: \{ type: "json" \} \}\)/);
 });
 
 test("the wall, the strip and the drawer read the theme now worn, not a fixed cast", () => {
@@ -283,30 +308,28 @@ test("the wall, the strip and the drawer read the theme now worn, not a fixed ca
   assert.doesNotMatch(wall, /cast\.json/);
   assert.match(wall, /cast: \(\) => cast,/, "the drawer asks for the theme each time");
   assert.match(wall, /subscribeTheme\(\(id\) => \{\s*clearTimeout\(noWord\);\s*if \(picking\) return;\s*wearSoon\(id\)\.then\(ready\);\s*\}\);/, "the app's word, unless a choice waits to be saved; once named, the first paint waits for its file, at most THEME_WAIT_MS");
-  assert.match(wall, /wearTheme\(themePicker\.value\)\.then\(\(worn\) => \{\s*firstReady\(\);/, "a theme picked before the app's word lets the first paint go once it settles");
+  assert.match(wall, /wearTheme\(themeShown\)\.then\(\(worn\) => \{\s*firstReady\(\);/, "a theme picked before the app's word lets the first paint go once it settles");
   assert.match(wall, /if \(worn === null\) return; \/\/ a later choice took over/, "a load the picker moved past touches nothing");
   assert.match(wall, /firstTheme\.then\(\(\) => subscribe\(receive, showLink\)\);/, "the first paint waits for the theme worn");
+  assert.match(wall, /\n {2}wearPalette\(\);\n {2}lookSheet\?\.paint\(\);/, "the phone's open sheet shows the theme's own palette, once it is worn");
   assert.match(wall, /document\.documentElement\.dataset\.theme = next;/, "html[data-theme] names the theme, as a CSS colour theme");
-  assert.match(wall, /\? \(\) => wearSoon\(message\.theme, false\)[^\n]*\n\s*inbox = inbox\s*\.then\(theme\)\s*\.then\(\(\) => take\(message\)\)\s*\.catch\(/, "the phone wears each snapshot's theme before painting it, in order, and one it cannot show stops none after it");
+  assert.match(wall, /\? \(\) => \{\s*(?:look\.hear\([^\n]+\n\s*)+for \(const id of \["card_density", "palette", "character_motion"\]\) wearLook\(id\);\s*lookSheet\?\.paint\(\);\s*return wearSoon\(look\.worn\("character_theme"\), false\)\.then\(wornNow\);\s*\}\s*: \(\) => null;\s*inbox = inbox\s*\.then\(theme\)\s*\.then\(\(\) => take\(message\)\)\s*\.catch\(/, "the phone wears each snapshot's palette and theme, or its own, before painting it, in order, and one it cannot show stops none after it");
   assert.match(wall, /saving = setTimeout\(saveTheme, THEME_SAVE_MS\);/, "saved where the picker rests");
-  for (const [target, event] of [["themePicker", "blur"], ["", "blur"], ["", "pagehide"]]) {
-    assert.match(wall, new RegExp(`${target ? `${target}\\.` : "\\n"}addEventListener\\("${event}", flushTheme\\);`), `a waiting choice is saved on ${target || "window"} ${event}`);
-  }
+  for (const event of ["blur", "pagehide"]) assert.match(wall, new RegExp(`\\naddEventListener\\("${event}", flushTheme\\);`), `a waiting choice is saved on window ${event}`);
+  assert.match(wall, /flush: \(\) => \{\s*flushTheme\(\);\s*return themeKept;\s*\},/, "and as the row lets go of the focus");
   assert.match(wall, /if \(document\.hidden\) flushTheme\(\);/);
-  assert.match(wall, /setText\(themeNote, `Not saved: \$\{err\}`\);/, "a refused save says so");
+  assert.match(wall, /sayTheme\(`Not saved: \$\{err\}`\);/, "a refused save says so, in the bar and on the settings page");
   assert.doesNotMatch(read("src/fleet/strip.js"), /cast\.json|import cast/);
-  assert.match(read("src/main.js"), /subscribeTheme\(\(id\) => \{\s*clearTimeout\(noWord\);\s*setTimeout\(ready, THEME_WAIT_MS\);[^\n]*\n\s*wanted = id;\s*loadTheme\(id\)\s*\.then\(\(next\) => \{\s*if \(wanted !== id \|\| next === theme\) return;\s*theme = next;\s*render\(\);/, "the gauge's strip redraws on a switch, once the theme is loaded");
+  assert.match(read("src/main.js"), /subscribeTheme\(\(id\) => \{\s*clearTimeout\(noWord\);\s*setTimeout\(ready, THEME_WAIT_MS\);[^\n]*\n\s*wanted = id;\s*loadTheme\(id\)\s*\.then\(\(next\) => \{\s*if \(wanted !== id \|\| next === theme\) return;\s*theme = next;\s*castWorn = next;\s*wearPalette\(\);\s*render\(\);/, "the gauge's strip redraws on a switch, once the theme is loaded");
   assert.match(read("src/main.js"), /await first;\s*drawStrip = mountStrip\(/, "and first draws in the theme worn");
   assert.match(read("src/main.js"), /cast: \(\) => theme,/, "and draws the theme now worn");
-  const html = read("src/wall.html");
-  assert.match(html, /<label class="theme-pick"[^>]*><span>Characters<\/span><select id="theme"><\/select><\/label>/);
-  assert.match(wall, /refillPortrait\(\);\n  drawer\.repaint\(\);\n  queue\.retheme\(\);/, "a switch refills an open portrait, the Ledger and the Queue's keeper, reading nothing");
+  assert.match(wall, /refillPortrait\(\);\n  drawer\.repaint\(\);\n  repaintKeeper\?\.\(\);/, "a switch refills an open portrait, the Ledger and the queue file's keeper, reading nothing");
   const drawer = read("src/fleet/drawer.js");
   assert.match(drawer, /const key = JSON\.stringify\(\[view, filter, \[\.\.\.names\], cast\(\)\.label\]\);/, "the Ledger repaints for a new theme");
   assert.match(drawer, /repaint: \(\) => paint\(\),/);
-  assert.match(read("src/fleet/queuepanel.js"), /const name = keeperName\(keptBy, keptVoice, cast\(\)\);/);
+  assert.match(read("src/fleet/queuepanel.js"), /const name = keeperName\(keptBy, keptVoice, cast\(\), holder\(\)\);/);
   assert.match(wall, /if \(said\.length\) announce\(said\.join\("\. "\)\);\n    refillPortrait\(\);/, "and so does a snapshot, the phone's theme with it");
-  assert.match(read("src/fleet/wall.css"), /\.served \.theme-pick,/, "no picker on the phone");
+  assert.match(read("src/fleet/wall.css"), /\.served \.gear,/, "no settings on the phone");
 });
 
 test("each profession's glyph carries its own licence: Feather's MIT where Lucide's LICENSE says it derives from Feather", () => {
@@ -346,4 +369,16 @@ test("the Queue's keeper is a character only by the voice the hook recorded; a t
     }
   }
   assert.equal(keeperName(null, null, THEMES.kourai), null);
+});
+
+test("#951: a queue file the orchestrator keeps names whoever holds the role now", () => {
+  const t = THEMES.kourai;
+  // AJ's own record: set by Heph, by name, while Athena holds the role.
+  assert.equal(keeperName("Heph (orchestrator)", null, t, "Athena"), "Athena (orchestrator)");
+  assert.equal(keeperName("Hephaestus", "am_michael", t, "Athena"), "Athena (orchestrator)", "set by the hook, in the other face");
+  assert.equal(keeperName("Athena", "bf_emma", t, "Hephaestus"), "Hephaestus (orchestrator)", "and back");
+  assert.equal(keeperName("Heph (orchestrator)", null, t, null), "Heph (orchestrator)", "no orchestrator seen: as typed");
+  for (const [typed, voice, want] of [["AJ", null, "AJ"], ["Chronos", "bm_george", "Chronos"], [null, null, null], ["the orchestrator's notes", null, "the orchestrator's notes"]]) {
+    assert.equal(keeperName(typed, voice, t, "Athena"), want, `kept by ${typed}: not the role's`);
+  }
 });

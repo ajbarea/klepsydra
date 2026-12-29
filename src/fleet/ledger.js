@@ -3,7 +3,6 @@
 // can be unit tested. A session's `ledger` is its totals since its first
 // export; the drawer's `day` is today's file (see ledger.rs).
 
-import { castAccent, castCharacter, ownValue, voiceName } from "./cast.js";
 
 const MINUS = "−";
 const n = (v) => (Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
@@ -35,7 +34,6 @@ export function compactNumber(value) {
   return `${shown}${unit}`;
 }
 
-/** The four token kinds added up. */
 export const totalTokens = (t = {}) => n(t.input) + n(t.output) + n(t.cache_read) + n(t.cache_creation);
 
 /**
@@ -49,28 +47,33 @@ export function cacheShare(t = {}) {
   return input === 0 ? null : n(t.cache_read) / input;
 }
 
+/** Tokens one request may carry before the fleet asks for a fresh session (lib.sh FLEET_CONTEXT_BUDGET). */
+export const CONTEXT_BUDGET = 300000;
+
 /** The receipt's parts, in reading order, with the ones that are zero left out. */
-export function receiptParts(ledger = {}) {
+export function receiptParts(ledger = {}, callTokens = null) {
   const parts = [];
-  const added = n(ledger.lines_added);
-  const removed = n(ledger.lines_removed);
+  const added = n(ledger?.lines_added);
+  const removed = n(ledger?.lines_removed);
   if (added || removed) parts.push({ key: "lines", text: `+${compactNumber(added)} ${MINUS}${compactNumber(removed)} lines` });
-  const commits = n(ledger.commits);
+  const commits = n(ledger?.commits);
   if (commits) parts.push({ key: "commits", text: plural(commits, "commit") });
-  const prs = n(ledger.pull_requests);
+  const prs = n(ledger?.pull_requests);
   if (prs) parts.push({ key: "prs", text: plural(prs, "PR") });
-  const tokens = totalTokens(ledger.tokens);
-  if (tokens) {
-    const share = cacheShare(ledger.tokens);
+  const tokens = totalTokens(ledger?.tokens);
+  const call = n(callTokens);
+  if (tokens || call) {
+    const share = cacheShare(ledger?.tokens);
     const cached = share === null ? "" : ` (${Math.round(share * 100)}% cached)`;
-    parts.push({ key: "tokens", text: `${compactNumber(tokens)} tokens${cached}` });
+    if (call) parts.push({ key: "context", text: `${compactNumber(call)} context` });
+    if (tokens) parts.push({ key: "tokens", text: `${compactNumber(tokens)} tokens${cached}` });
   }
   return parts;
 }
 
 // The compact card has room for three parts. A pull request says the most,
 // then commits, then lines, and the token count the least (every session has one).
-const INFORMATIVE = ["prs", "commits", "lines", "tokens"];
+const INFORMATIVE = ["prs", "commits", "lines", "tokens", "context"];
 export const COMPACT_PARTS = 3;
 
 /** The most informative `max` parts, still in reading order. */
@@ -83,13 +86,14 @@ export function compactPick(parts, max = COMPACT_PARTS) {
 
 export const receiptText = (parts) => parts.map((p) => p.text).join(" · ");
 
-/** The guardrail chip: its short visible text and its full accessible name. null with none blocked. */
+/** The guardrail chip: its short visible text and its full accessible name. null with none.
+ * "Refused", not "blocked": the header's "blocked" counts sessions waiting on you (#974). */
 export function chipLabel(count) {
-  const blocked = n(count);
-  if (!blocked) return null;
+  const refused = n(count);
+  if (!refused) return null;
   // The name starts with the visible words, so speaking them finds the button (WCAG 2.5.3).
-  const calls = blocked === 1 ? "tool call" : "tool calls";
-  return { short: `${blocked} blocked`, full: `${blocked} blocked: ${calls} a hook or config rule turned down` };
+  const calls = refused === 1 ? "tool call" : "tool calls";
+  return { short: `${refused} refused`, full: `${refused} refused: ${calls} a hook or config rule turned down` };
 }
 
 /** The partial mark's reason, in full: the mark itself is one word. */
@@ -100,16 +104,25 @@ export const PARTIAL_LABEL = "Some telemetry for this session was not received: 
  * say. `partial` (the view's ledger_partial) adds the short "partial" mark,
  * kept apart from the receipt so a compact card never trims it away.
  */
-export function ledgerLine(ledger, partial = false) {
-  if (!ledger) return null;
-  const parts = receiptParts(ledger);
-  const chip = chipLabel(ledger.guardrail_rejects);
+export function ledgerLine(ledger, partial = false, callTokens = null) {
+  if (!ledger && !callTokens) return null;
+  const parts = receiptParts(ledger, callTokens);
+  const chip = chipLabel(ledger?.guardrail_rejects);
   const mark = partial ? { text: "partial", label: PARTIAL_LABEL } : null;
+  // A session's total grows with every call by design; only one request's size has a budget.
+  const warn = n(callTokens) >= CONTEXT_BUDGET;
   if (!parts.length && !chip && !mark) return null;
-  return { full: receiptText(parts), short: receiptText(compactPick(parts)), chip, partial: mark };
+  const why = warn
+    ? `Its last request carried ${compactNumber(n(callTokens))} tokens of context, past the fleet's ${compactNumber(CONTEXT_BUDGET)} budget, and each call re-sends it. A fleet worker is asked to checkpoint and start fresh at its next finished turn.`
+    : null;
+  // Past the budget the request size is the news, so a compact card keeps it.
+  const ctx = warn ? parts.find((p) => p.key === "context") : null;
+  const keep = new Set(ctx ? [ctx, ...compactPick(parts.filter((p) => p !== ctx), COMPACT_PARTS - 1)] : compactPick(parts));
+  const short = parts.filter((p) => keep.has(p));
+  return { full: receiptText(parts), short: receiptText(short), chip, partial: mark, warn, why };
 }
 
-// ---- The drawer's figures ----
+// The drawer's figures.
 
 /** Sum of Totals, the drawer's totals for the sessions it shows. */
 export function sumTotals(list) {
@@ -151,80 +164,29 @@ export function activeTime(ms) {
 export const fullNumber = (v) => n(v).toLocaleString("en-US");
 
 /**
- * Who session `id` was today: its recorded voice (`voices`, the day file's
- * session to voice map) as its cast character, `{ name, accent, character:
- * true }`; a recorded voice outside the cast named as a card names one, with
- * `character: false`; else `wall` (its identity on the live wall, if any)
- * when the day has no voice for it, which may be null. A home voice (`homes`,
- * the day file's `home_voices`) is only its launch folder's guess, shared by
- * every session started there, so its character is named with `label` (what
- * tells its card apart) and `own: true`, and its tokens are never merged.
+ * Tokens by character: one row per character, largest first, by `names`
+ * (`drawerCharacters`), whether or not the card is still on the wall. Every
+ * other session lands in one "Other sessions" row, always last, whose label
+ * counts them.
  */
-export function characterOf(id, voices, cast, wall = null, { homes = null, label = null } = {}) {
-  const voice = ownValue(voices, id);
-  if (typeof voice !== "string" || voice === "") return wall;
-  const c = castCharacter(voice, cast);
-  if (!c) return { name: voiceName(voice), accent: null, character: false };
-  if (!(Array.isArray(homes) && homes.includes(id))) return { name: c.name, accent: castAccent(c), character: true };
-  return { name: `${c.name} · ${label || `session ${id.slice(0, 8)}`}`, accent: castAccent(c), character: true, own: true };
-}
-
-/** Each card's label (`[id, label]`), with the session's short id added where two cards share one, so their rows read apart. */
-export function cardLabels(entries) {
-  const seen = new Map();
-  for (const [, label] of entries) if (label) seen.set(label, (seen.get(label) ?? 0) + 1);
-  return new Map(entries.map(([id, label]) => [id, label && seen.get(label) > 1 ? `${label}, ${id.slice(0, 8)}` : label]));
-}
-
-/**
- * Each session's row label: its card's (`cards`, `[id, label]`), else the one
- * today's file recorded (`recorded`, the day file's `labels`), so a card gone
- * from the wall keeps its name; then `cardLabels` tells shared ones apart.
- */
-export function rowLabels(cards, recorded) {
-  const merged = new Map(cards);
-  const kept = recorded && typeof recorded === "object" ? Object.entries(recorded) : [];
-  for (const [id, label] of kept) if (typeof label === "string" && label && !merged.get(id)) merged.set(id, label);
-  return cardLabels([...merged]);
-}
-
-/**
- * Tokens by character: one row per character, largest first, each session
- * placed by `characterOf`, whether or not its card is still on the wall; a
- * home-voiced session has a row of its own, named from `labels` (session id
- * to what tells its card apart). Every other session lands in one "Other
- * sessions" row, always last, whose label counts the sessions with no voice
- * and those with a voice outside the cast. `wall` (session id to its card's
- * { name, accent, cast }) names a session the wall cast a character by it.
- */
-export function tokensByCharacter(sessions, voices, cast, { homes = null, labels = null, wall = null } = {}) {
+export function tokensByCharacter(sessions, names) {
   const rows = new Map();
   const other = { name: "Other sessions", accent: null, tokens: 0, other: true, count: 0 };
-  let voiceless = 0;
   for (const [id, totals] of sessions) {
     const tokens = totalTokens(totals.tokens);
     if (!tokens) continue;
-    // A session the wall cast a character (castPicks) counts under its card's character.
-    const card = wall?.get(id);
-    const who = card?.cast ? { name: card.name, accent: card.accent, character: true } : characterOf(id, voices, cast, null, { homes, label: labels?.get(id) });
+    const who = names.get(id);
     if (who?.character) {
-      const key = who.own ? `session:${id}` : `character:${who.name}`;
-      const row = rows.get(key) ?? { name: who.name, accent: who.accent, tokens: 0 };
+      const row = rows.get(who.name) ?? { name: who.name, accent: who.accent, tokens: 0 };
       row.tokens += tokens;
-      rows.set(key, row);
+      rows.set(who.name, row);
     } else {
       other.tokens += tokens;
       other.count += 1;
-      if (!who) voiceless += 1;
     }
   }
   const out = [...rows.values()].sort((a, b) => b.tokens - a.tokens || a.name.localeCompare(b.name));
-  if (other.count) {
-    const outside = other.count - voiceless;
-    const parts = [voiceless && `${voiceless} with no voice`, outside && `${outside} with a voice outside the cast`].filter(Boolean);
-    const what = other.count === 1 ? parts[0].replace(/^1 /, "") : parts.join(", ");
-    out.push({ ...other, label: `Other sessions: ${other.count} (${what})` });
-  }
+  if (other.count) out.push({ ...other, label: `Other sessions: ${other.count} with no character` });
   return out;
 }
 

@@ -10,6 +10,7 @@ use klepsydra_fleet::tabs::{Lookup, TabError};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum JumpError {
     Tab(TabError),
+    #[cfg_attr(not(windows), allow(dead_code))]
     Failed(String),
 }
 
@@ -29,7 +30,8 @@ impl std::fmt::Display for JumpError {
 }
 
 /// The outcome in a sentence for the card: Ok when the session's window or
-/// tab was selected, Err when nothing was done. A session in tmux has its
+/// tab was selected, with no words when that brought the terminal to the
+/// front, Err when nothing was done. A session in tmux has its
 /// window selected first, then the fleet tab, titled `FLEET_TAB`, is brought up
 /// when the session is on the launcher's tmux server, else the session's own
 /// tab. `dispatch` decides which.
@@ -113,10 +115,12 @@ fn settle(tmux_ok: bool, title_result: Result<String, JumpError>) -> Result<Stri
 }
 
 #[cfg(not(windows))]
-fn jump(_lookup: Lookup<'_>) -> Result<String, JumpError> {
-    Err(JumpError::Failed(
-        "Jump to terminal works on Windows only.".into(),
-    ))
+fn jump(lookup: Lookup<'_>) -> Result<String, JumpError> {
+    let name = match lookup {
+        Lookup::Exact(s) => s,
+        Lookup::Session(s) => s,
+    };
+    Err(JumpError::Tab(TabError::NoMatch(name.to_string())))
 }
 
 #[cfg(windows)]
@@ -141,15 +145,36 @@ pub(crate) fn fleet_window_quiet() -> Result<isize, JumpError> {
     uia::find(Lookup::Exact(crate::launch::FLEET_TAB))
 }
 
+/// COM on this thread while the guard lives: entered with `apartment`, and
+/// balanced on drop only when the entry succeeded (a thread already in
+/// another apartment keeps it, with nothing to balance).
+#[cfg(windows)]
+pub(crate) struct Com;
+
+#[cfg(windows)]
+impl Com {
+    pub(crate) fn enter(apartment: windows::Win32::System::Com::COINIT) -> Option<Com> {
+        unsafe { windows::Win32::System::Com::CoInitializeEx(None, apartment) }
+            .is_ok()
+            .then_some(Com)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Com {
+    fn drop(&mut self) {
+        unsafe { windows::Win32::System::Com::CoUninitialize() };
+    }
+}
+
 #[cfg(windows)]
 mod uia {
-    use super::JumpError;
+    use super::{Com, JumpError};
     use klepsydra_fleet::tabs::{pick, Lookup};
     use windows::core::{Interface, BSTR};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
-        COINIT_MULTITHREADED,
+        CoCreateInstance, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
     };
     use windows::Win32::System::Variant::VARIANT;
     use windows::Win32::UI::Accessibility::{
@@ -169,15 +194,6 @@ mod uia {
     const CONNECTION_TIMEOUT_MS: u32 = 1000;
     /// Longest (ms) UI Automation waits for one call to a provider to finish.
     const TRANSACTION_TIMEOUT_MS: u32 = 3000;
-
-    /// Balances a CoInitializeEx that succeeded on this thread.
-    struct Com;
-
-    impl Drop for Com {
-        fn drop(&mut self) {
-            unsafe { CoUninitialize() };
-        }
-    }
 
     struct Tab {
         window: IUIAutomationElement,
@@ -208,7 +224,7 @@ mod uia {
                 hidden |= items.Length()? == 0;
                 for j in 0..items.Length()? {
                     let item = items.GetElement(j)?;
-                    let title = item.CurrentName()?.to_string();
+                    let title = item.CurrentName()?.display().to_string();
                     out.push(Tab {
                         window: window.clone(),
                         item,
@@ -220,13 +236,14 @@ mod uia {
         Ok((out, hidden))
     }
 
-    fn forward(hwnd: HWND, title: &str) -> String {
+    /// Bring `hwnd` to the front; the words for the card when Windows did not let it.
+    fn forward(hwnd: HWND) -> String {
         unsafe {
             if IsIconic(hwnd).as_bool() {
                 let _ = ShowWindow(hwnd, SW_RESTORE);
             }
             if SetForegroundWindow(hwnd).as_bool() {
-                return format!("Jumped to \u{201c}{title}\u{201d}.");
+                return String::new();
             }
             let flash = FLASHWINFO {
                 cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
@@ -251,9 +268,7 @@ mod uia {
         then: impl FnOnce(&Tab) -> Result<R, JumpError>,
     ) -> Result<R, JumpError> {
         lookup.check()?;
-        let _com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
-            .is_ok()
-            .then_some(Com);
+        let _com = Com::enter(COINIT_MULTITHREADED);
         let uia: IUIAutomation =
             unsafe { CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER) }
                 .or_else(|_| unsafe {
@@ -296,7 +311,7 @@ mod uia {
         with_tab(lookup, |tab| {
             let hwnd = window_of(tab)?;
             select(tab)?;
-            Ok(forward(hwnd, &tab.title))
+            Ok(forward(hwnd))
         })
     }
 
@@ -333,9 +348,11 @@ mod tests {
     }
 
     #[test]
-    fn a_matched_tab_keeps_its_message() {
-        assert_eq!(settle(true, Ok("Jumped.".into())), Ok("Jumped.".into()));
-        assert_eq!(settle(false, Ok("Jumped.".into())), Ok("Jumped.".into()));
+    fn a_matched_tab_keeps_its_answer() {
+        for said in ["", "Windows kept the focus."] {
+            assert_eq!(settle(true, Ok(said.into())), Ok(said.into()));
+            assert_eq!(settle(false, Ok(said.into())), Ok(said.into()));
+        }
     }
 
     #[test]
@@ -452,7 +469,7 @@ mod tests {
         let t = |socket: &str| Target {
             socket: socket.into(),
             pane: "%1".into(),
-            distro: "Ubuntu".into(),
+            distro: Some("Ubuntu".into()),
             pid: 1,
             start: 1,
         };

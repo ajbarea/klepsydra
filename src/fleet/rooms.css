@@ -1,0 +1,270 @@
+/* Needs you and Agents: the header pills, the Needs you room in its
+   three layouts (body[data-layout] B, D, E), the wall's status lanes, the
+   toast and the phone's tabs. The wall's own tokens throughout: neutral warm
+   gray, with amber only where something waits on you. */
+
+/* The header: Needs you, a pill that opens its room or drawer, amber while
+   anything waits and neutral at zero; then the view switch, two icon segments
+   (Agents, Timeline) on one track, the shown one filled. */
+.rooms-nav { display: flex; gap: var(--space-5); align-items: center; }
+.room-pill {
+  display: inline-flex; align-items: center; gap: var(--space-3);
+  height: 32px; padding: 0 var(--space-5); border-radius: 999px;
+  border: 1px solid var(--button-line); background: var(--button-bg); color: var(--text);
+  font: 600 13px/1 var(--font); cursor: pointer; white-space: nowrap;
+}
+.room-pill:hover { background: var(--button-hover); }
+.room-pill:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px; }
+.room-pill .rp-count { font-variant-numeric: tabular-nums; color: var(--text-dim); }
+.room-pill kbd { font: 600 10.5px/1 var(--font); padding: 3px 5px; border-radius: 4px; border: 1px solid var(--button-line); color: var(--text-faint); }
+.room-pill[aria-pressed="true"] { border-color: var(--text-dim); box-shadow: inset 0 -2px 0 var(--text-dim); }
+.rp-needs.is-amber { background: var(--fill-needs); border-color: var(--tone-needs); color: var(--needs-ink); }
+.rp-needs.is-amber .rp-count { color: var(--needs-ink); font-weight: 750; }
+.rp-needs.is-amber kbd { border-color: color-mix(in oklab, var(--needs-ink) 40%, transparent); color: var(--needs-ink); }
+.rp-needs.is-amber:hover { background: color-mix(in oklab, var(--fill-needs) 88%, var(--text)); }
+.rp-needs.is-amber[aria-pressed="true"] { box-shadow: inset 0 -2px 0 var(--needs-ink); }
+#needs-pill[aria-expanded="true"] { border-color: var(--text-dim); box-shadow: inset 0 -2px 0 var(--text-dim); }
+.rp-needs.is-amber[aria-expanded="true"] { box-shadow: inset 0 -2px 0 var(--needs-ink); }
+
+.view-switch {
+  display: inline-flex; align-items: stretch; gap: 2px; height: 32px; padding: 2px; box-sizing: border-box;
+  border-radius: 999px; border: 1px solid var(--button-line); background: color-mix(in oklab, var(--button-bg) 55%, transparent);
+}
+.vs-seg {
+  position: relative; display: inline-grid; place-items: center; width: 40px; padding: 0;
+  border: 0; border-radius: 999px; background: transparent; color: var(--text-dim); cursor: pointer;
+}
+.vs-seg svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.vs-seg:hover:not([aria-pressed="true"]) { color: var(--text); background: var(--button-hover); }
+/* :is(*, :hover) outranks the wall's button:hover:not([aria-disabled]): the shown view stays filled under the pointer. */
+.vs-seg[aria-pressed="true"]:is(*, :hover) { background: var(--text); color: var(--wall-bg); cursor: default; }
+.vs-seg:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px; }
+@media (forced-colors: active) {
+  .vs-seg[aria-pressed="true"]:is(*, :hover) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}
+/* The size switch, a quieter thing than the view switch beside it: smaller, square, its choice a tint and not a filled pill. */
+.size-switch {
+  display: inline-flex; gap: 1px; padding: 1px; box-sizing: border-box;
+  border-radius: 7px; border: 1px solid var(--button-line);
+}
+.ss-seg {
+  position: relative; display: inline-grid; place-items: center; width: 28px; height: 24px; padding: 0;
+  border: 0; border-radius: 5px; background: transparent; color: var(--text-dim); cursor: pointer;
+}
+.ss-seg svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.ss-seg svg.solid { fill: currentColor; stroke: none; }
+.ss-seg:hover:not([aria-checked="true"]) { color: var(--text); background: var(--button-hover); }
+.ss-seg[aria-checked="true"]:is(*, :hover) { color: var(--text); background: color-mix(in oklab, var(--text) 22%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--text) 60%, transparent); cursor: default; }
+.ss-seg:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 1px; }
+@media (forced-colors: active) {
+  .ss-seg[aria-checked="true"]:is(*, :hover) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}
+/* The phone's sizes are its own (#1061). */
+.served .size-switch { display: none; }
+
+/* Which room shows: data-view is the one in the wall's place. */
+body[data-view="needs"] :is(#wall, #done-strip, #empty, .limits, #queue-file) { display: none !important; }
+
+.needs-room { position: relative; z-index: 1; max-width: 920px; margin: 0 auto; padding: var(--space-7) var(--wall-pad) 96px; outline: none; }
+.needs-room[hidden] { display: none; }
+.ny-head { display: flex; align-items: baseline; gap: var(--space-4) var(--space-6); flex-wrap: wrap; margin-bottom: var(--space-6); }
+.ny-head h2 { font: 600 32px/1.15 var(--title); letter-spacing: 0.02em; color: var(--text); }
+.ny-sub { color: var(--text-dim); font-size: 14px; font-variant-numeric: tabular-nums; }
+.ny-problem { padding: 10px 12px; border-left: 3px solid var(--tone-error); background: var(--card-quiet); border-radius: 0 8px 8px 0; margin-bottom: var(--space-6); }
+.ny-problem.is-calm { border-left-color: var(--card-line); color: var(--text-dim); }
+.ny-next { color: var(--text-dim); margin-bottom: var(--space-6); padding: var(--space-4) var(--space-6); border: 1px dashed var(--card-line); border-radius: 10px; }
+.ny-next strong { color: var(--text); font-weight: 650; }
+.ny-group { margin-top: var(--space-8); }
+.ny-group-head { display: flex; align-items: baseline; gap: var(--space-3); margin-bottom: var(--space-4); font: 650 12px/1.2 var(--font); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-dim); }
+.ny-group-count { color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.ny-group.is-blocked .ny-group-head { color: var(--text-needs); }
+.ny-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+
+/* The first column holds the longest date, "Tomorrow, Wed 12-30", so titles line up; a wider font widens it, never covers a title. */
+.ny-row {
+  display: grid; grid-template-columns: minmax(156px, max-content) minmax(0, 1fr) auto; gap: var(--space-3) var(--space-6); align-items: start;
+  padding: var(--space-5) var(--space-6); border-radius: 10px; border: 1px solid var(--card-line); background: var(--card-bg);
+  position: relative; outline: none; touch-action: pan-y;
+}
+.ny-row.is-focused { border-color: var(--text-dim); background: color-mix(in oklab, var(--card-bg) 88%, var(--text)); }
+.ny-row.is-focused::before { content: ""; position: absolute; inset: 8px auto 8px -1px; width: 3px; border-radius: 3px; background: var(--card-focus); }
+.ny-row:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px; }
+.ny-blocked { border-color: color-mix(in oklab, var(--tone-needs) 55%, var(--card-line)); }
+.ny-blocked.is-focused::before { background: var(--tone-needs); }
+.ny-lead { display: flex; align-items: center; min-height: 24px; }
+.ny-login .mark { display: inline-grid; place-items: center; min-width: 20px; height: 20px; }
+.ny-login .mark svg { width: 20px; height: 20px; fill: currentColor; }
+.ny-face { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 2px var(--tone-needs); }
+.ny-main { min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.ny-title { font: 650 15.5px/1.35 var(--display); color: var(--text); overflow-wrap: anywhere; }
+.ny-title-toggle { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; white-space: inherit; cursor: pointer; display: block; }
+.ny-title-toggle:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px; }
+.ny-task { font-weight: 500; color: var(--text-dim); }
+.ny-detail, .ny-more { color: var(--text-dim); font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.ny-more { display: none; }
+.ny-more ul, .ny-more ol { margin: var(--space-2) 0 0; padding-left: 1.2em; }
+.ny-row.is-focused .ny-more { display: block; }
+.ny-detail code, .ny-more code { font-size: 12.5px; background: var(--card-quiet); padding: 0 4px; border-radius: 4px; }
+.ny-detail .q-link, .ny-more .q-link { text-decoration: underline dotted; text-underline-offset: 3px; color: var(--text); }
+.ny-links { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
+.ny-link {
+  max-width: 100%; height: 26px; padding: 0 var(--space-4); border-radius: 6px; border: 1px solid var(--button-line);
+  background: var(--button-bg); color: var(--text); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+}
+.ny-link::before { content: "↗ "; color: var(--text-faint); }
+.ny-link-copy::before { content: "⧉ "; }
+.ny-link:hover { background: var(--button-hover); }
+.ny-acts { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; justify-content: flex-end; }
+.ny-acts button { height: 30px; padding: 0 var(--space-5); border-radius: 7px; border: 1px solid var(--button-line); background: var(--button-bg); color: var(--text); font: 600 12.5px/1 var(--font); cursor: pointer; }
+.ny-acts button:hover { background: var(--button-hover); }
+.ny-acts button[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
+.ny-acts .ny-answer { background: var(--fill-needs); border-color: var(--tone-needs); color: var(--needs-ink); }
+.ny-said { width: 0; min-width: 100%; margin-left: calc(-1 * var(--space-3)); /* as wide as the buttons, less the gap: its words take no room from the title */ text-align: right; color: var(--text-dim); font-size: 12px; min-height: 0; }
+.ny-said:empty { display: none; }
+
+.ny-due { display: inline-block; padding: 3px 8px; border-radius: 6px; font: 650 12px/1.2 var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; border: 1px solid var(--card-line); color: var(--text-dim); }
+.ny-due.due-today { background: var(--fill-needs); border-color: var(--tone-needs); color: var(--needs-ink); }
+.ny-due.due-soon { border-color: var(--tone-needs); color: var(--text-needs); }
+.ny-due.due-past { border-color: var(--tone-error); color: var(--text-error); }
+
+.ny-clear { text-align: center; padding: 72px 0 32px; }
+.ny-clear-title { font: 600 26px/1.2 var(--title); color: var(--text); }
+.ny-clear-sub { color: var(--text-dim); margin-top: var(--space-4); }
+.ny-keys { margin-top: var(--space-9); color: var(--text-faint); font-size: 12px; text-align: center; }
+.ny-keys kbd { font: 600 10.5px/1 var(--font); padding: 2px 5px; border-radius: 4px; border: 1px solid var(--button-line); margin: 0 1px; }
+
+/* D, Inbox and Floor: one line a row; the focused row opens to its detail and links. */
+body[data-layout="D"] .ny-row:not(.is-focused):not(.ny-blocked) { padding-block: var(--space-3); align-items: center; }
+body[data-layout="D"] .ny-row:not(.is-focused):not(.ny-blocked) :is(.ny-detail, .ny-links, .ny-acts .ny-copy) { display: none; }
+body[data-layout="D"] .ny-row:not(.is-focused):not(.ny-blocked) .ny-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .to-needs { margin-left: var(--space-3); height: 22px; padding: 0 var(--space-3); border-radius: 6px; border: 1px solid currentColor; background: transparent; color: inherit; font: 600 11.5px/1 var(--font); cursor: pointer; }
+.card .to-needs[hidden] { display: none; }
+
+/* E, Amber Door: the room is what the side drawer holds, whose header has its title and its count. */
+.side-panel .needs-room { max-width: none; margin: 0; padding: 0 0 64px; container: needs / inline-size; }
+.side-panel .ny-head { display: none; }
+.side-panel .ny-group:first-child { margin-top: 0; }
+body[data-layout="E"] .ny-row { grid-template-columns: auto minmax(0, 1fr) auto; padding-block: var(--space-3); align-items: center; }
+body[data-layout="E"] .ny-item:not(.is-focused) :is(.ny-detail, .ny-more, .ny-links) { display: none; }
+body[data-layout="E"] .ny-item .ny-title { font-size: 14px; }
+/* An item's title wraps in full; its chip and Done hold their columns on the title's first line.
+   Opened, its detail, lines and links run the row's whole width under that line. The phone keeps one column. */
+@media (min-width: 641px) {
+  body[data-layout="E"] .ny-item { align-items: baseline; }
+  body[data-layout="E"] .ny-item .ny-lead { grid-area: 1 / 1; }
+  body[data-layout="E"] .ny-item .ny-lead:empty { display: none; }
+  body[data-layout="E"] .ny-item .ny-main { grid-area: 1 / 2; }
+  body[data-layout="E"] .ny-item .ny-acts { grid-area: 1 / 3; }
+  body[data-layout="E"] .ny-item.is-focused .ny-main { display: contents; }
+  body[data-layout="E"] .ny-item.is-focused .ny-title { grid-area: 1 / 2; }
+  body[data-layout="E"] .ny-item.is-focused .ny-main > :not(.ny-title) { grid-column: 1 / -1; }
+  /* With no chip, the text starts at the row's edge, where the chips start. */
+  body[data-layout="E"] .ny-item:has(> .ny-lead:empty) :is(.ny-main, .ny-main > .ny-title) { grid-column: 1 / 3; }
+  /* A narrow panel: the chip and Done share the top line and the text takes the row's width under them.
+     The default panel (sidepanel.js WIDTH.initial, less .side-room's padding) stays above it: fleet-sidepanel.test.js. */
+  @container needs (max-width: 399.98px) {
+    body[data-layout="E"] .ny-item { grid-template-columns: minmax(0, 1fr) auto; }
+    body[data-layout="E"] .ny-item .ny-acts { grid-area: 1 / 2; }
+    body[data-layout="E"] .ny-item :is(.ny-main, .ny-main > .ny-title) { grid-area: auto / 1 / auto / -1; }
+    body[data-layout="E"] .ny-item:has(> .ny-lead:empty) :is(.ny-main, .ny-main > .ny-title) { grid-area: 1 / 1; }
+    /* A blocked agent: its face and words on top, Answer and Show card under the words. */
+    body[data-layout="E"] .ny-blocked { grid-template-columns: auto minmax(0, 1fr); }
+    body[data-layout="E"] .ny-blocked .ny-acts { grid-column: 2; justify-content: flex-start; }
+    body[data-layout="E"] .ny-blocked .ny-said { text-align: left; }
+  }
+  /* Its narrowest at large text: one column, and what does not fit a line goes under it. */
+  @container needs (max-width: 239.98px) {
+    body[data-layout="E"] .ny-item { grid-template-columns: minmax(0, 1fr); }
+    body[data-layout="E"] .ny-item :is(.ny-lead, .ny-acts, .ny-main, .ny-main > .ny-title), body[data-layout="E"] .ny-item:has(> .ny-lead:empty) :is(.ny-main, .ny-main > .ny-title) { grid-area: auto / 1; }
+    body[data-layout="E"] .ny-blocked .ny-acts { grid-column: 1 / -1; }
+    .ny-due { white-space: normal; }
+  }
+}
+
+/* The wall's status lanes. */
+.wall > .lane-head {
+  grid-column: 1 / -1; display: flex; align-items: baseline; gap: var(--space-3); margin: 0;
+  font: 650 12px/1.2 var(--font); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-dim);
+}
+.wall:not([data-lanes]) > .lane-head { display: none; } /* packed (cardfit.js): the cards keep the groups' order */
+.wall > .lane-head + .lane-head, .wall > .card + .lane-head { margin-top: var(--space-5); }
+/* Comfortable (#877): a lane's name sits --space-6 over its first card (clear of that card's own
+   art; a standing figure stands beside the name, which is padded past it), and leaves above it
+   --space-5 past the row gap, or what its first row's figures rise past the name, 8 px clear of
+   the cards above. rowlift.js measures both: --lane-above here and the row's --row-lift under it.
+   No margin here goes below 0, so the name's box keeps its own height in its grid row. Until
+   measured, a standing figure's room. */
+.wall:not([data-density="compact"]) > .lane-head { margin: var(--lane-above, calc(var(--space-5) + var(--fig-over) - var(--card-gap))) 0 0; }
+.wall:not([data-density="compact"]) > .lane-head:first-child { margin-top: var(--lane-above, calc(var(--fig-over) - var(--card-gap))); }
+.wall > .lane-head .lane-count { color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.wall > .lane-head[data-lane="blocked"] { color: var(--text-needs); }
+.wall > .lane-head[data-lane="error"] { color: light-dark(var(--text-error), var(--tone-error)); }
+.wall[data-lanes][data-density="compact"] { grid-auto-rows: auto; }
+
+/* The queue file, folded under the Agents wall. */
+.queue-file { position: relative; z-index: 1; margin: var(--space-3) var(--wall-pad) 0; padding-top: var(--space-2); border-top: 1px solid var(--card-line); }
+.queue-file[hidden] { display: none; }
+.qf-head { display: flex; align-items: baseline; gap: var(--space-5); flex-wrap: wrap; cursor: pointer; list-style: none; min-height: 32px; }
+.qf-head::-webkit-details-marker { display: none; }
+.qf-head::before { content: "▸"; color: var(--text-dim); width: 1em; }
+.qf-fold[open] > .qf-head { margin-bottom: var(--space-5); }
+.qf-fold[open] > .qf-head::before { content: "▾"; }
+.qf-head h2 { font: 650 17px/1.2 var(--display); }
+.qf-head .list-path { color: var(--text-faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 0; }
+
+/* The toast: bottom centre, stacked up to three, newest on top; it never takes focus. */
+.room-toast {
+  position: fixed; z-index: 60; left: 50%; bottom: 24px; transform: translateX(-50%);
+  display: flex; flex-direction: column; align-items: center; gap: var(--space-3);
+  max-width: min(640px, calc(100vw - 32px)); pointer-events: none;
+}
+.rt-item {
+  pointer-events: auto;
+  display: flex; align-items: center; gap: var(--space-5); max-width: 100%;
+  padding: var(--space-4) var(--space-6); border-radius: 10px; border: 1px solid var(--button-line);
+  background: var(--card-bg); color: var(--text); box-shadow: 0 12px 32px rgb(0 0 0 / 40%); font-size: 14px;
+  animation: toast-in 180ms ease-out 1;
+}
+.rt-item.is-error { border-color: var(--tone-error); }
+.rt-item.is-leaving { animation: toast-out 140ms ease-in forwards; pointer-events: none; }
+.rt-text { overflow-wrap: anywhere; }
+.rt-action { flex: none; height: 30px; padding: 0 var(--space-5); border-radius: 7px; border: 1px solid var(--tone-needs); background: transparent; color: var(--text-needs); font-weight: 650; cursor: pointer; }
+.rt-close {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  min-width: 28px; min-height: 28px; padding: 0; border-radius: 7px; border: 0;
+  background: transparent; color: var(--text-dim); font-size: 18px; line-height: 1; cursor: pointer;
+}
+.rt-close:hover { color: var(--text); background: var(--button-hover); }
+@keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes toast-out { to { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) {
+  .rt-item, .rt-item.is-leaving { animation: none; }
+}
+
+/* The phone: bottom tabs replace the pills; every layout is one full page. */
+.phone-tabs { display: none; }
+@media (max-width: 640px) {
+  .rooms-nav > :not(.size-switch), .bar:is([data-tuck="all"], [data-tuck="news"]) .rooms-nav, .served .rooms-nav { display: none; } /* the tabs pick the view; the size is still the bar's */
+  .phone-tabs {
+    display: grid; grid-template-columns: 1fr 1fr 0.8fr; position: fixed; z-index: 50; left: 0; right: 0; bottom: 0;
+    padding: var(--space-3) var(--space-5) calc(var(--space-3) + env(safe-area-inset-bottom)); gap: var(--space-3);
+    background: var(--wall-bg); border-top: 1px solid var(--card-line);
+  }
+  .phone-tabs button { height: 44px; border-radius: 10px; border: 1px solid var(--button-line); background: var(--button-bg); color: var(--text); font: 650 14px/1 var(--font); }
+  .phone-tabs button[aria-pressed="true"] { border-color: var(--text-dim); box-shadow: inset 0 -2px 0 var(--text-dim); }
+  .phone-tabs .pt-count { font-variant-numeric: tabular-nums; color: var(--text-dim); }
+  .phone-tabs button[data-view="needs"].is-amber { background: var(--fill-needs); border-color: var(--tone-needs); color: var(--needs-ink); }
+  .phone-tabs button[data-view="needs"].is-amber .pt-count { color: var(--needs-ink); }
+  body { padding-bottom: 72px; }
+  .needs-room { padding: var(--space-5) var(--space-5) 96px; }
+  .ny-head h2 { font-size: 26px; }
+  /* One column in every layout: E's compact row grid is for its desktop panel. */
+  body[data-layout] .ny-row { grid-template-columns: minmax(0, 1fr); padding: var(--space-5); }
+  .ny-lead:empty { display: none; }
+  .ny-acts { justify-content: flex-start; }
+  .ny-said { margin-left: 0; } /* the buttons have the whole row */
+  .room-toast { bottom: 84px; }
+  .ny-keys { display: none; }
+}
+/* The phone wall shows no Needs you tab (its blocked sessions lead the Agents wall): two tabs fill the row. */
+.served .phone-tabs { grid-template-columns: 1fr 1fr; }

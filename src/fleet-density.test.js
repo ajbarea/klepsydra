@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { DENSITIES, RETURN_SPARE_CARDS, autoDensity, parseDensity, resolveDensity } from "./fleet/density.js";
+import { DENSITIES, RETURN_SPARE_CARDS, autoDensity, autoWords, parseDensity, resolveDensity } from "./fleet/density.js";
 
 // The comfortable grid at 960x1000 holds four cards (two rows); `room` cards fit.
 const fitsWith = (cards, room = 4) => (extra) => cards + extra <= room;
@@ -56,8 +56,19 @@ test("the wall and the app keep the same choices under the same key", () => {
   assert.deepEqual(list, DENSITIES);
   assert.match(rs, /const DENSITY_KEY: &str = "wall_density";/);
   const main = readFileSync(new URL("../src-tauri/src/main.rs", import.meta.url), "utf8");
-  assert.match(main, /fleet::get_wall_density,\s*fleet::set_wall_density,/);
+  assert.match(main, /fleet::get_wall_density,\s*fleet::set_wall_density,\s*fleet::get_streams_density,\s*fleet::set_streams_density,/);
+  assert.match(rs, /const STREAMS_KEY: &str = "streams_density";/);
   const wall = readFileSync(new URL("./fleet/wall.js", import.meta.url), "utf8");
   assert.match(wall, /invoke\("get_wall_density"\)\.then\(choose,/);
-  assert.match(wall, /invoke\("set_wall_density", \{ density: choice \}\)/);
+  assert.match(wall, /tauri\("set_wall_density", \{ density: choice \}\)/);
+  assert.match(wall, /invoke\("get_streams_density"\)\.then\(chooseStreams,/);
+  assert.match(wall, /tauri\("set_streams_density", \{ density: streamsChoice \}\)/);
+});
+
+test("Auto says what it picked, and only while it is the choice", () => {
+  assert.equal(autoWords("auto", "comfortable"), "Auto (Comfortable)");
+  assert.equal(autoWords("auto", "compact"), "Auto (Compact)");
+  assert.equal(autoWords("auto", "compact", "now "), "Auto (now Compact)", "the bar's icon, which has no words beside it");
+  for (const choice of ["comfortable", "compact"]) assert.equal(autoWords(choice, "compact"), "Auto");
+  assert.equal(autoWords("auto", null), "Auto", "it names no size it has not measured");
 });

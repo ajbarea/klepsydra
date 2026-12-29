@@ -13,7 +13,7 @@
 
 set -uo pipefail
 
-# --- klepsydra dir: identical in hooks/klepsydra-fleet.sh and statusline/klepsydra-statusline.sh ---
+# --- klepsydra dir: identical in hooks/klepsydra-fleet.sh, hooks/klepsydra-browser.sh and statusline/klepsydra-statusline.sh ---
 # The overlay's app-local-data dir, named for the bundle identifier in
 # src-tauri/tauri.conf.json. Not the install dir: the uninstaller's "delete app
 # data" reaches only this one, and a per-machine install cannot be written to.
@@ -78,8 +78,89 @@ prune_hourly() { # stamp prune dir now
 PRUNE_ENDED_FOR=86400
 PRUNE_DROP_AFTER=$((30 * 86400))
 PRUNE_LITTER_AFTER=86400
-PRUNE_STAMP=${XDG_RUNTIME_DIR:-/tmp}/klepsydra-readings-$UID.pruned
-PRUNE_LOCK=${PRUNE_STAMP%.pruned}.lock
+# --- lock dir: identical in hooks/klepsydra-fleet.sh, hooks/klepsydra-launch.sh, hooks/klepsydra-browser.sh, statusline/klepsydra-statusline.sh and fleet/lib.sh ---
+# The folder for the locks and stamps every caller must share: one per host and
+# boot in ~/.local/state/klepsydra (KLEPSYDRA_STATE), made with mode 0700 and
+# used only while it and the folder above it are ours, not symlinks and the
+# folder above it is writable by no one else. Sets LOCK_DIR, or empties it,
+# says why in LOCK_WHY and fails; never waits, never prints. Not
+# XDG_RUNTIME_DIR: a WSL boot sets it before logind makes it, and the overlay's
+# shells may lack it, so callers would split between two locks (#517). Making
+# this boot's folder removes this host's folders last changed before this boot
+# began (btime), which only ended boots can be. Another host's are untouched
+# while hostnames differ (same-name hosts on one shared HOME still prune each
+# other). An unusable hostname never prunes, so run-_-* accumulates one small
+# folder per boot. The host is the kernel's hostname, so renaming a host
+# mid-boot moves its lock.
+lock_why() { # PATH [w]: fails with LOCK_WHY set when PATH is no folder of ours (w: or not writable)
+  local mode
+  if [[ -L $1 ]]; then LOCK_WHY="$1 is a symlink"
+  elif [[ ! -e $1 ]]; then LOCK_WHY="$1 is missing"
+  elif [[ ! -d $1 ]]; then LOCK_WHY="$1 is not a folder"
+  elif [[ ! -O $1 ]]; then LOCK_WHY="$1 belongs to another user"
+  elif [[ -n ${2:-} && ! -w $1 ]]; then
+    mode=$(stat -c %A -- "$1" 2>/dev/null)
+    if [[ ${mode:2:1} == w ]]; then LOCK_WHY="$1 cannot be written (a read-only file system, or locked)"
+    else LOCK_WHY="$1 is not writable (mode ${mode:-unknown})"; fi
+  else return 0; fi
+  return 1
+}
+# shellcheck disable=SC2034 # LOCK_WHY is for the caller
+lock_dir() {
+  local base=${KLEPSYDRA_STATE:-} given boot="" host="" run old name mode key val btime="" m err prune=1
+  LOCK_DIR="" LOCK_WHY=""
+  if [[ -z $base ]]; then
+    if [[ -n ${HOME:-} ]]; then base=$HOME
+    else local HOME; unset HOME; base=~; fi # bash reads the password file's home
+    base=$base/.local/state/klepsydra
+  fi
+  given=$base
+  while [[ $base == */ ]]; do base=${base%/}; done
+  if [[ $base != /* ]]; then
+    if [[ $given == /* ]]; then LOCK_WHY="the state folder cannot be /"
+    else LOCK_WHY="the state folder '$given' is not an absolute path"; fi
+    return 1
+  fi
+  # builtin reads: no process
+  { read -r boot <"${KLEPSYDRA_BOOT_ID:-/proc/sys/kernel/random/boot_id}"; } 2>/dev/null
+  [[ $boot =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || boot=unknown prune=0
+  { read -r host <"${KLEPSYDRA_HOSTNAME:-/proc/sys/kernel/hostname}"; } 2>/dev/null
+  [[ ${#host} -le 253 && $host =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || host=_ prune=0 # no hostname has a _, so no host's prune reaches it
+  run=$base/run-$host-$boot
+  if [[ ! -e $run && ! -L $run ]]; then
+    if [[ ! -e $base && ! -L $base ]]; then
+      if ! err=$({ mkdir -p -- "${base%/*}" && mkdir -m 700 -- "$base"; } 2>&1); then
+        if [[ ! -e $base && ! -L $base ]]; then # not another caller's mkdir winning
+          LOCK_WHY="cannot make $base${err:+: ${err##*: }}"; return 1
+        fi
+      fi
+    fi
+    lock_why "$base" || return 1
+    mode=$(stat -c %a -- "$base" 2>/dev/null) # once a boot: others could plant links
+    if [[ ! $mode =~ ^[0-7]{3,4}$ ]] || (( (8#$mode & 8#022) != 0 )); then
+      LOCK_WHY="$base is writable by its group or others (mode ${mode:-unknown})"; return 1
+    fi
+    if err=$(mkdir -m 700 -- "$run" 2>&1); then
+      if (( prune )); then
+        while read -r key val; do [[ $key == btime ]] && { btime=$val; break; }; done 2>/dev/null </proc/stat
+        for old in "$base/run-$host-"*; do
+          name=${old##*/}; name=${name#"run-$host-"}
+          [[ $btime =~ ^[0-9]+$ && $name =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ &&
+            $old != "$run" && -d $old && ! -L $old ]] || continue
+          m=$(stat -c %Y -- "$old" 2>/dev/null) && [[ $m =~ ^[0-9]+$ ]] && (( m < btime )) && rm -rf -- "${old:?}" 2>/dev/null
+        done
+      fi
+    elif [[ ! -e $run && ! -L $run ]]; then # not another caller's mkdir winning
+      LOCK_WHY="cannot make $run${err:+: ${err##*: }}"; return 1
+    fi
+  fi
+  lock_why "$base" && lock_why "$run" w || return 1
+  LOCK_DIR=$run
+}
+# --- end lock dir ---
+lock_dir # no folder: no prune
+PRUNE_STAMP=${LOCK_DIR:+$LOCK_DIR/klepsydra-readings-$UID.pruned}
+PRUNE_LOCK=${PRUNE_STAMP:+${PRUNE_STAMP%.pruned}.lock}
 prune_readings() { # dir now
   local dir=$1 now=$2
   own_data_dir "$dir" || return 1
@@ -202,28 +283,65 @@ fi
 parsed=$(printf '%s' "$input" | jq -r \
   --argjson now "$now" --argjson acct "$account" '
   def pct: (.used_percentage // empty) | floor;
+  def parse_reset:
+    if .reset_time != null then
+      (try (.reset_time | fromdateiso8601) catch ($now + (.reset_in_seconds // 0)))
+    else
+      ($now + (.reset_in_seconds // 0))
+    end;
 
   . as $root
-  | ( $root.session_id // "unknown" ) as $session
-  | ( $root.rate_limits // {} ) | with_entries(select(.value.used_percentage != null)) as $w
+  | ( $root.session_id // $root.conversation_id // "unknown" ) as $session
+  | ( if ($root.quota != null) then {
+        id: "agy-primary",
+        label: ($root.plan_tier // "Google AI Pro"),
+        harness: "agy"
+      } else $acct end ) as $effective_acct
+  | ( if ($root.rate_limits != null) then
+        ($root.rate_limits | with_entries(select(.value.used_percentage != null)))
+      elif ($root.quota != null) then
+        ( {}
+          | if $root.quota["gemini-5h"] and ($root.quota["gemini-5h"].disabled | not) then
+              .five_hour = {
+                used_percentage: (((1 - $root.quota["gemini-5h"].remaining_fraction) * 10000 | round) / 100),
+                resets_at: ($root.quota["gemini-5h"] | parse_reset)
+              }
+            else . end
+          | if $root.quota["gemini-weekly"] and ($root.quota["gemini-weekly"].disabled | not) then
+              .seven_day = {
+                used_percentage: (((1 - $root.quota["gemini-weekly"].remaining_fraction) * 10000 | round) / 100),
+                resets_at: ($root.quota["gemini-weekly"] | parse_reset)
+              }
+            else . end
+          | if $root.quota["3p-5h"] and ($root.quota["3p-5h"].disabled | not) then
+              .claude_gpt = {
+                used_percentage: (((1 - $root.quota["3p-5h"].remaining_fraction) * 10000 | round) / 100),
+                resets_at: ($root.quota["3p-5h"] | parse_reset)
+              }
+            else . end
+        )
+      else {} end ) as $w
   |
   # A reading with no live window says nothing about now; a real response
   # always reports the window it counts against. Skipping it also keeps a
   # session whose file was pruned from republishing its last response as new.
   ( if ($w | length) == 0 then "SKIP"
     elif ($w | all(.[]; (.resets_at | type) == "number" and .resets_at <= $now)) then "SKIP"
-    else { account: $acct.id, label: $acct.label, session: $session,
-           written_at: $now, observed_at: $now,
-           api_ms: ($root.cost.total_api_duration_ms // null), windows: $w } | tojson
+    else { account: $effective_acct.id, label: $effective_acct.label,
+           harness: ($effective_acct.harness // null),
+           session: $session, written_at: $now, observed_at: $now,
+           api_ms: ($root.cost.total_api_duration_ms // null), windows: $w }
+         | if .harness == null then del(.harness) else . end
+         | tojson
     end ),
   ( [ ( $w.five_hour   | if . then "5h \(pct)%"    else empty end ),
       ( $w.seven_day   | if . then "7d \(pct)%"    else empty end ),
       ( $w.spend_limit | if . then "spend \(pct)%" else empty end ) ] | join(" · ") ),
-  ( [ ( $root.model.display_name // empty ),
+  ( [ ( $root.model.display_name // $root.model.id // empty ),
       ( $root.context_window.used_percentage | if . then "ctx \(floor)%" else empty end ) ] | join(" · ") ),
-  $acct.id,
+  $effective_acct.id,
   $session,
-  ( $root.session_name // "" | tostring | gsub("[\t\r\n]"; " ") )
+  ( ($root.session_name // $root.title // "") | tostring | gsub("[\t\r\n]"; " ") )
 ' 2>/dev/null) || parsed=""
 
 # Malformed stdin: say nothing, write nothing, exit clean. A statusLine that
@@ -238,6 +356,7 @@ parsed=$(printf '%s' "$input" | jq -r \
   IFS= read -r session
   IFS= read -r name
 } <<<"$parsed"
+[[ $id == agy-* ]] && torn=false
 
 # The fleet strip's heartbeat: the session's name (its terminal tab title) and
 # the 10 s bucket it was written in. Rewritten only when either changes, so a
@@ -279,9 +398,9 @@ repeats_last_reading() {
 
 # SKIP: no rate-limit windows in this render (pre-first-response, or none
 # active). Leave the last good file alone -- another terminal may hold fresher
-# data. A file per session: several terminals on one login each hold whatever
-# their own last API response reported, so sharing a file made them overwrite
-# each other with stale numbers. The overlay reconciles them.
+# data. A file per session: terminals on one login each hold their own last
+# API response, and a shared file would let them overwrite each other with
+# stale numbers. The overlay reconciles them.
 if [[ "$payload" != "SKIP" && -n "$KLEPSYDRA_DIR" ]] && ! $torn && ! repeats_last_reading; then
   out_dir="$KLEPSYDRA_DIR/accounts/$id"
   if mkdir -p "$out_dir" 2>/dev/null; then
@@ -298,7 +417,7 @@ fi
 
 # A due prune runs detached, holding a lock taken here, so a render never waits
 # on it and two terminals never prune at once.
-if [[ -n "$KLEPSYDRA_DIR" ]] && own_data_dir "$KLEPSYDRA_DIR" && prune_due "$PRUNE_STAMP" "$now" &&
+if [[ -n "$KLEPSYDRA_DIR" && -n $PRUNE_STAMP ]] && own_data_dir "$KLEPSYDRA_DIR" && prune_due "$PRUNE_STAMP" "$now" &&
   { exec {plock}>>"$PRUNE_LOCK"; } 2>/dev/null; then
   if flock -n "$plock" 2>/dev/null; then
     prune_hourly "$PRUNE_STAMP" prune_readings "$KLEPSYDRA_DIR" "$now" </dev/null >/dev/null 2>&1 &

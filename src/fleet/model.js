@@ -1,14 +1,15 @@
 // What the fleet strip and wall show for each session, kept free of the DOM
 // so it can be unit tested. Sessions arrive from the reader already ordered.
 
-import { markerWidth, mix, mixOklab, readableOn } from "./contrast.js";
-import { hash, medallion } from "./medallion.js";
-import { castAccent, castCharacter, castFiles, voiceName } from "./cast.js";
+import { MARKER_PX, mix, mixOklab, readableOn } from "./contrast.js";
+import { deepened } from "./palette.js";
+import { medallion } from "./medallion.js";
+import { ORCHESTRATOR_FACES, castAccent, castCharacter, castFiles, voiceName } from "./cast.js";
 import { ledgerLine } from "./ledger.js";
 
 export { voiceName };
 import { speakingNow } from "./speaking.js";
-import { listWords, sessionActions } from "./end.js";
+import { listWords, sessionActions, terminalKnown } from "./end.js";
 import { wrapupLine, sessionRoute } from "./wrapup.js";
 
 // Each status's badge: shape, symbol and tone carry it together with the
@@ -88,15 +89,6 @@ export const branchPage = (github, branch) =>
 
 const basename = (path) => (typeof path === "string" ? path.replace(/\/+$/, "").split("/").pop() : "");
 
-/**
- * Who a session is, from its identity alone, never its state: the character
- * the theme (`cast`) casts for its keryx voice; else a medallion bearing the
- * initial of the voice's name, or of the session's name or folder when it has
- * no voice, in a metal picked by the voice, or by the session id when it has
- * none. A character whose face files cannot be named is a medallion too. A
- * session with no character of its own wears the one castPicks gave it
- * (`pick`), with no keryx voice to name.
- */
 /** A folder the app will open (folder.rs `plain_dir`): absolute, no empty, "." or ".." part, no control character. */
 export function plainDir(dir) {
   return (
@@ -112,74 +104,116 @@ export function plainDir(dir) {
   );
 }
 
+/**
+ * Who a session is, never its state: the character the theme (`cast`) casts for
+ * the face its record names (`face`, docs/faces.md), whose voice keryx speaks
+ * in. A session with no face, or one this theme cannot draw, is a medallion:
+ * the initial of its name, else of its folder, in a metal its id picks.
+ */
 export function identity(s, cast) {
-  const own = typeof s.voice === "string" && s.voice ? s.voice : null;
-  const picked = !castFiles(castCharacter(own, cast), cast) && typeof s.pick === "string" ? s.pick : null;
-  const voice = picked ?? own;
-  const character = castCharacter(voice, cast);
+  const character = castCharacter(s.face, cast);
   const base = character && castFiles(character, cast);
   if (base) {
     const accent = castAccent(character);
     const head = character.head;
     const placed = Array.isArray(head) && head.length === 3 && head.every((v) => typeof v === "number" && v > 0 && v < 1);
+    const loop = placed ? idleLoop(base, character.idle) : null; // the figure stands in for it in compact density
     return {
       name: character.name,
-      voice: picked ? null : voiceName(voice),
+      voice: voiceName(s.face),
       face: `${base}-96.webp`,
       face2x: `${base}-192.webp`,
       full: `${base}-full.webp`,
       accent,
       epithet: typeof character.epithet === "string" ? character.epithet : null,
-      figure: placed ? { src: `${base}-figure.webp`, head } : null,
+      figure: placed ? { src: `${base}-figure.webp`, head, stand: standOf(base, character.stand, loop) } : null,
+      loop,
+      motif: typeof character.motif === "string" ? character.motif : (ORCHESTRATOR_FACES.includes(s.face) ? "burst" : "fade"),
     };
   }
-  const name = own ? voiceName(own) : s.name || basename(s.launch_dir) || s.session_id.slice(0, 8);
-  const face = medallion(name, own ?? s.session_id);
-  return { name, voice: null, face, face2x: face, full: null, accent: null, epithet: null, figure: null };
+  const name = s.name || basename(s.launch_dir) || s.session_id.slice(0, 8);
+  const face = medallion(name, s.session_id);
+  return { name, voice: null, face, face2x: face, full: null, accent: null, epithet: null, figure: null, loop: null, motif: "burst" };
 }
 
-/** The voice keys of the orchestrator's faces, Hephaestus and Athena (src-tauri/fleet/src/picks.rs ORCHESTRATORS). */
-export const ORCHESTRATOR_VOICES = ["am_michael", "bf_emma"];
+/**
+ * A character's whole figure on a full card, from its theme entry's
+ * `stand`: [aspect (width / height), head x, head y], the head as fractions of
+ * the frame. The files sit beside its face files: "-stand.webp" at twice the
+ * card's column and "-stand-1x.webp" at it; a character with an idle loop
+ * stands as the loop's first frame, the same framing. Null without a
+ * well-formed `stand`.
+ */
+export function standOf(base, stand, loop = null) {
+  const ok =
+    Array.isArray(stand) &&
+    stand.length === 3 &&
+    stand.every((v) => typeof v === "number" && Number.isFinite(v)) &&
+    stand[0] >= 0.25 &&
+    stand[0] <= 4 &&
+    stand.slice(1).every((v) => v > 0 && v < 1);
+  if (!ok) return null;
+  const [aspect, ...head] = stand;
+  return loop
+    ? { src: loop.poster, src1x: loop.poster, aspect, head }
+    : { src: `${base}-stand.webp`, src1x: `${base}-stand-1x.webp`, aspect, head };
+}
 
 /**
- * Every session a character from the theme `cast` wears (#148). The app's
- * crate assigns each session with no cast voice of its own a `pick` once and
- * keeps it while the session stays on the wall (src-tauri/fleet/src/picks.rs),
- * so faces never move; a crate pick is kept here like an own voice. A session
- * without one (demo fixtures, an older app) gets a pick here the same way:
- * oldest first, each seeing only older cards, the least shown character, a
- * voice it gave up (`ceded`) counted in its own place and avoided, ties by the
- * hash of its id. With no theme loaded nothing is picked and the cards wear
- * medallions.
+ * A character's idle loop, from its theme entry's `idle` ([x, y], each a
+ * fraction: a well-formed one marks the loop). The files sit beside its face
+ * files: "-idle.webm" (VP9 with alpha: the character cut out whole, at its
+ * `stand` framing) at twice the card's column, "-idle-1x.webm" for a 1x display,
+ * "-idle.mp4" (HEVC with alpha, twice the column, for Safari, which draws no VP9 alpha),
+ * and "-idle.webp", the loop's first frame; and the whole figure that opens from
+ * it, "-idle-full.webm" (VP9) with "-idle-full.mp4" (H.264, for Safari) and
+ * "-idle-full.webp", its first frame. Null without a well-formed `idle`.
  */
-export function castPicks(sessions, cast) {
-  // The orchestrator's characters (Hephaestus, Athena) are its alone (#172, #222): never a pick here.
-  const chars = Object.keys(cast?.characters ?? {}).filter((k) => !ORCHESTRATOR_VOICES.includes(k) && castFiles(castCharacter(k, cast), cast));
-  if (!chars.length) return sessions;
-  const own = (s) => (castFiles(castCharacter(s.voice, cast), cast) ? s.voice : null);
-  const shown = new Map(chars.map((c) => [c, 0]));
-  const order = [...sessions].sort(
-    (a, b) => (a.started_at ?? Infinity) - (b.started_at ?? Infinity) || (a.session_id < b.session_id ? -1 : 1),
-  );
-  const pick = new Map();
-  for (const s of order) {
-    // The crate's pick (src-tauri/fleet/src/picks.rs) is kept like an own voice.
-    const kept = castFiles(castCharacter(s.pick, cast), cast) ? s.pick : null;
-    let c = own(s) ?? kept;
-    // The voice this card gave up to another (the crate's `ceded`): it still counts in this
-    // card's place, so newer cards see what they saw before; the card's new face avoids it.
-    const gave = kept ? null : own({ voice: s.ceded });
-    if (!c) {
-      const free = chars.length > 1 && gave ? chars.filter((x) => x !== gave) : chars;
-      const least = Math.min(...free.map((x) => shown.get(x)));
-      const pool = free.filter((x) => shown.get(x) === least);
-      c = pool.reduce((best, x) => (hash(`${s.session_id}:${x}`) > hash(`${s.session_id}:${best}`) ? x : best));
-      pick.set(s.session_id, c);
-    }
-    const counted = gave ?? c;
-    if (shown.has(counted)) shown.set(counted, shown.get(counted) + 1);
+export function idleLoop(base, idle) {
+  const placed = Array.isArray(idle) && idle.length === 2 && idle.every((v) => typeof v === "number" && v > 0 && v < 1);
+  return placed
+    ? {
+        webm: `${base}-idle.webm`,
+        webm1x: `${base}-idle-1x.webm`,
+        hevc: `${base}-idle.mp4`,
+        poster: `${base}-idle.webp`,
+        full: { webm: `${base}-idle-full.webm`, mp4: `${base}-idle-full.mp4`, poster: `${base}-idle-full.webp` },
+      }
+    : null;
+}
+
+/**
+ * The Ledger's character per session: each card on the wall, then each session
+ * gone from it by the face today's file keeps (`day.faces`). `character` is
+ * false for a medallion.
+ */
+export function drawerCharacters(sessions, cast, day) {
+  const map = new Map();
+  const add = (s) => {
+    const who = identity(s, cast);
+    map.set(s.session_id, { name: who.name, accent: who.accent, character: Boolean(who.full) });
+  };
+  for (const s of sessions) add(s);
+  for (const [sid, face] of Object.entries(day?.faces ?? {})) {
+    if (!map.has(sid) && castFiles(castCharacter(face, cast), cast)) add({ session_id: sid, face });
   }
-  return sessions.map((s) => (pick.has(s.session_id) ? { ...s, pick: pick.get(s.session_id) } : s));
+  return map;
+}
+
+/**
+ * The session that holds the orchestrator's role: of the live ones flagged with it, the newest
+ * started. During a handover the old holder and the new one (or a warm backup) both carry the
+ * flag (view.rs `one_orchestrator_a_face`), and the Timeline's row picks its holder the same way
+ * (orch.js). A tie goes to the larger id, as in view.rs. Null when none runs.
+ */
+export function roleHolder(sessions) {
+  let best = null;
+  for (const s of sessions) {
+    if (s.orchestrator !== true || s.status === "ended") continue;
+    const newer = best && ((s.started_at ?? 0) - (best.started_at ?? 0) || (s.session_id > best.session_id ? 1 : -1));
+    if (!best || newer > 0) best = s;
+  }
+  return best;
 }
 
 /** "Hermes, 2 agents and 1 shell running in background, working, prompt free, 2 minutes" */
@@ -211,8 +245,14 @@ export const orderChanged = (before, after) =>
 /** Slide only a snapshot that reorders cards already on the wall; never the first paint or a tick. */
 export const shouldSlide = (was, next, snapshot) => Boolean(snapshot) && was.length > 0 && orderChanged(was, next);
 
+/** The pinned card's view-transition name: one for whoever holds the role, so a handover crossfades in place. */
+export const PINNED_TRANSITION = "card-orchestrator";
+
 /** The card's view-transition name, or "" unless the id is uuid-shaped. */
 export const transitionName = (id) => (/^[0-9a-f-]{36}$/i.test(id) ? `card-${id}` : "");
+
+/** A status as the live region says it: its label and, unless silent, its reason. */
+const statusWords = (s) => [statusOf(s.status).label, s.status === "silent" ? null : reasonText(s)];
 
 /** What the wall's live region says about changes since `before`; nothing on the first look. */
 export function announcements(before, sessions, cast, nowMs = Date.now()) {
@@ -220,18 +260,52 @@ export function announcements(before, sessions, cast, nowMs = Date.now()) {
   const key = statuses(sessions);
   return sessions
     .filter((s) => before.get(s.session_id) !== key.get(s.session_id))
-    .map((s) => {
-      if (isQuiet(s)) return accessibleName(s, cast, nowMs);
-      return [identity(s, cast).name, statusOf(s.status).label, s.status === "silent" ? null : reasonText(s)]
-        .filter(Boolean)
-        .join(", ");
-    });
+    .map((s) => (isQuiet(s) ? accessibleName(s, cast, nowMs) : [identity(s, cast).name, ...statusWords(s)].filter(Boolean).join(", ")));
 }
 
-/** The compact card's "+2" for the repos a session touched besides its own, named in full for hover and its accessible name; null with none. */
-export function alsoChip(repos) {
-  if (!repos.length) return null;
-  return { text: `+${repos.length}`, label: `Also in ${listWords(repos)}` };
+/** How many session ids a page remembers as already arrived; past it, the longest unseen go first. */
+export const ARRIVALS_KEPT = 500;
+/**
+ * A session's first appearance is an event, once per session and never
+ * on a reload: the first snapshot a page takes only seeds `seen` (null until
+ * then). Returns the ids new since, in snapshot order, and the set to keep.
+ * An ended or quiet session is remembered but never arrives: a focus request
+ * that brings sixteen ended cards back is not sixteen arrivals.
+ */
+export function arrivals(seen, sessions, keep = ARRIVALS_KEPT) {
+  const ids = sessions.map((s) => s.session_id);
+  if (!seen) return { seen: new Set(ids.slice(-keep)), arrived: [] };
+  const arrived = [];
+  for (const s of sessions) {
+    // Re-added, so an id still on the wall stays the newest and is never the one let go.
+    const known = seen.delete(s.session_id);
+    seen.add(s.session_id);
+    if (!known && s.status !== "ended" && !isQuiet(s)) arrived.push(s.session_id);
+  }
+  for (const id of seen) {
+    if (seen.size <= keep) break;
+    seen.delete(id);
+  }
+  return { seen, arrived };
+}
+
+/**
+ * What the live region says when a session arrives: "Hephaestus has arrived,
+ * Master of the Forge". One that arrives in any state but working or not
+ * started says that state too, as a status change would: "…, needs you,
+ * approve Bash(rm -rf build)".
+ */
+export function arrivalLine(s, cast) {
+  const who = identity(s, cast);
+  const usual = !s.status || s.status === "working" || s.status === "new";
+  return [`${who.name} has arrived`, who.epithet, ...(usual ? [] : statusWords(s))].filter(Boolean).join(", ");
+}
+
+/** The compact card's "+2" for the repos a session or its subagents touched besides its own, named in full for hover and its accessible name; null with none. */
+export function alsoChip(repos, helpers = []) {
+  if (!repos.length && !helpers.length) return null;
+  const parts = [repos.length && `Also in ${listWords(repos)}`, helpers.length && `Helpers in ${listWords(helpers)}`].filter(Boolean);
+  return { text: `+${repos.length + helpers.length}`, label: parts.join(". ") };
 }
 
 /**
@@ -292,19 +366,24 @@ export function stripItems(sessions, cast, nowMs, before, speaking = null) {
       face2x: who.face2x,
       pulse: pulse.has(s.session_id),
       speaking: talking,
+      // Where the portrait docks on the gauge strip (chips.js dockKey).
+      account: s.account ?? null,
+      engine: s.engine ?? null,
     };
   });
 }
 
 /** Whether the card can jump to the session's terminal, and why not: by its name, or by its tmux pane and Claude process. */
-function jumpable(s) {
+function jumpable(s, native) {
   if (s.status === "ended") return { enabled: false, why: "session ended" };
-  if (!s.name && !(s.tmux && s.claude && s.distro)) return { enabled: false, why: "no session name yet" };
+  if (!terminalKnown(s, native)) return { enabled: false, why: s.name ? "no terminal is known for it" : "no session name yet" };
   return { enabled: true, why: null };
 }
 
 /** The Open terminal button's resting and hover backgrounds (wall.css --button-bg, --button-hover); a style test keeps them equal. */
-export const BUTTON_BGS = ["#252d39", "#2e3846"];
+export const BUTTON_BGS = ["#272523", "#312f2d"];
+/** The light scheme's card, wall and button surfaces (wall.css, data-scheme="light"); a style test keeps them equal. */
+export const LIGHT_SURFACES = ["#f9f6f3", "#f1eeeb", "#eae7e4", "#ebe8e5", "#dedbd8"];
 /**
  * The comfortable card's header band (wall.css): its plate, its light (a glow
  * and rays, each at most this strong), the mask that lets only `underText` of
@@ -312,18 +391,38 @@ export const BUTTON_BGS = ["#252d39", "#2e3846"];
  * character's light, and a quiet card's dim light. A style test keeps these
  * equal to the stylesheet's.
  */
-export const BAND = { plate: "#141820", glow: 0.62, rays: 0.16, underText: 0.15, needs: "#e69f00", dimWith: "#3a414c", dimShare: 0.3 };
+export const BAND = { plate: "#171513", glow: 0.62, rays: 0.16, underText: 0.15, needs: "#e69f00", dimWith: "#43413f", dimShare: 0.3 };
 const LIGHT_AT_TEXT = (1 - (1 - BAND.glow) * (1 - BAND.rays)) * BAND.underText;
 
 /** The brightest the band gets under its text, in each light a character's card can wear: its own, needs-you, quiet. */
-export const bandGrounds = (accent) =>
-  [accent, BAND.needs, mixOklab(BAND.dimWith, accent, BAND.dimShare)].map((light) => mix(BAND.plate, light, LIGHT_AT_TEXT));
+export const bandGrounds = (accent, { plate, dimWith } = BAND) =>
+  [accent, BAND.needs, mixOklab(dimWith, accent, BAND.dimShare)].map((light) => mix(plate, light, LIGHT_AT_TEXT));
 
-// An accent's epithet ink depends on the accent alone, so each is worked out once.
+// An accent's epithet ink depends on the accent alone, so each is worked out once. It is
+// measured on the default palette's band, a little over 4.5:1, so it holds that on every other's.
+const INK_AT = 4.6;
 const inks = new Map();
 const accentInk = (accent) => {
-  if (!inks.has(accent)) inks.set(accent, readableOn(accent, bandGrounds(accent)));
+  if (!inks.has(accent)) inks.set(accent, readableOn(accent, bandGrounds(accent), INK_AT));
   return inks.get(accent);
+};
+// On the light scheme the same character keeps its hue and its strength: only its lightness falls, just until
+// its edge, chips and marker hold 3:1 on Paper, with the margin the tinted light grounds need.
+const EDGE_AT = 3.1;
+const lightEdges = new Map();
+export const accentLight = (accent) => {
+  if (!lightEdges.has(accent)) lightEdges.set(accent, deepened(accent, LIGHT_SURFACES, EDGE_AT));
+  return lightEdges.get(accent);
+};
+
+/** An accent as CSS draws it in either scheme: as it is, and on a light page deepened. */
+export const bothTones = (accent) => `light-dark(${accentLight(accent)}, ${accent})`;
+
+/** An accent's epithet on a light band: words, so deepened to 4.5:1 with room for the light behind them. */
+const lightInks = new Map();
+const accentInkLight = (accent) => {
+  if (!lightInks.has(accent)) lightInks.set(accent, deepened(accent, LIGHT_SURFACES, 4.8));
+  return lightInks.get(accent);
 };
 
 /**
@@ -331,9 +430,9 @@ const accentInk = (accent) => {
  * "needs": the only filled button, on a needs_you card (quiet or not), no marker.
  * "accent": neutral with a left marker in the character's colour. "plain": neutral, no marker.
  */
-function jumpStyle(s, accent) {
-  const kind = !jumpable(s).enabled ? "off" : s.status === "needs_you" ? "needs" : accent ? "accent" : "plain";
-  return { jumpKind: kind, jumpMark: kind === "accent" ? { color: accent, width: markerWidth(accent, BUTTON_BGS) } : null };
+function jumpStyle(jump, s, accent) {
+  const kind = !jump.enabled ? "off" : s.status === "needs_you" ? "needs" : accent ? "accent" : "plain";
+  return { jumpKind: kind, jumpMark: kind === "accent" ? { color: accent, width: MARKER_PX } : null };
 }
 
 /** A session's background crew: its subagents, background shells and other background tasks still running, as the reader counts them. */
@@ -414,8 +513,6 @@ export function crewRing(crew, g = RINGS.comfortable, marks = crewMarks(crew)) {
 export const crewRings = (crew, marks = crewMarks(crew)) =>
   Object.fromEntries(Object.entries(RINGS).map(([density, g]) => [density, crewRing(crew, g, marks)]));
 
-/** Whether the wall's ring key shows: while any card has background work out. */
-export const showsRingKey = (cards) => cards.some((c) => c.rings.comfortable.segments.length > 0);
 
 /**
  * The needs-you line as [lead, keep]: `keep` is the end a card holds in view
@@ -454,19 +551,63 @@ export function tally(sessions) {
   return t;
 }
 
+/** Where the hook cuts a message (PROMPT_CHARS in klepsydra-fleet.sh): only one this long may have lost its end. */
+export const KEPT_CHARS = 300;
+
+/** Whether `line` is the row under a table's headings, all dashes (GFM), `cut` when the text may end inside it. */
+function isRule(line, cut) {
+  const cells = line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+  if (cut && /^:?$/.test(cells.at(-1))) cells.pop();
+  return cells.every((c) => /^:?-+:?$/.test(c));
+}
+
+/** The words of a table's row, its first cell naming the rest: "main: 9 failed, 3 passed". */
+function rowText(line) {
+  const cells = line.trim().replace(/^\|/, "").split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, "|").trim());
+  const said = cells.slice(1).filter(Boolean).join(", ");
+  return cells[0] && said ? `${cells[0]}: ${said}` : cells[0] || said;
+}
+
 // Markdown to clean one-line text for a preview. The wall sets it with
 // textContent, so this only removes markers; it never produces markup.
 // Emphasis needs a word boundary outside (snake_case, a*b, 2 * 3 stay); a
 // double marker is stripped even with a space inside, as `** x**` is still noise
 // in a preview. A "- " after "label: " is a list item the agent's reply had
 // flattened onto one line, so it goes too; a spaced dash elsewhere is prose.
+// A table keeps its words, "; " between its rows. The kept text is cut at a length,
+// so a marker may have lost its other half: an opening `**` left alone goes as well.
 export function plainText(md) {
   if (md == null) return md;
   const codes = [];
   const hold = (t) => `\u0000${codes.push(t) - 1}\u0000`;
   let fenced = false;
   const lines = [];
-  for (const raw of String(md).split(/\r?\n/)) {
+  let table = null; // the rows of the table being read
+  let blank = false; // whether the last line was
+  const endTable = (more) => {
+    if (!table) return;
+    const words = table.filter(Boolean).join("; ");
+    lines.push(more && words && !/[.!?:;][*_`]*$/.test(words) ? `${words}.` : words);
+    table = null;
+  };
+  const all = String(md).split(/\r?\n/);
+  const cut = [...String(md)].length >= KEPT_CHARS;
+  for (const [i, raw] of all.entries()) {
+    if (!fenced && raw.includes("|") && !/^\s*(```|~~~)/.test(raw)) {
+      if (table && !blank) { table.push(rowText(raw)); continue; }
+      endTable(true); // a blank line ends a table
+      // Headings: the rule is the next line, or a cut message ends before it could be.
+      const next = all[i + 1];
+      const last = cut && i + 2 >= all.length;
+      if (last && !next?.trim() ? /^\s*\|(?!\|).*\|/.test(raw) : next?.includes("|") && isRule(next, last)) {
+        table = [rowText(raw)];
+        blank = false;
+        all[i + 1] = "|"; // the rule says nothing
+        continue;
+      }
+    }
+    blank = !raw.trim();
+    if (!blank) endTable(true);
     if (/^\s*(```|~~~)/.test(raw)) { fenced = !fenced; continue; }
     if (fenced) { lines.push(hold(raw)); continue; }
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(raw)) continue;
@@ -474,6 +615,7 @@ export function plainText(md) {
       raw.replace(/^\s*(>\s?)+/, "").replace(/^\s*#{1,6}\s+/, "").replace(/^\s*(?:[-*+]|\d+[.)])\s+/, ""),
     );
   }
+  endTable(false);
   let t = lines.join(" ")
     .replace(/`+([^`]+?)`+/g, (_, c) => hold(c))
     .replace(/!?\[([^\]]*)\]\([^)\s]*\)/g, "$1")
@@ -485,6 +627,7 @@ export function plainText(md) {
     .replace(/~~(.+?)~~/g, "$1")
     .replace(/(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])/g, "$1")
     .replace(/(?<![\w_])_(?=[^\s_])(.+?)(?<=[^\s_])_(?![\w_])/g, "$1");
+  if (cut) t = t.replace(/(^|\s)\*\*(?=[^\s*/])(?!.*\*\*)/, "$1");
   return t.replace(/\u0000(\d+)\u0000/g, (_, i) => codes[i]).replace(/\s+/g, " ").trim();
 }
 
@@ -507,15 +650,84 @@ export function accountsDiffer(cards) {
   return new Set(cards.filter((c) => c.accountId && c.status !== "ended").map((c) => c.accountId)).size > 1;
 }
 
-/** One card on the wall; `request` is the snapshot's wrap-up, when one is shown. */
-export function card(s, cast, nowMs, request = null) {
+/**
+ * Deduce the model maker, harness display label, and badge tooltip.
+ * Returns { engine, harness, model, maker, makerLabel, tooltip, ariaLabel } or null if neither engine nor model is known.
+ */
+export function engineInfo(engine, model) {
+  if (!engine && !model) return null;
+  const eng = (engine || "claude").trim().toLowerCase();
+  const m = typeof model === "object" && model !== null
+    ? (model.display_name || model.id || "")
+    : (typeof model === "string" ? model : "");
+
+  const lowerM = m.toLowerCase();
+  let maker = null;
+  let makerLabel = null;
+  if (lowerM.includes("gemini") || lowerM.includes("google")) {
+    maker = "gemini";
+    makerLabel = "Google Gemini";
+  } else if (lowerM.includes("claude") || lowerM.includes("opus") || lowerM.includes("sonnet") || lowerM.includes("haiku") || lowerM.includes("anthropic")) {
+    maker = "anthropic";
+    makerLabel = "Anthropic";
+  } else if (lowerM.includes("gpt") || lowerM.includes("openai") || lowerM.includes("o1") || lowerM.includes("o3") || lowerM.includes("o4")) {
+    maker = "openai";
+    makerLabel = "OpenAI";
+  } else if (lowerM.includes("llama") || lowerM.includes("meta")) {
+    maker = "meta";
+    makerLabel = "Meta";
+  } else if (lowerM.includes("copilot")) {
+    maker = "copilot";
+    makerLabel = "GitHub Copilot";
+  } else if (eng === "claude") {
+    maker = "anthropic";
+    makerLabel = "Anthropic";
+  } else if (eng === "agy") {
+    maker = "gemini";
+    makerLabel = "Google Gemini";
+  } else if (eng === "copilot") {
+    maker = "copilot";
+    makerLabel = "GitHub Copilot";
+  }
+
+  const harness = eng === "agy" ? "agy" : (eng === "copilot" ? "Copilot" : (eng === "claude" ? "Claude" : eng));
+  const tooltip = m ? `${harness} \u00b7 ${m}` : harness;
+  const ariaLabel = m ? `${harness} running ${m}` : harness;
+
+  return {
+    engine: eng,
+    harness,
+    model: m || null,
+    maker,
+    makerLabel,
+    tooltip,
+    ariaLabel,
+  };
+}
+
+/** Whether the hook cut `text` at its 300 characters (PROMPT_CHARS): the rest is one question away. */
+const hookCut = (text) => [...(text ?? "")].length >= 300;
+
+/** One card on the wall; `request` is the snapshot's wrap-up, when one is shown, and `native` its flag for a native Linux app, which reaches tmux itself. */
+export function card(s, cast, nowMs, request = null, native = false) {
   const who = identity(s, cast);
-  const wrapup = wrapupLine(s, request, nowMs);
+  const wrapup = wrapupLine(s, request, nowMs, native);
   const st = statusOf(s.status, isQuiet(s));
   const crew = crewOf(s);
-  const also = [...new Set((s.touched ?? []).map((t) => t.repo))].filter((r) => r && r !== s.where?.repo);
-  const jump = jumpable(s);
+  const others = (places) => [...new Set((places ?? []).map((t) => t.repo))].filter((r) => r && r !== s.where?.repo);
+  const alsoIn = others(s.touched);
+  // Its subagents' repos, one the session was in itself only as its own.
+  const helpersIn = others(s.helper_places).filter((r) => !alsoIn.includes(r));
+  const also = [...alsoIn.map((r) => `also in ${r}`), ...helpersIn.map((r) => `helpers in ${r}`)];
+  const jump = jumpable(s, native);
   const marks = crewMarks(crew);
+  const eng = s.engine ? s.engine.trim().toLowerCase() : (s.session_id ? "claude" : null);
+  const rawModel = s.model?.display_name || s.model?.id || (typeof s.model === "string" ? s.model : null) || s.statusline?.model?.display_name || s.statusline?.model?.id || null;
+  const engInfo = engineInfo(eng, rawModel);
+  const delegate = s.delegate?.engine || s.delegate || s.background?.delegate?.engine || s.background?.delegate || null;
+  const saidAt = typeof s.said?.at === "number" ? s.said.at : -Infinity;
+  const replyAt = typeof s.reply?.at === "number" ? s.reply.at : -Infinity;
+  const nowReply = s.said?.text && saidAt > replyAt ? s.said.text : (s.reply?.text ?? s.said?.text ?? null);
   return {
     id: s.session_id,
     task: s.name || "No session name yet",
@@ -544,10 +756,12 @@ export function card(s, cast, nowMs, request = null) {
           github: githubPage(s.where.github),
         }
       : null,
-    also: also.slice(0, ALSO_NAMED).map((r) => `also in ${r}`),
-    alsoRest: alsoChip(also.slice(ALSO_NAMED)),
-    alsoPast: also.slice(ALSO_NAMED).map((r) => `also in ${r}`), // named only while a phone card shows its full text
-    alsoChip: alsoChip(also),
+    alsoIn,
+    helpersIn,
+    also: also.slice(0, ALSO_NAMED),
+    alsoRest: alsoChip(alsoIn.slice(ALSO_NAMED), helpersIn.slice(Math.max(0, ALSO_NAMED - alsoIn.length))),
+    alsoPast: also.slice(ALSO_NAMED), // named only while a phone card shows its full text
+    alsoChip: alsoChip(alsoIn, helpersIn),
     voiceTitle: who.voice ? `Voice: ${who.voice}` : null,
     name: who.name,
     session: s.name ?? null,
@@ -556,21 +770,30 @@ export function card(s, cast, nowMs, request = null) {
     full: who.full,
     accent: who.accent,
     accentInk: who.accent ? accentInk(who.accent) : null,
+    accentLight: who.accent ? accentLight(who.accent) : null,
+    accentInkLight: who.accent ? accentInkLight(who.accent) : null,
     epithet: who.epithet,
     figure: who.figure,
-    ...jumpStyle(s, who.accent),
+    loop: who.loop,
+    motif: who.motif || "burst",
+    ...jumpStyle(jump, s, who.accent),
     status: s.status,
     quiet: isQuiet(s),
     badge: badgeSvg(s.status, isQuiet(s)),
     prompt: plainText(s.prompt?.text ?? null),
-    reply: plainText(s.reply?.text ?? null),
+    reply: plainText(nowReply),
+    said: plainText(s.said?.text ?? null),
+    message: nowReply, // as the hook sent it, for the session view (sessionview.js)
+    messageAt: Math.max(saidAt, replyAt),
+    messageCut: hookCut(nowReply),
+    promptCut: hookCut(s.prompt?.text),
     error: s.status === "error" ? s.error ?? null : null,
-    ledger: ledgerLine(s.ledger, s.ledger_partial === true),
+    ledger: ledgerLine(s.ledger, s.ledger_partial === true, s.call_tokens),
     updated: s.status === "ended" ? null : updatedText(s, nowMs), // the pill's age says it
     jump,
     clear: s.status === "ended" || s.status === "silent",
-    actions: sessionActions(s),
-    wrapupRoute: sessionRoute(s),
+    actions: sessionActions(s, native),
+    wrapupRoute: sessionRoute(s, native),
     wrapup,
     remote: remoteLink(s.remote_url),
     // The account it runs on; the wall shows it only while cards differ in it (accountsDiffer).
@@ -584,6 +807,12 @@ export function card(s, cast, nowMs, request = null) {
     menuLabel: `Session actions for ${who.name}`,
     // An off button says why in its name too, not only in its tooltip.
     jumpLabel: `Open terminal, ${who.name}${jump.why ? `, unavailable: ${jump.why}` : ""}`,
+    engine: engInfo ? engInfo.engine : null,
+    model: engInfo ? engInfo.model : null,
+    maker: engInfo ? engInfo.maker : null,
+    engineInfo: engInfo,
+    browser: s.browser === true,
+    delegate: typeof delegate === "string" ? delegate : null,
     label: [accessibleName(s, cast, nowMs), wrapup?.text].filter(Boolean).join(", "),
   };
 }

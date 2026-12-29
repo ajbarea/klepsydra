@@ -1,4 +1,4 @@
-<!-- budget: 2600 words -->
+<!-- budget: 2900 words -->
 # Portrait briefs: paste-ready kits
 
 One kit per character painted for this app, for ChatGPT or Gemini: attach
@@ -10,17 +10,38 @@ that made these six.
 
 ## Cast canon
 
-Adopted by AJ on 2026-11-01. Who a character is decides how they are drawn.
+Adopted by AJ on 2026-11-01, Aidos corrected on 2026-12-27. Who a character is decides how they are drawn.
 
 | Group | Characters | Drawn as |
 |---|---|---|
 | The gods who run the forge | Hephaestus, Athena | in flesh |
-| The golden maidens, forged by Hephaestus | Techne, Metis, Mneme, Kallos, Dokimasia, Aidos | in gold or metal |
-| Visitors to the forge | Hermes, Chronos, Argos, Elpis, Hesychia, Aletheia, Cupid, Puck | as themselves |
+| The golden maidens, forged by Hephaestus | Techne, Metis, Mneme, Kallos, Dokimasia | in gold, with jointed metal arms |
+| Visitors to the forge | Hermes, Chronos, Argos, Elpis, Hesychia, Aletheia, Aidos, Cupid, Puck | as themselves |
 
 All share one rendering. A golden maiden attached as a reference lends
 only her rendering, and the paste says so. Athena's
 2026-11-02 portrait is the first drawn to the canon, in flesh.
+
+### The golden maidens
+
+Match these when painting a new maiden, and give her hair, clothes and a
+tool that none of the five has.
+
+**All five share** polished gold skin, thin seams on the face and neck, warm
+amber eyes, and gold arms and hands with visible round joints. Their hair
+and clothes are not metal. Each holds the tool of her craft.
+
+| Maiden | Craft | Hair | Wears | Holds | Accent |
+|---|---|---|---|---|---|
+| Techne | writes the code | short, wild, black to teal | torn teal shirt, leather apron, tool belt | a hammer over her shoulder | `#FFC832` |
+| Metis | plans | deep blue with tiny stars, pinned up | indigo robe with a gold key pattern | a compass and a blueprint; a small metal owl on her shoulder | `#C8B464` |
+| Dokimasia | tests | dark, chin length, metal clips | dark green, bronze and iron armor, leather belts | a touchstone streaked with gold | `#DA5032` |
+| Kallos | keeps the style | long, lilac, rose-gold leaves and flower | violet gown, rose sash | a slim rose-gold modeling tool | `#FFDCA0` |
+| Mneme | keeps the record | long, wavy, dark red, small keys and gears | wine and burnt-orange robe hung with scrolls | an open book and a pen | `#B496DC` |
+
+**Aidos is not one of them.** She has natural skin, a silver bob, a white and
+cream robe with silver cuffs, and a silver hand mirror. Her accent is
+`#56B4E9`.
 
 ## How the kits are built
 

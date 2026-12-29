@@ -15,11 +15,17 @@ FLEET_TARGET=fleet::brief
 here=$(dirname "$(readlink -f "$0")")
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
+usage="usage: fleet brief NAME BODY-FILE | fleet brief --check [FILE...] | fleet brief --refresh [FILE...]"
+case ${1:-} in
+  -h | --help) echo "$usage"; exit 0 ;;
+  --check | --refresh) fleet_guard_positional "$usage" 0 "${@:2}" ;;
+  *) fleet_guard_positional "$usage" 0 "$@" ;;
+esac
 TAIL=$here/brief-tail.md
 # A missing or empty tail (a checkout mid-switch, an editor's rewrite) means
 # workers would start with no rules, so nothing runs without it.
 if ! grep -q '^Resources: ' "$TAIL" 2>/dev/null; then
-  flog ERROR "brief refused: the shared rules file is missing, empty or has no Resources: line" tail="$TAIL"
+  flog ERROR "brief refused: the shared rules file is missing, empty or has no Resources: line" event=fleet.brief.rules_unread tail="$TAIL"
   err "no shared rules at $TAIL; nothing written"
   exit 2
 fi
@@ -27,17 +33,19 @@ fi
 archive() { # FILE NAME
   mkdir -p -- "$FLEET_STATE/archive/briefs" && cp -- "$1" "$FLEET_STATE/archive/briefs/$2"
 }
+# The shared rules with this machine's briefing folder filled in.
+render_tail() { briefing_paths <"$TAIL"; }
 # A unique archive stamp: two writes in one second never share a name.
 stamp() { printf '%s-%s' "$(date +%Y%m%d-%H%M%S.%N)" "$$"; }
 # Every line of the current tail and of each committed version of it (from
 # this checkout's history; without one, the current tail alone).
 tail_lines() {
   local root
-  grep . "$TAIL"
+  render_tail | grep .
   root=$(git -C "$here" rev-parse --show-toplevel 2>/dev/null) || return 0
   git -C "$root" log --format='commit %H' --name-only --follow -- fleet/brief-tail.md 2>/dev/null |
     awk '/^commit / { h = $2; next } NF { print h, $0 }' |
-    while read -r h path; do git -C "$root" show "$h:$path" 2>/dev/null; done | grep .
+    while read -r h path; do git -C "$root" show "$h:$path" 2>/dev/null; done | briefing_paths | grep .
 }
 
 # BRIEF without shared rules: no line that is a rule (tail_lines) word for
@@ -82,7 +90,7 @@ if [[ ${1:-} == --refresh ]]; then
     [[ -e $f ]] || continue
     # An unreadable brief would rebuild as the tail alone: its body is lost.
     if [[ ! -r $f ]]; then
-      flog ERROR "brief not refreshed: it cannot be read; the old one stays" path="$f"
+      flog ERROR "brief not refreshed: it cannot be read; the old one stays" event=fleet.brief.not_refreshed path="$f"
       err "cannot read ${f##*/}; left as it was"
       failed=1
       continue
@@ -90,14 +98,14 @@ if [[ ${1:-} == --refresh ]]; then
     up_to_date "$f" && continue
     # No temp file beside it, or no archive copy: no rewrite.
     if ! tmp=$(mktemp "$f.XXXXXX"); then
-      flog ERROR "brief not refreshed: no temp file could be made beside it; the old one stays" path="$f"
+      flog ERROR "brief not refreshed: no temp file could be made beside it; the old one stays" event=fleet.brief.not_refreshed path="$f"
       err "cannot write beside ${f##*/}; left as it was"
       failed=1
       continue
     fi
     if ! archive "$f" "${f##*/}.$(stamp)"; then
       rm -f -- "${tmp:?}"
-      flog ERROR "brief not refreshed: its archive copy could not be written; the old one stays" path="$f"
+      flog ERROR "brief not refreshed: its archive copy could not be written; the old one stays" event=fleet.brief.not_refreshed path="$f"
       err "could not archive ${f##*/}; left as it was"
       failed=1
       continue
@@ -105,13 +113,13 @@ if [[ ${1:-} == --refresh ]]; then
     # Stripped, a brief keeps a body: one that was all rules is left as it was.
     if ! current "$f" >"$tmp" || grep -q '^Resources: ' "$tmp" || ! grep -q '[^[:space:]]' "$tmp"; then
       rm -f -- "${tmp:?}"
-      flog ERROR "brief not refreshed: building it failed; the old one stays" path="$f"
+      flog ERROR "brief not refreshed: building it failed; the old one stays" event=fleet.brief.not_refreshed path="$f"
       err "could not refresh ${f##*/}; left as it was"
       failed=1
       continue
     fi
     mv -f -- "$tmp" "$f"
-    flog INFO "brief refreshed: its shared rules stripped (they ride in the system prompt)" path="$f" lines="$(wc -l <"$f")"
+    flog INFO "brief refreshed: its shared rules stripped (they ride in the system prompt)" event=fleet.brief.refreshed path="$f" lines="$(wc -l <"$f")"
     echo "refreshed: ${f##*/}"
   done
   exit "$failed"
@@ -121,25 +129,41 @@ name=$1 body=$2
 [[ $name =~ ^[a-z0-9][a-z0-9-]*$ ]] || { err "a brief name is lowercase letters, digits and dashes: $name"; exit 2; }
 [[ -r $body ]] || { err "no body at $body"; exit 2; }
 if grep -q '^Resources: ' "$body"; then err "$body already has the shared rules; give the body only"; exit 2; fi
+
+# One PR-sized item a session: a body that names issues or PRs in more
+# than one repo (REPO#N, REPO #N, OWNER/REPO#N or a github.com link) is a warning. A
+# name counts only when it is a repo under FLEET_REPOS_ROOT, so "the PR" is no repo.
+repos_named() { # BODY
+  local root=${FLEET_REPOS_ROOT:-$HOME/ajsoftworks} r
+  grep -oE '(github\.com/[A-Za-z0-9_.-]+/)[A-Za-z0-9_.-]+/(pull|issues)/[0-9]+|([A-Za-z0-9_.-]+/)?[A-Za-z0-9_.-]+ ?#[0-9]+' -- "$1" 2>/dev/null |
+    sed -E 's|^github\.com/[^/]+/([^/]+)/.*|\1|; s| ?#.*||; s|.*/||' | LC_ALL=C sort -u |
+    while IFS= read -r r; do [[ -e $root/$r/.git ]] && printf '%s\n' "$r"; done
+}
+repos=$(repos_named "$body")
+if (( $(grep -c . <<<"$repos") > 1 )); then
+  flog WARN "brief names more than one repo's issues or PRs; one PR-sized item a session" event=fleet.brief.several_repos name="$name" repos="$(paste -sd' ' - <<<"$repos")"
+  printf "warning: brief %s names issues or PRs in %s; one PR-sized item a session keeps its context small (chain briefs instead)\n" "$name" "$(paste -sd' ' - <<<"$repos" | sed 's/ /, /g')" >&2
+fi
+
 out=$FLEET_STATE/task-$name.src
 # As the refresh: a temp file first, then the archive copy, then a checked write.
 if ! tmp=$(mktemp "$out.XXXXXX"); then
-  flog ERROR "brief not written: no temp file could be made beside it" name="$name" path="$out"
+  flog ERROR "brief not written: no temp file could be made beside it" event=fleet.brief.not_written name="$name" path="$out"
   err "cannot write beside ${out##*/}; nothing written"
   exit 1
 fi
 if [[ -e $out ]] && ! archive "$out" "task-$name.$(stamp).src"; then
   rm -f -- "${tmp:?}"
-  flog ERROR "brief not written: the one it replaces could not be archived" name="$name" path="$out"
+  flog ERROR "brief not written: the one it replaces could not be archived" event=fleet.brief.not_written name="$name" path="$out"
   err "could not archive ${out##*/}; nothing written"
   exit 1
 fi
 if ! cat -- "$body" >"$tmp" || ! grep -q '[^[:space:]]' "$tmp"; then
   rm -f -- "${tmp:?}"
-  flog ERROR "brief not written: building it failed" name="$name" path="$out"
+  flog ERROR "brief not written: building it failed" event=fleet.brief.not_written name="$name" path="$out"
   err "could not write ${out##*/}; nothing written"
   exit 1
 fi
 mv -f -- "$tmp" "$out"
-flog INFO "brief written" name="$name" path="$out" lines="$(wc -l <"$out")"
+flog INFO "brief written" event=fleet.brief.written name="$name" path="$out" lines="$(wc -l <"$out")"
 echo "$out"

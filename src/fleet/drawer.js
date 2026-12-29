@@ -1,11 +1,12 @@
 // The Ledger: today's totals, tokens per character, attribution, the
-// guardrail log and errors, on the shared side panel (sidepanel.js: shut to
-// a tab, docked, or full). Every figure is set as text; the only markup is
+// guardrail log and errors, on the shared side drawer (sidepanel.js). Every figure is set as text; the only markup is
 // built here from constants.
-import { identity } from "./model.js";
+import { accentLight, drawerCharacters } from "./model.js";
+import { usable } from "./dom.js";
 import { createSidePanel } from "./sidepanel.js";
+import { setTip } from "./tips.js";
 import {
-  activeTime, cacheShare, characterOf, costLine, costText, fullNumber, modelName, plural, rowLabels, sumTotals, todaySessions, tokensByCharacter,
+  activeTime, cacheShare, costLine, costText, fullNumber, modelName, plural, sumTotals, todaySessions, tokensByCharacter,
   tokensByModel, topAttribution, totalTokens,
 } from "./ledger.js";
 
@@ -21,7 +22,6 @@ function el(tag, cls, text, attrs) {
   return node;
 }
 
-/** A list of label and value pairs. */
 function figures(pairs) {
   const dl = el("dl", "figures");
   for (const [label, value] of pairs) {
@@ -31,10 +31,6 @@ function figures(pairs) {
   }
   return dl;
 }
-
-/** Whether `node` can take focus back: still in the page and drawn. */
-const usable = (node) =>
-  Boolean(node?.isConnected) && (node.checkVisibility ? node.checkVisibility() : !node.closest("[hidden]"));
 
 /** A section: an h3 that names its content, and the body. */
 function section(id, title) {
@@ -89,14 +85,12 @@ const FIGURES = (totals) => {
 
 /**
  * Wire a drawer to `dialog`, toggled by `button` (which takes focus back when
- * the opener is gone) and reopened from `tab`, sharing `edge` with the other
- * side panels. `sessions()` gives the wall's current sessions, `cast()` the
- * character theme now worn, `fetchToday(session)` the ledger_today view;
- * `onResized()` runs once at the end of a drag of the separator.
+ * the opener is gone, or `standIn` where the button is not drawn) and reopened from `tab`, sharing `edge` with the other
+ * side drawers. `sessions()` gives the wall's current sessions, `cast()` the
+ * character theme now worn, `fetchToday(session)` the ledger_today view.
  */
-export function createDrawer({ dialog, button, tab, edge, sessions, cast, fetchToday, onResized }) {
-  const content = dialog.querySelector(".ledger-content");
-  const dayLabel = dialog.querySelector(".ledger-day");
+export function createDrawer({ dialog, button, standIn = null, tab, edge, sessions, cast, fetchToday }) {
+  const content = el("div", "ledger-content");
   let filter = null; // a session id, or null for all
   let opener = null;
   let view = null; // the last good view, held while a refetch runs
@@ -106,44 +100,24 @@ export function createDrawer({ dialog, button, tab, edge, sessions, cast, fetchT
   let later = 0; // a snapshot's read held back by REFRESH_MS
   let midnight = 0; // the read just past local midnight, when "today" turns over
   let readDay = ""; // the local date the latest read started on
+  let resuming = false; // shut for Settings, to come back as it was
   let painted = ""; // what the body shows, so an unchanged snapshot leaves it (and focus) alone
-
-  const who = (day) => {
-    const map = new Map();
-    for (const s of sessions()) {
-      const id = identity(s, cast());
-      // What tells two cards of one character apart: the session's name, else its repo.
-      // A character the wall cast (crate picks) names no voice: the Ledger names the card's.
-      map.set(s.session_id, { name: id.name, accent: id.accent, label: s.name || s.where?.repo || null, cast: Boolean(s.pick) && id.voice === null });
-    }
-    // A session gone from the wall keeps the character the crate recorded in today's file.
-    for (const [sid, pick] of Object.entries(day?.picks ?? {})) {
-      if (map.has(sid)) continue;
-      const id = identity({ session_id: sid, pick }, cast());
-      if (id.voice === null && id.full) map.set(sid, { name: id.name, accent: id.accent, label: null, cast: true });
-    }
-    return map;
-  };
 
   function paint() {
     // A fetch can land after the drawer shut: a shut drawer neither paints nor takes focus.
     if (!view || !panel.isOpen) return;
-    const names = who(view.day);
-    // The theme too: a voice the wall no longer shows is still named by it.
+    const names = drawerCharacters(sessions(), cast(), view.day);
+    // The theme too: a face the wall no longer shows is still named by it.
     const key = JSON.stringify([view, filter, [...names], cast().label]);
     if (key === painted) return;
     painted = key;
     const { day, receiver, guardrails, guardrails_total: total } = view;
-    // Today's recorded voice names a session; the wall only when the day has none.
-    const homes = day.home_voices;
-    const labels = rowLabels([...names].map(([id, n]) => [id, n.label]), day.labels);
-    const nameOf = (id) =>
-      names.get(id)?.cast ? names.get(id).name : characterOf(id, day.voices, cast(), names.get(id), { homes, label: labels.get(id) })?.name;
+    const nameOf = (id) => names.get(id)?.name;
     const everyone = todaySessions(day);
     const shown = todaySessions(day, filter);
     const day_ = sumTotals(shown.map(([, t]) => t));
     const dayTokens = totalTokens(sumTotals(everyone.map(([, t]) => t)).tokens);
-    dayLabel.textContent = day.day ? `Today, ${day.day}` : "Today";
+    panel.line.textContent = day.day ? `Today, ${day.day}` : "Today";
     const out = [];
 
     if (receiver && !receiver.listening) {
@@ -163,6 +137,7 @@ export function createDrawer({ dialog, button, tab, edge, sessions, cast, fetchT
       const all = el("button", "link", "Show all sessions", { type: "button", id: "ledger-show-all" });
       all.addEventListener("click", () => {
         filter = null;
+        view = null; // one session's figures are not everyone's
         refresh();
       });
       scope.append(all);
@@ -186,7 +161,7 @@ export function createDrawer({ dialog, button, tab, edge, sessions, cast, fetchT
     } else if (filter !== null && totalTokens(day_.tokens) === 0) {
       out.push(el("p", "empty-state", "Nothing counted for this session today."));
     } else {
-      out.push(totalsSection(day_), charactersSection(day, shown, labels, names), modelsSection(day, shown), attributionSection(day, shown));
+      out.push(totalsSection(day_), charactersSection(shown, names), modelsSection(day, shown), attributionSection(day, shown));
     }
     out.push(blockedSection(guardrails, total, nameOf), errorsSection(day_));
     const cost = costLine(day_.cost_usd_estimate_micros);
@@ -206,19 +181,24 @@ export function createDrawer({ dialog, button, tab, edge, sessions, cast, fetchT
   function named(row) {
     if (!row.label) return row.name;
     const span = el("span");
-    span.append(el("span", null, row.name, { title: row.label, "aria-hidden": "true" }), el("span", "visually-hidden", row.label));
+    const short = el("span", null, row.name, { "aria-hidden": "true" });
+    setTip(short, row.label, { named: true });
+    span.append(short, el("span", "visually-hidden", row.label));
     return span;
   }
 
-  function charactersSection(day, shown, labels, names) {
+  function charactersSection(shown, names) {
     const s = section("ledger-characters", "Tokens by character");
-    const rows = tokensByCharacter(shown, day.voices, cast(), { homes: day.home_voices, labels, wall: names });
+    const rows = tokensByCharacter(shown, names);
     const max = Math.max(1, ...rows.map((r) => r.tokens));
     // The bar is decoration: the name and the count beside it are the data.
     const bar = (row) => {
       const track = el("span", "track", null, { "aria-hidden": "true" });
       const fill = el("span", "fill");
-      if (row.accent) fill.style.setProperty("--accent", row.accent);
+      if (row.accent) {
+        fill.style.setProperty("--accent", row.accent);
+        fill.style.setProperty("--accent-light", accentLight(row.accent));
+      }
       fill.style.width = `max(${MIN_BAR_PX}px, ${((row.tokens / max) * 100).toFixed(1)}%)`;
       track.append(fill);
       return track;
@@ -292,21 +272,21 @@ export function createDrawer({ dialog, button, tab, edge, sessions, cast, fetchT
   }
 
   function blockedSection(guardrails, total, nameOf) {
-    const s = section("ledger-blocked", "Blocked today");
+    const s = section("ledger-blocked", "Tool calls refused today");
     const scope = filter === null ? "" : " in this session";
     if (!total) {
-      s.append(el("p", "none", `No tool calls blocked today${scope}.`));
+      s.append(el("p", "none", `No tool calls refused today${scope}.`));
       return s;
     }
     const cut = total > guardrails.length ? `, the newest ${guardrails.length} below` : "";
-    s.append(el("p", "hint", `${plural(total, "tool call")} blocked today${scope} by a config rule or a hook${cut}.`));
+    s.append(el("p", "hint", `${plural(total, "tool call")} refused today${scope} by a config rule or a hook${cut}.`));
     if (filter !== null) {
       s.append(el("p", "hint", "The count on the card is the whole session; this list is today's."));
     }
     s.append(
       table(
         "ledger-blocked-table",
-        "Tool calls blocked today",
+        "Tool calls refused today, one a row",
         ["Time", "Character", "Tool", "Source"],
         guardrails.map((g) => {
           const time = el("time", null, clock(g.at), { datetime: new Date(g.at * 1000).toISOString() });
@@ -326,7 +306,7 @@ export function createDrawer({ dialog, button, tab, edge, sessions, cast, fetchT
   const focusedId = () => (content.contains(document.activeElement) ? document.activeElement.id : "");
   // A control that went with a repaint (Show all) hands focus to the title, inside the dialog.
   const keepFocus = (id) => {
-    if (id) (document.getElementById(id) ?? dialog.querySelector("#ledger-title")).focus();
+    if (id) (document.getElementById(id) ?? panel.title).focus();
   };
 
   async function refresh() {
@@ -340,6 +320,7 @@ export function createDrawer({ dialog, button, tab, edge, sessions, cast, fetchT
       next = await fetchToday(filter);
     } catch (err) {
       if (mine !== turn) return;
+      view = null; // the figures before it are not current: back from Settings, it reads again
       painted = "";
       const focused = focusedId();
       content.replaceChildren(el("p", "notice", `The ledger could not be read: ${String(err)}`, { role: "status" }));
@@ -375,20 +356,45 @@ export function createDrawer({ dialog, button, tab, edge, sessions, cast, fetchT
     reading = refresh();
   }
 
+  /** Read again for a snapshot: at once if the last read is REFRESH_MS old, else once when it is, so a burst reads once. */
+  function readSoon() {
+    if (later) return;
+    const wait = readAt + REFRESH_MS - performance.now();
+    if (wait <= 0) refresh();
+    else later = setTimeout(refresh, wait);
+  }
+
+  /** Back from Settings: what it last read, at once, then read again for what it missed. */
+  function resume() {
+    if (!view) return start();
+    atMidnight();
+    paint();
+    readSoon();
+  }
+
   const panel = createSidePanel({
-    name: "ledger", dialog, button, tab, edge, onResized,
+    name: "ledger", title: "Ledger", dialog, content, button, tab, edge,
     // Focus goes back to what opened it, or to the Ledger button once that is gone.
-    returnTo: () => (usable(opener) ? opener : button),
-    onOpen: start,
-    onShut: () => {
+    returnTo: () => [opener, button, standIn].find(usable) ?? button,
+    onOpen: () => (resuming ? resume() : start()),
+    onShut: (forGood, byButton) => {
       clearTimeout(later);
       clearTimeout(midnight);
       later = 0;
       turn++; // an answer still on its way has nowhere to go
+      resuming = !forGood;
+      if (resuming) return; // back from Settings: the same session, the same opener
+      // A card's chip the narrower wall had no room for: the wall takes its room back now, and the chip the focus,
+      // unless the Ledger button shut it, which keeps the focus it was pressed with.
+      if (!byButton && opener && !usable(opener) && [button, standIn].includes(document.activeElement)) {
+        edge.onResized();
+        if (usable(opener)) opener.focus({ preventScroll: true });
+      }
       filter = null;
       opener = null;
     },
   });
+  panel.line.textContent = "Today";
 
   return {
     /** Paint the last read again, in the theme now worn: a theme switch reads nothing. */
@@ -397,6 +403,7 @@ export function createDrawer({ dialog, button, tab, edge, sessions, cast, fetchT
     open(session, from) {
       filter = session ?? null;
       opener = from ?? null;
+      resuming = false;
       // Shut, opening reads it (onOpen); open, it turns to the new session.
       if (panel.isOpen) start();
       panel.open();
@@ -412,15 +419,9 @@ export function createDrawer({ dialog, button, tab, edge, sessions, cast, fetchT
       atMidnight();
       refresh();
     },
-    /**
-     * Read again for a snapshot while the drawer is open: at once if the last
-     * read is REFRESH_MS old, else once when it is, so a burst reads once.
-     */
+    /** Read again for a snapshot while the drawer is open. */
     refresh() {
-      if (!panel.isOpen || later) return;
-      const wait = readAt + REFRESH_MS - performance.now();
-      if (wait <= 0) refresh();
-      else later = setTimeout(refresh, wait);
+      if (panel.isOpen) readSoon();
     },
   };
 }

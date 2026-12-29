@@ -2,8 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   MODEL_CAP, NAME_CAP, OTHER, PARTIAL_LABEL, costText, modelName, tokensByModel, activeTime, attributionName, cacheShare, chipLabel, compactNumber, compactPick, costLine, fullNumber,
-  cardLabels, characterOf, ledgerLine, rowLabels, receiptParts, receiptText, sumTotals, todaySessions, tokensByCharacter, topAttribution, totalTokens,
+  ledgerLine, receiptParts, receiptText, sumTotals, todaySessions, tokensByCharacter, topAttribution, totalTokens,
 } from "./fleet/ledger.js";
+import { drawerCharacters } from "./fleet/model.js";
 
 test("compactNumber reads at a glance and rounds up into the next unit", () => {
   const cases = [[0, "0"], [999, "999"], [1000, "1k"], [1234, "1.2k"], [34_000, "34k"], [34_400, "34k"], [999_499, "999k"],
@@ -44,11 +45,11 @@ test("the compact receipt keeps the three most informative parts in reading orde
   assert.deepEqual(compactPick(noPr.slice(0, 1)).map((p) => p.key), ["lines"]);
 });
 
-test("the guardrail chip counts blocked calls and names them in full", () => {
+test("the guardrail chip counts refused calls and names them in full, never as 'blocked', which the header says of a stuck session (#974)", () => {
   assert.equal(chipLabel(0), null);
   assert.equal(chipLabel(undefined), null);
-  assert.deepEqual(chipLabel(1), { short: "1 blocked", full: "1 blocked: tool call a hook or config rule turned down" });
-  assert.deepEqual(chipLabel(3), { short: "3 blocked", full: "3 blocked: tool calls a hook or config rule turned down" });
+  assert.deepEqual(chipLabel(1), { short: "1 refused", full: "1 refused: tool call a hook or config rule turned down" });
+  assert.deepEqual(chipLabel(3), { short: "3 refused", full: "3 refused: tool calls a hook or config rule turned down" });
   for (const n of [1, 2, 40]) assert.ok(chipLabel(n).full.startsWith(chipLabel(n).short), "label in name");
 });
 
@@ -57,9 +58,33 @@ test("a card's ledger line is absent when all zero, and shows a chip with no rec
   assert.equal(ledgerLine({ tokens: {}, guardrail_rejects: 0, commits: 0 }), null);
   const chipOnly = ledgerLine({ guardrail_rejects: 2 });
   assert.equal(chipOnly.full, "");
-  assert.equal(chipOnly.chip.short, "2 blocked");
+  assert.equal(chipOnly.chip.short, "2 refused");
   const both = ledgerLine({ commits: 2, pull_requests: 1, lines_added: 1, tokens: { input: 1 }, guardrail_rejects: 1 });
   assert.equal(both.short, "+1 \u22120 lines \u00b7 2 commits \u00b7 1 PR");
+});
+
+test("#515: the receipt names the last request's context, and warns on it alone at the budget", () => {
+  const normal = ledgerLine({ tokens: { input: 50_000, output: 1_000 } }, false, 50_000);
+  assert.equal(normal.warn, false);
+  assert.equal(normal.why, null);
+  assert.equal(normal.full, "50k context \u00b7 51k tokens (0% cached)");
+
+  const atBudget = ledgerLine({ tokens: { input: 100_000 } }, false, 300_000);
+  assert.equal(atBudget.warn, true);
+  assert.equal(atBudget.full, "300k context \u00b7 100k tokens (0% cached)");
+  assert.match(atBudget.why, /300k tokens of context, past the fleet's 300k budget/);
+  assert.equal(ledgerLine({ tokens: { input: 1 } }, false, 299_999).warn, false, "one under the budget");
+
+  // A session's total grows with every call by design: 211M in one session is the cost, not the alarm.
+  const bigTotal = ledgerLine({ tokens: { input: 211_000_000, cache_read: 200_000_000 } }, false, 10_000);
+  assert.equal(bigTotal.warn, false);
+  assert.equal(ledgerLine({ tokens: { input: 5_000_000 } }).warn, false, "no request size recorded: no warning");
+
+  const busy = { lines_added: 40, lines_removed: 2, commits: 3, pull_requests: 1, tokens: { input: 900_000 } };
+  assert.doesNotMatch(ledgerLine(busy, false, 120_000).short, /context/, "under the budget a compact card keeps its usual parts");
+  const over = ledgerLine(busy, false, 420_000);
+  assert.match(over.short, /420k context/, "past it a compact card keeps the request size");
+  assert.equal(over.short.split(" \u00b7 ").length, 3);
 });
 
 test("the drawer's totals add every session", () => {
@@ -94,79 +119,49 @@ test("active time, counts and the cost line print plainly", () => {
   assert.equal(costText(0), "none");
 });
 
-const CAST = { characters: { af_heart: { name: "Cupid", accent: "#D55E00" }, am_puck: { name: "Puck", accent: "#009E73" } } };
+const CAST = {
+  faces: "kourai",
+  characters: {
+    af_heart: { name: "Cupid", accent: "#D55E00", face: "cupid" },
+    am_puck: { name: "Puck", accent: "#009E73", face: "puck" },
+  },
+};
 
-test("tokens by character group by the recorded voice, largest first, with Other sessions last", () => {
+test("the Ledger's character for a session is its face's, on the wall or gone from it", () => {
+  const named = (sessions, day) => Object.fromEntries(drawerCharacters(sessions, CAST, day));
+  const cupid = { name: "Cupid", accent: "#D55E00", character: true };
+  const onWall = { session_id: "s1", face: "af_heart" };
+  assert.deepEqual(named([onWall], {}), { s1: cupid });
+  assert.deepEqual(named([], { faces: { s2: "af_heart" } }), { s2: cupid }, "its card is gone");
+  assert.deepEqual(named([onWall], { faces: { s1: "am_puck" } }), { s1: cupid }, "the card's record names it while it is there");
+  // A face this theme cannot draw: a card is its medallion, a session gone is no one.
+  assert.deepEqual(named([{ session_id: "w", name: "docs", face: "am_onyx" }], {}), { w: { name: "docs", accent: null, character: false } });
+  for (const faces of [{ g: "am_onyx" }, { g: "constructor" }, { g: "" }, { g: null }, { g: 7 }, null, undefined]) {
+    assert.deepEqual(named([], { faces }), {}, JSON.stringify(faces));
+  }
+  const odd = drawerCharacters([], CAST, { faces: JSON.parse('{"__proto__":"af_heart"}') });
+  assert.deepEqual(odd.get("__proto__"), cupid, "own keys, whatever they are called");
+  assert.deepEqual([...drawerCharacters([onWall], undefined, null).values()].map((w) => w.character), [false], "no theme, no character");
+});
+
+test("tokens by character: one row a character, largest first, with Other sessions last", () => {
   const t = (input) => ({ tokens: { input } });
-  const voices = { a: "af_heart", b: "af_heart", c: "am_puck", odd: "am_michael" };
-  // "gone" has no card on the wall and no voice recorded; "odd" has a voice the cast lacks.
+  const faces = { a: "af_heart", b: "af_heart", c: "am_puck", odd: "am_michael" };
+  const names = drawerCharacters([{ session_id: "b", name: "docs", face: "af_heart" }], CAST, { faces });
+  // "gone" has no card and no face kept; "odd" has a face this cast lacks.
   const sessions = [["a", t(10)], ["b", t(5)], ["c", t(40)], ["odd", t(7)], ["gone", t(2)], ["zero", t(0)], ["huge", t(900)]];
-  const rows = tokensByCharacter(sessions, voices, CAST);
+  const rows = tokensByCharacter(sessions, names);
   assert.deepEqual(rows.map((r) => [r.name, r.tokens]), [["Puck", 40], ["Cupid", 15], ["Other sessions", 909]]);
   assert.equal(rows[0].accent, "#009E73");
   // Other sessions is last whatever its size, and says what it holds.
-  assert.equal(rows[2].label, "Other sessions: 3 (2 with no voice, 1 with a voice outside the cast)");
+  assert.equal(rows[2].label, "Other sessions: 3 with no character");
   assert.equal(rows[2].other, true);
   assert.ok(!rows[0].other && rows[0].label === undefined);
   assert.equal(rows.reduce((n, r) => n + r.tokens, 0), 10 + 5 + 40 + 7 + 2 + 900, "totals unchanged");
-});
-
-test("a character keeps its tokens after its card is cleared, and 'Earlier sessions' is gone", () => {
-  const t = (input) => ({ tokens: { input } });
-  // Nothing on the wall is consulted: the day file's voices alone place the session.
-  const rows = tokensByCharacter([["cleared", t(12)], ["scratch", t(3)]], { cleared: "af_heart" }, CAST);
-  assert.deepEqual(rows.map((r) => [r.name, r.tokens]), [["Cupid", 12], ["Other sessions", 3]]);
-  assert.equal(rows[1].label, "Other sessions: 1 (with no voice)");
-  assert.ok(!rows.some((r) => /Earlier/.test(r.name)));
-  // Old day files have no voices at all: everything is Other sessions.
-  assert.deepEqual(tokensByCharacter([["x", t(4)]], undefined, CAST).map((r) => [r.name, r.tokens]), [["Other sessions", 4]]);
-  // #148: a session the wall cast a character counts under its card's character, not its recorded voice or none.
-  const wall = new Map([["x", { name: "Aidos", accent: "#123456", cast: true }], ["y", { name: "Elpis", accent: null, cast: false }]]);
-  assert.deepEqual(
-    tokensByCharacter([["x", t(4)], ["y", t(2)]], { y: "af_heart" }, CAST, { wall }).map((r) => [r.name, r.tokens]),
-    [["Aidos", 4], [characterOf("y", { y: "af_heart" }, CAST).name, 2]],
-  );
-  assert.deepEqual(tokensByCharacter([["x", t(0)]], {}, CAST), []);
-  // A voice key that is an Object.prototype name is not a character.
-  const proto = tokensByCharacter([["x", t(1)]], { x: "constructor" }, CAST)[0];
-  assert.equal(proto.name, "Other sessions");
-  assert.equal(proto.label, "Other sessions: 1 (with a voice outside the cast)");
-});
-
-test("characterOf names a cleared session by its recorded voice, and the wall only when the day has none", () => {
-  const wall = { name: "klepsydra", accent: null };
-  // Cleared from the wall: the day's voice alone names it.
-  assert.deepEqual(characterOf("cleared", { cleared: "af_heart" }, CAST), { name: "Cupid", accent: "#D55E00", character: true });
-  // The recorded voice wins over whatever the wall shows now.
-  assert.equal(characterOf("s", { s: "am_puck" }, CAST, wall).name, "Puck");
-  // A voice outside the cast is named as the wall names one, and is no character.
-  assert.deepEqual(characterOf("odd", { odd: "am_onyx" }, CAST, wall), { name: "Onyx", accent: null, character: false });
-  // No voice today: the live wall's identity, else nothing.
-  assert.equal(characterOf("live", {}, CAST, wall), wall);
-  assert.equal(characterOf("gone", {}, CAST), null);
-  assert.equal(characterOf("gone", { gone: "" }, CAST), null, "an empty voice is none");
-});
-
-test("characterOf reads own keys only, whatever the ids, voices or cast hold", () => {
-  const voices = JSON.parse('{"__proto__":"af_heart","constructor":"am_puck","":"af_heart","v1":"hasOwnProperty","v2":"constructor"}');
-  assert.equal(characterOf("__proto__", voices, CAST).name, "Cupid");
-  assert.equal(characterOf("constructor", voices, CAST).name, "Puck");
-  assert.equal(characterOf("", voices, CAST).name, "Cupid");
-  assert.equal(characterOf("toString", voices, CAST), null, "an Object.prototype name is no session");
-  for (const id of ["v1", "v2"]) assert.equal(characterOf(id, voices, CAST).character, false, id);
-  for (const bad of [null, undefined, [], ["af_heart"], "af_heart", 5]) {
-    assert.equal(characterOf("0", bad, CAST), null, JSON.stringify(bad));
-  }
-  // A cast entry that is not a named object is no character; a bad accent is dropped, as identity() drops it.
-  const cast = JSON.parse('{"characters":{"__proto__":{"name":"P","accent":"#000000"},"x":null,"y":{"accent":"#111111"},"z":"str","w":{"name":"W","accent":"red; x"}}}');
-  assert.deepEqual(characterOf("a", { a: "__proto__" }, cast), { name: "P", accent: "#000000", character: true });
-  for (const v of ["x", "y", "z"]) assert.equal(characterOf("a", { a: v }, cast).character, false, v);
-  assert.equal(characterOf("a", { a: "w" }, cast).accent, null);
-  assert.equal(characterOf("a", { a: "af_heart" }, undefined).character, false, "no cast, no character");
-  // tokensByCharacter places sessions by the same lookup.
-  const t = (input) => ({ tokens: { input } });
-  const rows = tokensByCharacter([["a", t(1)], ["b", t(2)], ["c", t(3)]], { a: "__proto__", b: "y", c: "w" }, cast);
-  assert.deepEqual(rows.map((r) => [r.name, r.tokens, r.accent]), [["W", 3, null], ["P", 1, "#000000"], ["Other sessions", 2, null]]);
+  assert.deepEqual(tokensByCharacter([["x", t(0)]], new Map()), []);
+  // A medallion's card is no character: its tokens are Other sessions'.
+  const plain = drawerCharacters([{ session_id: "m", name: "docs" }], CAST, {});
+  assert.deepEqual(tokensByCharacter([["m", t(4)]], plain).map((r) => [r.name, r.tokens]), [["Other sessions", 4]]);
 });
 
 test("attribution is honest about redacted and capped names", () => {
@@ -249,57 +244,3 @@ test("the model cap is named honestly and matches ledger.rs", async () => {
   assert.match(rust, new RegExp(`pub const MAX_MODELS: usize = ${MODEL_CAP};`));
 });
 
-test("three sessions sharing one home voice keep three rows, each named for its card", () => {
-  const t = (input) => ({ tokens: { input } });
-  // Launched from one folder with keryx muted: all three take that folder's home voice.
-  const voices = { techne: "af_heart", klep: "af_heart", orch: "af_heart" };
-  const homes = ["techne", "klep", "orch"];
-  const labels = new Map([["techne", "techne"], ["klep", "klepsydra"]]);
-  const sessions = [["techne", t(190)], ["klep", t(63)], ["orch", t(28)]];
-  const rows = tokensByCharacter(sessions, voices, CAST, { homes, labels });
-  assert.deepEqual(
-    rows.map((r) => [r.name, r.tokens]),
-    [["Cupid · techne", 190], ["Cupid · klepsydra", 63], ["Cupid · session orch", 28]],
-  );
-  assert.ok(rows.every((r) => r.accent === "#D55E00" && !r.other));
-  // A voice keryx held is the character itself: its sessions share one row.
-  assert.deepEqual(tokensByCharacter(sessions, voices, CAST).map((r) => [r.name, r.tokens]), [["Cupid", 281]]);
-  // A held session and a home-voiced one with the same voice stay apart.
-  const mixed = tokensByCharacter(sessions, voices, CAST, { homes: ["orch"], labels });
-  assert.deepEqual(mixed.map((r) => [r.name, r.tokens]), [["Cupid", 253], ["Cupid · session orch", 28]]);
-});
-
-test("characterOf names a home-voiced session for its card, and a held one for its character", () => {
-  const voices = { h: "af_heart", k: "af_heart" };
-  assert.equal(characterOf("h", voices, CAST, null, { homes: ["h"], label: "techne" }).name, "Cupid · techne");
-  assert.equal(characterOf("h", voices, CAST, null, { homes: ["h"] }).name, "Cupid · session h");
-  assert.equal(characterOf("k", voices, CAST, null, { homes: ["h"], label: "x" }).name, "Cupid");
-  // A home voice outside the cast names the session as before.
-  assert.equal(characterOf("o", { o: "am_onyx" }, CAST, null, { homes: ["o"], label: "x" }).name, "Onyx");
-  // home_voices of the wrong shape is ignored.
-  assert.equal(characterOf("h", voices, CAST, null, { homes: { h: true }, label: "x" }).name, "Cupid");
-});
-
-test("card labels gain the session's short id only where two cards would read alike", () => {
-  const got = cardLabels([["aaaaaaaa-1", "techne"], ["bbbbbbbb-2", "techne"], ["cccccccc-3", "papers"], ["dddddddd-4", null]]);
-  assert.deepEqual([...got], [
-    ["aaaaaaaa-1", "techne, aaaaaaaa"],
-    ["bbbbbbbb-2", "techne, bbbbbbbb"],
-    ["cccccccc-3", "papers"],
-    ["dddddddd-4", null],
-  ]);
-});
-
-test("a card gone from the wall keeps the label today's file recorded; a card on the wall wins", () => {
-  const recorded = { "aaaaaaaa-1": "Techne PR queue", "bbbbbbbb-2": "old title", "cccccccc-3": "", "dddddddd-4": 7, __proto__: null };
-  const got = rowLabels([["bbbbbbbb-2", "Sphragis chain K"], ["eeeeeeee-5", null]], recorded);
-  assert.equal(got.get("aaaaaaaa-1"), "Techne PR queue", "gone from the wall");
-  assert.equal(got.get("bbbbbbbb-2"), "Sphragis chain K", "the card's label wins");
-  assert.equal(got.get("cccccccc-3"), undefined, "an empty label is none");
-  assert.equal(got.get("dddddddd-4"), undefined, "a label that is not text is none");
-  assert.equal(got.get("eeeeeeee-5"), null);
-  assert.equal(rowLabels([["eeeeeeee-5", null]], { "eeeeeeee-5": "pharos" }).get("eeeeeeee-5"), "pharos", "a card with no label takes the recorded one");
-  assert.equal(rowLabels([], null).size, 0, "a day file from before labels");
-  const twins = rowLabels([["aaaaaaaa-1", "techne"]], { "bbbbbbbb-2": "techne" });
-  assert.deepEqual([...twins.values()], ["techne, aaaaaaaa", "techne, bbbbbbbb"], "a recorded label shared with a card still reads apart");
-});

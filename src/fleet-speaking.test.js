@@ -130,9 +130,10 @@ test("the strip marks the speaking session through the hold only", () => {
 test("frames run only while someone speaks, and reduced motion gets a still ring", () => {
   const src = readFileSync(new URL("./fleet/wall.js", import.meta.url), "utf8");
   const draw = src.slice(src.indexOf("function drawSpeaking"), src.indexOf("function receive"));
-  // The waves' frames, and one frame for Auto's density check after the wall resizes.
-  assert.equal((src.match(/requestAnimationFrame\(/g) ?? []).length, 2, "two places schedule frames");
-  assert.match(src, /densityFrame = requestAnimationFrame\(showDensity\)/, "the density check is one frame, never a loop");
+  // The waves' frames, one frame for Auto's density check after the wall resizes, and a slide's own few (#1190).
+  assert.equal((src.match(/requestAnimationFrame\(/g) ?? []).length, 3, "three places schedule frames");
+  assert.match(src, /slide\.finished\.catch\(\(\) => \{\}\)\.then\(\(\) => \{ over = true; \}\)/, "the slide's frames stop with it");
+  assert.match(src, /densityFrame = requestAnimationFrame\(\(\) => showDensity\(\{ settled: true \}\)\)/, "the density check is one frame, never a loop");
   assert.ok(draw.indexOf("if (!f) return;") < draw.indexOf("requestAnimationFrame("), "idle stops the loop");
   assert.match(draw, /reducedMotion\(\)[\s\S]*circles\(svg, "still", 1\)[\s\S]*return;/);
   assert.match(src, /said\.push\(`\$\{identity\(who, cast\)\.name\} speaking`\)/);
@@ -159,8 +160,9 @@ test("the waves stay clear of the nameplate and the next card: on the band, and 
 
   // The band: a figure's waves ride its head, in an aura clipped where the figure breaks the edge.
   const header = tokens(rule(".card header"));
-  const fig = parseFloat(header["--fig"]);
-  const figLeft = parseFloat(header["--fig-left"]);
+  const seat = tokens(rule(".card"));
+  const fig = parseFloat(seat["--fig"]);
+  const figLeft = parseFloat(seat["--fig-left"]);
   const textLeft = parseFloat(rule(".card header").match(/padding: 0 var\(--space-8\) var\(--space-4\) (\d+)px/)[1]);
   assert.match(rule(".has-figure .aura"), /inset: calc\(var\(--band-h\) - var\(--fig\)\) 0 0 0;[^}]*overflow: hidden;/);
   const face = px({}, "--wall-face");

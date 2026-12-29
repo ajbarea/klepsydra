@@ -48,8 +48,7 @@ shot() { # name, query, window-size, page
   local name=$1 query=${2:-} size=${3:-450,120} page=${4:-index.html}
   wanted=$((wanted + 1))
   # Deterministic capture: no transitions, and enough budget to finish the fetch.
-  # Pin the panel width; Chrome's --window-size is not the viewport width.
-  if [[ "$query" == *"?"* ]]; then query="$query&still=1&w=430"; else query="?still=1&w=430"; fi
+  if [[ "$query" == *"?"* ]]; then query="$query&still=1"; else query="?still=1"; fi
   # A cold Chrome start can exit without writing the file; one more try.
   for _ in 1 2; do
     "$chrome" --headless=new --disable-gpu --hide-scrollbars \
@@ -143,12 +142,12 @@ rm -f "$fixture"
 
 echo "fleet ->"
 # A snapshot as the reader hands it over: one session per status, the cast,
-# medallions for an uncast voice and for a session without one among them.
-fleet_session() { # id, voice, status, reason, age_sec, name, quiet_age_sec
-  jq -nc --arg id "$1" --arg voice "$2" --arg status "$3" --arg reason "$4" --argjson at "$((now - $5))" \
+# medallions for an uncast face and for a session without one among them.
+fleet_session() { # id, face, status, reason, age_sec, name, quiet_age_sec
+  jq -nc --arg id "$1" --arg face "$2" --arg status "$3" --arg reason "$4" --argjson at "$((now - $5))" \
     --arg name "$6" --argjson quiet "${7:-null}" 'def opt: if . == "" then null else . end;
     {session_id: $id, name: ($name | opt), launch_dir: "/home/aj/ajsoftworks",
-      voice: ($voice | opt), status: $status, reason: ($reason | opt), status_at: $at,
+      face: ($face | opt), status: $status, reason: ($reason | opt), status_at: $at,
       active_at: (if $quiet == null then $at else $at - $quiet end),
       where: {repo: "klepsydra", worktree: "fleet", branch: "feat/fleet-visualizer", at: $at},
       touched: [{repo: "ideas", at: ($at - 3600)}, {repo: "keryx", at: ($at - 9000)}],

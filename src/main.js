@@ -1,8 +1,13 @@
-import { toRows, formatPct, WAITING } from "./gauge.js";
-import { readMode, readStops, syncEntries } from "./gaugeview.js";
+import { toRows, formatPct, rampColor, WAITING } from "./gauge.js";
+import { readMode, readStops } from "./gaugeview.js";
+import { dockKey, primaryChip, shownChips, toChips } from "./fleet/chips.js";
+import { dockSlots, syncChips } from "./fleet/chipview.js";
 import { follow } from "./ipc.js";
+import { createSampler } from "./meter.js";
+import { paletteFor, subscribePalette, wear } from "./fleet/palette.js";
 import { wheelPixels, wheelStep, clampLevel, scaleAt } from "./zoom.js";
 import { createLog } from "./log.js";
+import { REDUCED_TRANSPARENCY, applyOpacity, schemeOf, subscribeOpacity, wantsSolid } from "./opacity.js";
 
 const log = createLog("main.js");
 
@@ -17,13 +22,6 @@ const inTauri = Boolean(window.__TAURI_INTERNALS__ ?? window.__TAURI__);
 
 if (new URLSearchParams(location.search).has("still")) {
   document.documentElement.dataset.still = "";
-}
-
-// Harness only: pin the panel width so captures do not depend on how the
-// headless browser interprets --window-size.
-const forcedWidth = new URLSearchParams(location.search).get("w");
-if (forcedWidth) {
-  document.documentElement.style.setProperty("--panel-width-base", `${parseInt(forcedWidth, 10)}px`);
 }
 
 /** Reading the files is the only thing that differs between app and browser. */
@@ -43,9 +41,10 @@ async function readUsage() {
 const frame = document.getElementById("frame");
 const panel = document.getElementById("panel");
 const stripEl = document.getElementById("strip");
-const rowsEl = document.getElementById("rows");
+const chipsEl = document.getElementById("chips");
 const emptyEl = document.getElementById("empty");
 emptyEl.textContent = WAITING;
+const stubEl = document.getElementById("stub");
 const grip = document.getElementById("grip");
 const zoomEl = document.getElementById("zoom");
 
@@ -62,14 +61,21 @@ let fleetSessions = [];
 let fleetSpeaking = null; // keryx's line, from the same snapshot
 let drawStrip = null;
 let fleetFresh = false; // a snapshot the strip has not drawn yet
+let allChips = []; // every account's chip, the hidden ones too
+let chips = []; // the chips last drawn, which the portraits dock beside
+let hidden = []; // the ids of the accounts hidden in Settings or by a right-click
 let layout = null; // "compact" or "full" once known
 let layoutSeq = 0; // the latest layout change; an older one still loading gives way
 let started = false; // the first draw waits for the layout
+let meterOn = true; // Settings' "Show the meter": hidden, nothing is read or drawn
 
 const compact = () => layout === "compact";
 
+/** The chips' layout for Settings' choice: Compact is linear, Full is stacked. */
+const chipLayout = () => (compact() ? "linear" : "stacked");
+
 /**
- * "compact" draws rings in one row; anything else is the full layout. Each
+ * "compact" draws the chips in one row; anything else is the full layout. Each
  * layout keeps its own zoom, read before the switch so it draws once.
  */
 async function applyLayout(next) {
@@ -87,7 +93,7 @@ async function applyLayout(next) {
 }
 
 /**
- * The harness pins a layout with ?layout=; the app follows the tray. Resolves
+ * The harness pins a layout with ?layout=; the app follows the saved layout. Resolves
  * once the first layout is in, or after LAYOUT_WAIT_MS, so a compact gauge
  * does not open tall for a moment.
  */
@@ -109,28 +115,39 @@ const rectOf = (el) => {
 };
 /** The grab handle's rectangle, in CSS pixels from the window's top-left. */
 const gripRect = () => rectOf(grip);
-/** The fleet strip's rectangle, or null while it is hidden. */
-const stripRect = () => (stripEl.hidden ? null : rectOf(stripEl));
+/**
+ * The part of the gauge that takes the mouse besides the grip: the chips
+ * (their hover detail and docked portraits), the loose portraits beside
+ * them and the stub, as one rectangle; null when none shows.
+ */
+function stripRect() {
+  const parts = [chipsEl, stripEl, stubEl].filter((e) => !e.hidden && (e === stubEl || e.childElementCount > 0)).map((e) => e.getBoundingClientRect());
+  if (parts.length === 0) return null;
+  const left = Math.min(...parts.map((r) => r.left));
+  const top = Math.min(...parts.map((r) => r.top));
+  return [left, top, Math.max(...parts.map((r) => r.right)) - left, Math.max(...parts.map((r) => r.bottom)) - top];
+}
 
 /**
  * Tell the window how big the gauge and strip are, so it never clips or gaps.
  * `pin` marks a zoom, which keeps the point under the pointer still. The
  * grip's and strip's new rectangles travel with the size, so the pointer
- * watcher never pairs a new position with an old hit area.
+ * watcher never pairs a new position with an old hit area; the zoom worn goes
+ * with it to Settings' sliders.
  */
 function syncSize(pin = false) {
   if (!inTauri) return;
   const r = frame.getBoundingClientRect();
   const w = Math.ceil(r.width);
   const h = Math.ceil(r.height);
-  const size = `${w}x${h}`;
+  const size = `${w}x${h} at ${zoomLevel} ${layout}`; // Settings waits to hear the last two
   if (w < 1 || h < 1 || (size === lastSize && !pin)) return;
   lastSize = size;
   const g = gripRect();
   const strip = stripRect();
   lastGrip = `${g.join(",")}|${strip ?? ""}`;
   window.__TAURI__.core
-    .invoke("set_size", { width: w, height: h, pin, grip: g, strip })
+    .invoke("set_size", { width: w, height: h, pin, grip: g, strip, level: zoomLevel, layout })
     .catch((err) => {
       lastSize = ""; // not applied; the next render tries again
       log.warnRepeat("set_size", `set_size ${size} failed; the next render tries again`, err);
@@ -144,14 +161,38 @@ function syncSize(pin = false) {
  * The ramp lives in CSS, so rather than reimplement it, read back the colour
  * the browser actually computed -- that resolves `color-mix` for free.
  */
-function syncTray(rows) {
+// Outside #panel, so the tray wears the theme's own ramp whatever the
+// gauge's opacity does to the ink inside it.
+const trayProbe = document.createElement("i");
+trayProbe.style.display = "none";
+document.body.append(trayProbe);
+
+// :root's ramp changes only with the palette, so it is read once per palette,
+// and the probe only when the colour asked for changes.
+let trayLook = null;
+let trayColour = "";
+let trayRgb = [110, 110, 110];
+
+function syncTray(primary) {
   if (!inTauri) return;
-  const pct = rows[0]?.pct ?? 0;
+  const pct = primary?.lead?.pct ?? 0;
   let rgb = [110, 110, 110];
-  const probe = rowsEl.querySelector(".fill");
-  if (probe) {
-    const m = getComputedStyle(probe).backgroundColor.match(/\d+/g);
-    if (m && m.length >= 3) rgb = m.slice(0, 3).map(Number);
+  if (primary) {
+    const root = document.documentElement;
+    trayLook ??= {
+      stops: readStops(root),
+      mode: readMode(root, new URLSearchParams(location.search).get("mode")),
+      dim: getComputedStyle(root).getPropertyValue("--text-dim"),
+    };
+    // A stale reading greys, as its pips do.
+    const colour = primary.stale ? trayLook.dim : rampColor(pct, trayLook.stops, trayLook.mode);
+    if (colour !== trayColour) {
+      trayProbe.style.backgroundColor = colour;
+      const m = getComputedStyle(trayProbe).backgroundColor.match(/\d+/g);
+      trayRgb = m && m.length >= 3 ? m.slice(0, 3).map(Number) : [110, 110, 110];
+      trayColour = colour;
+    }
+    rgb = trayRgb;
   }
   const signature = `${Math.round(pct)}|${rgb.join(",")}`;
   if (signature === lastTray) return; // redraw only when it would look different
@@ -179,19 +220,37 @@ function syncGrip() {
   });
 }
 
+/** Every account is hidden: only the stub shows. */
+const allHidden = () => allChips.length > 0 && chips.length === 0;
+
+/** Whether a portrait leaves with its account's part; with every part gone, the resting keeper too. */
+function facesHidden(item) {
+  if (allHidden()) return true;
+  const key = dockKey(item, allChips);
+  return key !== null && !chips.some((c) => c.key === key);
+}
+
 function render(pin = false) {
-  const rows = toRows(lastPayload, Date.now());
+  if (started && !meterOn) return;
+  const now = Date.now();
+  const rows = toRows(lastPayload, now);
+  // With no reading at all the panel waits; the Copilot placeholder alone is not a reading.
+  allChips = rows.length ? toChips(rows, now) : [];
+  chips = shownChips(allChips, hidden);
 
-  emptyEl.hidden = rows.length > 0;
-  panel.dataset.state = rows.length === 0 ? "waiting" : "live";
+  emptyEl.hidden = allChips.length > 0;
+  stubEl.hidden = !allHidden();
+  panel.dataset.state = allChips.length === 0 ? "waiting" : "live";
 
-  syncEntries(rowsEl, rows, {
-    compact: compact(),
-    stops: readStops(),
+  syncChips(chipsEl, chips, {
+    now,
+    layout: chipLayout(),
+    stops: readStops(panel), // the halo's brighter ramp lives on #panel
     mode: readMode(document.documentElement, new URLSearchParams(location.search).get("mode")),
   });
 
-  document.title = rows.length ? `klepsydra ${formatPct(rows[0].pct)}` : "klepsydra";
+  const primary = primaryChip(chips);
+  document.title = primary ? `klepsydra ${formatPct(primary.lead.pct)}` : "klepsydra";
   try {
     drawStrip?.(fleetSessions, Date.now(), fleetFresh, fleetSpeaking);
   } catch (err) {
@@ -200,7 +259,7 @@ function render(pin = false) {
     log.error(`the fleet strip could not draw ${fleetSessions.length} sessions, so it is hidden`, err);
   }
   fleetFresh = false;
-  syncTray(rows);
+  syncTray(primary);
   syncSize(pin);
   syncGrip();
 }
@@ -244,27 +303,56 @@ function saveZoomNow() {
   pendingZoom = null;
 }
 
+/**
+ * Wear zoom `next`, from a scroll on the grip (`pin`: the point under the pointer
+ * stays still) or Settings' slider (it grows away from the edges it sits nearest).
+ */
+function zoomTo(next, pin) {
+  const level = clampLevel(next);
+  if (level === zoomLevel) return;
+  zoomLevel = level;
+  applyZoom();
+  showZoom();
+  render(pin);
+  // Saved under the layout it was set in; a layout switch saves it at once.
+  pendingZoom = { level: zoomLevel, layout };
+  clearTimeout(zoomSave);
+  zoomSave = setTimeout(saveZoomNow, ZOOM_SAVE_MS);
+}
+
 grip.addEventListener("wheel", (e) => {
   e.preventDefault();
   if (layout === null) return; // a zoom is saved per layout, so wait for it
   const r = wheelStep(wheel, wheelPixels(e.deltaY, e.deltaMode), performance.now());
   wheel = r.state;
-  const next = clampLevel(zoomLevel + r.steps);
-  if (next === zoomLevel) return;
-  zoomLevel = next;
-  applyZoom();
-  showZoom();
-  render(true);
-  // Saved under the layout it was set in; a layout switch saves it at once.
-  pendingZoom = { level: zoomLevel, layout };
-  clearTimeout(zoomSave);
-  zoomSave = setTimeout(saveZoomNow, ZOOM_SAVE_MS);
+  zoomTo(zoomLevel + r.steps, true);
 }, { passive: false });
+// A size from Settings' slider, for the layout it was asked in: each keeps its own.
+if (inTauri)
+  follow("meter_level_subscribe", (asked) => {
+    if (asked?.layout === layout) zoomTo(asked.level, false);
+  }).catch((err) => log.warn("meter_level_subscribe failed, so Settings cannot size the gauge", err));
+
+// A right-click on an account's part offers to hide it; the app draws the menu,
+// since this window is only as big as the meter.
+chipsEl.addEventListener("contextmenu", (e) => {
+  const key = e.target.closest(".chip")?.dataset.key;
+  const chip = chips.find((c) => c.key === key);
+  if (!chip) return;
+  e.preventDefault();
+  if (inTauri) window.__TAURI__.core.invoke("account_menu", { account: chip.id, name: chip.name }).catch((err) => log.error("account_menu did not open", err));
+});
+stubEl.addEventListener("click", () => {
+  if (inTauri) window.__TAURI__.core.invoke("choose_accounts").catch((err) => log.error("choose_accounts did not open Settings", err));
+});
 
 async function poll() {
-  lastPayload = await readUsage();
+  const payload = await readUsage();
+  if (!sampler.shown) return; // hidden while it was read
+  lastPayload = payload;
   render();
 }
+const sampler = createSampler({ read: poll, readMs: POLL_MS, draw: () => render(), drawMs: TICK_MS });
 
 /** A snapshot from the fleet reader; it alone sets the strip's pulse baseline. */
 function receiveFleet(message) {
@@ -304,6 +392,8 @@ async function startFleet() {
         .then((next) => {
           if (wanted !== id || next === theme) return;
           theme = next;
+          castWorn = next;
+          wearPalette();
           render();
         }, (err) => log.warn(`the strip's theme ${id} could not be loaded from ${themeFile(id)}`, err))
         .finally(ready);
@@ -311,8 +401,11 @@ async function startFleet() {
     await first;
     drawStrip = mountStrip(stripEl, {
       open: (id) =>
-        inTauri && window.__TAURI__.core.invoke("open_wall", { focus: id }).catch((err) => log.error(`open_wall for session ${id} failed`, err, { session_id: id })),
+        inTauri && window.__TAURI__.core.invoke("open_wall", { focus: id ?? "" }).catch((err) => log.error(`open_wall for ${id ? `session ${id}` : "the keeper"} failed`, err, { session_id: id ?? null })),
       cast: () => theme,
+      // Each portrait docks beside its account's chip; the clicks reach them there.
+      dock: { slots: () => dockSlots(chipsEl), of: (item) => dockKey(item, chips), hides: facesHidden },
+      root: panel,
     });
     subscribe(receiveFleet);
   } catch (err) {
@@ -328,11 +421,53 @@ window.__klepsydra = {
   fleet: receiveFleet,
 };
 
+// The background opacity: live from the app, and again when the palette
+// changes, or when the system asks for less transparency, which draws the
+// panel solid.
+let opacity = null;
+let ink; // the ink last worn, so a step that keeps it costs no redraw
+function wearOpacity() {
+  if (opacity === null) return;
+  const next = applyOpacity(document.documentElement, opacity, schemeOf(window), wantsSolid(window));
+  if (next !== ink && started) render(); // the pips' colours follow the ink's ramp
+  ink = next;
+}
+subscribeOpacity((v) => {
+  opacity = v;
+  wearOpacity();
+}, { inTauri, follow, search: location.search });
+// The palette chosen on the wall's settings page, else the theme's own.
+let palette = null;
+let castWorn = null; // the character theme the strip wears
+function wearPalette() {
+  wear(document.documentElement, paletteFor(palette, castWorn));
+  trayLook = null;
+  wearOpacity(); // the halo starts lower on a light panel
+  if (started) render(); // the pips and the tray take the palette's ramp now, not at the next tick
+}
+subscribePalette((id) => {
+  palette = id;
+  wearPalette();
+}, { inTauri, follow, log, search: location.search });
+window.matchMedia(REDUCED_TRANSPARENCY).addEventListener("change", wearOpacity);
+
+if (inTauri)
+  follow("meter_subscribe", (on) => {
+    meterOn = Boolean(on);
+    lastTray = ""; // hiding put the plain icon in the tray: the next reading draws its level again
+    if (started) sampler.set(meterOn);
+  }).catch((err) => log.warn("meter_subscribe failed, so the gauge runs whether or not it shows", err));
+
+if (inTauri)
+  follow("hidden_accounts_subscribe", (ids) => {
+    hidden = Array.isArray(ids) ? ids : [];
+    if (started) render();
+  }).catch((err) => log.warn("hidden_accounts_subscribe failed, so the gauge shows every account", err));
+else hidden = (new URLSearchParams(location.search).get("hide") ?? "").split(",");
+
 await followLayout();
 // No word from the app in time: draw the full layout; a late word still applies.
 if (layoutSeq === 0) await applyLayout("full");
 started = true;
 startFleet();
-poll();
-setInterval(poll, POLL_MS);
-setInterval(render, TICK_MS);
+sampler.set(meterOn);

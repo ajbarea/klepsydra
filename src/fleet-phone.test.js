@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import vm from "node:vm";
 import { join } from "node:path";
 import { card, needsFirst, remoteLink } from "./fleet/model.js";
 
@@ -93,6 +94,10 @@ test("a stream the browser closed for good (a 503 at the stream cap, a 502 while
   assert.equal(link.at(-1), true, "the wall hears the stream is back");
 });
 
+test("the phone's page has no handle between a session's picture and its words, however wide it is (#1171)", () => {
+  assert.match(read("src/fleet/viewsplit.js"), /room = served \|\| stacked\.matches \|\|[^?]*\? null/);
+});
+
 test("the served feed is wired: subscribe takes the event stream when served", () => {
   const src = read("src/fleet/feed.js");
   const sub = src.slice(src.indexOf("export function subscribe("), src.indexOf("\n}\n", src.indexOf("export function subscribe(")));
@@ -106,7 +111,7 @@ test("needs-you cards come first, each group in the reader's order", () => {
   const order = needsFirst([s("a", "working"), s("b", "needs_you"), s("c", "done"), s("d", "needs_you"), s("e", "error")]);
   assert.deepEqual(order.map((x) => x.session_id), ["b", "d", "a", "c", "e"]);
   assert.deepEqual(needsFirst([]), []);
-  assert.match(read("src/fleet/wall.js"), /const fresh = castPicks\(message\.sessions, cast\);/);
+  assert.match(read("src/fleet/wall.js"), /const fresh = message\.sessions;/);
   assert.match(read("src/fleet/wall.js"), /sessions = served \? needsFirst\(fresh\) : fresh;/);
 });
 
@@ -131,25 +136,54 @@ test("only a claude.ai Claude Code session link becomes the card's link", () => 
   assert.equal(card(base, { characters: {} }, 2000).remote, null);
 });
 
-test("on the phone every desktop action is hidden: only buttons marked data-phone show", () => {
+test("on the phone only the intended data-phone actions show", () => {
   const html = read("src/wall.html");
   const css = read("src/fleet/wall.css");
   const wall = read("src/fleet/wall.js");
-  assert.match(css, /\.served button:not\(\[data-phone\]\),\s*\.served \.density,\s*\.served \.theme-pick,\s*\.served \.tools \{ display: none !important; \}/);
+  assert.match(css, /\.served button:not\(\[data-phone\]\),\s*\.served \.gear,\s*\.served \.tools \{ display: none !important; \}/);
   const buttons = [...html.matchAll(/<button\b[^>]*>/g)].map((m) => m[0]);
   const phone = buttons.filter((b) => /\bdata-phone\b/.test(b));
+  const cls = (b) => b.match(/class="([^"]+)"/)?.[1];
+  const shared = (c) => phone.filter((b) => cls(b) === c).length > 1;
+  const label = (b) => {
+    const m = b.match(/data-(range|view|show)="([^"]*)"/);
+    if (m) return `${{ range: "range", view: "tab", show: "newcomer" }[m[1]]}:${m[2]}`;
+    // A class two phone buttons share names neither: those go by id.
+    const c = cls(b);
+    if (c === "look-open") return b.match(/aria-label="([^"]+)"/)[1];
+    return c && !shared(c) ? c : b.match(/id="([^"]+)"/)[1];
+  };
   assert.deepEqual(
-    phone.map((b) => (b.match(/class="([^"]+)"/) ?? b.match(/id="([^"]+)"/))[1]).sort(),
-    ["agora-open", "ci-open", "close", "health-open", "look", "play", "unfold"],
-    "only the portrait's look, its Close, a card's reply button, its Full text, the CI list, the fleet's health and the Agora feed act on the phone",
+    phone.map(label).sort(),
+    ["Settings", "Settings", "agents-pill", "ci-open", "close", "day-pill", "done-strip", "health-open", "legend-toggle", "look", "newcomer:", "newcomer:details", "play", "range:day", "range:recent", "range:rush", "tab:agents", "tab:day", "unfold", "view-play", "whatsnew-mark", "whatsnew-past"],
+    "only the portrait, close, the finished cards' line, reply, full-text, CI, fleet-health, what's-new, look and view controls (the header's view switch, Today's ranges, Details and first-visit line, the phone's tabs) act on the phone",
   );
-  for (const action of ['id="new-session"', 'class="jump"', 'class="clear"', 'class="menu"', 'data-act="interrupt"', 'data-act="end"', 'class="undo"', 'class="end-confirm"', 'id="ledger-open"', 'class="chip"', 'class="agora-react"']) {
+  // Needs you's to-do file stays on the PC, and blocked sessions already lead the phone's
+  // Agents wall: its pill and tab stay off the phone.
+  for (const b of buttons.filter((x) => /id="needs-pill"|data-view="needs"/.test(x))) assert.doesNotMatch(b, /data-phone/);
+  // Today's buttons: each call that makes one is listed here, and the phone
+  // mark is set in one place, so a new button fails until someone decides
+  // whether it only looks (viewButton, on the phone) or acts (el, off it).
+  // Answer opens a terminal: the app's, never the phone's.
+  const clock = read("src/fleet/clock.js");
+  assert.match(clock, /const viewButton = \(cls, text\) => \{ const b = el\("button", cls, text\); b\.type = "button"; b\.dataset\.phone = ""; return b; \};/);
+  // The usual ways to make or mark a button, whatever their arguments or quotes
+  // (a source check: an alias or Object.assign on dataset would get past it).
+  const args = (re) => [...clock.matchAll(re)].map((m) => (m[1] ?? "").trim());
+  assert.deepEqual(args(/\bel\(\s*["'`]button["'`]\s*(?:,\s*([^,)]*))?/g), ["cls", '"answer"'], "only Answer (and viewButton itself) is a plain button");
+  assert.deepEqual(args(/\bviewButton\(\s*([^,)]*)/g), ['"src is-gate"', '"src"', '"more"', '"answer is-quiet"', "null", '"x"', '"then-replay"']);
+  assert.equal([...clock.matchAll(/dataset\.phone\b|["'`]data-phone["'`]|\[["'`]phone["'`]\]|createElement\(/g)].length, 2, "the mark is set in viewButton alone; buttons are made by el alone");
+  assert.doesNotMatch(clock, /<button/, "no button in a template, where the allow-list could not see it");
+  // clock.js makes room for Today's 44 px controls under the very query wall.css draws them under.
+  const touch = clock.match(/const touchMQ = matchMedia\("([^"]+)"\)/)?.[1];
+  assert.ok(touch && css.includes(`@media ${touch} {\n  .served #water-clock .more,`), "clock.js and wall.css size Today's controls under one query");
+  for (const action of ['id="new-session"', 'class="jump"', 'class="clear"', 'class="menu"', 'data-act="interrupt"', 'data-act="end"', 'class="undo"', 'class="end-confirm"', 'id="ledger-open"', 'class="chip"']) {
     const b = buttons.find((x) => x.includes(action));
     assert.ok(b, `${action} found`);
     assert.doesNotMatch(b, /data-phone/, `${action} is desktop-only`);
   }
   assert.doesNotMatch(wall, /createElement\("button"\)|<button/, "no button is made outside wall.html, where the rule could miss it");
-  assert.match(wall, /document\.documentElement\.classList\.toggle\("served", served\)/);
+  assert.match(read("src/fleet/scheme.js"), /document\.documentElement\.classList\.toggle\("served", served\)/);
 });
 
 test("a card's Remote Control link is a plain new-tab link, set only on the phone", () => {
@@ -158,7 +192,8 @@ test("a card's Remote Control link is a plain new-tab link, set only on the phon
   const wall = read("src/fleet/wall.js");
   assert.match(wall, /remote\.hidden = !\(served && c\.remote\);/);
   assert.match(wall, /if \(served && c\.remote\) \{\s*remote\.href = c\.remote;/);
-  assert.match(wall, /if \(served && !e\.target\.closest\("a, button"\)\)/, "a tap on the card, not on its controls, opens the link");
+  assert.match(html, /<a class="view-remote" target="_blank" rel="noopener noreferrer" data-phone hidden>Open in Claude<\/a>/, "the session's view offers it too");
+  assert.match(wall, /const control = \(el\) => el\?\.closest\?\.\("a, button, \[role\]:not\(article, \[role=img\]\)"\);\s*if \(card && .*!control\(e\.target\) && .*\) showPortrait\(card\.dataset\.key\);/, "a tap on the card, not on its controls, opens its view");
 });
 
 test("the phone wall installs: manifest, Home Screen icon, and a shell-only service worker", () => {
@@ -181,8 +216,8 @@ test("the phone wall installs: manifest, Home Screen icon, and a shell-only serv
   assert.equal(`${touch.readUInt32BE(16)}x${touch.readUInt32BE(20)}`, "180x180");
   assert.equal(touch[25], 2, "opaque RGB: iOS fills a transparent icon with black");
   const sw = read("src/sw.js");
-  assert.match(sw, /const LIVE = new Set\(\["\/fleet\.json", "\/events"\]\);/);
-  assert.match(sw, /LIVE\.has\(url\.pathname\) \|\| url\.pathname\.startsWith\("\/audio\/"\)\) return;/, "the fleet and its clips are never answered from the cache");
+  assert.match(sw, /const LIVE = new Set\(\["\/fleet\.json", "\/events", "\/day\.json"\]\);\nconst OWN = \/\^\\\/\(audio\|message\)\\\/\/;/);
+  assert.match(sw, /LIVE\.has\(url\.pathname\) \|\| OWN\.test\(url\.pathname\) \|\| e\.request\.headers\.has\("range"\)\) return;/, "the fleet, its clips and messages, and any range (an idle loop's video) are never answered from the cache");
   assert.match(read("src/fleet/wall.js"), /if \(served\) navigator\.serviceWorker\?\.register\("\/sw\.js"\)/);
 });
 
@@ -208,19 +243,24 @@ test("every module the wall imports is a file the phone server serves", () => {
 
 // ── the usage-limit gauges ──────────────────────────────────────────────────
 const { contrast } = await import("./fleet/contrast.js");
+const { LIGHTS, tokensOf } = await import("./fleet/palette.js");
 const token = (css, name) => css.match(new RegExp(`${name}:\\s*([^;]+);`))?.[1].trim();
 const RAMP = ["--ramp-low", "--ramp-mid", "--ramp-high", "--ramp-mid-at", "--ramp-high-at", "--ramp-mode"];
 
 test("the phone draws the gauge's rows with the gauge's own code: one model, no second formatter", () => {
   const wall = read("src/fleet/wall.js");
   const main = read("src/main.js");
-  assert.match(wall, /import \{ WAITING, usageRows \} from "\.\.\/gauge\.js";/);
+  assert.match(wall, /import \{ WAITING, toRows, usageRows \} from "\.\.\/gauge\.js";/);
   assert.match(wall, /import \{ readMode, readStops, syncEntries \} from "\.\.\/gaugeview\.js";/);
-  assert.match(main, /import \{ readMode, readStops, syncEntries \} from "\.\/gaugeview\.js";/);
-  assert.match(wall, /syncEntries\(limitRows, rows, \{ compact: true, stops: readStops\(\), mode: readMode\(\) \}, true\);/);
-  assert.match(main, /syncEntries\(rowsEl, rows, \{/);
+  assert.match(wall, /const look = \{ compact: true, stops: readStops\(\), mode: readMode\(\) \};\s*if \(!usageSheet\) \{\s*syncEntries\(limitRows, rows, look, true\);/);
+  assert.match(wall, /syncEntries\(list, some, look, true\);/, "the phone's page and its Usage sheet too");
+  // The desktop strip draws chips from the same rows: toRows, then toChips.
+  assert.match(main, /import \{ readMode, readStops \} from "\.\/gaugeview\.js";/);
+  assert.match(main, /const rows = toRows\(lastPayload, now\);/);
+  assert.match(main, /allChips = rows\.length \? toChips\(rows, now\) : \[\];\s*chips = shownChips\(allChips, hidden\);/, "the route is worked out on every account, then the hidden ones leave");
+  assert.match(main, /syncChips\(chipsEl, chips, \{/);
   // The words and the ring's arithmetic live in gauge.js alone.
-  const others = ["src/main.js", "src/gaugeview.js", ...["wall.js", "model.js", "strip.js", "drawer.js"].map((f) => `src/fleet/${f}`)];
+  const others = ["src/main.js", "src/gaugeview.js", ...["wall.js", "model.js", "strip.js", "drawer.js", "newsession.js", "chips.js", "chipview.js"].map((f) => `src/fleet/${f}`)];
   for (const f of others) {
     const src = read(f);
     assert.doesNotMatch(src, /function format|% used|Resets in|resets_at|used_percentage|2 \* Math\.PI|strokeDasharray = `/, f);
@@ -235,6 +275,27 @@ test("the wall's ramp is the gauge's", () => {
     assert.ok(token(style, t), `${t} in style.css`);
     assert.equal(token(wall, t), token(style, t), t);
   }
+});
+
+test("on a light page the wall's ramp is the gauge's too, 3:1 on every light look's page and track", () => {
+  const block = (css) => css.slice(css.indexOf(':root[data-scheme="light"] {\n  --'));
+  const gauge = read("src/style.css").match(/--panel-rgb: 249 246 243;[^}]*/)[0];
+  const wall = block(read("src/fleet/wall.css"));
+  for (const t of ["--ramp-low", "--ramp-mid", "--ramp-high"]) {
+    const c = token(wall, t);
+    assert.equal(c, token(gauge, t), t);
+    for (const id of ["paper", ...LIGHTS.slice(1).map((p) => p.id), ...Array.from({ length: 360 }, (_, h) => `hue:${h}:light`)]) {
+      const worn = tokensOf(id);
+      for (const on of ["--wall-bg", "--ring-track"]) assert.ok(contrast(c, worn[on] ?? token(wall, on)) >= 3, `${t} on ${id}'s ${on}`);
+    }
+  }
+});
+
+test("the Route badge's words hold 4.5:1 on a ground no palette changes", () => {
+  const badge = read("src/fleet/wall.css").match(/\.limits \.route-badge \{([^}]*)\}/)[1];
+  const [, on] = badge.match(/background: (#[0-9a-f]{6});/);
+  const [, ink] = badge.match(/color: #(\w)\w\w;/);
+  assert.ok(contrast(`#${ink.repeat(6)}`, on) >= 4.5);
 });
 
 test("the gauges read at AA on the phone's page: words 4.5:1, the ring's fill 3:1 on the page and its track", () => {
@@ -263,6 +324,30 @@ test("the gauges open the page, outside the sticky bar, shown only for a snapsho
   assert.doesNotMatch(bar, /limits/, "the sticky bar stays one tally high");
   assert.match(html, /<main id="main">\s*<section class="limits" aria-label="Usage limits" hidden>\s*<ul class="limit-rows"><\/ul>\s*<p class="limit-wait" hidden><\/p>\s*<\/section>\s*<h1 id="wall-title"[^>]*>[^<]*<\/h1>\s*<section id="wall"/, "the sessions heading sits right before the wall it names");
   const wall = read("src/fleet/wall.js");
-  assert.match(wall, /const rows = usageRows\(latestSnapshot, now\);\s*limits\.hidden = rows === null;/);
+  assert.match(wall, /const all = usageRows\(latestSnapshot, now\);\s*(?:\/\/.*\s*)*const kept = all\?\.filter\(\(r\) => !r\.hidden\);\s*limits\.hidden = all === null \|\| \(all\.length > 0 && kept\.length === 0\);/);
+  assert.match(wall, /const hidden = hiddenRows\(kept\);\s*const rows = kept\.filter\(\(r\) => !hidden\.has\(r\)\);/, "a spent week hides its session row here too (#421)");
   assert.match(wall, /paintTally\(\);\s*paintLimits\(now\);/, "drawn on every snapshot and every tick");
+});
+
+test("#247: scheme.js marks the phone page .served before the first paint, by feedKind's rule", () => {
+  const src = read("src/fleet/scheme.js");
+  const html = read("src/wall.html");
+  const head = html.slice(0, html.indexOf("</head>"));
+  assert.match(head, /<script src="fleet\/scheme\.js"><\/script>/, "a classic script in the head, not a deferred module");
+  const run = (app, search, pathname) => {
+    const classes = new Set();
+    const window = app ? { __TAURI_INTERNALS__: {} } : {};
+    const document = {
+      documentElement: { classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) } },
+    };
+    vm.runInNewContext(src, { window, document, location: { search, pathname }, URLSearchParams });
+    return { served: classes.has("served") };
+  };
+  for (const app of [false, true])
+    for (const search of ["", "?demo", "?x=1"])
+      for (const pathname of ["/", "/wall.html"]) {
+        const got = run(app, search, pathname);
+        const want = feed.feedKind(app, search, pathname) === "served";
+        assert.equal(got.served, want, `${app} ${search} ${pathname}`);
+      }
 });

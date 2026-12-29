@@ -212,10 +212,11 @@ test("the exit-code allowance covers nothing else that starts a process", () => 
   }
 });
 
-test("the launcher starts only wsl.exe, from its fixed path, without a window", () => {
+test("the launcher starts only wsl.exe or linux bash, from fixed paths, without a window", () => {
   const src = read(LAUNCHER);
-  assert.deepEqual([...src.matchAll(/Command::new\(([^)]*)\)/g)].map((m) => m[1].trim()), ["WSL_EXE"]);
+  assert.deepEqual([...src.matchAll(/Command::new\(([^)]*)\)/g)].map((m) => m[1].trim()), ["WSL_EXE", "LINUX_EXE"]);
   assert.match(src, /pub const WSL_EXE: &str = r"C:\\Windows\\System32\\wsl\.exe";/);
+  assert.match(src, /pub const LINUX_EXE: &str = "\/bin\/bash";/);
   assert.match(src, /creation_flags\(CREATE_NO_WINDOW\)/);
   assert.deepEqual(launcherHazards(src), []);
 });
@@ -272,6 +273,18 @@ test("nothing but the launcher names wsl", () => {
   assert.equal(mentionsWsl('let x = "C:\\\\Windows\\\\System32\\\\wsl.exe";'), true);
 });
 
+// A chat can hold more than a card does: only the PC's own window reads one (#1172). A page the phone serves asks for nothing.
+const CHAT = "src-tauri/fleet/src/chat.rs";
+const CHAT_COMMAND = "src-tauri/src/fleet.rs";
+const readsChat = (text) => /\bchat::|\buse\s[^;]*\bchat\b/.test(text);
+
+test("a session's conversation is read by the app's own command alone, never by the phone's server", () => {
+  assert.ok(RUST.includes(CHAT) && RUST.includes(CHAT_COMMAND));
+  assert.deepEqual(RUST.filter((f) => f !== CHAT && readsChat(read(f))), [CHAT_COMMAND]);
+  for (const planted of ["crate::chat::piece(dir, id)", "use crate::{chat, reply};", "use klepsydra_fleet::chat::Page;"]) assert.equal(readsChat(planted), true, planted);
+  assert.match(read("src/fleet/wall.js"), /inTauri && !served \? tauri\("session_chat"/);
+});
+
 test("no shell or opener plugin is configured", () => {
   for (const f of CONFIG.filter((c) => c.endsWith("tauri.conf.json"))) assert.deepEqual(processPlugins(read(f)), [], f);
   assert.deepEqual(processPlugins('{"plugins":{"x":{"a":1},"shell":{}}}'), ["shell"]);
@@ -283,14 +296,23 @@ test("no shell or opener plugin is configured", () => {
 // card's reply button, which plays keryx's clip for that session on a press.
 const PING = "src-tauri/src/ping.rs";
 const REPLAY = "src/fleet/replay.js";
+const IDLE = "src/fleet/idle.js";
 const REPLY_AUDIO = '<audio id="reply-audio" preload="none" hidden></audio>';
 
 test("only Ping and a card's reply button make a sound", () => {
   assert.ok(RUST.includes(PING), `${PING} not found`);
-  for (const f of FRONTEND.filter((f) => f !== REPLAY)) {
+  for (const f of FRONTEND.filter((f) => f !== REPLAY && f !== IDLE)) {
     const text = f === "src/wall.html" ? read(f).replace(REPLY_AUDIO, "") : read(f);
     assert.deepEqual(makesSound(text), [], f);
   }
+  // A card's idle loop plays a video it made muted, and nothing else in its module sounds.
+  const idle = read(IDLE);
+  assert.equal(idle.match(/\.play\(/g).length, 1, "one play call, the loop's");
+  assert.deepEqual([...new Set([...idle.matchAll(/createElement\(\s*"([^"]+)"/g)].map((m) => m[1]))].sort(), ["source", "video"], "only loop videos and their sources");
+  assert.equal(idle.match(/createElement\(/g).length, [...idle.matchAll(/createElement\(\s*"(?:video|source)"/g)].length, "no element of another kind");
+  assert.match(idle, /const v = doc\.createElement\("video"\);\n.*\n\s*v\.muted = true;\n\s*v\.defaultMuted = true;/);
+  assert.deepEqual(makesSound(idle.replace(/\.play\(/, "")), [], `${IDLE}, its play call aside`);
+  assert.doesNotMatch(read("src/fleet/wall.js"), /createElement\(\s*["']video["']/, "the wall's videos are idle.js's loopVideo");
   assert.equal(read("src/wall.html").split(REPLY_AUDIO).length, 2, "one audio element, for the reply button");
   const replay = read(REPLAY);
   assert.equal(replay.match(/\.play\(/g).length, 1, "one play call");
@@ -303,7 +325,9 @@ test("only Ping and a card's reply button make a sound", () => {
   assert.ok(phone.includes("audio.src = clipUrl(id, at);") && !/\bawait\b/.test(phone.replace(/\/\/.*$/gm, "")), "on the phone play() runs inside the press, no await before it");
   const wall = read("src/fleet/wall.js");
   assert.equal(wall.match(/replayer\.toggle\(/g).length, 1, "it plays only from a press of a card's play button");
-  assert.match(wall, /const play = e\.target\.closest\("\.play"\);\n\s*if \(play\) \{\n[^}]*replayer\.toggle\(/);
+  assert.match(wall, /const play = e\.target\.closest\("\.play"\);\n\s*if \(play\) \{\n[^}]*playReply\(/);
+  assert.match(wall, /if \(c && e\.target\.closest\("\.view-play"\)\) playReply\(/, "and the session view's own button");
+  assert.equal(wall.match(/\bplayReply\(/g).length, 3, "the function and its two presses");
   for (const f of RUST.filter((f) => f !== PING)) assert.deepEqual(makesNativeSound(read(f)), [], f);
   // The one audio feature Ping needs, and no audio crate.
   for (const f of CARGO) {
@@ -335,7 +359,7 @@ test("only Ping and a card's reply button make a sound", () => {
 /** Rust source with its comments removed, so a comment cannot satisfy a guard. */
 const stripRustComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
 
-test("Ping plays only its embedded chimes, and only the tray previews past the quiet check", () => {
+test("Ping plays only its embedded chimes, and only turning it on previews past the quiet check", () => {
   const code = stripRustComments(read(PING)).replace(/\s+/g, "");
   const calls = code.match(/(snd)?PlaySound[AW]?\(/g) ?? [];
   assert.deepEqual(calls, ["PlaySoundW("]);
@@ -465,11 +489,17 @@ const NOT_SCANNED = {
   "statusline/fixtures/": "recorded status line payloads, data",
   "src-tauri/fleet/tests/fixtures/": "recorded OTLP exports, transcripts and ledger days, data",
   "src-tauri/fleet/tests/ledger_verify.rs": "runs the dev-only ledger-verify binary; a test, never in the app",
+  "src-tauri/fleet/tests/voices_rules.rs": "runs keryx's own config code to compare with; a test, never in the app",
   "src/fleet/faces/": "generated portraits and their license table, data",
   "src/fleet/fonts/": "the nameplate's bundled typeface and its licence, data",
   "src/fleet/themes/": "character themes, each a voice to name and face table, data",
   "src-tauri/fleet/Cargo.toml": "scanned as a manifest",
   "hooks/klepsydra-wrapup.md": "the wrap-up skill's instructions, prose installed as a skill",
+  "hooks/klepsydra-agy-locked.json": "agy's lock policy, data the launcher and fleet delegate pass to --settings",
+  "hooks/klepsydra-agy.json": "agy's settings, data the launcher passes to --settings",
+  "hooks/klepsydra-copilot.json": "Copilot's preToolUse registration for the review cap, data fleet install writes to ~/.copilot/hooks",
+  "hooks/klepsydra-agent-card.md": "the agent card's text, prose built and tested by fleet/guard/agent_card.py",
+  "hooks/klepsydra-engine-rules.md": "the helper rules for agy and Copilot sessions, prose",
 };
 
 /** Every file (any extension) a fleet change can add, found without the guards' own walks. */
@@ -548,9 +578,9 @@ test("the wall's Jump passes the session id along with its name", () => {
 });
 
 test("the wall has a New session button that calls the launcher", () => {
-  assert.match(read("src/wall.html"), /<button type="button" id="new-session" class="primary">\+ New session<\/button>/);
-  assert.match(read("src/wall.html"), /<span id="new-note" role="status"><\/span>/);
-  assert.match(read("src/fleet/wall.js"), /invoke\("launch_session"\)/);
+  assert.match(read("src/wall.html"), /<button type="button" id="new-session" class="primary"><span class="ico" aria-hidden="true"><\/span><span class="new-label">\+ New session<\/span>/);
+  assert.match(read("src/wall.html"), /<div id="room-toast" class="room-toast" role="status" aria-live="polite"><\/div>/);
+  assert.match(read("src/fleet/wall.js"), /invoke\("launch_session"/);
   assert.match(read("src/fleet/wall.js"), /newButton\.hidden = !inTauri/);
   const html = read("src/wall.html");
   assert.ok(html.indexOf("</header>", html.indexOf('<header class="bar"')) < html.indexOf('<section id="wall"'));
@@ -575,13 +605,13 @@ test("no code path ends a session except the undo window's expiry", () => {
   assert.doesNotMatch(wall, /end_session/);
   assert.match(wall, /ender\.start\(/);
   assert.equal((wall.match(/ender\.start\(/g) ?? []).length, 1, "one place begins an end, and only the dialog's confirm reaches it");
-  assert.match(wall, /function beginEnd\(id, bulk = false\) \{[^}]*ender\.start\(id,/, "inside beginEnd");
+  assert.match(wall, /function beginEnd\(id, bulk, free\) \{[^}]*ender\.start\(id,/, "inside beginEnd");
   assert.match(wall, /holds: bulk \? \(\) => readyNow\(id\) : undefined,/, "End all ready's ends each wait on their session staying ready");
   assert.match(wall, /const readyNow = \(id\) => Boolean\(request\) && isReady\(sessions\.find\(\(s\) => s\.session_id === id\), request\);/);
   assert.equal((wall.match(/beginEnd\(/g) ?? []).length, 2, "its definition and the confirm");
   // The one call sits in the dialog's close handler, past the return that anything but confirm takes.
   const close = wall.slice(wall.indexOf('dialog.addEventListener("close"'), wall.indexOf("\n});", wall.indexOf('dialog.addEventListener("close"')));
-  assert.match(close, /if \(dialog\.returnValue !== "confirm"\) \{\n\s*settleFocus\(what\.ids\[0\], what\.opener\);\n\s*return;\n\s*\}\n\s*if \(what\.kind === "end"\) for \(const id of what\.ids\) beginEnd\(id, what\.bulk\);/);
+  assert.match(close, /if \(dialog\.returnValue !== "confirm"\) \{\n\s*if \(free\) settleFocus\(what\.ids\[0\], what\.opener\);\n\s*return;\n\s*\}\n\s*if \(what\.kind === "end"\) for \(const id of what\.ids\) beginEnd\(id, what\.bulk, free\);/);
   assert.equal((wall.match(/dialog\.close\("confirm"\)/g) ?? []).length, 1, "only the armed button's click closes with confirm");
   assert.doesNotMatch(wall, /returnValue = "confirm"|close\("end"\)/);
   // Two dialogs end sessions, End session… and End all ready sessions…, each from its own opener only.
@@ -636,7 +666,9 @@ test("the demo feed is never reachable inside the app", async () => {
 
 test("wall buttons disable by aria-disabled, never by the disabled property, and paint leaves the note alone", () => {
   const src = read("src/fleet/wall.js");
-  assert.doesNotMatch(src, /\.disabled\s*=/);
+  // One exception, not a button: a spent model's radio, which arrow keys must pass over.
+  const writes = src.match(/^.*\.disabled\s*=.*$/gm) ?? [];
+  assert.deepEqual(writes.map((l) => l.trim()), ["input.disabled = m.disabled; // a spent model: arrow keys pass over it"]);
   const paint = src.slice(src.indexOf("function paint("), src.indexOf("\nfunction render("));
   assert.ok(paint.length > 100, "paint found");
   assert.doesNotMatch(paint, /note/);
@@ -650,7 +682,7 @@ test("Open terminal's disabled reason shows as text in the footer, apart from th
   const src = read("src/fleet/wall.js");
   const paint = src.slice(src.indexOf("function paint("), src.indexOf("\nfunction render("));
   assert.match(paint, /show\(el\.querySelector\("\.why"\), c\.jump\.why\)/, "painted as text from the card");
-  assert.match(paint, /jump\.title = c\.jump\.why \?\? ""/, "the title stays");
+  assert.match(paint, /setTip\(jump, c\.jump\.why\)/, "its tooltip says it too");
   assert.match(read("src/fleet/wall.css"), /\.actions \.why \{[^}]*font-size/);
 });
 
@@ -660,7 +692,7 @@ test("the wall slides a reorder inside a feature-detected view transition, else 
   assert.match(src, /typeof document\.startViewTransition === "function"/);
   assert.match(src, /document\.startViewTransition\(\(\) => sync\(\)\)/);
   assert.match(src, /shouldSlide\(was,/);
-  assert.match(src, /style\.viewTransitionName = transitionName\(c\.id\)/);
+  assert.match(src, /style\.viewTransitionName = c\.orchestrator \? PINNED_TRANSITION : transitionName\(c\.id\)/, "whoever holds the role is one box, so a handover crossfades in it");
   assert.match(src, /started\.has\(el\.dataset\.key\) && !reducedMotion\(\)/, "no pulse class under reduced motion");
   assert.match(src, /startedNeeding\(/);
 });
@@ -669,29 +701,15 @@ test("the compact card's +N chip names its repos in its accessible name and on h
   assert.match(read("src/wall.html"), /<span class="also-more" role="img" hidden><\/span>/);
   const src = read("src/fleet/wall.js");
   assert.match(src, /show\(more, c\.alsoChip\?\.text\)/);
-  assert.match(src, /more\.title = c\.alsoChip\?\.label \?\? ""/);
+  assert.match(src, /setTip\(more, c\.alsoChip\?\.label\)/);
   assert.match(src, /more\.setAttribute\("aria-label", c\.alsoChip\.label\)/);
 });
 
-test("the density control is a labelled radio group, Auto checked until the saved choice loads", () => {
+test("with no ring key on the bar, the ring explains its arcs on hover and the crew line counts them for screen readers (#248)", () => {
   const html = read("src/wall.html");
-  const picker = html.slice(html.indexOf('<fieldset class="density">'), html.indexOf("</fieldset>"));
-  assert.match(picker, /<legend class="visually-hidden">Card density<\/legend>/);
-  const values = [...picker.matchAll(/<input type="radio" name="density" value="(\w+)"( checked)? \/>/g)].map((m) => m[1] + (m[2] ?? ""));
-  assert.deepEqual(values, ["auto checked", "comfortable", "compact"]);
-  const css = read("src/fleet/wall.css");
-  assert.match(css, /\.density label:has\(input:focus-visible\) \{ outline: 2px solid var\(--card-focus\)/, "a keyboard user sees where they are");
-});
-
-test("the ring key draws aria-hidden arcs and gives screen readers one sentence", () => {
-  const html = read("src/wall.html");
-  const key = html.slice(html.indexOf('<p class="ring-key" hidden>'), html.indexOf("</p>", html.indexOf('<p class="ring-key"')));
-  assert.match(key, /<span class="visually-hidden">Ring key: thick arc, subagent; thin arc, background shell\.<\/span>/);
-  const keys = [...key.matchAll(/<span class="key" aria-hidden="true"><svg[^>]*><path class="(\w+)"[^>]*\/><\/svg>(\w+)<\/span>/g)].map((m) => `${m[1]}:${m[2]}`);
-  assert.deepEqual(keys, ["agent:agent", "shell:shell"]);
-  assert.ok(html.indexOf('class="tally"') < html.indexOf('class="ring-key"'), "beside the tally");
-  assert.match(read("src/fleet/wall.js"), /ringKey\.hidden = !showsRingKey\(visibleCards\(\)\)/);
-  assert.match(html, /<title>Background work: one arc per subagent \(thick\) or shell \(thin\)<\/title>/);
+  assert.doesNotMatch(html, /class="ring-key"/);
+  assert.match(html, /<svg class="ring"[^>]* data-tip="Background work: one arc per subagent \(thick\) or shell \(thin\)">/);
+  assert.match(read("src/fleet/wall.css"), /\.card:not\(\.open-text\) \.crew-line \{ position: absolute;[^}]*clip-path: inset\(50%\)/, "visually hidden, still read");
 });
 
 test("the ledger sample is never reachable inside the app, and the drawer reads the ledger through one command", async () => {
@@ -706,36 +724,27 @@ test("the ledger sample is never reachable inside the app, and the drawer reads 
   assert.ok(existsSync(join(ROOT, "scripts/fixtures/ledger-demo.json")));
 });
 
-test("the Ledger is a labelled side panel dialog with a Close button that links nowhere", () => {
+test("each side drawer is an empty dialog that sidepanel.js draws, opened from its icon or its tab", () => {
   const html = read("src/wall.html");
-  const start = html.indexOf('<dialog id="ledger"');
-  const dialog = html.slice(start, html.indexOf("</dialog>", start));
-  assert.match(dialog, /^<dialog id="ledger" class="ledger" aria-labelledby="ledger-title">/);
-  assert.match(dialog, /<h2 id="ledger-title" tabindex="-1">Ledger<\/h2>/);
-  assert.match(dialog, /role="separator" aria-orientation="vertical" aria-label="Ledger panel width" aria-controls="ledger"/);
-  assert.match(dialog, /<button type="button" class="ledger-close">Close<\/button>/);
-  for (const part of ["smaller", "reset", "larger", "full", "content", "body", "live", "resize"]) {
-    assert.match(dialog, new RegExp(`class="ledger-${part}[" ]`), `the shared panel's ${part}`);
+  // Its header, close, edge and body are the module's alone: the page writes none of them.
+  for (const [id, cls] of [["needs", ""], ["ledger", ' class="ledger"'], ["work", ' class="ledger work"']]) assert.ok(html.includes(`<dialog id="${id}"${cls}></dialog>`), id);
+  assert.match(html, /<button type="button" id="ledger-open" class="bar-icon" aria-label="Ledger" aria-controls="ledger" aria-expanded="false" data-tip="Ledger"><svg /);
+  for (const [id, name] of [["needs", "Needs you"], ["ledger", "Ledger"]]) {
+    assert.match(html, new RegExp(`</dialog>\\s*<button type="button" id="${id}-tab" class="side-tab" aria-label="Open ${name}" aria-controls="${id}"[^>]*>${name}</button>`), `${name}'s tab, outside its dialog`);
   }
-  assert.match(html, /<button type="button" id="ledger-open" aria-controls="ledger" aria-expanded="false">Ledger<\/button>/);
-  // The shut panel's tab, outside the dialog, and before the Queue's so the two read in the edge's order.
-  assert.match(html, /<\/dialog>\s*<button type="button" id="ledger-tab" class="ledger-tab" aria-label="Open Ledger" aria-controls="ledger"[^>]*>Ledger<\/button>/);
-  assert.ok(html.indexOf('id="ledger-tab"') < html.indexOf('id="queue-tab"'));
+  assert.equal(html.match(/class="side-tab"/g).length, 2, "the others open from the bar, where their icon always is");
   const drawer = read("src/fleet/drawer.js");
-  assert.match(drawer, /createSidePanel\(\{\s*name: "ledger"/, "the Queue's panel, not a copy");
-  assert.match(drawer, /returnTo: \(\) => \(usable\(opener\) \? opener : button\)/, "focus returns to the opener, else the button");
+  assert.match(drawer, /createSidePanel\(\{\s*name: "ledger"/, "the shared side panel, not a copy");
+  assert.match(drawer, /returnTo: \(\) => \[opener, button, standIn\]\.find\(usable\) \?\? button/, "focus returns to the opener, else the button, else what holds it (Today's More)");
   assert.match(read("src/fleet/sidepanel.js"), /dialog\.showModal\(\)/, "modal below the dock width and in full, so the wall behind it is inert");
   assert.doesNotMatch(drawer, /innerHTML|insertAdjacentHTML|href|<a\b|https?:/, "text nodes only, and no link to follow");
-  assert.doesNotMatch(dialog, /<a\b|href/);
 });
 
-test("the side panel module writes no markup, and the Queue and the Ledger both run on it", () => {
+test("the side panel module writes no markup, and the Ledger runs on it", () => {
   const side = "src/fleet/sidepanel.js";
   assert.ok(FRONTEND.includes(side), `${side} is scanned`);
   assert.deepEqual(writesMarkup(read(side)), [], side);
-  const queue = read("src/fleet/queuepanel.js");
-  assert.match(queue, /createSidePanel\(\{ name: "queue"/);
-  // One implementation: the snap, separator and text-size code lives in sidepanel.js alone.
+  // One implementation: the snap and text-size code lives in sidepanel.js alone, the handle's in grip.js.
   for (const f of ["src/fleet/queuepanel.js", "src/fleet/drawer.js", "src/fleet/wall.js"]) {
     assert.doesNotMatch(read(f), /setPointerCapture|function separatorKey|function snap\(|TEXT_SIZES\s*=|matchMedia\(`\(min-width/, f);
   }
@@ -827,8 +836,8 @@ test("the wrap-up line and the confirm's lists go in as text", () => {
   assert.doesNotMatch(read("src/fleet/wrapup.js"), /innerHTML|insertAdjacentHTML/);
   const open = wall.slice(wall.indexOf("function openConfirm("), wall.indexOf("const endable"));
   assert.doesNotMatch(open, /innerHTML|insertAdjacentHTML/);
-  assert.match(read("src/wall.html"), /<span id="wrapup-note" role="status"><\/span>/);
-  assert.match(wall, /wrapButton\.hidden = !inTauri/);
+  assert.match(read("src/wall.html"), /<div id="room-toast" class="room-toast" role="status" aria-live="polite"><\/div>/);
+  assert.doesNotMatch(wall + read("src/wall.html"), /start_wrapup|wrapup-open/, "nothing on the wall starts a wrap-up (#1090)");
 });
 
 test("the wrap-up sample is never reachable inside the app, and only with ?demo", async () => {
@@ -888,6 +897,25 @@ export function strayListeners(files) {
   return bad;
 }
 
+test("a sign-in's log quotes nothing a tool says: its one starter asks for that, and every sign-in goes through it (#972)", () => {
+  const rust = read(LAUNCHER);
+  const body = (name) => rust.match(new RegExp(`\\nfn ${name}\\(|\\npub fn ${name}\\(`)) && rust.split(new RegExp(`\\n(?:pub )?fn ${name}\\(`))[1].split("\n}\n")[0];
+  assert.match(body("signin_process"), /^[^\n]*\{\n    started\(cmd, false\)$/);
+  for (const name of ["signin_started", "signin_of"]) {
+    assert.match(body(name), /signin_process\(cmd\)/, name);
+    assert.doesNotMatch(body(name), /[^_]started\(/, name);
+  }
+  assert.match(body("signin_call"), /signin_word\(&said\)/, "what a verb answered reaches the log only as a word");
+});
+
+test("a row that waits for a check gets one: after every sign-in, and after a sign-out, again where that did not answer (#972)", () => {
+  const rust = read("src-tauri/src/signin.rs");
+  const body = (name) => rust.split(new RegExp(`\\n(?:pub )?(?:async )?fn ${name}\\(`))[1].split("\n}\n")[0];
+  assert.match(body("follow"), /\n    check\(app\);$/);
+  assert.match(body("sign_out"), /b\.left\(&key\)\);\n    if said\.is_err\(\) \{[^}]*sleep\(LATE\);\n\s+check\(&app\);[\s\S]*\|\| check\(&app\)\)\.await;\n    said$/);
+  assert.match(body("signin_start"), /b\.not_started\(&key, run\)/);
+});
+
 test("nothing under src-tauri listens except through the loopback-only bind", () => {
   const rust = filesUnder("src-tauri", [".rs"]).filter((f) => !f.startsWith("src-tauri/target/"));
   assert.ok(rust.includes("src-tauri/fleet/src/receiver.rs"), "the receiver is scanned");
@@ -916,7 +944,15 @@ test("the listen check catches each way to listen elsewhere, and a bind that ski
 
 // The Queue panel renders a file other programs write. Its modules build
 // elements and text nodes only: no markup, no address to follow, no script.
-const QUEUE_RENDER = ["src/fleet/queue.js", "src/fleet/queuepanel.js"];
+const QUEUE_RENDER = [
+  "src/fleet/markdown.js",
+  "src/fleet/queue.js",
+  "src/fleet/queuepanel.js",
+  "src/fleet/needs.js",
+  "src/fleet/rooms.js",
+  "src/fleet/chatview.js",
+  "src/fleet/sessionview.js",
+];
 const MARKUP = [
   /\binnerHTML\b/,
   /\bouterHTML\b/,
@@ -936,8 +972,10 @@ export const writesMarkup = (text) => MARKUP.filter((re) => re.test(text)).map(S
 test("the queue renderer never writes markup, follows an address or uses markdown-it's HTML renderer", () => {
   for (const f of QUEUE_RENDER) {
     assert.ok(FRONTEND.includes(f), `${f} is scanned`);
-    assert.deepEqual(writesMarkup(read(f)), [], f);
+    const text = f === "src/fleet/sessionview.js" ? read(f).replace("mark.innerHTML = c.badge;", "") : read(f);
+    assert.deepEqual(writesMarkup(text), [], f);
   }
+  assert.equal(read("src/fleet/sessionview.js").match(/innerHTML/g).length, 1, "only the constant status badge");
   for (const planted of [
     "el.innerHTML = text",
     "el.outerHTML = x",
@@ -961,16 +999,13 @@ test("the queue renderer never writes markup, follows an address or uses markdow
   }
   assert.deepEqual(writesMarkup('b.setAttribute("aria-label", name); el.textContent = t; doc.createElement("pre")'), []);
   const html = read("src/wall.html");
-  const dialog = html.slice(html.indexOf('<dialog id="queue"'), html.indexOf("</dialog>", html.indexOf('<dialog id="queue"')));
-  assert.match(dialog, /^<dialog id="queue" class="queue" aria-label="Needs you and Queue">/);
-  assert.match(dialog, /role="separator" aria-orientation="horizontal" aria-label="Split between Needs you and Queue" aria-controls="needs-list queue-list" tabindex="0"/);
-  assert.ok(dialog.indexOf('id="needs-list"') < dialog.indexOf('id="queue-list"'), "Needs you over Queue");
-  assert.equal(dialog.match(/class="queue-content"/g).length, 2, "one content per list");
-  assert.match(dialog, /role="separator" aria-orientation="vertical" aria-label="Queue panel width"/);
-  assert.doesNotMatch(dialog, /<a\b|href|\u2014/);
-  assert.match(html, /id="ledger-open"[^>]*>Ledger<\/button>\s*<button type="button" id="queue-open" aria-controls="queue" aria-expanded="false"[^>]*>Queue<\/button>/, "beside Ledger");
-  // The shut panel's tab, outside the dialog.
-  assert.match(html, /<\/dialog>\s*<button type="button" id="queue-tab" class="queue-tab" aria-label="Open Queue" aria-controls="queue"[^>]*>Queue<\/button>/);
+  // The queue file folds under the Agents wall; the Needs you room is its own section.
+  const file = html.slice(html.indexOf('<section id="queue-file"'), html.indexOf("</section>", html.indexOf('<section id="queue-file"')));
+  assert.match(file, /^<section id="queue-file" class="queue-file" aria-labelledby="queue-file-title" hidden>/);
+  assert.equal(file.match(/class="queue-content\b/g).length, 1);
+  const room = html.slice(html.indexOf('<section id="needs-room"'), html.indexOf("</section>", html.indexOf('<section id="needs-room"')));
+  assert.match(room, /aria-labelledby="needs-page-title"/);
+  for (const part of [file, room]) assert.doesNotMatch(part, /<a\b|href|\u2014/);
 });
 
 test("the queue sample is never reachable inside the app, and the panel reads the file through one command", async () => {
@@ -1025,7 +1060,7 @@ test("every vendored file is the pinned upstream file, byte for byte, with its l
   }
   const banner = read("src/vendor/markdown-it/markdown-it.esm.min.mjs").split("\n")[0];
   assert.equal(banner, "/*! markdown-it 15.0.3 https://github.com/markdown-it/markdown-it @license MIT */");
-  assert.match(read("src/fleet/queue.js"), /from "\.\.\/vendor\/markdown-it\/markdown-it\.esm\.min\.mjs";/);
+  assert.match(read("src/fleet/markdown.js"), /from "\.\.\/vendor\/markdown-it\/markdown-it\.esm\.min\.mjs";/);
 });
 
 test("the vendor check catches an edited, an added and a removed file", () => {
@@ -1042,4 +1077,132 @@ test("the vendor check catches an edited, an added and a removed file", () => {
   manifest.files["gone.mjs"] = { sha256: sha("") };
   writeFileSync(join(dir, "VENDOR.json"), JSON.stringify(manifest));
   assert.deepEqual(vendorDrift(dir).missing, ["gone.mjs"]);
+});
+
+test("the water clock's private extraction is ignored wherever it is written", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const paths = [
+    "fleet-day.local.json",
+    "docs/mockups/2026-12-01-water-clock/fleet-day.local.json",
+    "docs/mockups/2026-12-01-water-clock/data/fleet-day.local.json",
+    "docs/mockups/2026-12-01-water-clock/streams/data/fleet-day.local.json",
+    "docs/mockups/2026-12-01-water-clock/data/.fleet-day.k3j9x_q.local.json",
+  ];
+  const out = execFileSync("git", ["check-ignore", "--no-index", ...paths], { cwd: ROOT, encoding: "utf8" });
+  assert.deepEqual(out.trim().split("\n"), paths);
+});
+
+test("the water clock's extraction refuses to write where git would track it, and writes where git ignores it", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { rmSync } = await import("node:fs");
+  const dir = join(ROOT, "docs/mockups/2026-12-01-water-clock/data");
+  const write = (out) =>
+    spawnSync("python3", ["-I", "-c", "import importlib.util,sys;s=importlib.util.spec_from_file_location('x',sys.argv[1]);m=importlib.util.module_from_spec(s);s.loader.exec_module(m);m.write_private(sys.argv[2],{'v':1})", join(dir, "extract.py"), out], { encoding: "utf8" });
+  const leak = join(dir, `leak-${process.pid}.json`);
+  const r = write(leak);
+  assert.notEqual(r.status, 0, "a tracked name is refused");
+  assert.match(r.stderr, /refusing to write/);
+  assert.equal(existsSync(leak), false, "and nothing is left behind");
+  const ok = join(dir, `guard-${process.pid}.local.json`);
+  try {
+    assert.equal(write(ok).status, 0);
+    assert.equal(readFileSync(ok, "utf8"), '{"v":1}');
+    assert.deepEqual(readdirSync(dir).filter((f) => f.startsWith(".fleet-day.")), [], "no temp file stays");
+  } finally {
+    rmSync(ok, { force: true });
+  }
+  // A tracked file is refused even under a name the ignore rules match (git add -f).
+  const repo = mkdtempSync(join(tmpdir(), "klepsydra-forced-"));
+  try {
+    const git = (...args) => spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { encoding: "utf8" });
+    git("init", "-q");
+    writeFileSync(join(repo, ".gitignore"), "*.local.json\n");
+    writeFileSync(join(repo, "forced.local.json"), "{}");
+    git("add", "-f", "forced.local.json", ".gitignore");
+    const forced = write(join(repo, "forced.local.json"));
+    assert.notEqual(forced.status, 0, "a force-added *.local.json is still tracked");
+    assert.equal(readFileSync(join(repo, "forced.local.json"), "utf8"), "{}", "and is left as it was");
+    assert.equal(write(join(repo, "fresh.local.json")).status, 0, "an ignored, untracked name is written");
+    // git's own variables cannot point the check elsewhere.
+    const env = (extra) => ({ ...process.env, ...extra });
+    const withEnv = (out, extra) =>
+      spawnSync("python3", ["-I", "-c", "import importlib.util,sys;s=importlib.util.spec_from_file_location('x',sys.argv[1]);m=importlib.util.module_from_spec(s);s.loader.exec_module(m);m.write_private(sys.argv[2],{'v':1})", join(dir, "extract.py"), out], { encoding: "utf8", env: env(extra) });
+    const viaDir = withEnv(join(repo, "plain.json"), { GIT_DIR: "/nonexistent" });
+    assert.notEqual(viaDir.status, 0, "GIT_DIR does not make a repo look like no repo");
+    assert.match(viaDir.stderr, /git would track it/);
+    const viaIndex = withEnv(join(repo, "forced.local.json"), { GIT_INDEX_FILE: join(repo, "no-index") });
+    assert.notEqual(viaIndex.status, 0, "GIT_INDEX_FILE does not untrack a file");
+    assert.match(viaIndex.stderr, /git would track it/);
+    // Git that cannot answer refuses: a junk .git, or no git at all.
+    const junk = mkdtempSync(join(tmpdir(), "klepsydra-junk-"));
+    try {
+      writeFileSync(join(junk, ".git"), "not a gitdir\n");
+      const r1 = write(join(junk, "x.local.json"));
+      assert.notEqual(r1.status, 0);
+      assert.match(r1.stderr, /could not check/);
+      const { symlinkSync } = await import("node:fs");
+      const py = spawnSync("sh", ["-c", "command -v python3"], { encoding: "utf8" }).stdout.trim();
+      mkdirSync(join(junk, "bin"));
+      symlinkSync(py, join(junk, "bin", "python3"));
+      const r2 = withEnv(join(repo, "fresh2.local.json"), { PATH: join(junk, "bin") });
+      assert.notEqual(r2.status, 0, "no git on PATH refuses");
+      assert.match(r2.stderr, /could not check/);
+    } finally {
+      rmSync(junk, { recursive: true, force: true });
+    }
+    // The command refuses before it extracts anything (its first act after the
+    // check reads the clock, stubbed here to stop the run), and says why.
+    const cli = spawnSync(
+      "python3",
+      ["-I", "-c", "import importlib.util,sys;s=importlib.util.spec_from_file_location('x',sys.argv[1]);m=importlib.util.module_from_spec(s);s.loader.exec_module(m);m.time=type('T',(),{'time':staticmethod(lambda:sys.exit('extraction ran'))});sys.argv=['extract.py','--out',sys.argv[2],'--no-gh'];m.main()", join(dir, "extract.py"), join(repo, "plain.json")],
+      { encoding: "utf8" },
+    );
+    assert.notEqual(cli.status, 0);
+    assert.match(cli.stderr, /refusing to write .*git would track it/);
+    assert.doesNotMatch(cli.stderr, /extraction ran/, "refused before the extraction ran");
+    // A repo git cannot read (a corrupt index) refuses with git's own reason.
+    const broken = mkdtempSync(join(tmpdir(), "klepsydra-broken-"));
+    try {
+      spawnSync("git", ["-C", broken, "init", "-q"]);
+      writeFileSync(join(broken, ".git", "index"), "junk");
+      const r3 = write(join(broken, "x.local.json"));
+      assert.notEqual(r3.status, 0);
+      assert.match(r3.stderr, /could not check it: fatal: .*index/);
+      assert.equal(existsSync(join(broken, "x.local.json")), false);
+    } finally {
+      rmSync(broken, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("the water clock's demo day is what demo.py writes, and its open-PR count follows its PR events", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const dir = join(ROOT, "docs/mockups/2026-12-01-water-clock/data");
+  const { rmSync } = await import("node:fs");
+  const tmp = mkdtempSync(join(tmpdir(), "klepsydra-demo-"));
+  const out = join(tmp, "demo.json");
+  let made;
+  try {
+    assert.equal(spawnSync("python3", ["-I", join(dir, "demo.py"), "--out", out]).status, 0);
+    made = readFileSync(out, "utf8");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+  const committed = readFileSync(join(dir, "fleet-day.demo.json"), "utf8");
+  assert.equal(made, committed, "regenerated byte for byte");
+  const d = JSON.parse(committed);
+  const n = (kind) => d.agents.reduce((k, a) => k + a.events.filter((e) => e.kind === kind).length, 0);
+  assert.equal(d.reviews.at(-1)[1] - d.reviews[0][1], n("pr_open") - n("pr_merge"));
+  assert.equal(d.reviews.length - 1, n("pr_open") + n("pr_merge"), "one step per PR event");
+});
+
+test("one copy at a time: the plugin that says so is the first registered, and a test copy goes without it (#978)", () => {
+  const main = readFileSync(new URL("../src-tauri/src/main.rs", import.meta.url), "utf8");
+  assert.match(main, /fn main\(\) \{\s*let builder = one_copy\(tauri::Builder::default\(\), second_copy\(\)\)/, "before every other plugin");
+  assert.match(main, /fn one_copy\([^)]*\)[^{]*\{\s*if test_copy \{\s*return builder;\s*\}\s*builder\.plugin\(tauri_plugin_single_instance::init/);
+  const version = readFileSync(new URL("../src-tauri/Cargo.lock", import.meta.url), "utf8").match(/name = "tauri-plugin-single-instance"\nversion = "(\d+)\.(\d+)\.(\d+)"/);
+  const [major, minor, patch] = version.slice(1).map(Number);
+  assert.ok(major * 1e6 + minor * 1e3 + patch >= 2_005_005, "2.5.5 is the first to give the lock up before a restart starts the new process");
 });
