@@ -7700,6 +7700,9 @@ check "two live sessions that are no agent's: Heph is not launched" \
 rm -f "$KLEPSYDRA_DIR/fleet/$SHEPH.json"
 check "#269 verify: without finished.tsv, the finished agent's live session leaves Heph unsure (the control)" \
   "$(rec --dry-run | grep -c '^not recovered: orchestrator')" "1"
+printf '%%7\tdone-agent\t%s\t%s\t/w\t\t2026-11-02T20:00:00-05:00\n' "$work/brief.src" "$SOTHER" >"$FLEET_STATE/finished.tsv"
+check "#1206 (r4): a finished agent resumed in another pane does not leave Heph unsure either" \
+  "$(rec --dry-run | grep -c '^not recovered: orchestrator') $(rec --dry-run | grep -c 'orchestrator')" "0 1"
 : >"$FLEET_STATE/finished.tsv"
 check "#269 verify 3: an empty finished.tsv (the probe makes one) changes nothing" \
   "$(rec --dry-run | grep -c '^not recovered: orchestrator')" "1"
@@ -9607,6 +9610,13 @@ check "#1206 (r4): a dead session's file brings no row back" \
   "$rc|$out|$(grep -c 'still marked finished (no live session' "$rt/r4.err")|$rc2|$out2|$(rt_tables rt9)" "0|sent|1|1||0|1|0"
 ( with_registry retask_finished "$w_r4" "$RT_R4" ) >/dev/null 2>&1; rc=$?
 check "#1206 (r4): a session that ends before the lock is taken stays finished" "$rc|$(rt_tables rt9)" "3|0|1|0"
+rt_r4 %977 4999
+out=$(bash "$here/fleet" send --task "$w_r4" 2>"$rt/r4.err"); rc=$?
+check "#1206 (r4): a dead session whose finish names another pane is called finished too" \
+  "$rc|$out|$(grep -c 'still marked finished (no live session' "$rt/r4.err")|$(rt_tables rt9)" "1||1|0|1|0"
+printf '%%976\trt9c\t%s\t\t/w\t%s\t2026-12-29T00:00:00Z\n' "$work/brief.src" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
+( with_registry retask_finished "$w_r4" "" ) >/dev/null 2>&1; rc=$?
+check "#1206 (r4): no session id at all moves no row" "$rc|$(rt_tables rt9)|$(rt_tables rt9c)" "3|0|1|0|0|1|0"
 rt_r4 "$w_r4" 4999
 finished_here "$w_r4"; rc=$?
 finished_here "$w_r4" running; rc2=$?

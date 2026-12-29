@@ -1688,18 +1688,19 @@ finished_here() { # PANE [running]
   FINISHED_SID=$sid FINISHED_NAME=$name
 }
 
-# If PANE is in finished.tsv but finished_here failed (no single live session
+# If PANE, or the session its file names, is in finished.tsv but finished_here failed (no single live session
 # matching finished.tsv), prints why and returns 0; otherwise returns 1.
 # Returns 1 when panes.tsv has a row for this pane with a session it runs, or, when no file
 # says which it runs, any row for it.
 finished_miss_why() { # PANE
-  local fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} found fin_sids
+  local fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} found fin_sids sid
   [[ -e $fin ]] || return 1
   if [[ ! -r $fin || -d $fin ]]; then
     printf 'finished.tsv (%s) cannot be read' "$fin"
     return 0
   fi
-  fin_sids=$(P=$1 awk -F'\t' 'BEGIN { p = ENVIRON["P"] } $1 == p { s = (s ? s ", " : "") $4 } END { if (s == "") exit 1; printf "%s", s }' "$fin" 2>/dev/null) || return 1
+  sid=$(live_session "$1") && pane_runs "$1" "$sid" || sid=""
+  fin_sids=$(P=$1 S=$sid awk -F'\t' 'BEGIN { p = ENVIRON["P"]; sid = ENVIRON["S"] } $1 == p || (sid != "" && $4 == sid) { s = (s ? s ", " : "") $4 } END { if (s == "") exit 1; printf "%s", s }' "$fin" 2>/dev/null) || return 1
   mapfile -t found < <(running_sessions "$1")
   if [[ -r $REGISTRY ]] && P=$1 S=" ${found[*]} " awk -F'\t' 'BEGIN { p = ENVIRON["P"]; s = ENVIRON["S"] }
       $1 == p && (s ~ /^ *$/ || index(s, " " $4 " ")) { f = 1 } END { exit !f }' "$REGISTRY" 2>/dev/null; then
@@ -3384,7 +3385,7 @@ retask_finished() { # PANE SID
   retask_clean_backups
   [[ -e $fin ]] || return 0
   [[ -r $fin && ! -d $fin ]] || return 1
-  [[ $(running_sessions "$p") == "$sid" ]] || return 3
+  [[ -n $sid && $(running_sessions "$p") == "$sid" ]] || return 3
   meta=$(RP=$p RS=$sid awk -F'\t' 'BEGIN { OFS = "\t"; p = ENVIRON["RP"]; s = ENVIRON["RS"] }
     $4 == s {
       op = $1
