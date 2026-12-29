@@ -1650,7 +1650,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
         for cmd in list(dict.fromkeys(x for x in [y for y in strs if re.search(r"\s", y.strip()) and len(y) < 400] + lists if x.strip()))[:200]:
             analyze(cmd, ctx, depth + 1, bases, env, real=True)
     lits = [re.sub(r"^[+<>|]+\s*", "", x) for y in strs if not re.search(r"\s", y) for x in re.split(r"(?<!\\)\\n", y) if x]  # (each line of "a\nb\n")
-    lits = [x for x in lits if x]  # (a "|" or ">" on its own names no file, and is no piece of a path)
+    lits = [x for x in lits if x or {y[:6] for y in langs} != {"python"}]  # (python's "|" or ">" on its own is text; perl's ">" opens a file to write)
     # A writer started with its argv built elsewhere (a = ["rm", "-rf", X]; run(a)):
     # any string naming a protected path, or a folder holding one, is its target.
     spawned = procs and any(base(x) in SPAWN_WRITERS for x in lits)
