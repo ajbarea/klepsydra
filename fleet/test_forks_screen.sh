@@ -239,6 +239,12 @@ differential() { # AWK-NAME [reverse]
   done
 }
 
+one_pass() { # AWK [reverse]: only ever in the background, where PATH and the counts are its own
+  PATH=$work/bin-$1:$PATH pass=0 fail=0
+  differential "$1" "${2:-}" >"$work/diff-$1-${2:-}.out"
+  echo "$pass $fail" >"$work/diff-$1-${2:-}.rc"
+}
+
 awks=()
 for a in awk mawk gawk; do
   p=$(command -v "$a") && p=$(readlink -f "$p") && [[ " ${awks[*]} " != *" $p "* ]] && awks+=("$p")
@@ -246,8 +252,17 @@ done
 for a in "${awks[@]}"; do
   mkdir -p "$work/bin-${a##*/}"
   ln -sf "$a" "$work/bin-${a##*/}/awk"
-  PATH=$work/bin-${a##*/}:$PATH differential "${a##*/}"
-  PATH=$work/bin-${a##*/}:$PATH differential "${a##*/}" reverse
+  # The passes share nothing, so they run at once; each leaves its two counts once it has read every screen.
+  for way in "" reverse; do one_pass "${a##*/}" "$way" & done
+done
+wait # before the timing budget below, which must have the machine to itself
+for a in "${awks[@]}"; do
+  for way in "" reverse; do
+    cat "$work/diff-${a##*/}-$way.out"
+    read -r p f 2>/dev/null <"$work/diff-${a##*/}-$way.rc" || p=0 f=1
+    (( p + f > 1 )) || printf '  FAIL %s %s: the pass ended early\n' "${a##*/}" "$way"
+    pass=$((pass + p)) fail=$((fail + f))
+  done
 done
 printf '  %s screens x %s awks: %s\n' "${#corpus[@]}" "${#awks[@]}" "${awks[*]}"
 if [[ -n ${CI:-} && " ${awks[*]} " != *mawk* ]]; then check "CI has mawk to test against" no yes; fi

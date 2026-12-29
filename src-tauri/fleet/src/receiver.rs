@@ -701,17 +701,21 @@ mod tests {
         );
     }
 
-    /// A POST of `body` with these header lines (no Content-Length).
+    /// A POST of `body` with these header lines (no Content-Length). The body
+    /// goes in one write with the head: the server refuses some of these from
+    /// the head alone and closes, and a body it has not read by then would
+    /// reset the connection, which can lose the answer.
     fn post_with(addr: SocketAddr, headers: &[(&str, &str)], body: &[u8]) -> u16 {
         let mut head = String::from("POST /v1/metrics HTTP/1.1\r\n");
         for (k, v) in headers {
             head.push_str(&format!("{k}: {v}\r\n"));
         }
         head.push_str(&format!(
-            "Content-Length: {}\r\nConnection: close\r\n\r\n",
-            body.len()
+            "Content-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            std::str::from_utf8(body).unwrap()
         ));
-        send(addr, &head, body)
+        send(addr, &head, b"")
     }
 
     fn fake_session(id: &str) -> Vec<u8> {
