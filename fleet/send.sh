@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# send.sh PANE TEXT...: send a message to the Claude Code session in fleet pane
+# send.sh [--task] PANE TEXT...: send a message to the Claude Code session in fleet pane
 # PANE so it is submitted, not left in the input box. Raw `tmux send-keys TEXT Enter`
 # reads as a paste and the Enter right after it can be lost, so the text goes in as
 # a bracketed paste, is checked in the box, then Enter is pressed until the box
 # empties (three times at most). Claude Code queues a message sent during a running
 # turn. Text already in the box (AJ typing) is never touched. A pane stopped at a
 # usage limit gets nothing: the resume service brings it back. TEXT "-" reads stdin.
+# With --task, once delivered or queued to a pane whose live session is in
+# finished.tsv, puts its row back in panes.tsv and drops its finish and open done
+# report under the registry lock; plain fleet send leaves the registry alone and
+# notes in one line that the worker is marked finished and that --task gives new work.
 # Prints sent, queued (delivered into Claude Code's queue), limited, waiting (a
 # worker parked under the worker cap with no slot free), not-pasted (the box held
 # text, the paste never showed, or another send held the pane past FLEET_SEND_WAIT),
@@ -17,7 +21,16 @@ FLEET_TARGET=fleet::send
 here=$(dirname "$(readlink -f "$0")")
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
-usage="usage: fleet send PANE TEXT... (TEXT - reads stdin)"
+usage="usage: fleet send [--task] PANE TEXT... (TEXT - reads stdin)"
+task=0
+while (( $# )); do
+  case $1 in
+    -h | --help) printf '%s\n' "$usage"; exit 0 ;;
+    --task) task=1; shift ;;
+    -*) fleet_unknown_opt "$1" "$usage" ;;
+    *) break ;;
+  esac
+done
 if (( $# == 1 )); then
   fleet_guard_positional "$usage" 0 "$1"
 elif (( $# == 2 )); then
@@ -68,9 +81,20 @@ if [[ $got == sent || $got == queued ]]; then
   for f in "$FLEET_STATE/repeats/send-${p#%}-"*; do [[ ! -f $f ]] || flog_change_end "${f##*/}"; done
   plain_said "pane=$p" # stdin's; the paste says it for words, and a held message is tried again
   flog INFO "message sent" event=fleet.send.sent pane="$p" chars="${#text}" result="$got"
+  if (( task )) && finished_here "$p"; then
+    if ! with_registry retask_finished "$p" "$FINISHED_SID"; then
+      flog ERROR "retask failed: registry could not be updated" event=fleet.send.retask_failed pane="$p" name="$FINISHED_NAME" session="$FINISHED_SID"
+      err "registry could not be updated after sending task to ${FINISHED_NAME:-$p}; finished.tsv and panes.tsv are unchanged"
+      echo "$got" # logcheck: ignore[stderr-for-errors] # the result line callers read; err has it on stderr
+      exit 1
+    fi
+  fi
 else
   cap_repark # nothing started: it waits again
   flog_change "$(try_key)" "$got $(pane_who "$p")" WARN "message not sent" event=fleet.send.not_sent pane="$p" chars="${#text}" result="$got" text="${text:0:120}"
+fi
+if (( ! task )) && finished_here "$p"; then
+  echo "note: ${FINISHED_NAME:-worker} in $p is marked finished; pass --task to give him new work"
 fi
 echo "$got"
 [[ $got == sent || $got == queued ]]

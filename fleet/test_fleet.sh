@@ -9024,6 +9024,215 @@ wait "$n2"
 check "#325 review 4: a limit reached during the lock wait gets nothing" "$(cat "$work/sny.out") $(grep -c . "$work/sny.log")" "limited 0"
 t kill-window -t "$p"
 
+echo "fleet send: a finished worker given new work counts as working again (#1206)"
+rt="$work/rt1206"
+mkdir -p "$rt/proc/4242" "$rt/proc/4243" "$rt/bin" "$rt/ro-reg" "$rt/ro-fin" "$rt/ro-dr"
+printf '4242 (agy) S %s 777 1 2 3\n' "$(seq -s ' ' 1 18)" >"$rt/proc/4242/stat"
+printf '4243 (claude) S %s 888 1 2 3\n' "$(seq -s ' ' 1 18)" >"$rt/proc/4243/stat"
+RT_BOOT=55555555-5555-4555-8555-555555555555
+printf '%s\n' "$RT_BOOT" >"$rt/boot"
+printf '#!/usr/bin/env bash\nexit 1\n' >"$rt/bin/false"; chmod +x "$rt/bin/false"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$rt/bin/true"; chmod +x "$rt/bin/true"
+RT_HSID=12060000-0000-4000-8000-000000000000
+RT_SID1=12060000-0000-4000-8000-000000000001
+RT_SID2=12060000-0000-4000-8000-000000000002
+RT_SID3=12060000-0000-4000-8000-000000000003
+RT_NEWSID=12060000-0000-4000-8000-000000000004
+RT_RECSID=12060000-0000-4000-8000-000000000005
+rt_now=$(date +%s)
+rt_sfile() { # SID PANE ENGINE STATE PID START
+  jq -c -n --arg s "$1" --arg p "$2" --arg e "$3" --arg st "$4" --argjson pid "$5" --argjson srt "$6" --arg b "$RT_BOOT" --argjson at "$rt_now" \
+    '{v: 1, session_id: $s, engine: $e, state: $st, state_at: $at, written_at: $at, ended: null, claude: {pid: $pid, start: $srt}, host: {boot: $b}, tmux: {pane: $p}}' \
+    >"$KLEPSYDRA_DIR/fleet/$1.json"
+}
+rt_doc() {
+  FLEET_HEAVY_LOCK="$rt/no-heavy.lock" FLEET_PS="$rt/bin/true" FLEET_SYSTEMCTL="$rt/bin/false" \
+    FLEET_CURL="$rt/bin/false" FLEET_TAILSCALE="$rt/bin/false" FLEET_TASKLIST="$rt/bin/false" \
+    FLEET_PROC="$rt/proc" KLEPSYDRA_PROC="$rt/proc" FLEET_BOOT_ID="$rt/boot" \
+    FLEET_AGY=/nonexistent FLEET_COPILOT=/nonexistent FLEET_LIVE_CONF=0 \
+    bash "$here/doctor.sh" 2>/dev/null
+}
+rt_rec() {
+  FLEET_PROC="$rt/proc" FLEET_BOOT_ID="$rt/boot" \
+    bash "$here/recover.sh" --dry-run --no-orchestrator 2>/dev/null
+}
+jq -n --argjson t0 "$rt_now" '[
+  {source: "claude", label: "a", five_hour_room: 50, weekly_room: 50, five_hour_resets_at: ($t0 + 7200), weekly_resets_at: ($t0 + 500000)},
+  {source: "reading", account: "agy-primary", label: "Google AI Pro", windows: {five_hour: 50, seven_day: 50}, resets_at: {five_hour: ($t0 + 7200), seven_day: ($t0 + 500000)}},
+  {source: "review", count: 0, cap: 10}]' >"$rt/acc.json"
+printf '# Q\n\n## Running now\n\n## Next\n- 📋 **item 1**\n' >"$rt/queue.md"
+printf '# Needs you\n' >"$rt/needs.md"
+rt_ka() {
+  rm -f -- "$FLEET_STATE/keepalive.state"
+  : >"$rt/ka.sent"
+  # shellcheck disable=SC2016 # written stub expands its own vars at run time
+  printf '#!/usr/bin/env bash\nmsg=$(cat)\nprintf "%%s|%%s\\n" "$1" "$msg" >>%q\necho sent\n' "$rt/ka.sent" >"$rt/ka-send"
+  chmod +x "$rt/ka-send"
+  FLEET_NOW="$rt_now" FLEET_KEEPALIVE_ACCOUNTS="$rt/acc.json" FLEET_KEEPALIVE_PS=/dev/null \
+    FLEET_QUEUE_MD="$rt/queue.md" FLEET_NEEDS_YOU="$rt/needs.md" FLEET_SEND_CMD="$rt/ka-send" \
+    FLEET_RECOVER="$here/recover.sh" FLEET_SYSTEMCTL="$rt/bin/false" FLEET_GITHUB_USER=aj \
+    FLEET_PROC="$rt/proc" FLEET_BOOT_ID="$rt/boot" \
+    bash "$here/keepalive.sh" 2>/dev/null
+}
+
+: >"$REGISTRY"; rm -f -- "$FLEET_STATE/finished.tsv" "$DONE_REPORTS" "$FLEET_STATE/orchestrator.pane" "$FLEET_STATE/orchestrator.session"
+: >"$FLEET_LOG"
+h_rt=$(pane rth '{"above":["idle"],"on_submit":"none"}')
+w_rt=$(pane rt1 '{"above":["idle"],"on_submit":"none"}')
+w_rt2=$(pane rt2 '{"above":["working"],"busy":true,"on_submit":"queue","queue_box":"Press up to edit queued messages"}')
+w_rt3=$(pane rt3 '{"above":["idle"],"on_submit":"none"}')
+settle
+printf '%s\n' "$h_rt" >"$FLEET_STATE/orchestrator.pane"
+printf '%s\n' "$RT_HSID" >"$FLEET_STATE/orchestrator.session"
+rt_sfile "$RT_HSID" "$h_rt" claude "done" 4243 888
+rt_sfile "$RT_SID1" "$w_rt" agy working 4242 777
+rt_sfile "$RT_SID2" "$w_rt2" agy "done" 4242 777
+rt_sfile "$RT_SID3" "$w_rt3" agy "done" 4242 777
+printf '%s\trt1\t%s\t%s\t/w\t%s\n' "$w_rt" "$work/brief.src" "$RT_SID1" "$work/cfg-a" >"$REGISTRY"
+printf '%s\trt2\t%s\t%s\t/w\t%s\n' "$w_rt2" "$work/brief.src" "$RT_SID2" "$work/cfg-a" >>"$REGISTRY"
+printf '%s\trt3\t%s\t%s\t/w\t%s\n' "$w_rt3" "$work/brief.src" "$RT_SID3" "$work/cfg-a" >>"$REGISTRY"
+
+# Make orchestrator pane busy typing so rt1's done report is undelivered (not-pasted) and doctor warns.
+t send-keys -t "$h_rt" -l "AJ: typing"; settle
+env "TMUX=/tmp/tmux-1/$FLEET_SOCK,1,0" TMUX_PANE="$w_rt" bash "$here/fleet" "done" "first task done" >/dev/null 2>&1
+t send-keys -t "$h_rt" C-u; settle
+: >"$work/rt1.log"
+
+# Point 4 (before retask): recover skips rt1, keepalive skips rt1 (nudges Heph), doctor names old report.
+rt_ka
+check "#1206 point 4 (before): recover skips finished rt1, keepalive nudges, doctor flags old report" \
+  "$(grep -c 'rt1' <<<"$(rt_rec)")|$(wc -l <"$rt/ka.sent")|$(rt_doc | grep '^warn *done reports' | grep -c 'rt1 (not-pasted)')" \
+  "0|1|1"
+
+# Point 1a: plain fleet send to finished worker sends question, changes nothing, prints 1-line note + result.
+out=$(bash "$here/fleet" send "$w_rt" "what did you change?" 2>/dev/null); rc=$?
+note_line=$(head -n -1 <<<"$out")
+last_line=$(tail -n 1 <<<"$out")
+check "#1206 point 1: plain send to finished worker delivers question and leaves tables unchanged" \
+  "$rc|$last_line|$(grep -c '^SUBMIT what did you change?$' "$work/rt1.log")|$(awk -F'\t' '$2 == "rt1"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$FLEET_STATE/finished.tsv" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$DONE_REPORTS" | wc -l)" \
+  "0|sent|1|0|1|1"
+check "#1206 point 1: plain send answer says in one line he is marked finished and --task gives new work" \
+  "$(wc -l <<<"$out")|$(grep -c 'marked finished' <<<"$note_line")|$(grep -c -- '--task' <<<"$note_line")" \
+  "2|1|1"
+
+# Point 2a: failed send (--task when box has typing) leaves tables unchanged.
+t send-keys -t "$w_rt" -l "AJ: typing"; settle
+: >"$work/rt1.log"
+out=$(bash "$here/fleet" send --task "$w_rt" "second task" 2>/dev/null); rc=$?
+check "#1206 point 2: failed send under --task leaves registry, finished.tsv and done-reports.tsv as they were" \
+  "$rc|$(tail -n 1 <<<"$out")|$(awk -F'\t' '$2 == "rt1"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$FLEET_STATE/finished.tsv" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$DONE_REPORTS" | wc -l)" \
+  "1|not-pasted|0|1|1"
+t send-keys -t "$w_rt" C-u; settle
+
+# Point 2b/2c/2d: unwritable registry / finished.tsv / done-reports.tsv fails non-zero, never loses or duplicates.
+cp "$REGISTRY" "$rt/reg.save"
+cp "$FLEET_STATE/finished.tsv" "$rt/fin.save"
+cp "$DONE_REPORTS" "$rt/dr.save"
+cp "$REGISTRY" "$rt/ro-reg/panes.tsv"
+chmod 555 "$rt/ro-reg"
+out=$(REGISTRY="$rt/ro-reg/panes.tsv" bash "$here/fleet" send --task "$w_rt" "blocked reg" 2>"$rt/err1"); rc=$?
+check "#1206 point 2: unwritable panes.tsv dir says so, exits non-zero, and keeps row in finished.tsv" \
+  "$rc|$(grep -c 'error: registry could not be updated' "$rt/err1")|$(awk -F'\t' '$2 == "rt1"' "$FLEET_STATE/finished.tsv" | wc -l)" \
+  "1|1|1"
+chmod 755 "$rt/ro-reg"
+chmod 444 "$REGISTRY"
+out=$(bash "$here/fleet" send --task "$w_rt" "chmod reg" 2>"$rt/err2"); rc=$?
+check "#1206 point 2: read-only panes.tsv says so, exits non-zero, never loses or duplicates row" \
+  "$rc|$(grep -c 'error: registry could not be updated' "$rt/err2")|$(awk -F'\t' '$2 == "rt1"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$FLEET_STATE/finished.tsv" | wc -l)" \
+  "1|1|0|1"
+chmod 644 "$REGISTRY"
+cp "$FLEET_STATE/finished.tsv" "$rt/ro-fin/finished.tsv"
+chmod 555 "$rt/ro-fin"
+out=$(FLEET_FINISHED="$rt/ro-fin/finished.tsv" bash "$here/fleet" send --task "$w_rt" "blocked fin" 2>"$rt/err3"); rc=$?
+check "#1206 point 2: unwritable finished.tsv dir exits non-zero and does not leave row in panes.tsv" \
+  "$rc|$(grep -c 'error: registry could not be updated' "$rt/err3")|$(awk -F'\t' '$2 == "rt1"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$rt/ro-fin/finished.tsv" | wc -l)" \
+  "1|1|0|1"
+chmod 755 "$rt/ro-fin"
+chmod 444 "$FLEET_STATE/finished.tsv"
+out=$(bash "$here/fleet" send --task "$w_rt" "chmod fin" 2>"$rt/err4"); rc=$?
+check "#1206 point 2: read-only finished.tsv exits non-zero, never leaves row in both files" \
+  "$rc|$(grep -c 'error: registry could not be updated' "$rt/err4")|$(awk -F'\t' '$2 == "rt1"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$FLEET_STATE/finished.tsv" | wc -l)" \
+  "1|1|0|1"
+chmod 644 "$FLEET_STATE/finished.tsv"
+cp "$DONE_REPORTS" "$rt/ro-dr/done-reports.tsv"
+chmod 555 "$rt/ro-dr"
+out=$(FLEET_DONE_REPORTS="$rt/ro-dr/done-reports.tsv" bash "$here/fleet" send --task "$w_rt" "blocked dr" 2>"$rt/err5"); rc=$?
+check "#1206 point 2: unwritable done-reports.tsv rolls back panes.tsv and finished.tsv consistently" \
+  "$rc|$(grep -c 'error: registry could not be updated' "$rt/err5")|$(awk -F'\t' '$2 == "rt1"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$FLEET_STATE/finished.tsv" | wc -l)" \
+  "1|1|0|1"
+chmod 755 "$rt/ro-dr"
+cp "$rt/reg.save" "$REGISTRY"; cp "$rt/fin.save" "$FLEET_STATE/finished.tsv"; cp "$rt/dr.save" "$DONE_REPORTS"
+
+# Point 1b + Point 4 (after retask): fleet send --task restores row, drops finish & report.
+: >"$work/rt1.log"
+out=$(bash "$here/fleet" send --task "$w_rt" "second task for rt1" 2>/dev/null); rc=$?
+check "#1206 point 1: fleet send --task sends text, restores panes.tsv row, drops finish and open report" \
+  "$rc|$out|$(grep -c '^SUBMIT second task for rt1$' "$work/rt1.log")|$(awk -F'\t' '$2 == "rt1"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$FLEET_STATE/finished.tsv" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$DONE_REPORTS" | wc -l)" \
+  "0|sent|1|1|0|0"
+check "#1206 point 1: restored row keeps original pane, name, brief, session, cwd, config" \
+  "$(awk -F'\t' '$2 == "rt1" { print NF, $1, $2, $4, $6 }' "$REGISTRY")" \
+  "6 $w_rt rt1 $RT_SID1 $work/cfg-a"
+
+rt_ka
+doc_after=$(rt_doc)
+check "#1206 point 4 (after): recover lists rt1, keepalive counts rt1, doctor stops naming old report" \
+  "$(rt_rec | grep -c "^running: rt1 ($w_rt)$")|$(wc -l <"$rt/ka.sent")|$(grep -c '^ok *done reports' <<<"$doc_after")|$(grep -c '^ok *agents:' <<<"$doc_after")|$(grep 'done reports' <<<"$doc_after" | grep -c 'rt1')" \
+  "1|0|1|1|0"
+
+# When his session dies after retask, recover --dry-run says would recover (not finished).
+mv "$KLEPSYDRA_DIR/fleet/$RT_SID1.json" "$rt/rt1.json.bak"
+check "#1206 point 4: dead retasked worker is listed by recover --dry-run as would recover" \
+  "$(rt_rec | grep -c '^would recover: rt1 ')" "1"
+mv "$rt/rt1.json.bak" "$KLEPSYDRA_DIR/fleet/$RT_SID1.json"
+
+# When he says fleet done again, it is recorded as the first time (not already finished).
+: >"$work/rth.log"
+out=$(env "TMUX=/tmp/tmux-1/$FLEET_SOCK,1,0" TMUX_PANE="$w_rt" bash "$here/fleet" "done" "second task done" 2>/dev/null); rc=$?
+check "#1206 point 4: subsequent fleet done records as first time and delivers new report" \
+  "$rc|$(head -n 1 <<<"$out" | grep -c "^finished: $w_rt (1 row)")|$(grep -c 'already finished' <<<"$out")|$(awk -F'\t' '$2 == "rt1"' "$FLEET_STATE/finished.tsv" | wc -l)|$(awk -F'\t' '$2 == "rt1" && $5 == "second task done"' "$DONE_REPORTS" | wc -l)|$(grep -c '^SUBMIT rt1 finished: second task done$' "$work/rth.log")" \
+  "0|1|0|1|1|1"
+
+# Point 1b with stdin (-) and queued response on busy pane rt2.
+env "TMUX=/tmp/tmux-1/$FLEET_SOCK,1,0" TMUX_PANE="$w_rt2" bash "$here/fleet" "done" "rt2 done" >/dev/null 2>&1
+out=$(printf 'queued stdin task\n' | bash "$here/fleet" send --task "$w_rt2" - 2>/dev/null); rc=$?
+check "#1206 point 1: fleet send --task PANE - (stdin, queued) restores row and drops finish and report" \
+  "$rc|$out|$(grep -c '^SUBMIT queued stdin task$' "$work/rt2.log")|$(awk -F'\t' '$2 == "rt2"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt2"' "$FLEET_STATE/finished.tsv" | wc -l)|$(awk -F'\t' '$2 == "rt2"' "$DONE_REPORTS" | wc -l)" \
+  "0|queued|1|1|0|0"
+
+# Point 3a: --task to a worker who is not finished is a plain send.
+: >"$work/rt3.log"
+out=$(bash "$here/fleet" send --task "$w_rt3" "just a check-in" 2>/dev/null); rc=$?
+check "#1206 point 3: --task to non-finished worker is a plain send" \
+  "$rc|$out|$(grep -c '^SUBMIT just a check-in$' "$work/rt3.log")|$(awk -F'\t' '$2 == "rt3"' "$REGISTRY" | wc -l)" \
+  "0|sent|1|1"
+
+# Point 3b: a new session in an old finished pane must not bring the old row back or warn on plain send.
+env "TMUX=/tmp/tmux-1/$FLEET_SOCK,1,0" TMUX_PANE="$w_rt3" bash "$here/fleet" "done" "rt3 finished" >/dev/null 2>&1
+rm -f -- "$KLEPSYDRA_DIR/fleet/$RT_SID3.json"
+rt_sfile "$RT_NEWSID" "$w_rt3" agy working 4242 777
+out_plain=$(bash "$here/fleet" send "$w_rt3" "plain to new session" 2>/dev/null)
+out_task=$(bash "$here/fleet" send --task "$w_rt3" "task to new session" 2>/dev/null)
+check "#1206 point 3: new session in finished pane neither warns on plain send nor restores old row on --task" \
+  "$out_plain|$out_task|$(awk -F'\t' '$2 == "rt3"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt3"' "$FLEET_STATE/finished.tsv" | wc -l)|$(awk -F'\t' '$2 == "rt3"' "$DONE_REPORTS" | wc -l)" \
+  "sent|sent|0|1|1"
+
+# record_finished case: row still in panes.tsv with "-" in col 1 and also in finished.tsv.
+w_rec=$(pane rtrec '{"above":["idle"],"on_submit":"none"}'); settle
+rt_sfile "$RT_RECSID" "$w_rec" agy working 4242 777
+printf '%s\trtrec\t%s\t%s\t/w\t%s\n' "$w_rec" "$work/brief.src" "$RT_RECSID" "$work/cfg-a" >>"$REGISTRY"
+with_registry record_finished "$(awk -F'\t' '$2 == "rtrec"' "$REGISTRY")"
+out=$(bash "$here/fleet" send --task "$w_rec" "retask parked row" 2>/dev/null); rc=$?
+check "#1206: retask restores pane id in place when row was parked by record_finished" \
+  "$rc|$out|$(awk -F'\t' '$2 == "rtrec" { c++; p = $1 } END { print c + 0, p }' "$REGISTRY")|$(awk -F'\t' '$2 == "rtrec"' "$FLEET_STATE/finished.tsv" | wc -l)" \
+  "0|sent|1 $w_rec|0"
+
+t kill-window -t "$h_rt" 2>/dev/null; t kill-window -t "$w_rt" 2>/dev/null
+t kill-window -t "$w_rt2" 2>/dev/null; t kill-window -t "$w_rt3" 2>/dev/null; t kill-window -t "$w_rec" 2>/dev/null
+: >"$REGISTRY"
+rm -f -- "$FLEET_STATE/finished.tsv" "$DONE_REPORTS" "$FLEET_STATE/orchestrator.pane" "$FLEET_STATE/orchestrator.session" "$FLEET_STATE/keepalive.state"
+rm -f -- "$KLEPSYDRA_DIR/fleet/$RT_HSID.json" "$KLEPSYDRA_DIR/fleet/$RT_SID1.json" "$KLEPSYDRA_DIR/fleet/$RT_SID2.json" "$KLEPSYDRA_DIR/fleet/$RT_SID3.json" "$KLEPSYDRA_DIR/fleet/$RT_NEWSID.json" "$KLEPSYDRA_DIR/fleet/$RT_RECSID.json"
+rm -rf -- "$rt"
+
 echo "the tmux server watchdog (#290)"
 : >"$FLEET_LOG"
 tw="$work/tw"; mkdir -p "$tw/proc/7001" "$tw/crashes"
@@ -9451,6 +9660,8 @@ FLAG_CASES=(
   "done-2arg|$here/fleet done wrk"
   "send|$here/fleet send"
   "send-pane|$here/fleet send %1"
+  "send-task|$here/fleet send --task"
+  "send-task-pane|$here/fleet send --task %1"
   "close|$here/fleet close"
   "delegate|$here/fleet delegate"
   "delegate-msg|$here/fleet delegate msg"
@@ -9519,6 +9730,7 @@ DASH_CASES=(
   "done-dash|$here/fleet done -foo"
   "done-2arg-dash|$here/fleet done wrk -foo"
   "send-dash|$here/fleet send %1 -foo"
+  "send-task-dash|$here/fleet send --task %1 -foo"
   "delegate-msg-dash|$here/fleet delegate msg 0101-010101-abcd -foo"
 )
 for entry in "${DASH_CASES[@]}"; do
