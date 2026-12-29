@@ -5,7 +5,7 @@
 - **Decided**: a click that cannot split keeps the choice and tries on, as a failure never writes it; so a click while it tries is off, and one while it waits tries again.
   Minimizing or maximizing a window is the user's, closing or hiding one is not. A move with the screens changed since the split is Windows', unless the window is in a drag.
   In use: the window in front is one of the two and had input in the last 2 s, or one is being dragged (`GetLastInputInfo`, `GetGUIThreadInfo`). No keyboard hook.
-  A try leaves a window minimized or maximized that it has seen at its normal size since the choice (`NORMAL`): the user did that. One that was so all along is placed.
+  A try leaves a window minimized or maximized that it has seen at its normal size since the choice (`KNOWN`): the user did that, and a later screen change does not make it forget. One that was so all along is placed.
   A screen change counts as the cause of a move for 8 s (`Steady`, one for all watchers), also when the screen is back by then. A hidden window hears of it (`hear_screens`), so nothing polls. Nothing is tried in that time but a click.
   Restoring the window that was minimized or maximized out of the split makes it again, as on main: an act of the user (`Act::Snapped`).
   A click selects the fleet tab; a try leaves the tab as it is.
@@ -15,6 +15,7 @@
 - **Reviewed**: r1 (fresh Opus, 3db0ae6d): 5 Should-fix (a minimize long after a screen change was undone; a try restored a window just minimized; the wall reopened in its half saved on; a click with the wall maximized never recovered; a terminal closing as the split landed went untold), 7 nits; all fixed.
   r2 (fresh Opus, 2031d529): 2 Should-fix (the second window Windows moves for a screen change counted as the user's, r1's own fix; restoring a minimized window turns Split on, now said and tested), 5 nits, fixed but one: a terminal that opens by itself in the right half beside the wall counts as snapped.
   r3 (fresh Opus, 75b719da): 1 Should-fix (a screen that blinks within 8 s still counted as the user's act), 5 nits (one a race between two tests, which did fail once); all fixed.
+  r4 (fresh Opus, 05125011): 1 Should-fix (a screen change made it forget which windows the user had put away, r3's own fix), 6 nits, fixed but two: a minute that passes while the PC sleeps ends in Waiting with no try, and with no split standing the 8 s are about 7.
 - **Next**: more review rounds, `make pre-push`, the PR; the orchestrator installs and looks.
 
 ## Branch feat/doctor-tells (#1223, #1247, #963): the orchestrator hears of a new warning by itself

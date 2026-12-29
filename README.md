@@ -981,7 +981,7 @@ else changes the saved choice:
 | You are moving or typing in one of the two windows | holds off until you have paused for 2 seconds |
 | Either window closes | the same, and again when that window comes back |
 | You minimize or maximize a window that it has yet to put in its half | leaves that window so until you restore it |
-| A screen comes, goes or changes size, and Windows moves the windows | splits them again once the screens have been the same for 8 seconds; until then no move counts as yours, but for a drag |
+| A screen comes, goes or changes size, and Windows moves the windows | splits them again once the screens have been the same for 8 seconds; until then only dragging a window out of a split that stands counts as yours |
 
 While it tries, the toggle has a dashed edge, and a click turns it off. While
 it shows **Waiting** nothing moves by itself: a click tries again, and so does

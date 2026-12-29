@@ -704,7 +704,8 @@ mod win {
     static SCREENS: Mutex<Option<Steady<Screens>>> = Mutex::new(None);
 
     /// Read the screens; whether their last change has settled. After a change
-    /// no window is known ([`NORMAL`]): Windows may put it away.
+    /// only the windows the user has put away are still [`KNOWN`]: Windows may
+    /// put the others away.
     fn read_screens(announced: bool) -> bool {
         let was =
             unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
@@ -720,7 +721,7 @@ mod win {
             (known.note(seen, announced, at), known.settled(at))
         };
         if news {
-            NORMAL.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            known().retain(|k| k.1);
         }
         settled
     }
@@ -812,36 +813,48 @@ mod win {
     }
 
     /// The windows seen at their normal size since the split was last chosen or
-    /// taken apart. One of these that is minimized or maximized now was made so
-    /// by the user, and a try leaves it so; one that was so all along is placed.
-    static NORMAL: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+    /// taken apart, each with whether the user has minimized or maximized it
+    /// since. A try leaves such a one so; one that was so all along is placed.
+    static KNOWN: Mutex<Vec<(isize, bool)>> = Mutex::new(Vec::new());
+
+    fn known() -> std::sync::MutexGuard<'static, Vec<(isize, bool)>> {
+        KNOWN.lock().unwrap_or_else(|e| e.into_inner())
+    }
 
     fn normal(s: &Seen) -> bool {
         s.exists && s.visible && !s.iconic && !s.zoomed
     }
 
-    /// Whether the user minimized or maximized `h` since then.
+    /// Whether the user minimized or maximized `h` since then. Asked only while
+    /// the screens are settled: else Windows may have done it.
     fn put_away(h: isize) -> bool {
-        let known = &mut *NORMAL.lock().unwrap_or_else(|e| e.into_inner());
-        let is_known = known.contains(&h);
-        if normal(&seen(hwnd(h))) && !is_known {
-            known.push(h);
+        let is_normal = normal(&seen(hwnd(h)));
+        let is_sized = sized(hwnd(h));
+        let mut known = known();
+        match known.iter_mut().find(|k| k.0 == h) {
+            Some(k) => {
+                k.1 = is_sized;
+                is_sized
+            }
+            None => {
+                if is_normal {
+                    known.push((h, false));
+                }
+                false
+            }
         }
-        is_known && sized(hwnd(h))
     }
 
-    /// Split was chosen or taken apart: from now on, see [`NORMAL`].
+    /// Split was chosen or taken apart: from now on, see [`KNOWN`].
     fn chosen_anew(wall: isize) {
-        if !same_screens() {
-            return; // none is known, and Windows may put them away yet
+        let settled = same_screens();
+        known().retain(|k| settled && normal(&seen(hwnd(k.0))));
+        if settled {
+            put_away(wall);
         }
-        let mut known = NORMAL.lock().unwrap_or_else(|e| e.into_inner());
-        known.retain(|h| normal(&seen(hwnd(*h))));
-        drop(known);
-        put_away(wall);
     }
 
-    /// What a try finds. It leaves a closed wall closed, and see [`NORMAL`].
+    /// What a try finds. It leaves a closed wall closed, and see [`KNOWN`].
     pub fn look(wall: isize) -> Look {
         if let Err(e) = per_monitor_aware() {
             return Look::Not(e);
@@ -1163,8 +1176,8 @@ mod win {
     mod watch {
         use super::{
             by_user, dragged, exists, halves, hwnd, idle_ms, in_split_now, is_terminal, left,
-            normal, on_half, per_monitor_aware, physical_pixels, same_screens, saved, seen,
-            snapped, work_area, Left, Pair, Rect,
+            normal, on_half, per_monitor_aware, physical_pixels, put_away, same_screens, saved,
+            seen, snapped, work_area, Left, Pair, Rect,
         };
         use std::cell::{Cell, RefCell};
         use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -1587,6 +1600,13 @@ mod win {
                     snap.was = now;
                 }
                 let chosen = snap.chosen.as_mut();
+                if chosen.is_some() && same {
+                    // Before the screens change again, and Windows does too.
+                    put_away(snap.wall);
+                    if let Some(t) = snap.terminal {
+                        put_away(t);
+                    }
+                }
                 let found = match now {
                     Some(t) if snapped(was, now, reopened, same) => {
                         Some(Found::Snapped((snap.wall, t)))
@@ -1594,6 +1614,7 @@ mod win {
                     // Windows put them back, or the wall opened there.
                     Some(_) if now != was && chosen.is_some() => chosen.map(|c| {
                         (c.missing, c.shown) = (false, false);
+                        c.stood = stood(snap.wall, snap.terminal);
                         Found::Back
                     }),
                     _ => chosen.and_then(|c| c.settled(snap.wall, snap.terminal, same)),
@@ -2237,14 +2258,17 @@ mod win {
                 Self::announce();
                 Pretend
             }
-            /// As Windows does, to our own window alone.
-            fn announce() {
-                use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+            fn ear() -> isize {
                 let ear = || EAR.load(std::sync::atomic::Ordering::SeqCst);
                 while ear() == 0 {
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
-                unsafe { SendMessageW(hwnd(ear()), WM_DISPLAYCHANGE, None, None) };
+                ear()
+            }
+            /// As Windows does, to our own window alone.
+            fn announce() {
+                use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+                unsafe { SendMessageW(hwnd(Self::ear()), WM_DISPLAYCHANGE, None, None) };
             }
         }
         impl Drop for Pretend {
@@ -2301,6 +2325,54 @@ mod win {
             nudge(wall.0, 60, 0);
             assert_eq!(told_within(1000), [NOT_BY_USER], "a blink");
             watch::disarm();
+        }
+
+        #[test]
+        fn a_screen_change_forgets_no_window_the_user_put_away_and_blames_them_for_none() {
+            let _one = alone();
+            let own = [throwaway(100), throwaway(520)];
+            let [w, t] = [0, 1].map(|i| own[i].0 .0 as isize);
+            let show = |h, how| {
+                let _ = unsafe { ShowWindow(hwnd(h), how) };
+            };
+            let away = || look_at(w, t) == Look::Not(AWAY.into());
+            assert!(same_screens());
+            chosen_anew(w);
+            assert!(!away(), "both known, at their normal size");
+            // The user's, seen by the watcher alone, and then a screen change.
+            watch::arm_snap(watch::disarm(), w, true, Box::new(move || Some(t)));
+            std::thread::sleep(std::time::Duration::from_millis(1200));
+            show(w, SW_SHOWMAXIMIZED);
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            watch::disarm();
+            let more = Pretend::one_more();
+            std::thread::sleep(super::super::STEADY_AFTER);
+            assert!(away(), "still the user's");
+            chosen_anew(w);
+            assert!(!away(), "until a click");
+            // Windows', as the screens change.
+            place(own[0].0, Rect::new(100, 120, 400, 300), None).unwrap();
+            assert!(!away(), "both known again");
+            drop(more);
+            show(t, SW_MINIMIZE);
+            assert!(!away(), "not the user's");
+        }
+
+        #[test]
+        fn the_window_that_hears_of_the_screens_is_one_windows_tells() {
+            use windows::Win32::UI::WindowsAndMessaging::{
+                GetAncestor, GetDesktopWindow, GA_PARENT,
+            };
+            let _one = alone();
+            same_screens();
+            let ear = hwnd(Pretend::ear());
+            let parent = unsafe { GetAncestor(ear, GA_PARENT) };
+            assert_eq!(
+                parent,
+                unsafe { GetDesktopWindow() },
+                "not a message-only one"
+            );
+            assert!(!seen(ear).visible);
         }
 
         #[test]
