@@ -2,7 +2,7 @@
 // session's states, long tool calls, commits and pushes, the heavy lock's
 // runs, and PRs and red CI runs by branch) and the wall's cards, as one fleet day. Pure: no DOM,
 // no clock of its own, so it tests under node.
-import { terminalKnown } from "./end.js";
+import { terminalKnown, titlesTab } from "./end.js";
 
 /** The hook's states as the clock draws them. */
 const FROM_HOOK = { new: "idle", working: "working", needs_you: "waiting_you", done: "idle", error: "error", ended: "ended" };
@@ -211,12 +211,13 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
       account: s?.account?.label ?? null,
       repo: s?.where?.repo ?? who?.repo ?? null,
       branch: s?.where?.branch ?? who?.branch ?? null,
+      helperPlaces: s?.helper_places,
       portrait: c?.face ?? null,
       accent: c?.accent ?? null,
       // A terminal of its own (a pane, or a name Jump finds its tab by), for
       // every status alike: an agent of its own river; else a headless or
       // delegated run.
-      role: Boolean(s?.tmux?.pane) || s?.in_pane === true || terminalKnown(s) || who?.pane === true || Boolean(who?.name) ? "agent" : "run",
+      role: Boolean(s?.tmux?.pane) || s?.in_pane === true || terminalKnown(s) || who?.pane === true || titlesTab(who) ? "agent" : "run",
       // It ran in the orchestrator's pane (the snapshot's flag, else the day log's).
       orchestrator: Boolean(who ? who.orch : s?.orchestrator),
       now: nowState,
@@ -281,19 +282,16 @@ export function fleetDay(day, sessions, cards, now, tz, faceOf = null) {
     byId.set(id, run);
   }
   // A PR or a red CI run on a branch belongs to the session working there:
-  // the latest to have started by then, else the first to start after.
+  // the latest to have started by then, else the first to start after. One whose
+  // own branch it is comes before one whose subagent worked there, the rule of
+  // agent_on in fleet/ci_watch.py.
   const loose = [];
-  const onBranch = new Map();
-  for (const a of agents) {
-    if (!a.repo || !a.branch) continue;
-    const key = `${a.repo}\u0000${a.branch}`;
-    if (!onBranch.has(key)) onBranch.set(key, []);
-    onBranch.get(key).push(a);
-  }
-  for (const list of onBranch.values()) list.sort((x, y) => x.segments[0].start - y.segments[0].start);
+  const byStart = [...agents].sort((x, y) => x.segments[0].start - y.segments[0].start);
+  const isOn = (repo, branch) => (p) => p.repo === repo && p.branch === branch;
   for (const [t, kind, repo, branch, pr] of day?.branch_ships ?? []) {
     if (!["pr_open", "pr_merge", "ci_red"].includes(kind)) continue;
-    const list = onBranch.get(`${repo}\u0000${branch}`) ?? [];
+    const own = byStart.filter(isOn(repo, branch));
+    const list = own.length ? own : byStart.filter((a) => a.helperPlaces?.some(isOn(repo, branch)));
     const on = list.findLast((a) => a.segments[0].start <= t) ?? list[0];
     const ev = { at: t, kind, label: repo, pr: pr ?? null };
     if (on) on.events.push(ev);
@@ -478,7 +476,7 @@ export function at(fd, t) {
 }
 
 /**
- * The words over Today for `window` ({start, end}, epoch seconds) in `tz`:
+ * The words over the Timeline for `window` ({start, end}, epoch seconds) in `tz`:
  * the last 24 hours now, or the span a replay shows, with weekdays when it
  * crosses midnight, so it always reads forward.
  */

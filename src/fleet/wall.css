@@ -88,6 +88,8 @@
   --band-gold: #c9a24a; /* a medallion's light */
   --heading: #e8c27a; /* a section's name on the settings page */
   --ivory: #f3ead7;
+  --hall: #4b2916; /* the orchestrator's own ground: palette.js hallOf, copper here and the seed's own hue in a tinted palette */
+  --hall-needs: color-mix(in oklab, var(--fill-needs) 45%, var(--text)); /* an ask's words there */
   --working-ink: #000000; /* on --tone-working */
   --pill-mix: white; /* a pill's word: its tone lifted toward the ground's opposite */
   --glow-alpha: 62%;
@@ -119,6 +121,10 @@
   --band-h: 0px; /* no band */
 }
 [data-density="compact"] .card::before { border-radius: 13px; }
+
+/* The app's narrowest windows (420 px at the least) give their sides to the cards, 396 px of them, so a figure and its
+   text both fit the one card. The share is of the box the wall is in, so a scrollbar comes out of the sides too. */
+:root:not(.served) { --wall-pad: clamp(var(--space-1), (100% - 396px) / 2, var(--space-9)); }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -196,8 +202,6 @@ html, body { background: var(--wall-bg); color: var(--text); font: 14px/1.45 var
 /* At the window's narrowest (420 px) the density choice and + New session take a line of their own. */
 @media (max-width: 480px) {
   .bar { flex-wrap: wrap; }
-  /* Two rows of panels whether the gear is there or not, so it costs the bar no height. */
-  .tools { max-width: 220px; }
   /* The right group takes its own line and the gear its foot and right end,
      beside + New session. */
   .bar-right { flex: 1 1 100%; }
@@ -205,19 +209,48 @@ html, body { background: var(--wall-bg); color: var(--text); font: 14px/1.45 var
 }
 /* The tally and what needs a look: CI or Fleet when not ok, a wrap-up in progress. */
 .lead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; margin-right: auto; min-width: 0; }
-/* The bar's right: the panels, + New session and the view settings behind one gear.
+/* The bar's right: Split and Ledger, + New session and the view settings behind one gear.
    At the bar's foot, so when the lead wraps to two lines the gear's menu still opens below the bar. */
 .bar-right { order: 2; display: flex; align-items: center; align-self: flex-end; gap: var(--space-5); }
-/* Beside the terminal (954 px of a 1920 screen) the bar's left takes two lines, so its right does too:
-   Split, Ledger and Wrap up… on one line beside the counts, + New session and the gear under them. */
-@media (480px < width < 1080px) {
-  .bar-right:has(#new-session:not([hidden])) { display: grid; grid-template-columns: 1fr auto; align-content: space-between; align-self: stretch; flex: none; gap: var(--space-3) var(--space-5); }
-  .bar-right:has(#new-session:not([hidden])) .tools { grid-column: 1 / -1; flex-wrap: nowrap; justify-content: flex-end; }
-  .bar-right .new-split { justify-self: end; }
+/* Open work, then More or what More would hold: one row of icons. */
+.bar-icons { display: flex; align-items: center; gap: 2px; }
+/* Split and Ledger: icons as large as the gear, each with its name in a tooltip and for a screen reader. */
+.tools { display: flex; align-items: center; gap: 2px; }
+button.bar-icon { position: relative; display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; background: none; border: 0; border-radius: 7px; color: var(--text-dim); }
+.bar-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+button.bar-icon:hover:not([aria-disabled="true"]) { color: var(--text); background: var(--button-hover); }
+button.bar-icon:is([aria-pressed="true"], [aria-expanded="true"]) { color: var(--text); background: var(--button-bg); box-shadow: inset 0 0 0 1px var(--text-dim); }
+@media (forced-colors: active) {
+  button.bar-icon:is([aria-pressed="true"], [aria-expanded="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
+  button.bar-icon > .bi-dot { forced-color-adjust: none; background: ButtonText; box-shadow: none; }
 }
-/* Split, Ledger and Wrap up… sit close together. */
-.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } /* 8 px rows: each button's 24 px hit area (4 px past it) stays its own */
+/* GitHub's mark is a filled shape, not a line drawing; its small mark says by its sign, not its colour, that the
+   counts are old (a clock) or some are missing (a question mark). */
+#work-open > svg { fill: currentColor; stroke: none; }
+.bi-mark { position: absolute; right: 1px; bottom: 1px; display: grid; place-items: center; width: 13px; height: 13px; border-radius: 50%; background: var(--wall-bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--text-dim); font: 700 9px/1 var(--font); }
+.bi-mark[hidden] { display: none; }
+.bi-mark svg { width: 13px; height: 13px; stroke-width: 1.4; }
+.bi-dot { position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--text); box-shadow: 0 0 0 2px var(--wall-bg); } /* something new; never amber, which means needs you */
+.bi-dot[hidden] { display: none; }
+.bi-mark[data-tone="stale"] { box-shadow: inset 0 0 0 1px var(--tone-needs); }
+/* What a narrow window has no room for goes under More (barfit.js picks). */
+.more-open svg { stroke-width: 3; }
+.bar:not([data-tuck="tools"], [data-tuck="all"], [data-tuck="news"]) .more-open,
+.bar:is([data-tuck="tools"], [data-tuck="all"], [data-tuck="news"]) .tools,
+.bar:is([data-tuck="all"], [data-tuck="news"]) .size-switch,
+.bar[data-tuck="news"] #whatsnew-open { display: none; }
 .tally { display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: baseline; color: var(--text-dim); }
+/* The room Open work's icon takes on Agents (clock.css has Streams'), so under Windows' own buttons no window gets a taller bar for it. */
+@media (width < 1440px) {
+  :root:not(.served) body:not(.streams-calm) .tally { column-gap: 16px; }
+}
+@media (1200px <= width < 1440px) {
+  :root:not(.served) body:not(.streams-calm) .bar { column-gap: 16px; }
+}
+@media (width < 800px) {
+  :root:not(.served) body:not(.streams-calm) :is(.bar, .lead, .tally) { column-gap: 10px; }
+  :root:not(.served) body:not(.streams-calm) .rooms-nav { column-gap: 8px; }
+}
 .tally b { font: 600 28px/1 var(--display); font-variant-numeric: tabular-nums; margin-right: 2px; color: var(--text-faint); }
 .tally .t-needs b { color: var(--tone-needs); }
 .tally .t-working b { color: var(--tone-working); }
@@ -227,8 +260,8 @@ html, body { background: var(--wall-bg); color: var(--text); font: 14px/1.45 var
 .new-split { display: inline-flex; align-items: stretch; flex: none; }
 #new-session { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 #new-session .ico:empty { display: none; }
-/* Under 1200 px "session" goes: the logo, the engine and the account stay, so the half-screen bar keeps its height. */
-@media (width < 1200px) { #new-session .ns-word { display: none; } }
+/* Under 1400 px "session" goes: the logo, the engine and the account stay, so the bar keeps to one row at 1280, and at 1360 with CI and Fleet in it. */
+@media (width < 1400px) { #new-session .ns-word { display: none; } }
 #new-session .ico, #new-kind .ico { width: 15px; height: 15px; display: inline-flex; }
 #new-session .ico svg, #new-kind .ico svg { width: 100%; height: 100%; display: block; }
 .mono { font: 600 10px/1 var(--font); letter-spacing: 0.04em; padding: 2px 4px; border: 1px solid currentColor; border-radius: 4px; }
@@ -292,27 +325,18 @@ html, body { background: var(--wall-bg); color: var(--text); font: 14px/1.45 var
 /* At the window's narrowest the panels take a line, the split button and the gear the next, never wrapped. */
 @media (max-width: 480px) {
   .bar-right { flex-wrap: wrap; row-gap: var(--space-3); }
-  .bar-right:has(#new-session:not([hidden])) .tools { flex: 1 1 100%; max-width: none; }
   .gear { align-self: center; }
   #new-menu { left: 8px; right: 8px; width: auto; }
   #new-menu .eng-fixrow, #new-menu .models, #new-menu .efforts, #new-menu .eng-actions { margin-left: 0; }
   #new-menu .room { grid-column: 2 / -1; grid-row: auto; text-align: left; }
   #new-menu .room b { display: inline; margin-right: 6px; }
 }
-/* Split with terminal: a toggle in the bar's tools, sized as Ledger so a
-   half-screen bar grows no taller. Pressed fills its box as well as
-   brightening, so the state is not colour alone. */
-#split { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 0 var(--space-4); font-size: 12.5px; line-height: 16px; color: var(--text-dim); }
-#split::before { content: ""; width: 8px; height: 8px; border: 1.5px solid currentColor; border-radius: 2px; }
-#split::after { content: ""; position: absolute; inset: -4px 0; }
-#split[aria-pressed="true"] { color: var(--text); border-color: var(--text-dim); }
-#split[aria-pressed="true"]::before { background: currentColor; }
 #theme-note { order: 1; color: var(--text-dim); font-size: 12.5px; }
 #theme-note:empty { display: none; }
-/* Ledger, Wrap up and the wrap-up bar's buttons share one short height, so a wrapped bar grows no taller; the
-   hit area reaches 3 px past each border edge, 24 px in all (WCAG 2.2, 2.5.8). */
-#ledger-open, #wrapup-open, .wrapup-bar button { position: relative; padding: 0 var(--space-5); font-size: 12.5px; line-height: 16px; }
-#ledger-open::after, #wrapup-open::after, .wrapup-bar button::after { content: ""; position: absolute; inset: -4px 0; }
+/* The wrap-up bar's buttons are short, so a wrapped bar grows no taller; the hit area reaches 3 px past each border
+   edge, 24 px in all (WCAG 2.2, 2.5.8). */
+.wrapup-bar button { position: relative; padding: 0 var(--space-5); font-size: 12.5px; line-height: 16px; }
+.wrapup-bar button::after { content: ""; position: absolute; inset: -4px 0; }
 /* While a wrap-up is shown: "4 of 6 ready", Safe to restart once all are, and its buttons. */
 .wrapup-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--space-5); color: var(--text-dim); font-size: 12.5px; }
 .wrapup-count { font-variant-numeric: tabular-nums; }
@@ -359,6 +383,11 @@ button:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px
   padding: var(--card-gap) var(--wall-pad) var(--wall-pad);
   container: wall / inline-size; /* card-width rules below query the wall, not the window */
 }
+/* Auto's fit (cardfit.js) sets how many columns: never narrower than --card-min, so while an edge
+   is dragged, before the next look, a column drops out and no card runs past the window. */
+.wall[data-cols] {
+  grid-template-columns: repeat(auto-fill, minmax(max(min(var(--card-min), 100%), (100% - (var(--cols) - 1) * var(--card-gap)) / var(--cols) - 0.5px), 1fr));
+}
 /* Comfortable rows leave room for the figures that break the frame, each row as much as its own
    figures rise past its top and 8 px clear (#877): a row of slim busts sits closer than a row of
    standing figures. Grid has one row gap for every row, so wall.js (rowlift.js) measures each row
@@ -376,6 +405,8 @@ button:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px
 .empty .keeper {
   width: clamp(160px, 30vh, 280px);
   aspect-ratio: 1;
+  object-fit: cover; /* a portrait on the workers' tall canvas shows head to waist */
+  object-position: top;
   -webkit-mask-image: radial-gradient(closest-side, #000 72%, transparent);
   mask-image: radial-gradient(closest-side, #000 72%, transparent);
 }
@@ -395,6 +426,8 @@ button:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px
   --on-card: var(--accent); /* the character on the card's own surface; the light scheme deepens it (model.js accentLight) */
   --edge: var(--on-card, var(--card-line)); /* the character's colour; an exception's takes over */
   --badge-ring: var(--card-bg);
+  --fig: 172px; /* a seated figure breaks the frame: 52 px over the card's top edge, 8 px clear of the row above */
+  --fig-left: -6px;
   position: relative;
   isolation: isolate; /* the waves sit behind the card's text, above its fill */
   display: flex;
@@ -450,7 +483,7 @@ button:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px
 /* At a glance: one line says what the card is doing (its latest
    reply). The relay prompt, the other repos, the receipt and "updated" wait
    for Full text or the Ledger; the crew line stays for screen readers, as
-   the ring's own title explains the arcs on hover. What a guardrail turned
+   the ring's own tooltip explains the arcs on hover. What a guardrail turned
    down, and telemetry that was missed, are exceptions: their marks stay. */
 .card:not(.open-text) .said p.prompt,
 .card:not(.open-text) .also,
@@ -463,17 +496,13 @@ button:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px
    latest reply on one line (with its play button) and its actions. */
 .card.slim:not(.open-text) .ask { display: none; }
 .card.slim:not(.open-text) .said p.reply { -webkit-line-clamp: 1; }
-.wall:not([data-density="compact"]) .card.slim { --band-h: 72px; }
-.wall:not([data-density="compact"]) .card.slim header { --fig: 84px; --fig-left: 4px; --fade-from: 60px; --fade-to: 96px; padding-left: 104px; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name pill" "task task"; column-gap: var(--space-3); }
-/* The slim band puts the name in the pill's row, so the pill joins the grid
-   there (a long name ellipsizes before it) at the corner it rides elsewhere. */
-.wall:not([data-density="compact"]) .card.slim .pill { position: static; grid-area: pill; align-self: center; margin-right: calc(var(--space-6) - var(--space-8)); }
-.wall:not([data-density="compact"]) .card.has-menu.slim .pill { margin-right: calc(var(--space-3) + 24px + var(--space-2) - var(--space-8)); }
+.wall:not([data-density="compact"]) .card.slim { --band-h: 72px; --fig: 84px; --fig-left: 4px; }
+.wall:not([data-density="compact"]) .card.slim header { --fade-from: 60px; --fade-to: 96px; padding-left: 104px; grid-template-areas: "name" "task"; }
 .wall:not([data-density="compact"]) .card.slim :is(.epithet, .marks) { display: none; }
 .wall:not([data-density="compact"]) .card.slim .stage { background: var(--grain); }
 
 /* The actions menu button: three dots in the band's top right corner, a 24 px
-   target on the pill's row, so it adds no height. The pill steps left of it. */
+   target on the name's row, so it adds no height. */
 button.menu {
   grid-area: menu;
   position: absolute;
@@ -494,16 +523,12 @@ button.menu {
 }
 button.menu:hover:not([aria-disabled="true"]), button.menu[aria-expanded="true"] { background: var(--button-bg); color: var(--text); }
 button.menu svg { width: 16px; height: 16px; fill: currentColor; }
-.card.has-menu .pill { right: calc(var(--space-3) + 24px + var(--space-2)); }
 
 /* The header band: the character arriving. Their figure stands on the band's
    foot and breaks its top edge, lit from behind in their colour over a dark,
-   grained stage; the name, the epithet and the task make the nameplate, and
-   the pill rides the corner. Past the figure only --under-text of the light
+   grained stage; the name, the epithet and the task make the nameplate. Past the figure only --under-text of the light
    reaches the text, so it reads at 4.5:1 in every light (fleet-style test). */
 .card header {
-  --fig: 172px; /* breaks the frame: 52 px over the card's top edge, 8 px clear of the row above */
-  --fig-left: -6px;
   --rays-x: 82px; /* where the light comes from: behind the figure's middle (a stand sets its own) */
   --fade-to: calc(var(--rays-x) + 73px);
   --fade-from: max(var(--rays-x), calc(var(--fade-to) - 40px)); /* full light at least where the rays start */
@@ -585,7 +610,8 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 .herald-epithet:empty { display: none; }
 .wall:not([data-density="compact"]) .card.slim .herald { left: 104px; }
 .wall:not([data-density="compact"]) .card.slim .herald-name { font-size: 22px; }
-/* The figure is the button that opens the full portrait. */
+/* The figure is the button that opens the full portrait. It is the card's own child, beside the
+   header, so a worker's can run from the band to the card's foot. */
 .look {
   display: block;
   padding: 0;
@@ -599,7 +625,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   position: absolute;
   z-index: 1;
   left: var(--fig-left);
-  bottom: 0;
+  top: calc(var(--band-h) - 2px - var(--fig)); /* its feet on the band's line */
   width: var(--fig);
   height: var(--fig);
 }
@@ -628,6 +654,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 .aura { display: contents; }
 .has-figure .portrait .ring,
 .has-figure .portrait .face { display: none; }
+.wall:not([data-density="compact"]) .has-figure .portrait .more { display: none; } /* the plinth's marks count them (#824: it sat on the art) */
 .card:not(.has-figure) .portrait { position: absolute; left: 29px; top: 20px; }
 .card:not(.has-figure) .look { position: absolute; z-index: 1; left: 29px; top: 20px; width: var(--wall-face); height: var(--wall-face); border-radius: 50%; }
 /* A slim band (72 px) has no room for the full portrait: a theme with no
@@ -666,18 +693,26 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
    gap between columns, never cut by the card. The nameplate and the card's text start past
    what it takes. Its art draws over the cards and lane names before it (a later card paints
    later) and takes no clicks: the button that opens the portrait covers only its part inside
-   the card. The card is at least as tall as that part, borders included, so the figure never
-   hangs into the row below; a taller card leaves the figure's faded foot above its own. Every stand fades at its
-   cut edges in its own pixels, so no mask or filter runs on a loop's frames. A slim (done or
+   the card. Every worker stands at one size (#824): --stand-w comes from the wall's width alone, so
+   cards of any width or height show the same scale. The art hangs from the top of its card, runs
+   past the card's foot and is cut there; no figure is ever stretched to a tall card. The
+   orchestrator's figure, and any loop, is whole instead: his card is at least as tall as it, borders
+   included. No mask or filter runs on a loop's frames. A slim (done or
    dim) card and Compact keep the half figure or the round portrait, and the loop rests there
    (idle.js plays only a loop on screen). */
+/* A length, not text: its cqi is the wall's, worked out on the card, wherever below it is read. */
+@property --stand-w { syntax: "<length>"; inherits: true; initial-value: 220px; }
+@property --art-w { syntax: "<length>"; inherits: true; initial-value: 220px; }
 .wall:not([data-density="compact"]) > * {
-  --stand-w: 220px; /* the column: the narrowest card (--card-min, 420 px) keeps 180 px for its text */
+  /* The column: a --card-min card (420 px) keeps 180 px for its text, a narrower wall gives the figure
+     half its one card, and under the app's narrowest window (420 px) the text keeps its room first. */
+  --stand-w: min(220px, 53cqi, 100cqi - 186px);
   --stand-out: 10px; /* past the padding edge: clear of the next card, its focus outline and its needs-you ring */
-  --stand-over: 52px; /* 8 px clear of the row above */
+  --stand-over: calc(var(--stand-w) * 13 / 55); /* 52 px at 220, so a figure's eyes keep their place on the band; 8 px clear of the row above */
   --stand-in: calc(var(--stand-w) - var(--stand-out));
   --stand-h: calc(var(--stand-w) / var(--stand-a, 1));
 }
+.wall:not([data-density="compact"]) > .card.orchestrator { --stand-w: 220px; --stand-over: 52px; }
 /* The hero is the orchestrator's card, first on the wall whatever the sort (rooms.js pinFirst,
    #951). When the comfortable wall has room (wall.js showDensity) he stands 350 px wide, across
    two columns so the nameplate keeps its room and workers fill the rest of his row. */
@@ -687,22 +722,37 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 }
 /* Above status lanes the row is his own, at any width: no worker could sit beside him. */
 .wall[data-lanes] > .card.orchestrator { grid-column: 1 / -1; --least-h: var(--worker-h, 0px); min-height: var(--least-h); }
+/* In the app his picture is as tall as a worker's (#1186): --art-w is its width, past the column his words leave it (--stand-w)
+   where that is too narrow; cardfit.js leadCell reckons the same for the cards that fill the window. His head stays in the column. */
+:root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) {
+  --head-to: calc(var(--stand-hx) + 0.1);
+  --art-w: max(var(--stand-w), min(min(220px, 53cqi, 100cqi - 186px) * 16 / 9 * var(--stand-a), (var(--stand-w) + 12px) / var(--head-to)));
+  --art-out: max(var(--stand-out), var(--art-w) * var(--head-to) - var(--stand-w) + 8px);
+  --stand-h: calc(var(--art-w) / var(--stand-a));
+  --says-x: calc(var(--stand-in) + 6px + var(--art-out)); /* where his words begin, in the picture: the ring ends there (.portrait) */
+  --says-y: calc(var(--space-2) + var(--stand-over));
+}
+/* A card wider than theirs has the room to show all of him beside his words: it stays as it was (two columns, below, too). */
+@container wall (min-width: 856px) {
+  :root:not(.served) .wall:is([data-lanes], [data-hero="tall"]):not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) { --art-w: var(--stand-w); --art-out: var(--stand-out); }
+}
 /* Every card keeps its own height, none stretched empty to a taller row-mate (#821), and leaves
    above it its row's lift (#877, the rule on .wall above). */
 .wall:not([data-density="compact"]) > .card { align-self: start; margin-top: var(--row-lift, calc(var(--fig-over) - var(--card-gap))); }
-/* One column: the card is the wall's width, and the figure leaves its text 200 px of it. */
+/* One column: the card is the wall's width, and the orchestrator's figure leaves its text 200 px of it. */
 @container wall (max-width: 855.98px) {
-  .wall:not([data-density="compact"]) > * { --stand-w: min(220px, 100cqi - 200px); }
+  .wall:not([data-density="compact"]) > .card.orchestrator { --stand-w: min(220px, 100cqi - 200px); }
   .wall[data-hero="tall"]:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { --stand-w: min(350px, 100cqi - 200px); }
 }
 /* Two columns (the split view): the orchestrator's card is a row of its own above the workers,
    never shorter than the tallest of them (--worker-h, rowlift.js). His figure is the tall one
-   whatever they are doing, so his text never moves with their state, and the loop's 1x copy
-   serves (idle.js). His epithet, his chips and his summary show whole. */
+   whatever they are doing, so his text never moves with their state (above status lanes it grows
+   with his row, cards.css), and the loop's 1x copy serves (idle.js). His epithet, his chips and his summary show whole. */
 @container wall (min-width: 856px) and (max-width: 1291.98px) {
   .wall:not([data-density="compact"]) > .card.orchestrator { grid-column: 1 / -1; --least-h: var(--worker-h, 0px); min-height: var(--least-h); }
   .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) { --stand-w: 350px; }
-  /* No taller a line than a worker's 21 px name, so its box stays clear of the pill above it. */
+  :root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) { --art-w: var(--stand-w); --art-out: var(--stand-out); }
+  /* No taller a line than a worker's band gives a name. */
   .wall:not([data-density="compact"]) .card.orchestrator .name { font-size: 24px; line-height: 1; }
   .wall:not([data-density="compact"]) .card.orchestrator.has-stand:not(.slim) header { grid-template-columns: max-content minmax(0, 1fr); }
   .wall:not([data-density="compact"]) .card.orchestrator.has-stand:not(.slim) .marks:not(:empty) { justify-self: start; }
@@ -713,7 +763,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 }
 /* The same in Compact, whose gaps are 12 px: a larger portrait, and the epithet between his name and his task. */
 @container wall (min-width: 852px) and (max-width: 1283.98px) {
-  .wall[data-density="compact"] > .card.orchestrator {
+  .wall[data-density="compact"]:not([data-fit]) > .card.orchestrator {
     --wall-face: 84px;
     grid-column: 1 / -1;
     min-height: var(--worker-h, 0px);
@@ -727,16 +777,56 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
       "said said said said said"
       "menu note note note note";
   }
-  .wall[data-density="compact"] .card.orchestrator .name { font-size: 20px; align-self: end; }
-  .wall[data-density="compact"] .card.orchestrator .epithet:not([hidden]) { display: flex; margin-left: var(--head-gap); color: var(--text-dim); }
-  .wall[data-density="compact"] .card.orchestrator .herald { grid-row: 1 / 4; }
-  .wall[data-density="compact"] .card.orchestrator:not(.open-text) .said p.reply { -webkit-line-clamp: 4; }
+  /* The phone server's page at this width: the same, with its own row of buttons under the foot (#967). */
+  .served .wall[data-density="compact"]:not([data-fit]) > .card.orchestrator {
+    grid-template-rows: auto auto auto auto auto 1fr auto auto;
+    grid-template-areas:
+      "face name pill clear jump"
+      "face epithet epithet epithet epithet"
+      "face task task task task"
+      "meta meta meta meta meta"
+      "ask ask ask ask ask"
+      "said said said said said"
+      "menu note note note note"
+      "remote remote remote remote remote";
+  }
+  .wall[data-density="compact"]:not([data-fit]) .card.orchestrator .name { font-size: 20px; align-self: end; }
+  .wall[data-density="compact"]:not([data-fit]) .card.orchestrator .epithet:not([hidden]) { display: flex; margin-left: var(--head-gap); color: var(--text-dim); }
+  .wall[data-density="compact"]:not([data-fit]) .card.orchestrator .herald { grid-row: 1 / 4; }
+  .wall[data-density="compact"]:not([data-fit]) .card.orchestrator:not(.open-text) .said p.reply { -webkit-line-clamp: 4; }
 }
+/* A card with more to show than its figure is deep gives up rows until it fits (tight.js, by measure).
+   1: the reply. An ask or an error drops its words, which a screen reader still reads, and its Play button, if it has one, sits on their own line. */
+.card[data-tight] .said p.reply { -webkit-line-clamp: 1; }
+.card[data-tight]:is(.asking, .tone-error) .reply,
+.card[data-tight].asking .said:not(:has(.play:not([hidden]))),
+.card[data-tight].tone-error .reply-line:not(:has(.play:not([hidden]))) { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.wall:not([data-density="compact"]) > .card[data-tight].asking:has(.play:not([hidden])) .ask { padding-right: 36px; }
+.card[data-tight].asking .said { flex: none; justify-items: end; margin: calc(-28px - var(--card-rows)) 4px 4px 0; pointer-events: none; }
+.card[data-tight].asking .play { pointer-events: auto; }
+.card[data-tight].tone-error:not(.asking):has(.play:not([hidden])) .error { padding-right: 32px; }
+.card[data-tight].tone-error:not(.asking) :is(.error, .reply-line) { grid-row: 2; grid-column: 1; }
+.card[data-tight].tone-error:not(.asking) .reply-line { z-index: 1; justify-self: end; }
+/* 2: the labels and the wrap-up's line keep to one row (its tooltip holds it all), and gives way to a note, which soon goes. */
+.card[data-tight~="2"] .wrapup { -webkit-line-clamp: 1; }
+:root:not(.served) .wall:not([data-density="compact"]) .card[data-tight~="2"] .where { height: 24px; } /* whatever is on it, or a form given up there would ask tight.js to measure again */
+.card[data-tight~="2"]:has(.note:not(:empty), .ending:not([hidden])) .wrapup { display: none; }
+/* 3: the repo and branch, but never while one holds the focus (tight.js): a pressed name answers with a note. */
+.card[data-tight~="3"]:not([data-keeps-where]) .where { display: none; }
+/* 4: one line of the ask or the error; the pill still says which it is, and the tooltip holds it all. "In Needs you" (layout D) keeps a line of its own. */
+.card[data-tight~="4"] .said .error { -webkit-line-clamp: 1; }
+.wall:not([data-density="compact"]) .card.has-stand[data-tight~="4"]:not(.slim) .ask .ask-lead { flex: 1 1 4ch; }
+.wall:not([data-density="compact"]) .card.has-stand[data-tight~="4"]:not(.slim) .ask .ask-keep { max-width: calc(100% - 4ch - 18px - 2 * var(--space-3)); white-space: nowrap; }
+.wall:not([data-density="compact"]) .card.has-stand[data-tight~="4"]:not(.slim) .ask .ask-keep wbr { display: none; }
+/* 5: two lines of the note; its tooltip holds it all. */
+.card[data-tight~="5"] .note:not(:empty) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 /* The card's text starts past the figure; the band still spans the card. */
 .wall:not([data-density="compact"]) > .card.has-stand:not(.slim) {
   --text-from: calc(var(--stand-in) + var(--space-3));
-  min-height: max(var(--stand-h) - var(--stand-over) + 4px, var(--least-h, 0px)); /* border-box: and the widest borders, 2 px */
   padding-left: var(--text-from);
+}
+.wall:not([data-density="compact"]) > .card.has-stand:is(.orchestrator, .has-loop):not(.slim) {
+  min-height: max(var(--stand-h) - var(--stand-over) + 4px, var(--least-h, 0px)); /* border-box: and the widest borders, 2 px */
 }
 /* The nameplate past the figure; the crew marks step off the portrait to the epithet's end. */
 .wall:not([data-density="compact"]) .card.has-stand:not(.slim) header {
@@ -760,11 +850,8 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
 }
 .wall:not([data-density="compact"]) .card.has-stand:not(.slim) .marks:not(:empty) { height: 15px; } /* the epithet's line: the nameplate keeps its height */
 .wall:not([data-density="compact"]) .card.has-stand:not(.slim) .marks svg { width: 15px; height: 9px; flex: none; }
-/* The pill keeps to the text's column, its label giving way first: it never reaches the figure. */
-.wall:not([data-density="compact"]) .card.has-stand:not(.slim) .pill { max-width: calc(100% - var(--text-from) - var(--space-6)); }
-.wall:not([data-density="compact"]) .card.has-stand.has-menu:not(.slim) .pill { max-width: calc(100% - var(--text-from) - var(--space-3) - 24px - var(--space-2)); }
+/* The state's label gives way before the buttons beside it. */
 .wall:not([data-density="compact"]) .card.has-stand:not(.slim) .pill :is(.label, .age) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.wall:not([data-density="compact"]) .card.has-stand:not(.slim) .pill .age { flex-shrink: 100000; } /* the time gives way before the label */
 /* A needs-you line beside the figure wraps when it must: the tool's own name takes a line of its
    own, the line's whole width, once it and eight characters of lead no longer fit beside the mark.
    The lead keeps the ellipsis. */
@@ -792,6 +879,21 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   height: var(--stand-h);
   pointer-events: none; /* art, not a target: the button beneath takes the click */
 }
+/* A worker's button runs to the card's foot, which cuts the art: its light and shadow keep their room on the other three sides. */
+.wall:not([data-density="compact"]) .card.has-stand:not(.slim, .orchestrator, .has-loop) .look {
+  bottom: 0;
+  height: auto;
+  clip-path: inset(-140px -40px 0); /* the room an arriving figure leaps into (figure-arrive) */
+  /* The same, round the card's own corner: what stands out past its left side tapers in to it. */
+  clip-path: shape(from -40px -140px, hline to calc(100% + 40px), vline to 100%, hline to 13px, arc to 0 calc(100% - 13px) of 13px cw, line to -40px calc(100% - 73px), close);
+  contain: layout; /* the cut part of the figure is ink, not height: the page never scrolls for it */
+}
+.wall:not([data-density="compact"]) .card.has-stand:not(.slim, .orchestrator, .has-loop) .look:focus-visible { outline-offset: -2px; } /* inside the cut */
+/* A card taller than its figure (Full text open; no step made it fit) shows the art's foot: it fades there, never a straight cut (tight.js marks it). */
+.wall:not([data-density="compact"]) .card.has-stand[data-past]:not(.slim, .orchestrator, .has-loop) .figure {
+  -webkit-mask-image: linear-gradient(#000 86%, transparent);
+  mask-image: linear-gradient(#000 86%, transparent);
+}
 .wall:not([data-density="compact"]) .card.has-stand.has-loop:not(.slim) .figure { display: none; }
 .wall:not([data-density="compact"]) .card.has-stand.has-loop:not(.slim) video.loop { display: block; }
 /* The waves rise behind the head, in a box that is the figure's. */
@@ -800,11 +902,30 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
   left: calc(-1 * var(--stand-out));
   top: calc(-1 * var(--stand-over));
   width: var(--stand-w);
-  height: var(--stand-h);
+  height: calc(var(--stand-hy) * var(--stand-h) + var(--wall-face)); /* the head and its waves, never past the card's foot */
 }
 .wall:not([data-density="compact"]) .card.has-stand:not(.slim) .portrait {
   left: calc(var(--stand-hx) * var(--stand-w) - var(--wall-face) / 2);
   top: calc(var(--stand-hy) * var(--stand-h) - var(--wall-face) / 2);
+}
+:root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) :is(.figure, video.loop, .aura) { left: calc(-1 * var(--art-out)); width: var(--art-w); }
+:root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) header { position: static; isolation: auto; } /* its words over the art, its portrait and band under it */
+:root:not(.served) .wall:not([data-density="compact"], [data-placed]) > .card.orchestrator.has-stand:not(.slim) .herald { top: var(--space-4); bottom: auto; } /* so the arrival's banner hangs from the card, over the nameplate */
+/* The ring that says he speaks, round his head as an 80 px one is in a 220 px figure, its loudest waves (52/80 of it from the middle) no higher
+   than the picture. It ends where his words begin (--says-x and --says-y, in the picture): what is right of the one and under the other is cut out of it. */
+:root:not(.served) .wall:not([data-density="compact"]):is([data-placed="grown"], :not([data-placed])) > .card.orchestrator.has-stand:not(.slim) .portrait {
+  --mid: calc(var(--stand-hx) * var(--art-w)); /* his face, in the picture */
+  --ring-w: min(max(var(--wall-face), var(--art-w) * 4 / 11), var(--stand-hy) * var(--stand-h) / 0.65);
+  left: calc(var(--mid) - var(--ring-w) / 2);
+  top: calc(var(--stand-hy) * var(--stand-h) - var(--ring-w) / 2);
+  width: var(--ring-w);
+  height: var(--ring-w);
+}
+:root:not(.served) .wall:not([data-density="compact"]):is([data-placed="grown"], :not([data-placed])) > .card.orchestrator.has-stand:not(.slim) .portrait .waves {
+  --reach: calc(var(--ring-w) * 12 / 80);
+  --cut-x: calc(var(--says-x) - var(--mid) + var(--ring-w) / 2 + var(--reach));
+  --cut-y: calc(var(--says-y) - var(--stand-hy) * var(--stand-h) + var(--ring-w) / 2 + var(--reach));
+  clip-path: polygon(0 0, 100% 0, 100% var(--cut-y), var(--cut-x) var(--cut-y), var(--cut-x) 100%, 0 100%);
 }
 /* A lane that starts with such a card names itself past the figure, which rises beside it. */
 .wall:not([data-density="compact"]) > .lane-head:has(+ .card.has-stand:not(.slim)) { padding-left: calc(var(--stand-in) + var(--space-3)); }
@@ -813,8 +934,24 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
    so smoke could never take the letters' contrast (idle_loop's text_reads measures what
    touches them). */
 .wall:not([data-density="compact"]) .card.has-loop:not(.slim) header { background: var(--plate-bg); }
-.wall:not([data-density="compact"]) .card.has-loop:not(.slim) header :is(.name, .epithet, .task) {
-  --ring: var(--plate-bg);
+.wall:not([data-density="compact"]) .card.has-loop:not(.slim) header :is(.name, .epithet, .task) { --ring: var(--plate-bg); }
+/* The orchestrator's picture is as tall as his card, on the phone (#1155) and in the app (#1186), so what stands beside him in it (smoke,
+   an anvil) passes behind his words: they lie over it, each letter in the same ring, on --veil of the card's own colour. What is drawn, not
+   written, has the ring too: the small icons, and the edge round a chip. The sign beside a question has one of its own. */
+:root:not(.served) .wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) .crest { position: relative; z-index: 2; }
+.wall { --veil: 46%; }
+:root[data-scheme="light"] .wall { --veil: 76%; }
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > :is(.meta, .ask, .said, .wrapup),
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > header > .herald { --ring: var(--over-art, var(--card-bg)); }
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .ask svg { text-shadow: none; }
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta svg { filter: drop-shadow(0 0 1px var(--ring)) drop-shadow(0 0 1px var(--ring)) drop-shadow(0 0 1px var(--ring)); }
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta :is(.acct, .browser-chip),
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta a.branch::before { box-shadow: 0 0 0 1px var(--ring), inset 0 0 0 1px var(--ring); }
+.wall:not([data-density="compact"]) .card.has-loop:not(.slim) header :is(.name, .epithet, .task),
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > :is(.ask, .said, .wrapup),
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > header > .herald > *,
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta,
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta > :is(:not(.crew-line), .open-text .crew-line) { /* .meta has no box of its own but on the phone; the crew's line is for a screen reader alone, out of the flow */
   position: relative;
   z-index: 2;
   text-shadow:
@@ -822,6 +959,7 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
     1px 0 0 var(--ring), -1px 1px 0 var(--ring), 0 1px 0 var(--ring), 1px 1px 0 var(--ring),
     0 0 4px var(--ring), 0 0 9px var(--ring);
 }
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand[data-tight].asking:not(.slim) > .said:not(:has(.play:not([hidden]))) { position: absolute; } /* given up for the ask (above): for a screen reader alone */
 video.loop { display: none; }
 
 /* The ring: the session's background crew, one segment per subagent (solid)
@@ -874,10 +1012,6 @@ video.loop { display: none; }
 .task { grid-area: task; align-self: start; min-width: 0; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
 
 .pill {
-  position: absolute;
-  z-index: 3;
-  top: var(--space-4);
-  right: var(--space-6);
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -899,9 +1033,24 @@ video.loop { display: none; }
 .card .badge.tone-working .shape, .card .tone-working .badge .shape { fill: var(--tone-working); }
 .card .badge.tone-working .ink, .card .tone-working .badge .ink { fill: var(--working-ink); }
 
-/* One line in either density; a long place cuts short and its title holds all of it. */
+/* One line on a compact card; a long place cuts short and its tooltip holds all of it. */
 .where { display: flex; align-items: center; gap: 6px 10px; min-width: 0; overflow: hidden; white-space: nowrap; }
-/* A touch screen has no hover for the title: a full card on the phone wall wraps instead. */
+/* A full card takes two, and one when it is tight (tight.js): the repo and its marks, then the branch and the account.
+   What needs one more is left out whole, never cut to a sliver. */
+:root:not(.served) .wall:not([data-density="compact"]) .where { flex-wrap: wrap; align-content: start; max-height: 54px; }
+:root:not(.served) .wall:not([data-density="compact"]) .where > :is(.branch, .acct, .browser-chip) { box-sizing: border-box; height: 24px; } /* whole, so two lines and the 6 px between them are 54 */
+:root:not(.served) .wall:not([data-density="compact"]) .repo { min-height: 1lh; max-width: calc(100% - (var(--engine-mark, 1) + var(--gh-mark, 1) + var(--acct-mark, 0)) * (14px + 10px)); } /* the marks it has stay beside it; with no repo its line is as high, or a third would show an edge */
+/* An account goes up beside the repo's marks where the branch fills its line, and is its icon alone where its words have no room (accountfit.js). */
+.wall .where:has(.acct[data-up]) > :is(.branch, .browser-chip) { order: 1; }
+.wall .where > .acct[data-form="icon"] { flex: none; padding: 0; border: 0; } /* as tall as a chip */
+.wall .acct[data-form="icon"] svg { width: 14px; height: 14px; }
+.wall .acct[data-form="icon"] span { display: none; }
+.wall .acct[data-form="none"] { display: none; }
+.wall .where:has(> .acct[data-swap]:not([hidden])) > .engine-badge { position: absolute; clip-path: inset(50%); } /* the account has its place; a screen reader still says it */
+.where:is(:has(> .engine-badge[hidden]), :has(> .acct[data-swap]:not([hidden]))) { --engine-mark: 0; }
+.where:has(> .gh[hidden]) { --gh-mark: 0; }
+.where:has(> .acct[data-form="icon"][data-up]:not([hidden])) { --acct-mark: 1; }
+/* A touch screen has no hover for the tooltip: a full card on the phone wall wraps instead. */
 .served .wall:not([data-density="compact"]) .where { flex-wrap: wrap; white-space: normal; overflow-wrap: anywhere; }
 .repo { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .repo .wt { color: var(--text-dim); font-weight: 500; }
@@ -960,7 +1109,8 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
   padding: 5px 10px;
   border-radius: 8px;
   font-weight: 600;
-  background: color-mix(in oklab, var(--tone-needs) 14%, transparent);
+  --ask: color-mix(in oklab, var(--tone-needs) 14%, transparent);
+  background: var(--ask);
   color: color-mix(in oklab, var(--tone-needs) 75%, var(--pill-mix));
 }
 /* One line in either density. Cut short, it loses its middle: the lead takes
@@ -975,7 +1125,7 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 .ask .badge { width: 18px; height: 18px; }
 
 .error { color: var(--text-error); overflow-wrap: anywhere; }
-/* Two lines in either density; its title holds the rest. */
+/* Two lines in either density; its tooltip holds the rest. */
 .said .error {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -992,10 +1142,15 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
   overflow-wrap: anywhere;
 }
 .said p:empty { display: none; }
-/* What AJ asked is one line (its title holds the rest); the reply keeps two,
+/* What AJ asked is one line (its tooltip holds the rest); the reply keeps two,
    or one while the card asks or shows an error, since that is the news. */
 .card.asking .said p.reply,
 .said:has(.error:not([hidden])) p.reply { -webkit-line-clamp: 1; }
+/* Compact shares out the window's room to spare as more lines of the message (wall.js --more). */
+.wall[data-cols][data-density="compact"] .said p.reply { -webkit-line-clamp: calc(2 + var(--more, 0)); }
+.wall[data-cols][data-density="compact"] .card.asking .said p.reply,
+.wall[data-cols][data-density="compact"] .said:has(.error:not([hidden])) p.reply { -webkit-line-clamp: calc(1 + var(--more, 0)); }
+.wall[data-fit="brief"] .said p.reply { -webkit-line-clamp: calc(1 + var(--more, 0)); }
 .said p.prompt { -webkit-line-clamp: 1; color: var(--text-dim); padding-left: 10px; border-left: 2px solid var(--card-line); }
 .said .reply { color: var(--text); }
 .reply-line { display: flex; align-items: flex-start; gap: var(--space-3); min-width: 0; }
@@ -1061,10 +1216,11 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 .wall:not([data-density="compact"]) .actions .why { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .wall:not([data-density="compact"]) .actions:has(.ledger-line:not([hidden]) :is(.chip, .partial):not([hidden])) .why { display: none; }
 .wall:not([data-density="compact"]) .actions:has(.note:not(:empty), .ending:not([hidden])) .ledger-line { display: none; }
+.wall:not([data-density="compact"]) .actions .ending { flex-wrap: wrap; gap: var(--space-1) var(--space-3); min-width: 0; } /* Undo under the count, never over Open terminal */
+.wall:not([data-density="compact"]) .actions .ending-text { min-width: 0; overflow-wrap: anywhere; }
 .wall:not([data-density="compact"]) .actions .note:empty { margin-left: calc(-1 * var(--space-2)); } /* a silent note (a live region, kept) costs no gap */
 /* A character's mark on Open terminal: the button keeps an unmarked one's width (the 944 column has
-   no more), its left padding 4 px wider than its right, so the label sits 6 px past a 4 px mark
-   (4 past a 6 px). */
+   no more), its left padding 4 px wider than its right, so the label sits 6 px past the 4 px mark. */
 .wall:not([data-density="compact"]) .actions .jump[data-kind="accent"] { padding: 0 var(--space-2) 0 calc(2 * var(--space-3) - var(--space-2)); }
 .wall:not([data-density="compact"]) .actions .ledger-line { flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
 .wall:not([data-density="compact"]) .actions :is(.chip, .partial) { flex: 0 1 auto; min-width: 0; }
@@ -1090,35 +1246,135 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 }
 .wrapup[data-state="ready"] { color: var(--text-done); }
 
-/* The full portrait: a native modal dialog, centred over a dimmed wall,
-   the portrait at up to the window's height with its nameplate beneath. */
+/* The session view: a click on a card opens it over a dimmed wall. The figure stands the
+   view's whole height at the left; everything the card holds is at the right, uncut, and
+   scrolls there alone if it must, with its buttons always in sight. */
 #portrait {
-  --side: min(768px, calc(100vh - 150px), calc(100vw - 50px));
-  width: calc(var(--side) + 2px); /* the portrait and its border: content fills it, so only the backdrop is the dialog */
+  --view-h: min(860px, 100vh - 48px);
+  --figure-w: min(var(--view-h) * 9 / 16, 40vw); /* the first split: the workers' tall canvas, whole. viewsplit.js writes where it was slid to */
+  width: min(1240px, 100vw - 48px);
+  height: var(--view-h);
+  max-width: none;
+  max-height: none;
   margin: auto;
   padding: 0;
-  max-width: calc(100vw - 48px);
-  max-height: calc(100vh - 48px);
-  overflow: auto; /* a short window scrolls the caption into view */
+  overflow: hidden;
   color: var(--text);
-  background: var(--plate-bg);
+  background: var(--card-bg);
   border: 1px solid var(--band-line);
   border-radius: 14px;
+  transform-origin: 0 0; /* it grows from its card's corner (wall.js) */
 }
+#portrait[open] { display: grid; grid-template-columns: var(--figure-w) minmax(0, 1fr); }
+#portrait[data-bare] { grid-template-columns: minmax(0, 1fr); width: min(780px, 100vw - 48px); }
+#portrait[data-bare] .stands { display: none; }
 #portrait::backdrop { background: rgb(12 11 10 / 0.8); }
+#portrait[data-tone="needs"] { border: 2px solid var(--tone-needs); }
+#portrait[data-tone="error"] { border: 2px solid var(--tone-error); }
+#portrait .stands { min-height: 0; background: radial-gradient(90% 60% at 50% 32%, color-mix(in oklab, var(--accent-ink, var(--band-gold)) 26%, var(--card-bg)), var(--card-bg)); }
 #portrait .full[hidden] { display: none; }
-#portrait .full {
-  display: block;
-  width: 100%;
-  aspect-ratio: 1;
-  object-fit: contain;
-  background: var(--wall-bg);
+#portrait .full { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 0; }
+#portrait .view-grip { inset: 0 auto 0 calc(var(--figure-w) - 12px); width: 24px; } /* half over the picture, half in the words' own padding */
+#portrait .view-grip:not(:hover, :focus-visible)::after { width: 1px; background: var(--card-line); } /* at rest as quiet as a drawer's edge */
+@media (forced-colors: active) {
+  #portrait .view-grip:not(:hover, :focus-visible)::after { background: CanvasText; }
 }
-#portrait .caption { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-7); padding: var(--space-6) var(--space-8); border-top: 1px solid var(--band-line); }
-#portrait .caption > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-#portrait h2 { font: 700 clamp(16px, 4vh, 24px)/1.15 var(--title); letter-spacing: 0.04em; color: var(--ivory); }
-#portrait .epithet { color: var(--accent-ink, var(--ivory)); font: 600 13px/1.3 var(--font); letter-spacing: 0.06em; text-transform: uppercase; }
-#portrait .voice { color: var(--text-dim); font-size: 12.5px; }
+/* One of the two alone (#1189). The words: over the whole width, their lines longer and still in the middle. */
+#portrait[data-only] { grid-template-columns: minmax(0, 1fr); }
+#portrait[data-only="words"] .stands { display: none; }
+#portrait[data-only="words"] .view-text { padding-inline: max(var(--space-9) + var(--edge-tab), (100% - 60rem) / 2); }
+#portrait[data-only="words"] :is(.view-message, .view-prompt, .view-chat) { max-width: none; }
+#portrait[data-only="words"] .view-grip { left: 0; }
+/* The character: the whole of the picture, neither cut nor stretched, on its backdrop, over the buttons and a question that waits. */
+#portrait[data-only="figure"] { grid-template-rows: minmax(0, 1fr) auto; }
+#portrait[data-only="figure"] .stands { position: relative; display: grid; place-items: center; overflow: hidden; container-type: size; }
+#portrait[data-only="figure"] .full:not([hidden]) { position: relative; width: 100cqw; height: 100cqh; object-fit: contain; object-position: 50% 100%; }
+#portrait[data-only="figure"][data-scene] .stands::before { content: ""; position: absolute; inset: -120px; background: var(--scene) 50% / 100% 100%; filter: blur(72px); }
+#portrait[data-only="figure"][data-scene="plain"] .stands::before { background: var(--scene) 0 50% / 4000%; } /* a bit of its edge, over all */
+#portrait[data-only="figure"][data-scene] .full:not([hidden]) {
+  width: min(100cqw, 100cqh); height: min(100cqw, 100cqh);
+}
+#portrait[data-only="figure"][data-scene]:not([data-scene="plain"]) .full:not([hidden]) {
+  mask: linear-gradient(90deg, transparent, black 14% 86%, transparent), linear-gradient(transparent, black 6% 94%, transparent); mask-composite: intersect; /* raw-ok: a mask reads only the alpha */
+}
+#portrait[data-only="figure"] .view-text { flex: none; max-height: 30vh; padding-block: var(--space-6); }
+#portrait[data-only="figure"] :is(.view-head, .view-chat, .view-newest, .view-now > :not(.view-ask)), #portrait[data-only="figure"] .view-text:has(.view-ask[hidden]) { display: none; }
+#portrait[data-only="figure"] .view-grip { left: auto; right: 0; }
+/* What brings the other side back: a tab on the edge the line went to, as a shut drawer's. */
+#portrait .view-back {
+  position: absolute; z-index: 1; top: 50%; left: 0; translate: 0 -50%;
+  display: flex; align-items: center; justify-content: center;
+  width: var(--edge-tab); height: 128px; padding: var(--space-4) 0;
+  writing-mode: vertical-rl; font-size: 12px; border-left: 0; border-radius: 0 8px 8px 0;
+}
+#portrait .view-back[hidden], #portrait .view-hint[hidden] { display: none; }
+#portrait .view-back:focus-visible { outline-offset: -4px; }
+#portrait[data-only="figure"] .view-back { left: auto; right: 0; border-left: 1px solid var(--button-line); border-right: 0; border-radius: 8px 0 0 8px; }
+/* During a drag past a limit: what letting go does, and the side that would go. */
+#portrait .view-hint {
+  position: absolute; z-index: 1; top: 50%; left: calc(var(--figure-w) + var(--space-7)); translate: 0 -50%; pointer-events: none;
+  padding: var(--space-3) var(--space-6); border: 1px solid var(--card-line); border-radius: 999px; background: var(--card-bg); color: var(--text); font-weight: 600; white-space: nowrap;
+}
+#portrait[data-past="figure"] .view-hint { left: calc(var(--figure-w) - var(--space-7)); translate: -100% -50%; }
+:is(#portrait[data-going="words"] .stands, #portrait[data-going="figure"] .told) { position: relative; }
+:is(#portrait[data-going="words"] .stands, #portrait[data-going="figure"] .told)::after { content: ""; position: absolute; inset: 0; background: color-mix(in oklab, var(--card-bg) 65%, transparent); }
+#portrait .told { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#portrait .view-text { flex: 1; min-height: 0; overflow: auto; padding: var(--space-9) var(--space-9) var(--space-7); overflow-wrap: anywhere; outline-offset: -3px; }
+#portrait :is(.view-text, .view-head, .view-now, .view-chat) > * + * { margin-top: var(--space-7); }
+/* The conversation (#1172): who and what stay at the top, older messages scroll under them, and the current one fills the
+   height, so the view opens on it as it does without them. chatview.js keeps the place: the browser must not as well. */
+#portrait[data-chat] .view-text { overflow-anchor: none; padding-top: 0; scroll-padding-top: var(--head-h, 0px); }
+#portrait[data-chat] .view-head { position: sticky; z-index: 1; top: 0; padding: var(--space-9) 0 var(--space-5); background: var(--card-bg); }
+#portrait[data-chat] .view-head ~ * { margin-top: 0; padding-top: var(--space-3); }
+#portrait[data-chat] .view-now { display: flex; flex-direction: column; min-height: var(--now-h, 0); padding-top: 0; } /* a column keeps its first margin inside */
+#portrait[data-chat] .view-now > .view-ask { margin-top: var(--space-7); } /* the gap between two entries, as over the message: it goes up without moving */
+#portrait .view-chat { max-width: 72ch; font-size: 16px; } /* the current message's own size and width: it goes up here as it is */
+#portrait[data-chat] .view-text:focus-visible .view-head { background: linear-gradient(var(--card-bg) 0 0) 0 3px no-repeat; } /* the text's focus ring shows over it */
+#portrait .view-chat[hidden] { display: none; }
+#portrait .view-chat[data-start="true"]::before { content: "The conversation begins here."; color: var(--text-dim); font-size: 13px; }
+#portrait .chat-words { font-size: 16px; line-height: 1.6; }
+#portrait .chat-agent { contain: layout style; }
+#portrait .chat-you .chat-words { white-space: pre-wrap; }
+#portrait .chat-you { padding: var(--space-4) var(--space-6); border-radius: 8px; background: color-mix(in oklab, var(--text) 7%, transparent); }
+#portrait .chat-tools { color: var(--text-dim); font-size: 13px; }
+/* As quiet as the line of commands, until the pointer or the focus is on its answer. */
+#portrait .chat-copy { margin: var(--space-1) 0 0 calc(-1 * var(--space-3)); padding: var(--space-1) var(--space-3); min-height: 24px; border-color: transparent; background: none; color: var(--text-dim); font-size: 12.5px; }
+#portrait :is(.chat-agent:hover .chat-copy, .chat-copy:is(:hover, :focus-visible)) { border-color: var(--button-line); color: var(--text); }
+#portrait .view-newest { position: absolute; z-index: 2; right: var(--space-9); bottom: calc(100% + var(--space-4)); } /* over the text, at its foot */
+#portrait .view-newest[hidden] { display: none; }
+#portrait .caption { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-3) var(--space-8); }
+#portrait h2 { font: 700 clamp(26px, 3vw, 44px)/1.05 var(--title); letter-spacing: 0.02em; color: var(--ivory); }
+#portrait .epithet { margin-top: var(--space-1); color: var(--accent-ink, var(--ivory)); font-size: 15px; }
+#portrait .view-state { display: flex; align-items: center; gap: var(--space-3); font-weight: 600; font-size: 15px; font-variant-numeric: tabular-nums; }
+#portrait[data-tone="needs"] .view-state { padding: var(--space-2) var(--space-5); border-radius: 999px; background: var(--fill-needs); color: var(--needs-ink); }
+#portrait .view-state .badge { display: block; width: 18px; height: 18px; }
+#portrait .view-task { font-size: clamp(18px, 1.6vw, 24px); line-height: 1.3; font-weight: 600; text-wrap: balance; }
+#portrait .view-ask { padding: var(--space-4) var(--space-6); border-radius: 8px; background: color-mix(in oklab, var(--fill-needs) 18%, transparent); color: var(--text-needs); font-weight: 600; font-size: 16px; }
+#portrait .view-error { color: var(--text-error, var(--tone-error)); font-weight: 600; }
+#portrait .view-message { max-width: 72ch; font-size: 16px; line-height: 1.6; }
+#portrait .view-cut, #portrait .chat-cut { margin-top: var(--space-1); color: var(--text-dim); font-size: 16px; line-height: 1; }
+#portrait :is(.view-wrapup, .voice) { color: var(--text-dim); }
+#portrait .voice { font-size: 12.5px; }
+#portrait :is(.view-yours, .chat-you) > h4 { font-size: 13px; font-weight: 600; color: var(--text-dim); }
+#portrait .view-prompt { max-width: 72ch; margin-top: var(--space-1); color: var(--text-dim); line-height: 1.5; }
+#portrait .view-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1) var(--space-7); font-size: 13.5px; }
+#portrait .view-facts dt { color: var(--text-dim); }
+#portrait .view-facts dd { margin: 0; }
+#portrait .view-acts { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding: var(--space-5) var(--space-9); border-top: 1px solid var(--card-line); }
+#portrait .view-acts .note { flex: 1; min-width: 0; color: var(--text-dim); font-size: 12.5px; }
+#portrait .view-remote { display: inline-flex; align-items: center; min-height: 32px; padding: 0 var(--space-5); border: 1px solid var(--card-line); border-radius: 8px; color: var(--text); text-decoration: none; }
+.card { cursor: pointer; }
+/* Under two columns' room the figure is a band over the words: head and shoulders. */
+@media (max-width: 760px) {
+  #portrait { --view-h: calc(100dvh - 24px); width: calc(100vw - 24px); }
+  #portrait[open] { grid-template-columns: minmax(0, 1fr); grid-template-rows: min(34vh, 300px) minmax(0, 1fr); }
+  #portrait[data-bare] { grid-template-rows: minmax(0, 1fr); }
+  #portrait .view-text { padding: var(--space-7) var(--space-7) var(--space-5); }
+  #portrait .view-acts { padding: var(--space-4) var(--space-7); }
+}
+@media (max-width: 760px) and (max-height: 520px) {
+  #portrait[open] { grid-template-rows: 0 minmax(0, 1fr); }
+}
 
 /* The compact card: one grid of three short rows (header, meta, exchange)
    and no footer. Open terminal moves up beside the pill and Clear joins it.
@@ -1129,6 +1385,8 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 .wall[data-density="compact"] { grid-auto-rows: 1fr; }
 /* The orchestrator's own row (rowlift.js) takes its own height, so its larger portrait grows no worker's. */
 .wall[data-density="compact"][data-lead-row] { grid-template-rows: auto; }
+/* Sized to fit, each row takes its own height, so a row with more to say gets the room. */
+.wall[data-density="compact"][data-cols] { grid-auto-rows: auto; }
 .wall[data-density="compact"] .card {
   display: grid;
   grid-template-columns: var(--wall-face) minmax(var(--name-floor), 1fr) auto max-content max-content;
@@ -1166,6 +1424,7 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 [data-density="compact"] .task { margin: 0 0 0 var(--head-gap); font-size: 13px; }
 /* The compact banner takes the name and task rows; there is no band to light. */
 [data-density="compact"] .burst { display: none !important; }
+[data-density="compact"] .flare { box-shadow: 0 0 0 2px var(--on-card, var(--light)), 0 0 14px 2px color-mix(in oklab, var(--light) 50%, transparent); } /* the glow stays in the gap: past it lie the next card's words */
 [data-density="compact"] .herald { position: relative; left: auto; right: auto; bottom: auto; grid-column: 2 / 3; grid-row: 1 / 3; align-self: center; margin-left: var(--head-gap); flex-flow: row wrap; align-items: baseline; column-gap: 0.4em; }
 [data-density="compact"] .herald-name { font-size: 19px; /* large text (WCAG: 14 pt bold), so the character's 3:1 tone reads */ color: var(--on-card, var(--text)); text-shadow: none; }
 [data-density="compact"] .herald-cry { font-size: 12px; color: var(--text); }
@@ -1189,7 +1448,7 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
    content, which the Ledger's tab narrows. */
 @container wall (max-width: 499.98px) {
   /* The phone wall keeps its own one-line header (.served), so these are the desktop's. */
-  :root:not(.served) .wall[data-density="compact"] .card {
+  :root:not(.served) .wall[data-density="compact"]:not([data-fit]) .card {
     grid-template-rows: auto auto auto auto auto 1fr auto;
     grid-template-areas:
       "face name name name name"
@@ -1201,7 +1460,7 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
       "menu note note note note";
   }
   /* The pill keeps to its share of the line: its time gives way first ("12m qu…"). */
-  :root:not(.served) [data-density="compact"] .pill { justify-self: start; max-width: calc(100% - var(--head-gap)); margin-left: var(--head-gap); }
+  :root:not(.served) [data-density="compact"]:not([data-fit]) .pill { justify-self: start; max-width: calc(100% - var(--head-gap)); margin-left: var(--head-gap); }
 }
 [data-density="compact"] .jump,
 [data-density="compact"] .clear {
@@ -1230,7 +1489,7 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
   line-height: 17px;
   overflow: hidden;
   white-space: nowrap;
-  text-overflow: ellipsis; /* the note's title holds the whole text */
+  text-overflow: ellipsis; /* its tooltip holds the whole text */
 }
 [data-density="compact"] .note:not(:empty) { color: var(--text); }
 /* Undo is 28 px tall inside the one-line slot: its margins take the difference, so the card does not grow. */
@@ -1274,6 +1533,99 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 [data-density="compact"] .ask .badge { width: 14px; height: 14px; }
 [data-density="compact"] .said { grid-area: said; gap: 2px; margin-top: var(--space-2); font-size: 13px; line-height: 1.4; }
 [data-density="compact"] .updated { display: none; }
+
+/* Brief, the smallest card that still reads (#968, cardfit.js): name, state, task and a line of the
+   message, Open terminal as its icon. Everything else is on the full card. A note, the undo window
+   and a wrap-up's line lie over the card's foot, so none of them resizes the wall. */
+.wall[data-fit="brief"] {
+  --card-min: 206px;
+  --card-gap: var(--space-3);
+  --card-pad: var(--space-2) var(--space-3);
+  --head-gap: var(--space-3);
+  --wall-face: 42px;
+  --face-inset: 5px;
+}
+.wall[data-fit="brief"] .card {
+  position: relative;
+  grid-template-columns: var(--wall-face) minmax(0, 1fr) auto;
+  grid-template-rows: auto auto auto auto 1fr;
+  grid-template-areas:
+    "face name jump"
+    "face pill menu"
+    "task task task"
+    "ask ask ask"
+    "said said said";
+}
+.wall[data-fit="brief"] > .card.orchestrator { grid-column: span min(2, var(--cols)); min-height: 0; }
+.wall[data-fit="brief"] .name { font-size: 15px; align-self: center; }
+.wall[data-fit="brief"] .pill { justify-self: start; max-width: calc(100% - var(--head-gap)); margin-left: var(--head-gap); padding-block: 2px; }
+/* One line of the pill shows: a time that does not fit beside its state wraps out of sight, whole, never cut to a sliver. */
+.wall[data-fit="brief"] .pill { flex-wrap: wrap; row-gap: 4px; max-height: calc(1.2em + 4px); overflow: hidden; }
+.wall[data-fit="brief"] .pill .label { max-width: calc(100% - 20px); } /* beside the mark, always */
+.wall[data-fit="brief"] .pill .when { flex-shrink: 0; }
+.wall[data-fit="brief"] .label-why { display: none; } /* "error", its words are under it; the card's session view says "error · overloaded" */
+.wall[data-fit="brief"] .task { grid-area: task; margin: var(--space-1) 0 0; font-size: 12.5px; }
+.wall[data-fit="brief"] .ask { margin-top: var(--space-1); padding: 2px var(--space-2); font-size: 12px; }
+.wall[data-fit="brief"] .said { margin-top: 2px; font-size: 12.5px; line-height: 18px; }
+.wall[data-fit="brief"] :is(.meta, .prompt, .ledger-line, .why, .epithet, .to-needs, .updated) { display: none; }
+.wall[data-fit="brief"] :is(.play:not(.playing), .note:empty) { display: none; } /* a reply being read keeps its Stop; an empty note would hold a row */
+.wall[data-fit="brief"] .jump { width: 28px; min-height: 24px; margin-left: var(--space-2); padding: 0; font-size: 0; }
+.wall[data-fit="brief"] .jump::before {
+  content: "";
+  display: block;
+  width: 16px;
+  height: 16px;
+  margin: auto;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4 4 4-4 4M8.5 12.5H13'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.wall[data-fit="brief"] .clear { grid-area: jump; min-height: 24px; margin-left: var(--space-2); padding: 0 var(--space-3); }
+.wall[data-fit="brief"] button.menu { grid-area: menu; justify-self: end; margin: 0; }
+.wall[data-fit="brief"] .card :is(.note:not(:empty), .ending:not([hidden]), .wrapup:not([hidden])) {
+  position: absolute;
+  inset: auto 0 0;
+  max-width: none;
+  margin: 0;
+  padding: 3px var(--space-3);
+  border-radius: 0 0 12px 12px;
+  background: var(--card-bg);
+  border-top: 1px solid var(--card-line);
+}
+.wall[data-fit="brief"] .card :is(.note, .wrapup) { justify-self: stretch; } /* as wide as the card, or a long one runs out under the next card with no ellipsis */
+/* Over the name's row alone, never part of its height: an arrival moves no card, and the state stays readable under it.
+   A cry that does not fit beside the name wraps out of sight, whole. */
+.wall[data-fit="brief"] .herald { position: absolute; inset: 0 0 auto; grid-row: 1; align-self: start; row-gap: 14px; height: 20px; line-height: 20px; overflow: clip; overflow-clip-margin: 8px; }
+.wall[data-fit="brief"] .herald-name { font-size: 16px; }
+.wall[data-fit="brief"] .herald-epithet { display: none; }
+/* The wall is still too full: the finished cards fold into the line under it, then the resting ones keep their name and state.
+   A card in the middle of something never folds: its End may still be undone, its menu is open, or it is answering a press. */
+.wall[data-fold]:not([data-fold-open]) > .card.tone-done:not(.orchestrator, :has(.ending:not([hidden]), .note:not(:empty), .menu[aria-expanded="true"])) { display: none; }
+.wall:is([data-fold="2"], [data-fold="3"], [data-fold="4"]) > .card.dim:not(.orchestrator, .open-text) :is(.task, .said:not(:has(.playing)), .ask) { display: none; }
+/* A working card's message waits; an error says itself, and a message opened or being read stays. */
+.wall:is([data-fold="3"], [data-fold="4"]) > .card:not(.tone-error, .open-text) .said:not(:has(.playing)) { display: none; }
+/* The resting ones join the line. */
+.wall[data-fold="4"]:not([data-fold-open]) > .card.dim:not(.orchestrator, :has(.ending:not([hidden]), .note:not(:empty), .menu[aria-expanded="true"])) { display: none; }
+/* An arriving figure's rays reach past the last row: a wall that fits shows no scrollbar for them. */
+html[data-wall-fits]:not(.settings-open):has(> body[data-view="agents"] > #main .card.arriving) { overflow: hidden; }
+.done-strip {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: calc(100% - 2 * var(--space-5));
+  min-height: 30px;
+  margin: 0 var(--space-5) var(--space-3);
+  padding: 0 var(--space-5);
+  text-align: left;
+  font-size: 13px;
+}
+.done-strip .mark { flex: none; display: grid; }
+.done-strip .badge { width: 14px; height: 14px; }
+.done-strip .fold-count { flex: none; }
+.done-strip .fold-names { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
+.done-strip .fold-caret { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.done-strip[aria-expanded="true"] .fold-caret { rotate: 180deg; }
 
 /* The ledger line takes the foot slot: the three most telling parts of the
    receipt and the chip, on the line a note or Open terminal's reason would
@@ -1329,18 +1681,12 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 .end-buttons { display: flex; justify-content: flex-end; gap: var(--space-4); margin-top: var(--space-3); }
 button.end-confirm { background: var(--danger-bg); border-color: var(--danger-bg); color: var(--danger-ink); }
 button.end-confirm:hover:not([aria-disabled="true"]) { background: var(--danger-hover); border-color: var(--danger-hover); }
-/* Wrap up asks, and ends nothing: its button is the plain one. */
-.end-dialog[data-kind="wrapup"] button.end-confirm { background: var(--button-bg); border-color: var(--button-line); color: var(--text); }
-.end-dialog[data-kind="wrapup"] button.end-confirm:hover:not([aria-disabled="true"]) { background: var(--button-hover); border-color: var(--button-line); }
-.end-dialog[data-kind="wrapup"] button.end-confirm[aria-disabled="true"] { color: var(--text-dim); background: transparent; border-color: var(--card-line); }
 .end-list { display: grid; gap: var(--space-2); max-height: 40vh; overflow: auto; color: var(--text); }
 .end-list h3 { margin-top: var(--space-2); font: 600 12.5px/1.3 var(--font); color: var(--text-dim); }
 .end-list ul { list-style: none; display: grid; gap: 2px; }
 
-/* The Ledger: a side panel as the Queue is (below). Bars are marks in a
+/* What the Ledger's drawer holds (its shell is sidepanel.css's). Bars are marks in a
    character's colour; every word and number wears a text colour. */
-.ledger-body { height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 24px; padding: 22px 24px 32px; }
-.ledger-day { color: var(--text-dim); font-size: 13px; }
 /* Every word may break, so no text size or width scrolls it sideways. */
 .ledger-content { display: flex; flex-direction: column; gap: 26px; overflow-wrap: anywhere; }
 .ledger h3 { font: 650 15px/1.3 var(--display); margin-bottom: var(--space-3); }
@@ -1361,6 +1707,31 @@ button.link:hover:not([aria-disabled="true"]) { background: none; }
 .ledger th { padding: 4px 8px 6px 0; text-align: left; font-size: 12px; font-weight: 600; color: var(--text-dim); border-bottom: 1px solid var(--card-line); }
 .ledger td { padding: 6px 8px 6px 0; border-bottom: 1px solid var(--card-line); overflow-wrap: anywhere; }
 .ledger tr > :last-child { padding-right: 0; }
+/* Open work: every repo in sight at once, so its rows are close; a number is a link as large as its row. */
+.work-content { display: grid; gap: var(--space-4); overflow-wrap: anywhere; container: work / inline-size; }
+.work-failed:empty { position: absolute; } /* still a live region, and no gap for it */
+.work-table :is(tbody, tfoot) :is(th, td) { padding: 0 8px 0 0; font-size: 13.5px; line-height: 27px; vertical-align: baseline; }
+.work-table thead th { padding-top: 0; }
+.work-table tbody th { color: var(--text); font-weight: 500; }
+.work-table tfoot :is(th, td) { color: var(--text); font-weight: 650; border-bottom: 0; }
+.work-table .num { width: 1%; padding-left: var(--space-7); }
+.work-table .by { margin-right: var(--space-3); line-height: 1; color: var(--text-dim); font-size: 11.5px; font-weight: 400; }
+.work-table .age { color: var(--text-dim); font-size: 11.5px; font-weight: 400; }
+/* Large text in a narrow panel: the name keeps room for a word, and the day's figures stand under their number. */
+.work-table :is(thead th:first-child, tbody th) { min-width: 5.3em; }
+@container work (width < 400px) {
+  .work-table :is(thead, tbody, tfoot) :is(th, td) { padding-right: 6px; }
+  .work-table :is(thead, tbody, tfoot) tr > :last-child { padding-right: 0; }
+  .work-table .num { padding-left: 0; }
+  .work-table .by { display: block; margin: 6px 0 0; white-space: normal; }
+}
+@container work (width < 145px) { /* the narrowest drawer at the largest text */
+  .work-table :is(thead, tbody, tfoot) :is(th, td) { padding-right: 1px; }
+  .work-table :is(thead th:first-child, tbody th) { min-width: 4.95em; }
+}
+.work-table a { display: inline-block; min-width: 28px; color: inherit; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 3px; }
+.work-table a:is(:hover, :focus-visible) { text-decoration-color: currentColor; }
+.work-table :is(.is-zero, .is-unread th, .is-unread td) { color: var(--text-faint); }
 .ledger .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* The chart's table: the count column as wide as its widest count, the bar column what is left, so a narrow panel or large text narrows the bars, never the counts. */
 .ledger table.chart th:first-child { width: 30%; }
@@ -1498,7 +1869,7 @@ button.link:hover:not([aria-disabled="true"]) { background: none; }
   }
   .card.arriving .herald { display: flex; animation: herald 3300ms cubic-bezier(0.2, 0.8, 0.25, 1) calc(var(--arrive-at, 0ms) + 250ms) both; }
   .card.arriving .herald-name { transform-origin: 0 100%; animation: slam 420ms cubic-bezier(0.3, 0.7, 0.3, 1) calc(var(--arrive-at, 0ms) + 250ms) both; }
-  .card.arriving :is(.name, .epithet, .task) { animation: who-wait 3550ms linear var(--arrive-at, 0ms) both; }
+  .card.arriving :is(.name, .crest, .epithet, .task), .wall:not([data-density="compact"]) .card.arriving .marks { animation: who-wait 3550ms linear var(--arrive-at, 0ms) both; } /* the crew's row is beside the name there */
   .card.arriving .flare { display: block; animation: flare 3300ms ease-out var(--arrive-at, 0ms) both; }
   @keyframes card-pulse {
     from { box-shadow: 0 0 0 0 color-mix(in oklab, var(--tone-needs) 70%, transparent); }
@@ -1549,93 +1920,17 @@ button.link:hover:not([aria-disabled="true"]) { background: none; }
     100% { opacity: 0; }
   }
   .card.arriving .herald { display: flex; animation: herald-calm 3300ms linear var(--arrive-at, 0ms) both !important; }
-  .card.arriving :is(.name, .epithet, .task) { animation: who-calm 3300ms linear var(--arrive-at, 0ms) both !important; }
+  .card.arriving :is(.name, .crest, .epithet, .task), .wall:not([data-density="compact"]) .card.arriving .marks { animation: who-calm 3300ms linear var(--arrive-at, 0ms) both !important; }
   .card.arriving .flare { display: block; animation: flare-calm 3300ms linear var(--arrive-at, 0ms) both !important; }
 }
 
-/* The side panels, Queue and Ledger (sidepanel.js), one open at a time.
-   Wide windows dock one on the right and the wall gives up that room; narrow
-   ones get a modal dialog down the right edge. Shut, each leaves a tab; full,
-   it covers the window. */
-#ledger-open[aria-expanded="true"] { background: var(--button-hover); border-color: var(--text-dim); }
 /* At half a screen the gaps and the panel buttons narrow, and the panels give
    way before the tally, so the gear fits beside a one-row tally. */
 @media (width < 1200px) {
   .bar { gap: var(--space-5); }
   /* On the bar's bottom edge: once the tally wraps to two lines, the gear's menu still opens under the bar. */
-  .bar-right { gap: var(--space-2); flex-shrink: 8; align-self: flex-end; }
-  .tools { column-gap: var(--space-2); }
-  #ledger-open, #wrapup-open { padding-inline: var(--space-4); }
+  .bar-right { gap: var(--space-2); align-self: flex-end; }
 }
-/* --panel-w is each panel's docked width (on its element), --dock-w the docked one's. */
-body:is(.ledger-docked, .needs-docked) { padding-right: var(--dock-w); }
-.ledger {
-  position: fixed;
-  inset: 0 0 0 auto;
-  width: var(--panel-w, 480px);
-  max-width: 100vw;
-  height: 100%;
-  max-height: none;
-  margin: 0;
-  border: 0;
-  border-left: 1px solid var(--card-line);
-  background: var(--card-bg);
-  color: var(--text);
-}
-.ledger[data-mode="modal"] { width: min(600px, 100vw); }
-.ledger::backdrop { background: rgb(0 0 0 / 60%); }
-/* The separator is the panel's left edge: drag it, focus it and use arrow keys, or double-click to reset. */
-:is(.ledger-resize, .needs-resize) { position: absolute; inset: 0 auto 0 -6px; width: 12px; cursor: col-resize; z-index: 2; touch-action: none; }
-:is(.ledger-resize, .needs-resize)::after { content: ""; position: absolute; inset: 0 5px 0 5px; background: transparent; }
-:is(.ledger-resize, .needs-resize):is(:hover, :focus-visible)::after { background: var(--text-dim); }
-:is(.ledger-resize, .needs-resize):focus-visible { outline: 2px solid var(--card-focus); outline-offset: -2px; }
-.ledger[data-mode="modal"] .ledger-resize,
-.needs-room[data-mode="overlay"] .needs-resize { display: none; }
-/* Full: a modal over the whole window. A held drag previews where it will land. */
-/* Inset, not 100vw: a classic scrollbar is in 100vw, and the separator would sit off screen. */
-.ledger:is([data-mode="full"], [data-snap="full"]) { inset: 0; width: auto; }
-.ledger[data-snap="docked"] { left: auto; width: var(--panel-w); }
-.ledger[data-snap="shut"] { left: auto; width: 0; }
-.ledger[data-snap="shut"] .ledger-body { visibility: hidden; }
-.ledger-full { display: inline-flex; align-items: center; padding: 0 var(--space-4); }
-.ledger-full svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.ledger-full[aria-pressed="true"] { background: var(--button-hover); border-color: var(--text-dim); }
-/* Shut: a tab on the right edge reopens it, 24 px across (WCAG 2.5.8), and the
-   wall's padding keeps it off the cards. In Amber Door, Needs you sits mid
-   edge and Ledger just above it, so the two stack. */
-:root { --edge-tab: 24px; --tab-h: 88px; }
-:is(.ledger-tab, .needs-tab) {
-  position: fixed;
-  right: 0;
-  top: 50%;
-  translate: 0 -50%;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--edge-tab);
-  height: var(--tab-h);
-  padding: var(--space-4) 0;
-  writing-mode: vertical-rl;
-  font-size: 12px;
-  border-right: 0;
-  border-radius: 8px 0 0 8px;
-}
-body[data-layout="E"] .ledger-tab { translate: 0 calc(-150% - var(--space-2)); }
-.needs-tab.is-amber { background: var(--fill-needs); border-color: var(--tone-needs); color: var(--needs-ink); font-weight: 650; }
-.needs-tab.is-amber:hover { background: color-mix(in oklab, var(--fill-needs) 88%, var(--text)); }
-:is(.ledger-tab, .needs-tab)[hidden] { display: none; }
-:is(.ledger-tab, .needs-tab):focus-visible { outline-offset: -4px; }
-body:is(.ledger-tabbed, .needs-tabbed) .wall { padding-right: max(var(--wall-pad), calc(var(--edge-tab) + var(--space-1))); }
-/* A narrow panel puts the tools on a line of their own under the title. */
-.ledger-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-4) var(--space-7); }
-.ledger-head > div:first-child { min-width: 0; flex: 1 1 9rem; }
-.ledger-tools { display: flex; justify-content: flex-end; gap: var(--space-5); flex: none; margin-left: auto; }
-.ledger-text { display: flex; }
-.ledger-text button { padding: 0 var(--space-4); font-variant-numeric: tabular-nums; }
-.ledger-text button + button { margin-left: -1px; }
-.ledger-reset { min-width: 5ch; }
-.ledger-head h2 { font: 650 22px/1.2 var(--display); letter-spacing: -0.01em; }
 .list-path { color: var(--text-dim); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list-kept { color: var(--text-dim); font-size: 12.5px; }
 .list-problem { padding: 10px 12px; border-left: 3px solid var(--tone-error); background: var(--card-quiet); border-radius: 0 8px 8px 0; }
@@ -1649,9 +1944,8 @@ body:is(.ledger-tabbed, .needs-tabbed) .wall { padding-right: max(var(--wall-pad
 .list-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
 .list-head { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .list-head h2 { font: 650 22px/1.2 var(--display); letter-spacing: -0.01em; }
-.queue-content { display: flex; flex-direction: column; gap: 12px; overflow-wrap: anywhere; font-size: 13.5px; }
-.queue-content h3 { font: 650 17px/1.3 var(--display); }
-.queue-content h4, .queue-content h5, .queue-content h6 { font: 650 15px/1.3 var(--display); }
+.queue-content.md { --md-bg: var(--wall-bg); }
+.queue-content { font-size: 13.5px; }
 .queue-content details { border-top: 1px solid var(--card-line); padding-top: var(--space-4); }
 .queue-content details > * + * { margin-top: var(--space-4); }
 .queue-content summary { display: flex; align-items: center; gap: var(--space-3); min-height: 24px; cursor: pointer; list-style: none; }
@@ -1660,30 +1954,11 @@ body:is(.ledger-tabbed, .needs-tabbed) .wall { padding-right: max(var(--wall-pad
 .queue-content details[open] > summary::before { content: "▾"; }
 .queue-content summary > * { display: inline; }
 .queue-content summary:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px; border-radius: 4px; }
-.queue-content ol, .queue-content ul { padding-left: 1.5em; display: flex; flex-direction: column; gap: var(--space-2); }
-.queue-content li > ol, .queue-content li > ul { margin-top: var(--space-2); }
-.queue-content code { font: 12.5px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace; background: var(--card-quiet); border-radius: 4px; padding: 0 3px; }
-/* Copy sits on its own row above the code, so it never covers a command; long lines wrap rather than scroll. */
-.queue-content .q-code { display: grid; grid-template-areas: "copy" "code"; gap: var(--space-1); margin: var(--space-3) 0; }
-.queue-content pre { grid-area: code; font: 12.5px/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace; background: var(--wall-bg); border: 1px solid var(--card-line); border-radius: 8px; padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.queue-content pre code { background: none; padding: 0; }
-.queue-content .q-code > .q-copy { grid-area: copy; justify-self: end; }
-.queue-content .q-html { white-space: pre-wrap; color: var(--text-dim); }
-.queue-content button.q-copy { padding: 3px 8px; min-height: 24px; font-size: 12px; }
-.queue-content .q-link { text-decoration: underline dotted; text-underline-offset: 3px; }
-.queue-content .q-link + .q-copy { margin-left: var(--space-2); vertical-align: baseline; }
 /* Done reads quieter (still 4.5:1); pending carries the working tone as a mark, the text stays full. */
 .queue-content .q-done { color: var(--text-dim); }
 .queue-content .q-done strong { color: var(--text-dim); }
 .queue-content li.q-pending::marker { color: var(--tone-working); }
 .queue-content p.q-pending { border-left: 3px solid var(--tone-working); padding-left: var(--space-3); }
-.queue-content table { width: 100%; border-collapse: collapse; }
-.queue-content th { padding: 4px 8px 6px 0; font-size: 12px; font-weight: 600; color: var(--text-dim); border-bottom: 1px solid var(--card-line); text-align: left; }
-.queue-content td { padding: 6px 8px 6px 0; border-bottom: 1px solid var(--card-line); }
-.queue-content .q-align-right { text-align: right; }
-.queue-content .q-align-center { text-align: center; }
-.queue-content blockquote { border-left: 3px solid var(--card-line); padding-left: var(--space-5); color: var(--text-dim); }
-.queue-content hr { border: 0; border-top: 1px solid var(--card-line); }
 
 /* The phone wall (html.served: the page came from the phone wall server).
    Read-only: every button but the ones marked data-phone is gone, so no
@@ -1719,6 +1994,21 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
     "menu note note note note"
     "remote remote remote remote remote";
 }
+/* The brief card on a wide page from the phone server: its buttons take a row of their own too. */
+.served .wall[data-fit="brief"] .card {
+  grid-template-rows: auto auto auto auto 1fr auto;
+  grid-template-areas:
+    "face name jump"
+    "face pill menu"
+    "task task task"
+    "ask ask ask"
+    "said said said"
+    "remote remote remote";
+}
+/* No button here leaves a note, so its empty line goes to the message: the page scrolls, and an empty row says nothing. */
+.served .wall[data-density="compact"] .note:empty { display: none; }
+.served .wall[data-density="compact"]:not([data-cols]) .card:not(.slim) .said p.reply { -webkit-line-clamp: 3; }
+.served .wall[data-density="compact"]:not([data-cols]) .card.asking .said p.reply { -webkit-line-clamp: 2; }
 [data-density="compact"] a.remote { flex: 1; justify-content: center; }
 /* Full text and Open in Claude: in the footer's row on the full card, a row
    of their own under the foot on the compact one. */
@@ -1726,7 +2016,7 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
 [data-density="compact"] .phone-acts { grid-area: remote; display: flex; gap: var(--space-3); margin-top: var(--space-4); }
 [data-density="compact"] .phone-acts:not(:has(> :not([hidden]))) { display: none; }
 /* A card's Full text (fulltext.js), shown on the phone while the card cuts
-   text short: touch has no hover for the titles. Open, every cut line shows
+   text short: touch has no hover for the tooltips. Open, every cut line shows
    whole and the "+N" chips give way to the repos they name. */
 .unfold { display: inline-flex; align-items: center; gap: var(--space-2); margin-left: auto; min-height: 28px; padding: 0 var(--space-5); font-size: 12.5px; }
 .unfold svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -1811,7 +2101,7 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
 .served :is(.bar, .limits, .wall) { padding-left: var(--wall-pad-left); padding-right: var(--wall-pad-right); }
 .served .bar { padding-block: calc(var(--space-2) + env(safe-area-inset-top)) var(--space-2); }
 .served .bar-right,
-.served .lead > :is(#ci-open, #backlog-open, #health-open) { display: none; }
+.served .lead > :is(#ci-open, #health-open) { display: none; }
 .served .lead { flex: 1; gap: 0 var(--space-5); }
 .served .tally { flex: 1 1 0; min-width: 0; height: 44px; overflow: hidden; gap: 0 var(--space-6); }
 .served .tally > span { line-height: 44px; white-space: nowrap; }
@@ -1845,7 +2135,7 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
   .served .wall { padding-bottom: calc(var(--wall-pad) + env(safe-area-inset-bottom)); }
   .served a.remote { min-height: 44px; min-width: 44px; }
   .served .card .unfold { min-height: 44px; }
-  .served #portrait .close { min-height: 44px; }
+  .served #portrait .view-acts :is(button, a) { min-height: 44px; }
 }
 
 /* A small phone on its side has no height to keep both the header and the tabs. */
@@ -1865,15 +2155,15 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
      edge is drawn inside its box, which is taller than its line by what its margins give back. */
   .served .card .where:has(.gh:not([hidden]), a.branch:not([hidden])) { overflow: visible; }
   .served .card .gh:not([hidden]) { padding: 15px; margin: -15px; }
-  .served .card a.branch:not([hidden]) { position: relative; box-sizing: border-box; min-width: 44px; min-height: 44px; margin-block: -12px; border-color: transparent; }
+  .served .card a.branch:not([hidden]) { position: relative; box-sizing: border-box; min-width: 44px; min-height: 44px; padding-block: 12px; margin-block: -12px; border-color: transparent; } /* a name of two lines has its edge around both */
   .served .card a.branch::before { content: ""; position: absolute; inset: 11px -1px; border: 1px solid color-mix(in oklab, var(--on-card, var(--card-line)) 50%, var(--card-line)); border-radius: 6px; }
   .served .vs-seg { min-width: 44px; } /* beside the selector list above: 44 px both ways */
   .served .view-switch { height: auto; }
   /* No keyboard to press A or T on. */
-  .served .vs-tip kbd { display: none; }
+  .served .tip-box kbd { display: none; }
 }
 
-/* Today's controls at 44 px at phone width and on any touch screen. clock.js
+/* The Timeline's controls at 44 px at phone width and on any touch screen. clock.js
    reads this same query (touchMQ) to make room for them: keep the two one. */
 @media (max-width: 600px), (pointer: coarse) {
   .served #water-clock .more,
@@ -1888,10 +2178,8 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
 }
 
 /* CI watch: the bar's CI button (its tone says green, red or stopped) and its popover. */
-#ci-open, #backlog-open { align-self: center; padding: 0 var(--space-5); font-size: 12.5px; line-height: 16px; }
-.served #ci-open, .served #backlog-open { min-height: 44px; min-width: 44px; }
-/* The line wraps rather than widen the bar past a phone's width. */
-#backlog-open { color: var(--text-dim); white-space: normal; max-width: 100%; text-align: left; }
+#ci-open { align-self: center; padding: 0 var(--space-5); font-size: 12.5px; line-height: 16px; }
+.served #ci-open { min-height: 44px; min-width: 44px; }
 #ci-open[data-tone="red"] { background: var(--danger-bg); border-color: var(--danger-bg); color: var(--danger-ink); }
 #ci-open[data-tone="stale"] { border-color: var(--tone-needs); }
 #ci-open[data-tone="ok"] { color: var(--text-dim); }
@@ -1907,11 +2195,7 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
 #ci .ci-step, #ci .ci-note { color: var(--text-dim); font-size: 12.5px; }
 #ci .ci-cause { overflow-wrap: anywhere; }
 #ci .ci-note:empty { display: none; }
-#backlog {
-  margin: 0; inset: auto; top: 56px; right: 16px; max-width: min(420px, calc(100vw - 32px));
-  max-height: 70vh; overflow: auto; padding: var(--space-5) var(--space-6);
-  background: var(--card-bg); color: var(--text); border: 1px solid var(--card-line); border-radius: 10px;
-}
+/* The phone's Open work table, in its status sheet (phonetop.css). */
 #backlog .backlog-title { margin: 0 0 var(--space-4); font: 600 14px/1.3 var(--font); }
 #backlog .backlog-table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 #backlog .backlog-table th, #backlog .backlog-table td { padding: 4px 8px; text-align: left; }
@@ -1966,6 +2250,8 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
   --text: #242220;
   --text-dim: #545250;
   --heading: #6b5110;
+  --hall: #eec8b5;
+  --hall-needs: #5a3500;
   --fig-shadow: 0 5px 9px rgb(60 48 30 / 0.3); /* on paper a black one reads as smoke */
   --gold-ink: #7d5a00; /* the gold as ink: a line, a flag, a word */
   --text-needs: #8a5200;

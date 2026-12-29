@@ -663,23 +663,28 @@ mod tests {
     #[test]
     fn bad_paths_bodies_and_sizes_get_their_status() {
         let s = server();
-        assert_eq!(post(s.addr, "/v1/traces", b"{}"), 404);
+        // No refused request here sends more than the server reads: closing with
+        // bytes unread resets the connection, and an answer lost on its way is
+        // then never sent again.
+        assert_eq!(post(s.addr, "/v1/traces", b""), 404);
         assert_eq!(post(s.addr, "/v1/metrics", b"{half"), 400);
         assert_eq!(post(s.addr, "/v1/metrics", b"\xff\xfe"), 400);
         assert_eq!(post(s.addr, "/v1/metrics", b"{}"), 200);
         assert_eq!(post(s.addr, "/v1/logs", b"[1,2,3]"), 200);
-        let big = vec![b' '; MAX_BODY + 1];
-        assert_eq!(post(s.addr, "/v1/logs", &big), 413);
-        // A chunked body has no length up front and is cut off as it reads.
-        let head = format!("POST /v1/logs HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n", s.addr);
-        let mut chunked = Vec::new();
-        for _ in 0..5 {
-            chunked.extend_from_slice(format!("{:x}\r\n", 1024 * 1024).as_bytes());
-            chunked.extend(std::iter::repeat_n(b' ', 1024 * 1024));
-            chunked.extend_from_slice(b"\r\n");
-        }
-        chunked.extend_from_slice(b"0\r\n\r\n");
-        assert_eq!(send(s.addr, &head, &chunked), 413);
+        let head = |framing: &str| {
+            format!("POST /v1/logs HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\n{framing}\r\nConnection: close\r\n\r\n", s.addr)
+        };
+        // A length past the limit is refused before any of the body comes.
+        let long = head(&format!("Content-Length: {}", MAX_BODY + 1));
+        assert_eq!(send(s.addr, &long, b""), 413);
+        // A chunked body has no length up front and is cut off as it reads, at
+        // the first byte past the limit: the last one sent.
+        let mut chunk = format!("{:x}\r\n", MAX_BODY + 1).into_bytes();
+        chunk.resize(chunk.len() + MAX_BODY + 1, b' ');
+        assert_eq!(
+            send(s.addr, &head("Transfer-Encoding: chunked"), &chunk),
+            413
+        );
         // Garbage instead of HTTP closes the connection; the server lives on.
         let mut g = TcpStream::connect(s.addr).unwrap();
         let _ = g.write_all(b"\x00\x01garbage\r\n\r\n");
@@ -696,17 +701,21 @@ mod tests {
         );
     }
 
-    /// A POST of `body` with these header lines (no Content-Length).
+    /// A POST of `body` with these header lines (no Content-Length). The body
+    /// goes in one write with the head: the server refuses some of these from
+    /// the head alone and closes, and a body it has not read by then would
+    /// reset the connection, which can lose the answer.
     fn post_with(addr: SocketAddr, headers: &[(&str, &str)], body: &[u8]) -> u16 {
         let mut head = String::from("POST /v1/metrics HTTP/1.1\r\n");
         for (k, v) in headers {
             head.push_str(&format!("{k}: {v}\r\n"));
         }
         head.push_str(&format!(
-            "Content-Length: {}\r\nConnection: close\r\n\r\n",
-            body.len()
+            "Content-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            std::str::from_utf8(body).unwrap()
         ));
-        send(addr, &head, body)
+        send(addr, &head, b"")
     }
 
     fn fake_session(id: &str) -> Vec<u8> {

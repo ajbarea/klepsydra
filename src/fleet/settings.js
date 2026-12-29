@@ -4,12 +4,14 @@
 // refused change reads as it is.
 
 import { createLog } from "../log.js";
+import { choices, make } from "../settings/choices.js";
 import { accountRow, filterRows, ROWS, SECTIONS } from "../settings/registry.js";
 import { due, explained, movedBy, reached, resetEntries, resettable, settled, standing, told, undoReset } from "../settings/reset.js";
 import { mark as accountMark } from "./chipview.js";
+import { fillCaps, keyRow, keysTo, typingIn, wearKeys } from "./keys.js";
 import { createSignin, signedInAs } from "./signin.js";
 import { PAST } from "./meterhand.js";
-import { dialTrack, hueOf, leastContrast, likeName, nearCall, paletteOf, swatch, tokensOf, twin } from "./palette.js";
+import { hueOf, likeName, paletteOf } from "./palette.js";
 import { createStage } from "./stage.js";
 
 const log = createLog("fleet/settings");
@@ -92,18 +94,6 @@ export function valueWords(row, value, options = row.control.options ?? []) {
   return row.control.type === "range" ? `${value}%` : String(value);
 }
 
-const make = (tag, props = {}, ...children) => {
-  const el = Object.assign(document.createElement(tag), props);
-  el.append(...children);
-  return el;
-};
-
-const LAYOUT_ART = {
-  B: '<rect x="1" y="1" width="62" height="38" rx="4"/><path class="floor" d="M7 12h22v9H7zM35 12h22v9H35zM7 25h22v9H7zM35 25h22v9H35z"/><path class="door" d="M7 5h14v3H7z"/>',
-  D: '<rect x="1" y="1" width="62" height="38" rx="4"/><path class="door" d="M5 5h20v30H5z"/><path class="floor" d="M30 7h28v12H30zM30 22h28v12H30z"/>',
-  E: '<rect x="1" y="1" width="62" height="38" rx="4"/><path class="floor" d="M7 7h20v12H7zM7 22h20v12H7zM31 7h10v12H31zM31 22h10v12H31z"/><path class="door" d="M43 1h16a4 4 0 0 1 4 4v30a4 4 0 0 1-4 4H43z"/>',
-};
-
 // Pressed alone, these move nothing on the page.
 const NOT_IN_USE = /^(Shift|Control|Alt|AltGraph|Meta|CapsLock|NumLock|ScrollLock|PrintScreen|AudioVolume\w+|Media\w+)$/;
 
@@ -150,14 +140,14 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
   container.innerHTML = `
     <div class="set-page">
       <header class="settings-top">
-        <button type="button" class="back-btn" id="settings-back" aria-label="Back to the wall" title="Back to the wall (Esc)">
+        <button type="button" class="back-btn" id="settings-back" aria-label="Back to the wall">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
         </button>
         <h1 id="settings-title">Settings</h1>
         <div class="settings-search" role="search">
           <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
-          <input type="search" class="search-input" id="settings-search-input" placeholder="Search settings" aria-label="Search settings" aria-keyshortcuts="/" autocomplete="off" spellcheck="false" />
-          <kbd class="search-kbd" aria-hidden="true">/</kbd>
+          <input type="search" class="search-input" id="settings-search-input" placeholder="Search settings" aria-label="Search settings" autocomplete="off" spellcheck="false" />
+          <kbd class="search-kbd" data-act="search" aria-hidden="true"></kbd>
           <button type="button" class="search-clear" id="settings-search-clear" aria-label="Clear search" hidden>&times;</button>
         </div>
       </header>
@@ -663,7 +653,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
     const active = Boolean(query.trim());
     for (const b of bulk) b.paint();
     clear.hidden = !active;
-    kbd.hidden = active;
+    markKeys();
     let total = 0;
     for (const [id, sec] of sections) {
       let count = 0;
@@ -709,13 +699,30 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
   });
   $("#settings-back").addEventListener("click", () => onBack?.());
 
+  fillCaps(container);
+  /** Escape clears a search it is pressed in, shuts a list and takes back an edit; from anywhere else it leaves the page (#1129). */
+  function markKeys() {
+    const esc = keysTo("wall", "settings");
+    const at = document.activeElement;
+    const clears = at === search && Boolean(search.value);
+    const typing = typingIn(at); // the search has the focus as the page opens, and "/" types in it
+    kbd.hidden = typing || Boolean(search.value);
+    wearKeys(search, typing ? [] : keysTo("search", "settings"));
+    wearKeys($("#settings-back"), clears || (typing && at !== search) ? [] : esc, "Back to the wall");
+    wearKeys(clear, clears ? esc : [], "Clear search");
+  }
+  container.addEventListener("focusin", markKeys);
+  container.addEventListener("focusout", () => queueMicrotask(markKeys));
+  markKeys();
+
   function onKeyDown(e) {
-    if (container.hidden || e.defaultPrevented || $("dialog[open]") || document.querySelector(":popover-open")) return; // a question's keys are its own, and a sheet's over the page
+    if (container.hidden || e.defaultPrevented || e.altKey || document.querySelector("dialog:modal, :popover-open:not(.tip-box)")) return; // a question's keys are its own, and a sheet's over the page
     const at = e.target instanceof HTMLElement ? e.target : null;
-    if (e.key === "/" && !at?.matches("input, select, textarea") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const act = keyRow(e, "settings", "settings")?.act;
+    if (act === "search" && !typingIn(at)) {
       e.preventDefault();
       search.focus();
-    } else if (e.key === "Escape") {
+    } else if (act === "back") {
       // A select's own Escape closes its list; it never leaves the page.
       if (at?.matches("select")) return;
       e.preventDefault();
@@ -836,6 +843,21 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
         }
       }
     };
+    let settling = 0;
+    /** Once what the app still does with the write it answered `raw` has ended, show what came of it, unless a newer choice was made. */
+    const settle = async (raw) => {
+      const mine = ++settling;
+      try {
+        if (!(await row.settled(invoke, raw)) || mine !== settling) return;
+        const counts = e.turns.read();
+        const view = await readRow(row, invoke, bindings);
+        if (counts()) show(row.id, view);
+      } catch (err) {
+        log.warn(`settings: ${row.id} was not read again`, err);
+        // What was chosen is no answer to what came of it.
+        if (mine === settling) show(row.id, { ...viewOf(row), note: `Not read: ${why(err)}` });
+      }
+    };
     const once = async (value) => {
       const others = row.shares ? ROWS.filter((r) => r !== row && r.shares === row.shares).map((r) => ({ r, landed: rows.get(r.id).turns.write() })) : [];
       try {
@@ -844,6 +866,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
         if (!next) {
           show(row.id, { note: "", ...view });
           refuse(e, ""); // saved, though its words may still be in the field
+          if (row.settled) settle(raw);
         }
         for (const { r } of others) show(r.id, viewOf(r, raw));
         return view;
@@ -905,55 +928,9 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
     }
 
     if (type === "seg" || type === "cards") {
-      const group = labelled(make("div", { className: type === "seg" ? "seg" : "choice-cards" }));
-      const { list, check } = radioGroup(group, (value) => pick(lights ? twin(value, Boolean(paletteOf(worn).light)) : value), (b, o) => {
-        if (type === "seg") b.textContent = o.label;
-        else b.append(art(row.control.art, o.value), make("span", { className: "choice-name", textContent: o.label }), ...(o.hint ? [make("span", { className: "choice-hint", textContent: o.hint })] : []));
-      });
-      const { options: dark, lights } = row.control;
-      let worn = null; // the palette shown, or picked and on its way
-      const pick = (value) => {
-        // Checked as chosen while the app answers; its answer then shows.
-        check(value);
-        worn = value;
-        return run(value, group);
-      };
-      // The palette's two schemes: a switch between them keeps the hue.
-      const schemes = lights ? make("div", { className: "seg palette-schemes" }) : null;
-      const scheme = schemes && radioGroup(schemes, (value) => {
-        scheme.check(value);
-        worn = twin(worn, value === "light");
-        return run(worn, schemes);
-      }, (b, o) => (b.textContent = o.label));
-      if (schemes) {
-        schemes.setAttribute("aria-label", `${row.label}: dark or light`);
-        scheme.list([{ value: "dark", label: "Dark" }, { value: "light", label: "Light" }]);
-        e.ctrl.append(schemes);
-      }
-      // A choice still waiting to be saved (the cast's) is saved as the group lets go of the focus.
-      group.addEventListener("focusout", (ev) => group.contains(ev.relatedTarget) || (row.bind && bindings[row.bind]?.flush?.()));
-      if (dark) list(dark);
-      e.ctrl.append(group);
-      const dial = row.control.dial ? hueDial(e, (value) => {
-        worn = twin(value, Boolean(paletteOf(worn).light));
-        return run(worn, group);
-      }) : null;
-      return {
-        pick,
-        show(view) {
-          if (view.options && !dark) list(view.options);
-          if (!("value" in view)) return;
-          const now = String(view.shows ?? view.value);
-          if (scheme) {
-            const light = Boolean(paletteOf(now).light);
-            worn = now;
-            list(light ? lights : dark);
-            scheme.check(light ? "light" : "dark");
-          }
-          check(now);
-          dial?.(now);
-        },
-      };
+      const { parts, pick, show } = choices({ row, labelled, run, flush: () => bindings[row.bind]?.flush?.(), faces: preview?.faces });
+      e.ctrl.append(...parts);
+      return { pick, show };
     }
 
     if (type === "select") {
@@ -1093,93 +1070,7 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
       show(view) {
         if (!("value" in view)) return;
         path.textContent = view.value || "—";
-        path.parentElement.title = view.value || "";
       },
     };
-  }
-
-  /**
-   * Make `group` a radio group (WAI-ARIA APG): one tab stop, arrows move and
-   * choose. `draw(button, option)` fills each radio, `choose(value)` is a pick.
-   */
-  function radioGroup(group, choose, draw) {
-    group.setAttribute("role", "radiogroup");
-    let radios = [];
-    let listed = "";
-    let moved = false; // the list was rebuilt under the focus, which goes to the one checked next
-    const check = (value) => {
-      for (const b of radios) b.setAttribute("aria-checked", String(b.dataset.value === value));
-      const on = radios.find((b) => b.getAttribute("aria-checked") === "true") ?? radios[0];
-      for (const b of radios) b.tabIndex = b === on ? 0 : -1;
-      if (moved) on?.focus();
-      moved = false;
-    };
-    group.addEventListener("keydown", (ev) => {
-      const at = radios.indexOf(document.activeElement);
-      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[ev.key];
-      const to = step ? (at + step + radios.length) % radios.length : { Home: 0, End: radios.length - 1 }[ev.key];
-      if (to === undefined || at < 0) return;
-      ev.preventDefault();
-      radios[to].focus();
-      radios[to].click();
-    });
-    return {
-      check,
-      list(options) {
-        const key = JSON.stringify(options);
-        if (key === listed) return;
-        listed = key;
-        const held = group.contains(document.activeElement);
-        radios = options.map((o) => {
-          const b = make("button", { type: "button" });
-          b.setAttribute("role", "radio");
-          b.dataset.value = o.value;
-          draw(b, o);
-          b.addEventListener("click", () => b.getAttribute("aria-checked") === "true" || choose(o.value));
-          return b;
-        });
-        group.replaceChildren(...radios);
-        check(null);
-        if (held) radios[0]?.focus();
-        moved = held;
-      },
-    };
-  }
-
-  /** The palette's hue dial, for one of your own; returns the function that shows palette `id` on it. */
-  function hueDial(e, pick) {
-    const input = make("input", { type: "range", min: "0", max: "359", step: "1", className: "hue-dial" });
-    input.setAttribute("aria-label", "Your own hue");
-    input.setAttribute("aria-describedby", `hue-says-${e.row.id}`);
-    const says = make("span", { className: "hue-says", id: `hue-says-${e.row.id}` });
-    e.ctrl.append(make("div", { className: "hue-row" }, make("span", { className: "hue-label", textContent: "Your own" }), input), says);
-    input.addEventListener("input", () => pick(`hue:${input.value}`));
-    return (id) => {
-      const { hue, light } = paletteOf(id);
-      const own = hueOf(id) !== null;
-      input.style.setProperty("--track-hues", dialTrack(light));
-      if (hue !== undefined) input.value = String(hue);
-      input.classList.toggle("own", own);
-      input.setAttribute("aria-valuetext", hue === undefined ? "No hue of your own" : `${hue} degrees, ${likeName(hue)}`);
-      const tokens = tokensOf(id);
-      const least = tokens["--text"] ? `The faintest words keep ${leastContrast(tokens, light).toFixed(1)}:1 contrast; 4.5:1 is the bar.` : "";
-      says.textContent = own && nearCall(hue) ? `This hue is close to the amber and red that call you, so accents stay gold. ${least}` : least;
-    };
-  }
-
-  /** The picture on a choice's card: a layout's plan, a palette's colours, or three of a cast's faces. */
-  function art(kind, value) {
-    const box = make("span", { className: `choice-art art-${kind}` });
-    box.setAttribute("aria-hidden", "true");
-    if (kind === "layout") box.innerHTML = `<svg viewBox="0 0 64 40">${LAYOUT_ART[value] ?? ""}</svg>`;
-    else if (kind === "palette") {
-      const { ground, card, word, accent } = swatch(value);
-      box.innerHTML = `<svg viewBox="0 0 64 34" preserveAspectRatio="none"><rect width="64" height="34" fill="${ground}"/><path fill="none" stroke="${accent}" stroke-width="4" stroke-linecap="round" d="M-3 27q9-6 18 0t18 0 18 0 18 0"/><rect x="7" y="6" width="36" height="12" rx="3" fill="${card}"/><rect x="11" y="10.5" width="20" height="3" rx="1.5" fill="${word}"/></svg>`;
-    } else
-      preview?.faces?.(value).then(
-        (faces) => box.replaceChildren(...faces.map((src) => make("img", { src, alt: "", decoding: "async" }))),
-        (err) => log.warn(`settings: the ${value} faces could not be shown`, err),
-      );
-    return box;
   }
 }

@@ -4,64 +4,9 @@ import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-class El extends EventTarget {
-  constructor(tag, parts = {}) {
-    super();
-    Object.assign(this, { tag, parts, kids: [], attrs: {}, dataset: {}, style: { setProperty() {} }, hidden: false, parent: null, id: "", open: false });
-    const held = new Set();
-    this.classList = {
-      add: (...c) => c.forEach((x) => held.add(x)),
-      remove: (...c) => c.forEach((x) => held.delete(x)),
-      contains: (c) => held.has(c),
-      toggle: (c, on = !held.has(c)) => (on ? held.add(c) : held.delete(c), on),
-    };
-  }
-  get isConnected() { return true; }
-  get textContent() { return this.kids.map((k) => (typeof k === "string" ? k : k.textContent)).join(""); }
-  set textContent(v) { this.kids = [String(v)]; }
-  get rows() { return this.kids.flatMap((k) => (k.tag === "tr" ? [k] : (k.rows ?? []))); }
-  get cells() { return this.kids; }
-  get tHead() { return this.kids.find((k) => k.tag === "thead"); }
-  get tBodies() { return this.kids.filter((k) => k.tag === "tbody"); }
-  setAttribute(k, v) { this.attrs[k] = v; if (k === "id") this.id = v; }
-  getAttribute(k) { return this.attrs[k] ?? null; }
-  removeAttribute(k) { delete this.attrs[k]; }
-  append(...kids) { for (const k of kids) { if (k instanceof El) k.parent = this; this.kids.push(k); } }
-  replaceChildren(...kids) { this.kids = []; this.append(...kids); }
-  contains(n) { for (let x = n; x; x = x.parent) if (x === this) return true; return false; }
-  closest() { return null; }
-  matches() { return false; }
-  querySelector(sel) { return this.parts[sel] ?? null; }
-  querySelectorAll() { return []; }
-  focus() { document.activeElement = this; }
-  blur() { document.activeElement = null; }
-  show() { this.open = true; }
-  showModal() { this.open = true; }
-  close() { this.open = false; }
-  find(id) { for (const k of this.kids) { if (!(k instanceof El)) continue; const f = k.id === id ? k : k.find(id); if (f) return f; } return null; }
-}
-
+const { El, page } = await import("../scripts/fixtures/dom.mjs");
+const { kept } = page();
 let content = null;
-const kept = {};
-Object.assign(globalThis, {
-  HTMLElement: El,
-  document: {
-    createElement: (t) => new El(t),
-    createTextNode: (t) => t,
-    body: new El("body"),
-    documentElement: new El("html"),
-    activeElement: null,
-    addEventListener() {},
-    querySelector: () => null,
-    getElementById: (id) => content?.find(id) ?? null,
-  },
-  matchMedia: () => ({ matches: true, addEventListener() {} }),
-  innerWidth: 1920,
-  addEventListener() {},
-  localStorage: { getItem: (k) => kept[k] ?? null, setItem: (k, v) => { kept[k] = v; } },
-  location: { protocol: "http:", search: "", hash: "", hostname: "x", pathname: "/" },
-});
-globalThis.window = globalThis;
 
 const { createDrawer, REFRESH_MS } = await import("./fleet/drawer.js");
 const { createEdge } = await import("./fleet/sidepanel.js");
@@ -79,11 +24,8 @@ const pass = async (ms) => {
 /** An open Ledger; `st.fail` and `st.delay` shape its next reads, `reads` their filters. */
 async function ledger(session) {
   for (const k of Object.keys(kept)) delete kept[k];
-  content = new El("div");
-  const title = new El("h2");
-  const day = new El("p");
-  const dialog = new El("dialog", { ".ledger-content": content, ".ledger-day": day, "#ledger-title": title });
-  dialog.append(title, content);
+  const dialog = new El("dialog");
+  document.body.replaceChildren(dialog);
   const edge = createEdge();
   const reads = [];
   const st = { fail: false, delay: 0 };
@@ -97,6 +39,7 @@ async function ledger(session) {
     });
   };
   const drawer = createDrawer({ dialog, button: new El("button"), tab: new El("button"), edge, sessions: () => [], cast: () => ({ label: "A", characters: {} }), fetchToday });
+  content = dialog.querySelector(".ledger-content");
   await drawer.open(session);
   await pass(1000);
   return { drawer, edge, reads, st, says: (text) => content.textContent.includes(text) };

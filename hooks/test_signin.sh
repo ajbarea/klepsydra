@@ -7,6 +7,8 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 launch="$here/klepsydra-launch.sh"
 work=$(mktemp -d) || exit 1
+# shellcheck source=fleet/tests/isolate.sh
+. "$here/../fleet/tests/isolate.sh" && isolate "$work" || exit 2 # never this machine's own fleet
 # Every process this suite started that still runs, however it was detached: each has this
 # run's own T. A suite cut short, or a launcher broken on purpose, leaves its logins to this.
 started() { env -u T grep -lsxzF -- "T=$work/t" /proc/[0-9]*/environ | cut -d/ -f3; }
@@ -40,7 +42,7 @@ folder() { # DIR ACCOUNT: a folder signed in to ACCOUNT, as Claude Code leaves i
   local json=$1/.claude.json
   [[ $1 == "$HOME/.claude" ]] && json=$HOME/.claude.json
   printf '{"oauthAccount":{"accountUuid":"%s","emailAddress":"%s"}}' "$2" "$MAIL" >"$json"
-  printf '{"token":"%s"}' "$TOKEN" >"$1/.credentials.json"
+  printf '{"token":"%s"}' "$TOKEN" >"$1/.credentials.json" # logcheck: ignore[secret-in-log] # made up, into the test's own folder: no log line
 }
 
 # claude: `auth status` prints $T/status.<folder name>; `auth login` does what
@@ -371,7 +373,7 @@ for _ in {1..6000}; do printf '\e[2K\r/'; done
 for _ in {1..4}; do sleep 0.6; printf '\e[2K\r-'; done
 printf ' Enter code WXYZ-7890 '; sleep 1
 EOF
-took=$( { TIMEFORMAT=%U; time L signin copilot < <(exec sleep 20) >"$T/spun" 2>/dev/null; } 2>&1)
+took=$( { TIMEFORMAT=%U; time L signin copilot < <(exec sleep 20 2>/dev/null) >"$T/spun" 2>/dev/null; } 2>&1)
 check "copilot: a line that never ends is read to its end, and little of it is kept" "$(grep code "$T/spun") $(awk -v t="$took" 'BEGIN { print (t < 1.5) ? "quick" : t }')" $'code\tWXYZ-7890 quick'
 echo 'echo "code WXYZ-7890"' >"$T/login"
 check "a code from a tool that has none is not passed on" "$(sign_quick agy)" $'done\tin'
@@ -500,7 +502,7 @@ for who in "$B" ''; do
 done
 folder "$HOME/.claude-team" "$B"
 check "claude: which account is always said" "$(L signout "$team_key" 2>&1) $(grep -c logout "$T/calls")" "usage: klepsydra-launch.sh signout KEY WHO 0"
-check "claude signs out of the one folder" "$(L signout "$team_key" "$B") $(grep logout "$T/calls")" "Signed out. claude [$HOME/.claude-team] auth logout env=0"
+check "claude signs out of the one folder" "$(L signout "$team_key" "$B" && echo ok) $(grep logout "$T/calls")" "ok claude [$HOME/.claude-team] auth logout env=0"
 check "and the other stays signed in" "$(state "$home_key")" in
 row_of() { L signins | jq -c --arg k "$team_key" '.rows[] | select(.key == $k) | [.folder, .state, .account]'; }
 check "its row stays, signed out, on the account it was" "$(row_of)" "[\"~/.claude-team\",\"out\",\"$B\"]"
@@ -532,7 +534,7 @@ L signins >/dev/null; CLAUDE_CONFIG_DIR="$HOME/.claude-team" "$work/bin/claude" 
 check "signed out in a terminal, its row stays too" "$(row_of)" "[\"~/.claude-team\",\"out\",\"$B\"]"
 rm "$kept"; echo '{}' >"$HOME/.claude-team/.claude.json"; echo '{}' >"$HOME/.claude-team/.credentials.json"
 status .claude-team "$(claude_in null)"
-check "a login whose config names nobody is signed out and keeps its row" "$(L signout "$team_key" -) $(row_of)" "Signed out. [\"~/.claude-team\",\"out\",null]"
+check "a login whose config names nobody is signed out and keeps its row" "$(L signout "$team_key" - && echo ok) $(row_of)" "ok [\"~/.claude-team\",\"out\",null]"
 folder "$HOME/.claude-team" "$B"; status .claude-team "$(claude_in null)"; L signins >/dev/null
 echo '{}' >"$HOME/.claude-team/.claude.json"; L signins >/dev/null
 check "and nobody never takes a name's place" "$(cat "$kept")" "$B"
@@ -555,7 +557,7 @@ check "gh: nor one that did not" "$(L signout gh "$LOGIN" 2>&1)" "Its tool did n
 rm -f "$T/logout.stuck"
 touch "$T/logout.odd"
 check "a sign-out nobody can confirm says that" "$(L signout "$home_key" "$A" 2>&1)" "Could not confirm the sign-out. Check again."; rm -f "$T/logout.odd"
-check "agy signs out" "$(L signout agy -)" "Signed out."
+check "agy signs out" "$(L signout agy - && echo ok)" "ok"
 two() { gh_json "{\"state\":\"success\",\"active\":$1,\"login\":\"$LOGIN\",\"tokenSource\":\"keyring\"},{\"state\":\"success\",\"active\":$2,\"login\":\"grace-quarry\",\"tokenSource\":\"keyring\"}"; }
 for bad in '' - '--user' 'a b' "\$(id)"; do
   : >"$T/calls"; check "gh: '$bad' is no account to sign out" "$(L signout gh "$bad" 2>&1) $(grep -c logout "$T/calls")" "That is not a GitHub account name. 0"
@@ -564,7 +566,7 @@ two false true; : >"$T/calls"
 check "gh signs out of the account asked about, though another is in use now" "$(L signout gh "$LOGIN") $(grep 'auth logout' "$T/calls")" \
   "Signed out. Another GitHub account is still signed in. gh auth logout --hostname github.com --user $LOGIN"
 check "gh: the other one stays" "$(L signin-name gh)" grace-quarry
-check "gh: and then the last" "$(L signout gh grace-quarry) $(state gh)" "Signed out. out"
+check "gh: and then the last" "$(L signout gh grace-quarry && echo ok) $(state gh)" "ok out"
 check "gh: no call here could renew a login and be cut short" "$(grep '^gh auth status' "$T/calls" | grep -vc -- '--no-refresh') $(grep -c '^gh auth status' "$T/calls")" "0 4"
 two true false; touch "$T/logout.slow"
 check "gh: a slow sign-out is not cut short" "$(KLEPSYDRA_SIGNIN_ASK=1 L signout gh "$LOGIN" 2>&1)" "Signed out. Another GitHub account is still signed in."; rm -f "$T/logout.slow"

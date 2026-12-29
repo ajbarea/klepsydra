@@ -321,6 +321,14 @@ cp "$here/build-windows.sh" "$work/brepo/scripts/" && touch "$work/brepo/src-tau
 gw init -q "$work/brepo" && gw -C "$work/brepo" add -A && gw -C "$work/brepo" commit -q -m init
 gw -C "$work/brepo" worktree add -q --detach "$work/stage_root/klepsydra-build-own"
 touch "$work/stage_root/klepsydra-build-own/precious"
+# The stage says which branch it was copied from (`fleet tidy report` reads it); a bare commit has none.
+record=$work/stage_root/klepsydra-build-record
+gw -C "$work/brepo" switch -q -c feat/one-1
+GIT_DIR=$work/gsrc/.git KLEPSYDRA_STAGE=klepsydra-build-record timeout -k 2s 10s bash "$work/brepo/scripts/build-windows.sh" --check >/dev/null 2>&1
+check "the stage names the branch it was copied from" "$(cat "$record/.klepsydra-stage")" "feat/one-1"
+gw -C "$work/brepo" switch -q --detach
+KLEPSYDRA_STAGE=klepsydra-build-record timeout -k 2s 10s bash "$work/brepo/scripts/build-windows.sh" --check >/dev/null 2>&1
+check "a stage of a bare commit names no branch, nor the one before" "$(cat "$record/.klepsydra-stage" && echo read)" "read"
 printf 'gitdir: %s\n' "$(gw -C "$work/stage_root/klepsydra-build-wt" rev-parse --path-format=absolute --git-dir)" \
   >"$work/stage_root/klepsydra-build-own/.git"
 rc_own=0

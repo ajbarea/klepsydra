@@ -32,6 +32,11 @@ set -uo pipefail
 # CI runs this same release, not its image's older one (Ubuntu 26.04: 0.11.0), which
 # lacks SC2337: a pipe into grep -q under pipefail (#1019). research(2026-12)
 read -r -a sc <<<"${SHELLCHECK_BIN:-uvx --from shellcheck-py==0.12.0.1 shellcheck}"
+# The full check runs our own release with GHC's non-moving collector, which keeps no second
+# copy of the live data: 672 to 465 MB on hooks/test_launch.sh (12-27), for more CPU time.
+# On CI the big files filled the runner's 16 GB. A binary the caller names may refuse +RTS.
+gc=()
+[[ -z ${SHELLCHECK_BIN:-} ]] && gc=(+RTS --nonmoving-gc -RTS)
 # The big files peaked at 8004 MiB in full (earlyoom's kill log, 12-14): that and a tenth.
 need_mib=${FLEET_SHELLCHECK_NEED_MIB:-8800}
 # Without dataflow the big files peaked at 348 MiB on their own (heavy-runs.tsv, 12-15),
@@ -164,13 +169,37 @@ run_sc() { # [FLAGS_AND_FILES...]
   return "$rc"
 }
 
+# A runner's four processors share a long list; ShellCheck reads each file on its own, so
+# the findings are the same. One process took 6 minutes of CI's 7 (12-28, #547).
+at_once=4
+# shellcheck disable=SC2329 # run through start
+side_by_side() { # FILE...
+  local i k rc=0 out pids=() share
+  out=$(mktemp -d) || return
+  for (( k = 0; k < at_once; k++ )); do
+    share=()
+    for (( i = k + 1; i <= $#; i += at_once )); do share+=("${!i}"); done
+    run_sc "${gc[@]}" "${opts[@]}" -- "${share[@]}" >"$out/$k" 2>&1 &
+    pids+=("$!")
+  done
+  for k in "${!pids[@]}"; do
+    wait "${pids[k]}" || { rc=$?; echo "shellcheck: share $((k + 1)) of $at_once: exit $rc" >&2; }
+    cat -- "$out/$k"
+  done
+  rm -r -- "${out:?}"
+  return "$rc"
+}
+
 # A slot held by the caller: run here, in full only when CI or FLEET_SHELLCHECK_ALL=1
 # asks. FLEET_SHELLCHECK_WHY carries pooled's reason for a reduced run.
 check() { # NEED REDUCED_NEED FILE...
   local need=$1 what; shift 2
   what=$*; (( $# > 3 )) && what="$# files"
-  if (( full )); then
-    start run_sc "${opts[@]}" -- "$@"
+  if (( full && ci_mode && $# > at_once * 4 )); then
+    start side_by_side "$@"
+    return
+  elif (( full )); then
+    start run_sc "${gc[@]}" "${opts[@]}" -- "$@"
     return
   fi
   stop_if_signalled # before the note, so an interrupted run is never announced

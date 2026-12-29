@@ -9,6 +9,8 @@ unset KERYX_VOICE
 
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
+# shellcheck source=fleet/tests/isolate.sh
+. "$here/tests/isolate.sh" && isolate "$work" || exit 2 # never this machine's own fleet
 cleanup() {
   local p # the lock holders still running, and what each runs: one may be stopped
   for p in $(jobs -p); do { ps -o pid= --ppid "$p"; echo "$p"; } | xargs kill -KILL 2>/dev/null; done
@@ -557,6 +559,14 @@ check "a keyed project setting in the session's folder is refused" "$(launch w6 
 rm -f -- "$work/.claude/settings.local.json"
 cp "$work/keyed.json" "$work/.claude/rel.json"
 check "a relative --settings is read from the session's folder" "$(cd "$work/home" && FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/bin/launcher" FLEET_DIR="$work" bash "$here/launch.sh" w7 "$work/brief.md" --settings .claude/rel.json >/dev/null 2>&1; echo $?)" "2"
+launch_all() { FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/bin/launcher" bash "$here/launch.sh" "$1" "$work/brief.md" "${@:2}"; }
+keylog=$work/keys.log
+json='{"env":{"ANTHROPIC_API_KEY":"made-up-0123456789"}}'
+out=$(export FLEET_LOG=$keylog
+  { FLEET_SETTINGS=$json launch_all w8; launch_all w8 "--settings=$json"; launch_all w8 --settings "$json"; } 2>&1)
+check "a key given inline is shown neither on the screen nor in the log, which name the refusal" \
+  "$(grep -c 'made-up' <<<"$out") $(grep -c 'made-up' "$keylog") $(grep -c "^launch refused: .*JSON, ${#json} characters" <<<"$out") $(jq -r 'select(.event == "fleet.launch.refused") | .settings' "$keylog" | sort | uniq -c | xargs)" \
+  "0 0 3 3 JSON, ${#json} characters"
 check "and none of them launched" "$([[ -e $work/rec/launch-cmd ]] && echo launched || echo none)" "none"
 
 echo "doctor: the auth mode"
@@ -648,8 +658,9 @@ kill -CONT "$h"
 kill "$h" 2>/dev/null; wait "$h" 2>/dev/null
 
 echo "the tray's launcher drops the same variables as launch.sh"
-list=$(bash -c ". '$here/lib.sh' && printf %s \"\$NO_KEY_ENV\"")
-check "klepsydra-launch.sh starts claude without them" "$(grep -cF "cmd=\"env ${list}\$cmd\"" "$here/../hooks/klepsydra-launch.sh")" "1"
+# The list itself, and that both hold the same one, is test_worker_env.py's.
+# shellcheck disable=SC2016 # literal names, as the script spells them
+check "klepsydra-launch.sh starts claude without them" "$(grep -cF 'cmd="env ${NO_KEY_ENV}$cmd"' "$here/../hooks/klepsydra-launch.sh")" "1"
 
 check "both hold the same settings filter" "$(grep -cF "key_jq='$(bash -c ". '$here/lib.sh' && printf %s \"\$KEY_JQ\"")'" "$here/../hooks/klepsydra-launch.sh")" "1"
 mkdir -p "$work/tray/.claude"

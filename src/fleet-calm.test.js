@@ -2,7 +2,7 @@
 // which density Auto shows, and what may speak at the now edge.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CANAL, edgeTag, gateSize, LONG_QUEUE_S, SIZES, shareRoom, streamRows, streamsDensity } from "./fleet/calm.js";
+import { axisLabels, busyTimes, CANAL, edgeTag, emptyParts, endWord, gateSize, LEAST_WORDS, lineSeat, LONG_QUEUE_S, mostOf, SIZES, shareRoom, streamRows, streamsDensity } from "./fleet/calm.js";
 
 const river = (h, min) => ({ kind: "river", h, min });
 const total = (rows) => rows.reduce((a, r) => a + r.h, 0);
@@ -31,19 +31,35 @@ test("rows share the room by one scale, each held at its least", () => {
   assert.deepEqual(mixed.map((r) => r.h), [90, 60]);
 });
 
-test("a row's water never reaches its name: every least height leaves a strip for the name and water under it", () => {
-  for (const [name, size] of Object.entries(SIZES)) {
-    for (const kind of ["orchestrator", "river", "still", "headless"]) {
-      const [base, min] = size[kind];
-      assert.ok(base >= min, `${name} ${kind}`);
-      assert.ok(min >= 24, `${name} ${kind}: its face is a target of at least 24 px`);
-      assert.ok(min - size.strip >= 12, `${name} ${kind}: water under the name`);
-    }
-    // At its usual size a finished stream's water is as tall as a small chart still read well (Heer et al. 2009: 24 px).
-    assert.ok(size.still[0] - size.strip >= 24, name);
-    assert.ok(size.still[0] < size.river[0] / 1.8, `${name}: a finished stream is thin beside a live one`);
+const KINDS = ["orchestrator", "river", "still", "headless"];
+
+test("comfortable: a row's water never reaches its name: every least height leaves a strip for the name and water under it", () => {
+  const size = SIZES.comfortable;
+  for (const kind of KINDS) {
+    const [base, min] = size[kind];
+    assert.ok(base >= min, kind);
+    assert.ok(min - size.strip >= 12, `${kind}: water under the name`);
+    assert.ok(mostOf(kind, base, "comfortable") > base, `${kind}: it grows to fill a window`);
   }
-  for (const kind of ["orchestrator", "river", "still", "headless"]) assert.ok(SIZES.comfortable[kind][1] > SIZES.compact[kind][1], kind);
+  assert.ok(size.still[0] - size.strip >= 24, "a finished stream's water is as tall as a small chart still read well (Heer et al. 2009: 24 px)");
+  assert.ok(size.still[0] < size.river[0] / 1.8, "a finished stream is thin beside a live one");
+});
+
+test("#1187: compact is one line a stream: 56, 40 and 24 px, whatever the window", () => {
+  const size = SIZES.compact;
+  assert.deepEqual(KINDS.map((k) => size[k][0]), [56, 40, 24, 24]);
+  for (const kind of KINDS) {
+    const [h, min] = size[kind];
+    assert.equal(min, h, `${kind}: it never shrinks: past the window the streams scroll`);
+    assert.equal(mostOf(kind, h, "compact"), h, `${kind}: and never stretches`);
+    assert.ok(h >= 24, `${kind}: a target of at least 24 px, and water a small chart still reads well at`);
+  }
+  // Under its strip a live row keeps 24 px of water; a finished one, its story over, 8.
+  for (const kind of ["orchestrator", "river"]) assert.ok(size[kind][0] - size.strip >= 24, kind);
+  const day = { orch: true, open: 3, ended: 4, queued: 0 };
+  const streams = (density) => streamRows(day, density).filter((r) => ["orchestrator", "river", "still"].includes(r.kind)).reduce((a, r) => a + r.h, 0);
+  assert.equal(streams("compact"), 272);
+  assert.ok(streams("compact") < streams("comfortable") / 2, "less than half, before Comfortable grows at all");
 });
 
 test("the lock is a slim canal until someone queues, and rises with the queue to a limit", () => {
@@ -105,15 +121,74 @@ test("a chosen density is worn whatever the room, and anything else is Auto", ()
   assert.equal(streamsDensity("huge", "comfortable", 100, counts), "compact");
 });
 
-test("the now edge speaks only for an ask, an error or a long queue; comfortable adds a live stream's own state, quietly", () => {
-  assert.deepEqual(edgeTag("waiting_you", 30, false), { word: "Asking you", tone: "needs" });
-  assert.deepEqual(edgeTag("error", 30, false), { word: "API error", tone: "error" });
-  assert.equal(edgeTag("lock_wait", LONG_QUEUE_S, false), null, "not over it yet");
-  assert.deepEqual(edgeTag("lock_wait", LONG_QUEUE_S + 1, false), { word: "Queued", tone: "queued" });
-  for (const s of ["working", "tool_wait", "idle", "done", "ended", "none"]) assert.equal(edgeTag(s, 99999, false), null, s);
-  assert.deepEqual(edgeTag("working", 720, true), { word: "Working", tone: "quiet" });
-  assert.deepEqual(edgeTag("lock_wait", 60, true), { word: "Queued", tone: "quiet" });
-  assert.deepEqual(edgeTag("idle", 60, true), { word: "Idle", tone: "quiet" });
-  for (const s of ["done", "ended", "none"]) assert.equal(edgeTag(s, 60, true), null, `${s}: finished streams show just the name`);
-  assert.equal(edgeTag("waiting_you", 30, true).tone, "needs", "the loud ones stay loud");
+test("a live stream says its state: an ask, an error and a long queue loudly, the rest quietly, and a finished one nothing", () => {
+  assert.deepEqual(edgeTag("waiting_you", 30), { word: "Asking you", tone: "needs" });
+  assert.deepEqual(edgeTag("error", 30), { word: "API error", tone: "error" });
+  assert.deepEqual(edgeTag("lock_wait", LONG_QUEUE_S), { word: "Queued", tone: "quiet" }, "not over it yet");
+  assert.deepEqual(edgeTag("lock_wait", LONG_QUEUE_S + 1), { word: "Queued", tone: "queued" });
+  assert.deepEqual(edgeTag("working", 720), { word: "Working", tone: "quiet" });
+  assert.deepEqual(edgeTag("idle", 60), { word: "Idle", tone: "quiet" });
+  for (const s of ["done", "ended", "none"]) assert.equal(edgeTag(s, 60), null, s);
+});
+
+test("#1187: how a finished stream ended comes from the day log alone, in one order", () => {
+  const ship = (...kinds) => kinds.map((kind, i) => ({ kind, at: 100 + i }));
+  assert.deepEqual(endWord("done", ship("pr_open", "commit", "pr_merge", "push"), true), { word: "PR merged", tone: "done", at: 102 });
+  assert.deepEqual(endWord("idle", ship("pr_merge", "pr_open")), { word: "PR opened", tone: "quiet", at: 101 }, "the latest news of a pull request, not the best");
+  assert.deepEqual(endWord("working", ship("pr_open", "ci_red")), { word: "CI red", tone: "red", at: 101 });
+  assert.deepEqual(endWord("error", ship("pr_merge")), { word: "API error", tone: "error" }, "an error it ended on comes first");
+  assert.deepEqual(endWord("waiting_you", ship("pr_open")), { word: "Ended on a question", tone: "quiet" });
+  for (const s of ["idle", "done"]) assert.deepEqual(endWord(s, ship("commit", "push"), true), { word: "Done", tone: "done" }, s);
+  assert.deepEqual(endWord("idle", [], false), { word: "Ended", tone: "quiet" }, "opened, never prompted, shut: idle all along, and nothing done");
+  for (const s of ["working", "tool_wait", "lock_wait", undefined]) assert.deepEqual(endWord(s, [], true), { word: "Ended", tone: "quiet" }, `${s}: its process went, and the log cannot say more`);
+});
+
+test("#1187: what is drawn along a row, as few spans: touching states are one, and a mark on the water adds none", () => {
+  const seg = (start, end, state = "working") => ({ start, end, state });
+  assert.deepEqual(busyTimes([seg(0, 10), seg(10, 20, "idle"), seg(30, 40), seg(40, 90, "ended")], []), [[0, 20], [30, 40]]);
+  assert.deepEqual(busyTimes([seg(30, 40), seg(0, 20), seg(5, 10)], []), [[0, 20], [30, 40]], "in any order, one inside another");
+  assert.deepEqual(busyTimes([seg(0, 20), seg(20, 90, "ended")], [{ kind: "commit", at: 5 }, { kind: "pr_merge", at: 60 }, { kind: "push", at: 70 }]), [[0, 20], [60, 60]], "a push has no mark");
+  assert.deepEqual(busyTimes([seg(0, 90, "ended")], []), []);
+});
+
+test("#1187: a row's words take the first empty part that holds them whole, else the widest, and never touch the water", () => {
+  const parts = emptyParts([[300, 500], [800, 900]], 8, 1000);
+  assert.deepEqual(parts, [[8, 282], [518, 782], [918, 1000]]);
+  assert.deepEqual(emptyParts([], 8, 1000), [[8, 1000]]);
+  assert.deepEqual(emptyParts([[-50, 2000]], 8, 1000), []);
+  assert.deepEqual(emptyParts([[-500, -100], [1500, 1600]], 8, 1000), [[8, 1000]], "what is out of view takes no room");
+  assert.deepEqual(emptyParts([[100, 400], [150, 200]], 8, 1000), [[8, 82], [418, 1000]], "one span inside another");
+  assert.deepEqual(emptyParts([], 8, 0), [], "now is out of view on the left");
+  assert.deepEqual(lineSeat(parts, 200, 90), { x: 8, wide: 200, task: true }, "beside the name");
+  assert.deepEqual(lineSeat(emptyParts([[100, 200]], 8, 1000), 300, 90), { x: 218, wide: 300, task: true }, "past the water when the first part is too short");
+  assert.deepEqual(lineSeat(parts, 900, 90), { x: 8, wide: 274, task: true }, "too long for any: cut in the widest");
+  assert.deepEqual(lineSeat([[8, 118]], 300, 90), { x: 8, wide: 90, task: false }, "no room for a task that reads: how it ended alone");
+  assert.equal(lineSeat([[8, 60]], 300, 90), null, "and with less than that nothing: its card says it");
+  assert.equal(lineSeat([], 300, 90), null);
+  assert.deepEqual(lineSeat([[8, 60]], 40, 40), { x: 8, wide: 40, task: true });
+  assert.ok(LEAST_WORDS >= 200);
+});
+
+test("#1067: midnight says its time and its date where both fit, else the date alone, and never overlaps", () => {
+  const wide = (t) => t.length * 6.5; // 12 px type, near enough
+  const hours = (n, gap, night, from = 30) => Array.from({ length: n }, (_, i) => ({ x: from + i * gap, midnight: i === night, time: i === night ? "00:00" : `${String((24 + i - night) % 24).padStart(2, "0")}:00`, day: "Thu 24 Dec" }));
+  const words = (...a) => axisLabels(...a, wide).map((l) => l.text);
+  const BOTH = "00:00 Thu 24 Dec", DATE = "Thu 24 Dec";
+  assert.deepEqual(words(hours(4, 100, 2), 500, null), ["22:00", "23:00", BOTH, "01:00"]);
+  assert.deepEqual(words(hours(4, 70, 2), 500, null), ["22:00", "23:00", DATE, "01:00"], "too near the hours beside it");
+  assert.deepEqual(words(hours(4, 100, 3), 400, { left: 372, right: 400 }), ["21:00", "22:00", "23:00", DATE], "beside the now label");
+  assert.deepEqual(words(hours(4, 100, 3), 400, { left: 340, right: 400 }), ["21:00", "22:00", "23:00"], "under it, the now label's alone");
+  assert.deepEqual(words(hours(4, 100, 3), 370, null), ["21:00", "22:00", "23:00", DATE], "at the plot's right end");
+  assert.deepEqual(words(hours(3, 100, 0, 40), 400, null), [DATE, "01:00", "02:00"], "and its left");
+  assert.deepEqual(words(hours(3, 100, 0, 20), 400, null), ["01:00", "02:00"], "cut by the edge, it does not show");
+  assert.deepEqual(words([{ x: 60, midnight: true, time: "00:00", day: DATE }, { x: 260, midnight: true, time: "00:00", day: "Fri 25 Dec" }], 400, null), [DATE, "Fri 25 Dec"], "only midnights: the dates alone");
+  assert.deepEqual(words(hours(3, 40, 1), 400, null), [DATE], "an hour gives way to the date, never the other way");
+  // Whatever the zoom and the place of midnight and now, nothing overlaps, and a date that fits is there.
+  for (let gap = 62; gap < 180; gap += 3) for (let from = -20; from < 90; from += 7) for (const now of [null, { left: 300, right: 370 }]) {
+    const ticks = hours(6, gap, 2, from), night = ticks[2], got = axisLabels(ticks, 600, now, wide);
+    const half = wide(DATE) / 2 + 4, room = night.x - half >= 0 && night.x + half <= 600 && !(now && night.x + half > now.left && night.x - half < now.right);
+    assert.equal(got.filter((l) => l.midnight).length, room ? 1 : 0, `${gap}, ${from}`);
+    const boxes = [...got.map((l) => [l.x - wide(l.text) / 2, l.x + wide(l.text) / 2]), ...(now ? [[now.left, now.right]] : [])].sort((a, b) => a[0] - b[0]);
+    for (let i = 1; i < boxes.length; i++) assert.ok(boxes[i][0] >= boxes[i - 1][1], `${gap}, ${from}: ${JSON.stringify(got)}`);
+  }
 });

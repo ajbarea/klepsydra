@@ -349,13 +349,13 @@ test("each bound row's binding is the wall's own function, and the wall tells th
   const wall = read("src/fleet/wall.js");
   const bindings = wall.match(/bindings: \{([\s\S]*?)\n {2}\},\n {2}preview/)[1];
   for (const { bind } of ROWS.filter((r) => r.bind)) assert.match(bindings, new RegExp(`\\n {4}${bind}: \\{`), `the wall binds ${bind}`);
-  assert.match(bindings, /density: \{ view: \(\) => \(\{ value: choice \}\), write: pickDensity \}/);
+  assert.match(bindings, /density: \{ view: \(\) => \(\{ value: choice, labels: \{ auto: autoWords\(choice, measured\) \} \}\), write: pickDensity \}/);
   assert.match(bindings, /layout: \{ view: \(\) => \(\{ value: rooms\.layout \}\), write: rooms\.pickLayout \}/);
   assert.match(bindings, /write: chooseTheme,\s*latest: true,\s*flush: \(\) => \{\s*flushTheme\(\);\s*return themeKept;\s*\},/);
   assert.match(wall, /function chooseTheme\(id\) \{[\s\S]*?saving = setTimeout\(saveTheme, THEME_SAVE_MS\);/);
   assert.match(bindings, /newSession: \{ view: inApp\(nsView\), write: \(id\) => setDefault\(id \|\| null\) \}/);
   assert.match(wall, /async function setDefault\(id\) \{[\s\S]*?ns\.prefs = \{ \.\.\.ns\.prefs, default: id \};/);
-  for (const id of ["card_density", "needs_layout", "character_theme", "new_session_default", "meter_shown", "character_motion"]) {
+  for (const id of ["card_density", "streams_density", "needs_layout", "character_theme", "new_session_default", "meter_shown", "character_motion"]) {
     assert.match(wall, new RegExp(`settingsController\\?\\.sync\\("${id}"\\)`), `the wall syncs ${id}`);
   }
 });
@@ -365,7 +365,7 @@ test("every setting has one home: the old controls and menu items are gone", () 
   for (const gone of ['id="theme"', 'name="density"', 'id="needs-layout"', 'id="gauge-opacity"', 'details class="gear"', "eng-default", "eng-reset", 'id="gear-settings-open"', "density-note", "opacity-note"]) {
     assert.ok(!html.includes(gone), `${gone} left the wall`);
   }
-  assert.match(html, /<button type="button" id="settings-open" class="gear" aria-label="Settings" aria-keyshortcuts="Control\+Comma"/, "the gear opens the page");
+  assert.match(html, /<button type="button" id="settings-open" class="gear" aria-label="Settings"/, "the gear opens the page");
   // The tray keeps actions; it holds no setting but the two windows' own Show and Hide (tray.rs tests its entries).
   const tray = read("src-tauri/src/tray.rs").split("#[cfg(test)]")[0];
   assert.doesNotMatch(tray, /CheckMenuItem|Compact|Voices|Characters|Ping|Phone wall|Start with|Choose/, "no setting is left in the tray");
@@ -443,13 +443,16 @@ test("a reset clears every key the app saves, and only those", () => {
   };
   const list = code["src-tauri/src/early.rs"].match(/const APP_KEYS: \[&str; \d+\] = \[([^\]]+)\]/)[1];
   const cleared = list.split(",").map((k) => k.trim()).filter(Boolean).flatMap((k) => text(k, "src-tauri/src/early.rs"));
-  // The two whose key is worked out from an argument.
-  const worked = { "zoom_key(layout.as_deref())": ["zoom", "zoom_compact"], key: ["ledger_width", "needs_width"] };
+  // The one whose key is worked out from an argument.
+  const worked = { "zoom_key(layout.as_deref())": ["zoom", "zoom_compact"] };
+  // Written by older builds, and still read: a reset must clear them, or their widths come back.
+  const old = [...code["src-tauri/src/fleet.rs"].match(/const OLD_DRAWER_KEYS: [^=]*= \[([^\]]+)\]/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
+  assert.equal(old.length, 3, "the width each drawer kept before they shared one");
   const saved = files.flatMap((f) =>
-    [...code[f].matchAll(/(?<!fn )\b(?:write|change)_pref\(\s*&?(?:app|window\.app_handle\(\)),\s*((?:[^,()]|\([^()]*(?:\([^()]*\))*[^()]*\))+),/g)].flatMap(([, k]) => worked[k] ?? text(k, f)),
+    [...code[f].matchAll(/(?<!fn )\b(?:(?:write|change)_pref\(\s*&?(?:app|window\.app_handle\(\))|crate::(?:write|change)_pref_at\(\s*path),\s*((?:[^,()]|\([^()]*(?:\([^()]*\))*[^()]*\))+),/g)].flatMap(([, k]) => worked[k] ?? text(k, f)),
   );
-  assert.equal(saved.length, [...all.matchAll(/(?<!fn )\b(?:write|change)_pref\(/g)].length + 2, "every write_pref and change_pref call was read");
-  assert.deepEqual([...new Set(cleared)].sort(), [...new Set(saved)].sort());
+  assert.equal(saved.length, [...all.matchAll(/(?<!fn )\b(?:write|change)_pref\(|crate::(?:write|change)_pref_at\(/g)].length + Object.values(worked).reduce((n, keys) => n + keys.length - 1, 0), "every write_pref and change_pref call was read, and each made at a path");
+  assert.deepEqual([...new Set(cleared)].sort(), [...new Set([...saved, ...old])].sort());
 });
 
 test("a hidden account's save that was refused changes nothing anywhere (#555)", () => {

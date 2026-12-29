@@ -21,6 +21,10 @@
 // the rows an Undo puts back before it. `undoTo: "start"`: an Undo gives it what
 // it held before the reset began, not what the others had made of it by its turn.
 // `lands(invoke)`: what it will hold once those in `after` have their defaults.
+// `settled(invoke, raw)`: for a write the app goes on with once it has answered `raw`, resolves true
+// when that has ended: the page then reads the row again.
+// `phone`: the phone wall's Settings offers the row too (fleet/phonelook.js), starting at `start`,
+// else as the PC's, and `without` the choices a phone has no use for.
 
 import { DARK, LIGHTS } from "../fleet/palette.js";
 import { STEP as OPACITY_STEP } from "../opacity.js";
@@ -45,6 +49,13 @@ export const VOICE_MODES = [
   { value: "off", label: "Off" },
 ];
 
+/** The sizes of a view (fleet/density.js DENSITIES). */
+const SIZES = [
+  { value: "auto", label: "Auto" },
+  { value: "comfortable", label: "Comfortable" },
+  { value: "compact", label: "Compact" },
+];
+
 /** The wall's layouts (rooms.js LAYOUTS), each with a line for its card. */
 export const NEEDS_LAYOUTS = [
   { value: "B", label: "Two rooms", hint: "One at a time" },
@@ -58,6 +69,10 @@ const offer = (palettes) => palettes.map((p) => ({ value: p.id, label: p.name, .
 /** A place as a reset's question and its button say it; one that is not home, the meter's own words say (`placeSaid` in fleet/meterhand.js). */
 const spotWords = (value) => (value === "home" ? "its home" : "where it is");
 
+/**
+ * The settings: a new one is a row here, and the page draws it, as the phone's sheet does where the row says `phone`.
+ * @part Setting: anything a person sets and the app keeps. Not: what one view remembers for itself, such as a drawer's width.
+ */
 export const ROWS = [
   {
     id: "palette",
@@ -70,24 +85,29 @@ export const ROWS = [
     // None chosen: the character set's own palette, else warm gray.
     fallback: null,
     stage: "palette",
+    phone: {},
   },
   {
     id: "card_density",
     section: "appearance",
-    label: "Density",
-    description: "For the cards and for Today's streams. Auto turns each compact once it would scroll at full size.",
-    words: "card stream size spacing",
-    control: {
-      type: "seg",
-      options: [
-        { value: "auto", label: "Auto" },
-        { value: "comfortable", label: "Comfortable" },
-        { value: "compact", label: "Compact" },
-      ],
-    },
+    label: "Agents density",
+    description: "How large the cards are. Auto shows the largest that fit.",
+    words: "card size spacing comfortable compact",
+    control: { type: "seg", options: SIZES },
     bind: "density",
     fallback: "auto",
     stage: "cards",
+    phone: { label: "Density", start: "comfortable", without: ["auto"] }, // one for both views; a phone scrolls: nothing for Auto to fit
+  },
+  {
+    id: "streams_density",
+    section: "appearance",
+    label: "Timeline density",
+    description: "How tall the Timeline's streams are. Auto turns them compact once they would scroll.",
+    words: "stream size today spacing comfortable compact",
+    control: { type: "seg", options: SIZES },
+    bind: "streams",
+    fallback: "auto",
   },
   {
     id: "needs_layout",
@@ -100,6 +120,16 @@ export const ROWS = [
     stage: "needs",
   },
   {
+    id: "drawer_text",
+    section: "appearance",
+    label: "Side panel text",
+    description: "One size for every panel that opens from the right. Ctrl + and Ctrl - change it there too.",
+    words: "zoom font size bigger larger smaller drawer ledger open work needs you",
+    control: { type: "select" },
+    bind: "drawerText",
+    fallback: "1",
+  },
+  {
     id: "character_theme",
     section: "characters",
     label: "Character set",
@@ -108,6 +138,7 @@ export const ROWS = [
     bind: "theme",
     fallback: "kourai",
     stage: "cast",
+    phone: {},
   },
   {
     id: "character_motion",
@@ -119,6 +150,7 @@ export const ROWS = [
     bind: "motion",
     fallback: true,
     stage: "cast",
+    phone: {},
   },
   {
     id: "meter_shown",
@@ -188,6 +220,7 @@ export const ROWS = [
     control: { type: "seg", options: VOICE_MODES },
     read: (invoke) => invoke("get_voices_mode"),
     write: (invoke, mode) => invoke("set_voices_mode", { mode: String(mode) }),
+    settled: async (invoke, raw) => Boolean(raw?.setting) && (await invoke("voices_settled"), true),
     // keryx's live state: no mode selected when none matches it, and why.
     view: (shown) => ({ value: shown?.tick ?? null, note: shown?.says ?? "" }),
     fallback: "heph",
@@ -275,7 +308,7 @@ export const ROWS = [
     id: "whatsnew_mark",
     section: "system",
     label: "What's new",
-    description: "A small mark on the wall when an install brought changes. Off, they wait here.",
+    description: "A dot on its icon when an install brought changes. Off, they wait there without one.",
     words: "updates changelog release notes changes version",
     control: { type: "toggle", button: "Past updates" },
     bind: "whatsNew",

@@ -285,6 +285,18 @@ test("nothing but the launcher names wsl", () => {
   assert.equal(mentionsWsl('let x = "C:\\\\Windows\\\\System32\\\\wsl.exe";'), true);
 });
 
+// A chat can hold more than a card does: only the PC's own window reads one (#1172). A page the phone serves asks for nothing.
+const CHAT = "src-tauri/fleet/src/chat.rs";
+const CHAT_COMMAND = "src-tauri/src/fleet.rs";
+const readsChat = (text) => /\bchat::|\buse\s[^;]*\bchat\b/.test(text);
+
+test("a session's conversation is read by the app's own command alone, never by the phone's server", () => {
+  assert.ok(RUST.includes(CHAT) && RUST.includes(CHAT_COMMAND));
+  assert.deepEqual(RUST.filter((f) => f !== CHAT && readsChat(read(f))), [CHAT_COMMAND]);
+  for (const planted of ["crate::chat::piece(dir, id)", "use crate::{chat, reply};", "use klepsydra_fleet::chat::Page;"]) assert.equal(readsChat(planted), true, planted);
+  assert.match(read("src/fleet/wall.js"), /inTauri && !served \? tauri\("session_chat"/);
+});
+
 test("no shell or opener plugin is configured", () => {
   for (const f of CONFIG.filter((c) => c.endsWith("tauri.conf.json"))) assert.deepEqual(processPlugins(read(f)), [], f);
   assert.deepEqual(processPlugins('{"plugins":{"x":{"a":1},"shell":{}}}'), ["shell"]);
@@ -325,7 +337,9 @@ test("only Ping and a card's reply button make a sound", () => {
   assert.ok(phone.includes("audio.src = clipUrl(id, at);") && !/\bawait\b/.test(phone.replace(/\/\/.*$/gm, "")), "on the phone play() runs inside the press, no await before it");
   const wall = read("src/fleet/wall.js");
   assert.equal(wall.match(/replayer\.toggle\(/g).length, 1, "it plays only from a press of a card's play button");
-  assert.match(wall, /const play = e\.target\.closest\("\.play"\);\n\s*if \(play\) \{\n[^}]*replayer\.toggle\(/);
+  assert.match(wall, /const play = e\.target\.closest\("\.play"\);\n\s*if \(play\) \{\n[^}]*playReply\(/);
+  assert.match(wall, /if \(c && e\.target\.closest\("\.view-play"\)\) playReply\(/, "and the session view's own button");
+  assert.equal(wall.match(/\bplayReply\(/g).length, 3, "the function and its two presses");
   for (const f of RUST.filter((f) => f !== PING)) assert.deepEqual(makesNativeSound(read(f)), [], f);
   // The one audio feature Ping needs, and no audio crate.
   for (const f of CARGO) {
@@ -487,6 +501,7 @@ const NOT_SCANNED = {
   "statusline/fixtures/": "recorded status line payloads, data",
   "src-tauri/fleet/tests/fixtures/": "recorded OTLP exports, transcripts and ledger days, data",
   "src-tauri/fleet/tests/ledger_verify.rs": "runs the dev-only ledger-verify binary; a test, never in the app",
+  "src-tauri/fleet/tests/voices_rules.rs": "runs keryx's own config code to compare with; a test, never in the app",
   "src/fleet/faces/": "generated portraits and their license table, data",
   "src/fleet/fonts/": "the nameplate's bundled typeface and its licence, data",
   "src/fleet/themes/": "character themes, each a voice to name and face table, data",
@@ -679,7 +694,7 @@ test("Open terminal's disabled reason shows as text in the footer, apart from th
   const src = read("src/fleet/wall.js");
   const paint = src.slice(src.indexOf("function paint("), src.indexOf("\nfunction render("));
   assert.match(paint, /show\(el\.querySelector\("\.why"\), c\.jump\.why\)/, "painted as text from the card");
-  assert.match(paint, /jump\.title = c\.jump\.why \?\? ""/, "the title stays");
+  assert.match(paint, /setTip\(jump, c\.jump\.why\)/, "its tooltip says it too");
   assert.match(read("src/fleet/wall.css"), /\.actions \.why \{[^}]*font-size/);
 });
 
@@ -698,14 +713,14 @@ test("the compact card's +N chip names its repos in its accessible name and on h
   assert.match(read("src/wall.html"), /<span class="also-more" role="img" hidden><\/span>/);
   const src = read("src/fleet/wall.js");
   assert.match(src, /show\(more, c\.alsoChip\?\.text\)/);
-  assert.match(src, /more\.title = c\.alsoChip\?\.label \?\? ""/);
+  assert.match(src, /setTip\(more, c\.alsoChip\?\.label\)/);
   assert.match(src, /more\.setAttribute\("aria-label", c\.alsoChip\.label\)/);
 });
 
 test("with no ring key on the bar, the ring explains its arcs on hover and the crew line counts them for screen readers (#248)", () => {
   const html = read("src/wall.html");
   assert.doesNotMatch(html, /class="ring-key"/);
-  assert.match(html, /<title>Background work: one arc per subagent \(thick\) or shell \(thin\)<\/title>/);
+  assert.match(html, /<svg class="ring"[^>]* data-tip="Background work: one arc per subagent \(thick\) or shell \(thin\)">/);
   assert.match(read("src/fleet/wall.css"), /\.card:not\(\.open-text\) \.crew-line \{ position: absolute;[^}]*clip-path: inset\(50%\)/, "visually hidden, still read");
 });
 
@@ -721,33 +736,27 @@ test("the ledger sample is never reachable inside the app, and the drawer reads 
   assert.ok(existsSync(join(ROOT, "scripts/fixtures/ledger-demo.json")));
 });
 
-test("the Ledger is a labelled side panel dialog with a Close button that links nowhere", () => {
+test("each side drawer is an empty dialog that sidepanel.js draws, opened from its icon or its tab", () => {
   const html = read("src/wall.html");
-  const start = html.indexOf('<dialog id="ledger"');
-  const dialog = html.slice(start, html.indexOf("</dialog>", start));
-  assert.match(dialog, /^<dialog id="ledger" class="ledger" aria-labelledby="ledger-title">/);
-  assert.match(dialog, /<h2 id="ledger-title" tabindex="-1">Ledger<\/h2>/);
-  assert.match(dialog, /role="separator" aria-orientation="vertical" aria-label="Ledger panel width" aria-controls="ledger"/);
-  assert.match(dialog, /<button type="button" class="ledger-close">Close<\/button>/);
-  for (const part of ["smaller", "reset", "larger", "full", "content", "body", "live", "resize"]) {
-    assert.match(dialog, new RegExp(`class="ledger-${part}[" ]`), `the shared panel's ${part}`);
+  // Its header, close, edge and body are the module's alone: the page writes none of them.
+  for (const [id, cls] of [["needs", ""], ["ledger", ' class="ledger"'], ["work", ' class="ledger work"']]) assert.ok(html.includes(`<dialog id="${id}"${cls}></dialog>`), id);
+  assert.match(html, /<button type="button" id="ledger-open" class="bar-icon" aria-label="Ledger" aria-controls="ledger" aria-expanded="false" data-tip="Ledger"><svg /);
+  for (const [id, name] of [["needs", "Needs you"], ["ledger", "Ledger"]]) {
+    assert.match(html, new RegExp(`</dialog>\\s*<button type="button" id="${id}-tab" class="side-tab" aria-label="Open ${name}" aria-controls="${id}"[^>]*>${name}</button>`), `${name}'s tab, outside its dialog`);
   }
-  assert.match(html, /<button type="button" id="ledger-open" aria-controls="ledger" aria-expanded="false">Ledger<\/button>/);
-  // The shut panel's tab, outside the dialog.
-  assert.match(html, /<\/dialog>\s*<button type="button" id="ledger-tab" class="ledger-tab" aria-label="Open Ledger" aria-controls="ledger"[^>]*>Ledger<\/button>/);
+  assert.equal(html.match(/class="side-tab"/g).length, 2, "the others open from the bar, where their icon always is");
   const drawer = read("src/fleet/drawer.js");
   assert.match(drawer, /createSidePanel\(\{\s*name: "ledger"/, "the shared side panel, not a copy");
   assert.match(drawer, /returnTo: \(\) => \[opener, button, standIn\]\.find\(usable\) \?\? button/, "focus returns to the opener, else the button, else what holds it (Today's More)");
   assert.match(read("src/fleet/sidepanel.js"), /dialog\.showModal\(\)/, "modal below the dock width and in full, so the wall behind it is inert");
   assert.doesNotMatch(drawer, /innerHTML|insertAdjacentHTML|href|<a\b|https?:/, "text nodes only, and no link to follow");
-  assert.doesNotMatch(dialog, /<a\b|href/);
 });
 
 test("the side panel module writes no markup, and the Ledger runs on it", () => {
   const side = "src/fleet/sidepanel.js";
   assert.ok(FRONTEND.includes(side), `${side} is scanned`);
   assert.deepEqual(writesMarkup(read(side)), [], side);
-  // One implementation: the snap, separator and text-size code lives in sidepanel.js alone.
+  // One implementation: the snap and text-size code lives in sidepanel.js alone, the handle's in grip.js.
   for (const f of ["src/fleet/queuepanel.js", "src/fleet/drawer.js", "src/fleet/wall.js"]) {
     assert.doesNotMatch(read(f), /setPointerCapture|function separatorKey|function snap\(|TEXT_SIZES\s*=|matchMedia\(`\(min-width/, f);
   }
@@ -840,7 +849,7 @@ test("the wrap-up line and the confirm's lists go in as text", () => {
   const open = wall.slice(wall.indexOf("function openConfirm("), wall.indexOf("const endable"));
   assert.doesNotMatch(open, /innerHTML|insertAdjacentHTML/);
   assert.match(read("src/wall.html"), /<div id="room-toast" class="room-toast" role="status" aria-live="polite"><\/div>/);
-  assert.match(wall, /wrapButton\.hidden = !inTauri/);
+  assert.doesNotMatch(wall + read("src/wall.html"), /start_wrapup|wrapup-open/, "nothing on the wall starts a wrap-up (#1090)");
 });
 
 test("the wrap-up sample is never reachable inside the app, and only with ?demo", async () => {
@@ -947,7 +956,15 @@ test("the listen check catches each way to listen elsewhere, and a bind that ski
 
 // The Queue panel renders a file other programs write. Its modules build
 // elements and text nodes only: no markup, no address to follow, no script.
-const QUEUE_RENDER = ["src/fleet/queue.js", "src/fleet/queuepanel.js", "src/fleet/needs.js", "src/fleet/rooms.js"];
+const QUEUE_RENDER = [
+  "src/fleet/markdown.js",
+  "src/fleet/queue.js",
+  "src/fleet/queuepanel.js",
+  "src/fleet/needs.js",
+  "src/fleet/rooms.js",
+  "src/fleet/chatview.js",
+  "src/fleet/sessionview.js",
+];
 const MARKUP = [
   /\binnerHTML\b/,
   /\bouterHTML\b/,
@@ -967,8 +984,10 @@ export const writesMarkup = (text) => MARKUP.filter((re) => re.test(text)).map(S
 test("the queue renderer never writes markup, follows an address or uses markdown-it's HTML renderer", () => {
   for (const f of QUEUE_RENDER) {
     assert.ok(FRONTEND.includes(f), `${f} is scanned`);
-    assert.deepEqual(writesMarkup(read(f)), [], f);
+    const text = f === "src/fleet/sessionview.js" ? read(f).replace("mark.innerHTML = c.badge;", "") : read(f);
+    assert.deepEqual(writesMarkup(text), [], f);
   }
+  assert.equal(read("src/fleet/sessionview.js").match(/innerHTML/g).length, 1, "only the constant status badge");
   for (const planted of [
     "el.innerHTML = text",
     "el.outerHTML = x",
@@ -995,9 +1014,9 @@ test("the queue renderer never writes markup, follows an address or uses markdow
   // The queue file folds under the Agents wall; the Needs you room is its own section.
   const file = html.slice(html.indexOf('<section id="queue-file"'), html.indexOf("</section>", html.indexOf('<section id="queue-file"')));
   assert.match(file, /^<section id="queue-file" class="queue-file" aria-labelledby="queue-file-title" hidden>/);
-  assert.equal(file.match(/class="queue-content"/g).length, 1);
+  assert.equal(file.match(/class="queue-content\b/g).length, 1);
   const room = html.slice(html.indexOf('<section id="needs-room"'), html.indexOf("</section>", html.indexOf('<section id="needs-room"')));
-  assert.match(room, /aria-labelledby="needs-title"/);
+  assert.match(room, /aria-labelledby="needs-page-title"/);
   for (const part of [file, room]) assert.doesNotMatch(part, /<a\b|href|\u2014/);
 });
 
@@ -1053,7 +1072,7 @@ test("every vendored file is the pinned upstream file, byte for byte, with its l
   }
   const banner = read("src/vendor/markdown-it/markdown-it.esm.min.mjs").split("\n")[0];
   assert.equal(banner, "/*! markdown-it 15.0.3 https://github.com/markdown-it/markdown-it @license MIT */");
-  assert.match(read("src/fleet/queue.js"), /from "\.\.\/vendor\/markdown-it\/markdown-it\.esm\.min\.mjs";/);
+  assert.match(read("src/fleet/markdown.js"), /from "\.\.\/vendor\/markdown-it\/markdown-it\.esm\.min\.mjs";/);
 });
 
 test("the vendor check catches an edited, an added and a removed file", () => {

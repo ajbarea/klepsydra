@@ -30,8 +30,8 @@ pub const LINUX_EXE: &str = "/bin/bash";
 const SCRIPT: &str = ".claude/klepsydra-launch.sh";
 /// Longest wait for wsl.exe to finish: a cold WSL start alone can take 20 s.
 const TIMEOUT: Duration = Duration::from_secs(45);
-/// Longest wait for `fleet voices`: two keryx calls of up to 120 s each. A run
-/// past it goes on; the next resume pass applies what it misses.
+/// Longest wait for `fleet voices`, whose keryx calls take 240 s together at
+/// most. A run past it goes on; the next resume pass applies what it misses.
 const VOICES_TIMEOUT: Duration = Duration::from_secs(300);
 /// Longest wait for a Jump, whose session already runs in a started WSL: long
 /// enough for a refused interop connection to report its own error.
@@ -86,6 +86,23 @@ fn distro_ok(d: &str) -> bool {
     (1..=64).contains(&d.len())
         && d.chars()
             .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+}
+
+/// The Linux file `path` of `distro` as this build opens it: on Windows through
+/// the distro's file share (learn.microsoft.com/windows/wsl/filesystems), with
+/// no process started. None for a distro that cannot be named there.
+pub fn opened_at(path: &str, distro: Option<&str>) -> Option<std::path::PathBuf> {
+    on_side(path, distro, NATIVE)
+}
+
+fn on_side(path: &str, distro: Option<&str>, native: bool) -> Option<std::path::PathBuf> {
+    if native {
+        return Some(path.into());
+    }
+    // A name of dots would be a step up in the share's path.
+    let distro = distro.filter(|d| distro_ok(d) && !d.starts_with('.'))?;
+    let inside = path.replace('/', r"\");
+    Some(format!(r"\\wsl.localhost\{distro}{inside}").into())
 }
 
 /// Whether this build runs the launcher itself rather than through wsl.exe.
@@ -209,6 +226,14 @@ pub fn apply_voices() {
             );
         });
     });
+}
+
+/// Wait until keryx has been set to each mode saved so far, or that failed
+/// (blocking; each run ends within [`VOICES_TIMEOUT`]).
+pub fn voices_settled() {
+    while !VOICES_RUN.settled() {
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// How long Ignite the forge waits for `fleet recover`'s plan: a cold WSL
@@ -949,20 +974,19 @@ fn github_request(
 
 /// Show session `id`'s work folder in the file manager.
 #[tauri::command]
-pub async fn open_folder(app: tauri::AppHandle, id: String) -> Result<String, String> {
+pub async fn open_folder(app: tauri::AppHandle, id: String) -> Result<(), String> {
     let (dir, args) = app
         .state::<crate::fleet::Fleet>()
         .with_latest(|v| folder_request(v, &id))
         .unwrap_or_else(|| Err(NO_FOLDER.into()))?;
-    let shown = dir.rsplit('/').next().unwrap_or(&dir).to_string();
     tauri::async_runtime::spawn_blocking(move || {
         logged(Call::new(FOLDER_OPENED, "open folder").of(&id), || {
             run_open("folder", &dir, &args, JUMP_TIMEOUT, jump_timed_out)
         })
     })
     .await
-    .map_err(|e| format!("Could not open the folder: {e}"))??;
-    Ok(format!("Opened {shown}."))
+    .map_err(|e| format!("Could not open the folder: {e}"))?
+    .map(drop)
 }
 
 /// wsl.exe's arguments that hand GitHub page `url` to Windows, whose
@@ -986,11 +1010,7 @@ pub fn github_args(url: &str, distro: Option<&str>) -> Result<Vec<String>, Strin
 /// Open session `id`'s GitHub page, or with `branch` its branch's page, in
 /// the default browser: the wall's webview opens no new window.
 #[tauri::command]
-pub async fn open_github(
-    app: tauri::AppHandle,
-    id: String,
-    branch: bool,
-) -> Result<String, String> {
+pub async fn open_github(app: tauri::AppHandle, id: String, branch: bool) -> Result<(), String> {
     let (url, args) = app
         .state::<crate::fleet::Fleet>()
         .with_latest(|v| github_request(v, &id, branch))
@@ -1002,13 +1022,8 @@ pub async fn open_github(
         )
     })
     .await
-    .map_err(|e| format!("Could not open GitHub: {e}"))??;
-    Ok(if branch {
-        "Opened the branch on GitHub."
-    } else {
-        "Opened GitHub."
-    }
-    .into())
+    .map_err(|e| format!("Could not open GitHub: {e}"))?
+    .map(drop)
 }
 
 /// Open `target`, an address or a folder the app itself names, through
@@ -1076,10 +1091,11 @@ pub fn open_link(url: &str) -> Result<(), String> {
 }
 
 /// End session `id` as if /exit were typed in its terminal. The wall asks
-/// first and waits out its undo window before calling this.
+/// first and waits out its undo window before calling this; the card then
+/// reads ended.
 #[tauri::command]
-pub async fn end_session(app: tauri::AppHandle, id: String) -> Result<String, String> {
-    to_pane(app, id, PaneVerb::End).await
+pub async fn end_session(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    to_pane(app, id, PaneVerb::End).await.map(drop)
 }
 
 /// The card's line when Wrap up finds an End or Interrupt of that session running.
@@ -1737,6 +1753,20 @@ pub async fn agy_models(app: tauri::AppHandle) -> Result<Vec<AgyModel>, String> 
 mod tests {
     use super::*;
     use crate::said::{card_line, error_line, last_line};
+
+    #[test]
+    fn a_linux_file_is_opened_through_its_distros_share_from_windows() {
+        let p = "/home/a/.claude/projects/x/y.jsonl";
+        let from = |d, native| on_side(p, d, native).map(|p| p.to_string_lossy().into_owned());
+        assert_eq!(from(None, true).as_deref(), Some(p));
+        assert_eq!(
+            from(Some("Ubuntu-24.04"), false).as_deref(),
+            Some(r"\\wsl.localhost\Ubuntu-24.04\home\a\.claude\projects\x\y.jsonl")
+        );
+        for distro in [None, Some(""), Some(".."), Some(r"a\b"), Some("a/b")] {
+            assert_eq!(from(distro, false), None, "{distro:?}");
+        }
+    }
 
     #[test]
     fn a_default_prefs_json_refused_is_an_error_the_wall_shows() {
@@ -2955,7 +2985,10 @@ mod tests {
                 r,
             );
             let line = v.to_string();
-            assert!(!line.contains("ada") && !line.contains("sk-ant"), "{line}");
+            // "ada@", not "ada": the line's random run id is hex and can spell that by chance.
+            for secret in ["ada@", "sk-ant"] {
+                assert!(!line.contains(secret), "{secret} is in {line}");
+            }
             assert_eq!(v.get("exit_code").is_some(), said.is_err(), "{line}");
         }
         assert!(!stderr_note(who, false).contains("ada"));

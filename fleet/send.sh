@@ -32,30 +32,45 @@ shift
 [[ $p =~ ^%[0-9]+$ ]] || { err "a pane is %N: $p"; exit 2; }
 # tmux 3.4 answers for a gone pane with an empty field and exit 0: the id decides.
 [[ $(t display-message -p -t "$p" '#{pane_id}' 2>/dev/null) == "$p" ]] || { err "no pane $p on the fleet's tmux server ($FLEET_SOCK)"; exit 2; }
-if [[ $1 == - && $# -eq 1 ]]; then text=$(cat); else text="$*"; fi
+PLAIN_CHANGED=0
+if [[ $1 == - && $# -eq 1 ]]; then plain_text "pane=$p" || { err "the message could not be cleaned, so it is not sent"; exit 1; }; text=$(printf '%s' "$PLAIN"); else text="$*"; fi
 [[ -n ${text//[[:space:]]/} ]] || { err "nothing to send"; exit 2; }
 # A worker parked at a limit wakes only into a free slot under the worker cap:
 # a message would start its turn. Otherwise it waits, and gets nothing.
 # One still inside its limit is left to the check below, which says limited.
 name=$(reg_field "$p" 2)
+# One text to one pane is one failure, however often it is tried (fleet schedule tries each pass).
+try_key() {
+  local h
+  h=$(sha256sum <<<"$text") && printf 'send-%s-%s' "${p#%}" "${h:0:16}"
+}
 if [[ -n $name ]] && ! cap_wake "$(pane_config "$p")" "$name" "$p" && [[ $CAP_WHY == full ]]; then
   said=$(cap_said "$(pane_config "$p")")
-  flog WARN "message not sent: the worker waits its turn under the worker cap" pane="$p" name="$name" said="$said"
+  flog_change "$(try_key)" "waiting $(pane_who "$p")" WARN "message not sent: the worker waits its turn under the worker cap" event=fleet.send.not_sent pane="$p" name="$name" said="$said"
   err "$name in $p waits its turn: $said"
-  echo waiting
+  echo waiting # logcheck: ignore[stderr-for-errors] # the result line callers read; err has it on stderr
   exit 1
 fi
 # Not inbox/: the resume service types every file there into its pane.
 mkdir -p -- "$FLEET_STATE/send"
-f=$(mktemp "$FLEET_STATE/send/msg-XXXXXX") || { err "cannot write in $FLEET_STATE/send"; exit 1; }
-printf '%s' "$text" >"$f"
+f=$(mktemp "$FLEET_STATE/send/msg-XXXXXX") || { cap_repark; err "cannot write in $FLEET_STATE/send"; exit 1; }
+printf '%s' "$text" >"$f" || {
+  rm -f -- "${f:?}"
+  cap_repark # the worker woken for it waits again
+  flog_change "$(try_key)" not-written ERROR "message not sent: it could not be written whole" event=fleet.send.not_written pane="$p" chars="${#text}"
+  err "the message could not be written whole in $FLEET_STATE/send, so it is not sent"
+  exit 1
+}
 got=$(inbox_deliver "$p" "$f" any)
 rm -f -- "${f:?}"
 if [[ $got == sent || $got == queued ]]; then
-  flog INFO "message sent" pane="$p" chars="${#text}" result="$got"
+  # The pane takes messages again: what did not reach it until now is closed first.
+  for f in "$FLEET_STATE/repeats/send-${p#%}-"*; do [[ ! -f $f ]] || flog_change_end "${f##*/}"; done
+  plain_said "pane=$p" # stdin's; the paste says it for words, and a held message is tried again
+  flog INFO "message sent" event=fleet.send.sent pane="$p" chars="${#text}" result="$got"
 else
   cap_repark # nothing started: it waits again
-  flog WARN "message not sent" pane="$p" chars="${#text}" result="$got" text="${text:0:120}"
+  flog_change "$(try_key)" "$got $(pane_who "$p")" WARN "message not sent" event=fleet.send.not_sent pane="$p" chars="${#text}" result="$got" text="${text:0:120}"
 fi
 echo "$got"
 [[ $got == sent || $got == queued ]]

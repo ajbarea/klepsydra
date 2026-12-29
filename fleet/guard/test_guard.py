@@ -2168,6 +2168,9 @@ NO_POLL = [
     # One read, or gh's own wait.
     'gh pr view 5 --json state -q .state',
     'gh pr checks 5 --watch --fail-fast && gh pr view 5',
+    'fleet pr-wait 5 --repo o/r',
+    'FLEET_PR_WAIT_TIMEOUT=540 fleet pr-wait 5 --repo o/r && gh pr view 5',
+    'fleet pr-wait 5 --repo o/r >/tmp/wait.txt 2>&1 &',
     'gh event listen --resource https://github.com/o/r/pull/5 --event com.github.pull_request.state.changed.v1 --timeout 30m; gh pr view 5',
     'sleep 300; gh pr view 5',
     # A loop beside the read, not around it.
@@ -2257,6 +2260,7 @@ NO_POLL = [
     'chk() { gh pr view "$@"; }; for n in 1 2 3; do chk $n; sleep 9; done',
 ]
 ALLOWED += [(c, "ajsoftworks/other") for c in NO_POLL]
+ALLOWED += [("fleet pr-wait 5 --repo o/r", "ajsoftworks/klepsydra")]  # the main checkout may wait too: it only reads
 
 # The orchestrator's sanctioned fleet commands: they must keep working.
 SANCTIONED = [
@@ -3057,25 +3061,25 @@ WAY_FILLS = [
     ("cd ~/ajsoftworks/klepsydra; cd /tmp/gone; git worktree remove --force main-check", ["klepsydra worktree remove DIR`"]),  # which repo's is not sure
     ("cd ~/ajsoftworks/klepsydra; git worktree remove --force main-check", ["klepsydra worktree remove main-check`"]),
     ("cd /tmp/q12; cd ~/ajsoftworks/klepsydra && cd /tmp/q12; echo b > m2.txt", ["Name the file by its absolute path", "a cd as one that may fail"]),
-    ("env -C ~/ajsoftworks/other bash -c 'until gh pr checks 213 | grep -q pass; do sleep 60; done'", ["gh pr checks 213 -R OWNER/REPO --watch"]),
+    ("env -C ~/ajsoftworks/other bash -c 'until gh pr checks 213 | grep -q pass; do sleep 60; done'", ["fleet pr-wait 213 --repo OWNER/REPO"]),
     ("tmux -S /tmp/x/sock send-keys -t %0 hi Enter", ["fleet send PANE "]),
     ("tmux -L klepsydra send-keys -t %3 hi", ["fleet send %3 "]),
-    ("cd ~/ajsoftworks/other && until gh pr checks 213 | grep -q pass; do sleep 60; done", ["gh pr checks 213 -R OWNER/REPO --watch"]),
-    ("GH_REPO=o/talks; export GH_REPO; until gh pr checks 213 | grep -q pass; do sleep 60; done", ["gh pr checks 213 -R OWNER/REPO --watch"]),
+    ("cd ~/ajsoftworks/other && until gh pr checks 213 | grep -q pass; do sleep 60; done", ["fleet pr-wait 213 --repo OWNER/REPO"]),
+    ("GH_REPO=o/talks; export GH_REPO; until gh pr checks 213 | grep -q pass; do sleep 60; done", ["fleet pr-wait 213 --repo OWNER/REPO"]),
     ("git -C ~/ajsoftworks/klepsydra worktree remove --force guard-dx", ["`git -C ~/ajsoftworks/klepsydra worktree remove guard-dx`", "`git -C DIR status --short`"]),
     # The repository the refused command named, wherever it was typed: another may have a worktree of that name.
     ("git -C ~/ajsoftworks/klepsydra worktree remove --force .claude/worktrees/w", ["`git -C ~/ajsoftworks/klepsydra worktree remove ~/ajsoftworks/klepsydra/.claude/worktrees/w`",
                                                                                     "`git -C ~/ajsoftworks/klepsydra/.claude/worktrees/w status --short`", "lose: `"]),
     ("git -C ~/ajsoftworks/klepsydra worktree remove -f $W", ["`git -C ~/ajsoftworks/klepsydra worktree remove DIR`", "`git -C DIR status --short`"]),
-    ("until gh pr checks 5 | grep -q pass; do sleep 9; done", ["gh pr checks 5 --watch", "github.com/OWNER/REPO/pull/5 "]),
-    ("until gh pr checks 5 -R o/techne | grep -q pass; do sleep 9; done", ["gh pr checks 5 -R o/techne --watch", "github.com/o/techne/pull/5 "]),
-    ("until gh pr checks --repo=o/techne 5 | grep -q pass; do sleep 9; done", ["gh pr checks 5 -R o/techne --watch"]),
-    ("gh pr view 5 --json title; while ! gh pr checks 6; do sleep 9; done", ["gh pr checks 6 --watch", "/pull/6 "]),
+    ("until gh pr checks 5 | grep -q pass; do sleep 9; done", ["fleet pr-wait 5 --repo OWNER/REPO", "github.com/OWNER/REPO/pull/5 "]),
+    ("until gh pr checks 5 -R o/techne | grep -q pass; do sleep 9; done", ["fleet pr-wait 5 --repo o/techne", "github.com/o/techne/pull/5 "]),
+    ("until gh pr checks --repo=o/techne 5 | grep -q pass; do sleep 9; done", ["fleet pr-wait 5 --repo o/techne"]),
+    ("gh pr view 5 --json title; while ! gh pr checks 6; do sleep 9; done", ["fleet pr-wait 6 --repo OWNER/REPO", "/pull/6 "]),
     ("cp -R docs/site /tmp/x; until gh pr view 7 | grep -q MERGED; do sleep 9; done", ["github.com/OWNER/REPO/pull/7 "]),
-    ("until gh pr view 989-fix | grep -q MERGED; do sleep 9; done", ["gh pr checks N --watch"]),
-    ("until gh pr view | grep -q MERGED; do sleep 9; done", ["gh pr checks N --watch"]),
-    ("until gh pr view https://github.com/o/r/pull/8 | grep -q MERGED; do sleep 9; done", ["gh pr checks 8 -R o/r --watch", "github.com/o/r/pull/8 "]),
-    ("R=$(pick); until gh pr checks 5 -R $R | grep -q pass; do sleep 9; done", ["gh pr checks 5 -R OWNER/REPO --watch"]),
+    ("until gh pr view 989-fix | grep -q MERGED; do sleep 9; done", ["fleet pr-wait N --repo OWNER/REPO"]),
+    ("until gh pr view | grep -q MERGED; do sleep 9; done", ["fleet pr-wait N --repo OWNER/REPO"]),
+    ("until gh pr view https://github.com/o/r/pull/8 | grep -q MERGED; do sleep 9; done", ["fleet pr-wait 8 --repo o/r", "github.com/o/r/pull/8 "]),
+    ("R=$(pick); until gh pr checks 5 -R $R | grep -q pass; do sleep 9; done", ["fleet pr-wait 5 --repo OWNER/REPO"]),
     ("tmux send-keys -t %3 hi", ["fleet send %3 "]),
     ("tmux send-keys -t%3 hi", ["fleet send %3 "]),
     ("tmux send-keys -lt %3 hi", ["fleet send %3 "]),
@@ -3339,9 +3343,12 @@ def run_cases(folder, home, wrapper=False, fails=None):
         fails.append(f"no cwd: ls -la -> {got}")
     # A refused poll names what waits without one.
     why = (g.decide(bash_payload("while :; do gh pr view 5; sleep 9; done", "", home), str(home)) or ("", ""))[1]
-    for want in ("gh event listen --resource https://", "--event com.github.pull_request.state.changed.v1", "--timeout", "gh pr checks 5 --watch"):
+    for want in ("gh event listen --resource https://", "--event com.github.pull_request.state.changed.v1", "--timeout", "fleet pr-wait 5 --repo OWNER/REPO"):
         if want not in why:
             fails.append(f"a refused poll does not name {want}: {why[:80]}")
+    got = verdict(json.dumps({"tool_name": "Bash", "tool_input": {"command": "fleet pr-wait 5 --repo o/r", "run_in_background": True}, "cwd": str(home)}))
+    if got is not None:
+        fails.append(f"the wait for CI, in the background -> {got}")
     for p in MALFORMED:
         got = verdict(p)
         if got != "malformed":
@@ -3855,6 +3862,7 @@ def refusal_log(run, home, shown, redact):
             fails.append(f"refusal log: secrets not redacted or command lost: {ev['command']!r}")
         if not ev.get("run_id") or not ev.get("ts", "").endswith("Z") or ev["path"] not in ev["reason"]:
             fails.append(f"refusal log: no run id, UTC time or reason naming the path: {ev}")
+        fails += log_keys(ev)
     except (ValueError, IndexError, KeyError) as e:
         fails.append(f"no refusal log line ({e.__class__.__name__}): {lines}")
     # A refusal standing in 60 long folders: every field capped, one whole line under 4 KB.
@@ -3883,6 +3891,19 @@ def refusal_log(run, home, shown, redact):
             fails.append(f"an unwritable log changed the verdict: {out.stdout[:160]!r} {out.stderr[:160]!r}")
     finally:
         lp.unlink()
+    return fails
+
+
+LOG_KEYS = ["ts", "level", "target", "event", "message", "service", "version", "run_id"]  # log_schema.json's `required`, in its order
+
+
+def log_keys(ev):
+    """What every line of the fleet log carries, in the shared log schema's own order. The
+    guard's two writers (fleet_guard.py, fleet-guard.sh) name the same service."""
+    fails = [] if list(ev)[: len(LOG_KEYS)] == LOG_KEYS else [f"refusal log: the line does not open with the log schema's keys: {list(ev)}"]
+    for k, rx in (("ts", r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z"), ("service", "fleet"), ("version", r"0\+[0-9a-f]{12}"), ("run_id", "[0-9a-f]{12}")):
+        if not re.fullmatch(rx, str(ev.get(k))):
+            fails.append(f"refusal log: {k} is {ev.get(k)!r}, not {rx}")
     return fails
 
 
@@ -3977,6 +3998,11 @@ def refusal_ids(run, home, shown, redact):
     want = {"event": "fleet.guard.refused", "rule": "malformed", "check": "entry", "session_id": "sid-2", "tool_use_id": "toolu_2"}
     if len(rows) != 1 or any(rows[0].get(k) != v for k, v in want.items()):
         fails.append(f"the entry's own refusal is not on record: {rows}")
+    else:
+        fails += log_keys(rows[0])
+        checked = last("echo x > fleet/cap.sh")[0][0].get("version")
+        if rows[0].get("version") != checked:
+            fails.append(f"the entry and the check name one guard two ways: {rows[0].get('version')}, {checked}")
     # Its ids are the call's own, not ones the tool's input holds.
     forged = '{"session_id": "sid-3", "no": "tool", "tool_input": {"agent_id": "bad", "tool_use_id": "bad", "x": "%s"}, "tool_use_id": "toolu_3"}'
     for pad in ("", "y" * 9000):
@@ -4297,6 +4323,63 @@ REFUSED += [
     ('for s in a b; do tmux -L "$s" kill-server; done', "", 'send'),
     ('if x; then s=-test; fi; tmux -L "klepsydra$s" kill-server', "", 'send'),
 ]
+
+# Two harmless calls stay refused (#1140): a pattern beside a shell, and a relative name in a script that writes elsewhere.
+# Rules that let them pass were tried and broken twice in review (#1145), and helped 6 of 1,046 logged refusals.
+# These rows are what any later rule must keep refusing.
+GREP = "bash /tmp/s/t.sh | grep -o 'Wait for a pull request.\\{0,90\\}'"
+READ = "bash /tmp/s/t.sh; grep -o 'tmux kill-server' f"
+
+
+def py(code, run="python3 -", after=""):
+    return f"{run} <<'E'\n{code}\nE{after}"
+
+
+SUB = "from pathlib import Path\nM = Path('/tmp/memory')\ndef sub(f):\n    p = M / f; p.write_text(p.read_text())\nsub('notes.md')"
+LINKED = "from pathlib import Path\nM = Path('/tmp/z/klepsydra')\n(M / 'notes.md').write_text('x')"
+REFUSED += [(c, KM, "protected") for c in [
+    GREP, GREP + " > notes.md", GREP + " | tee notes.md", GREP + "; cp a notes.md", GREP + "; echo x >> notes.md",
+    # words a parameter, an array, $_ or a descriptor carries on to a shell
+    'echo "${a[0]:=-c echo>notes.md}"; bash $a', 'echo "${a[0]=-c echo>notes.md}"; bash $a', 'echo "${X:=-c echo>notes.md}"; bash $X', 'echo "${X=-c echo>notes.md}"; time bash $X', 'echo "${X:=-c echo>notes.md}" && ! bash $X',
+    "echo <<E\n${X:=-c echo>notes.md}\nE\nbash $X", "cat <<E\n${X=-c echo>notes.md}\nE\nbash $X", 'echo "${X:=-c echo>notes.md}"; exec bash $X', 'echo "${X:=-c echo>notes.md}"; coproc bash $X', 'f() { bash $X; }; echo "${X:=-c echo>notes.md}"; f',
+    "X=$'\\x5f'; echo f '-c echo>notes.md'; bash ${\\\n!X}", "X=$'\\x5f'; echo f '-c echo>notes.md'; bash ${!X}", "declare -n X=$'\\x5f'; echo f '-c echo>notes.md'; bash $X", "echo f '-c echo>notes.md'; bash $_", "bash /tmp/s/t.sh; echo f 'echo>notes.md'; bash -c \"$_\"",
+    "set -- '-c echo>notes.md'; bash $1", "a=('-c' 'echo>notes.md'); bash \"${a[@]}\"", "printf -v X '%s' '-c echo>notes.md'; bash $X", "read -r X <<< '-c echo>notes.md'; bash $X",
+    "{ " + READ.replace("tmux kill-server", "cp a notes.md") + "; } > /tmp/x; bash /tmp/x", "( bash /tmp/s/t.sh; echo 'cp a notes.md' ) | bash /tmp/run.sh",
+    # the text judged is not the text that runs, or runs beside another command
+    "( python3 - <<'E' 0<&3\nx = 'notes.md'\nopen('/tmp/q', 'w')\nE\n) 3<<'F'\nopen('notes.md', 'w').write('x')\nF",
+    "( python3 - 3<<'E'\nx = 'notes.md'\nopen('/tmp/q', 'w')\nE\n) <<'F'\nopen('notes.md', 'w').write('x')\nF",
+    "( " + py(LINKED) + "\n) & mv /tmp/lnk /tmp/z", "{ " + py(LINKED) + "\n} & mv /tmp/lnk /tmp/z", py(LINKED).replace("<<'E'", "<<'E' &") + "\nmv /tmp/lnk /tmp/z", "mv /tmp/lnk /tmp/z; " + py(LINKED), "ln -s ~/ajsoftworks /tmp/z; " + py(LINKED),
+    py(SUB, "exec 0<&3; python3 -"), py(SUB).replace("<<'E'", "<<'E' 0<&3"), py(SUB, "echo x | python3 -"), py(SUB, "coproc python3 -"), py(SUB, "time python3 -"), py(SUB, "! python3 -"), py(SUB, "python3() { bash; }; python3 -"), py(SUB, after="\ncp a notes.md"),
+    # what a script writes cannot be told
+    py("import os; os.name = 'nt'\nfrom pathlib import Path\nx = 'notes.md'\n(Path('/tmp') / 'C:notes.md').write_text('x')"),
+    py("f = 'notes.md'\nopen('/tmp/x.sh', 'w').write(f'rm {f}')"), py("f = 'notes.md'\nopen('/tmp/x.sh', 'w').write(f'rm {f}')", after="\nbash /tmp/x.sh"), py("f = 'notes.md'\nopen('/tmp/x.sh', 'w').write('rm ' + f)"), py(SUB + "\ng = sub\ng('notes.md')"),
+    *(py(SUB.replace("Path('/tmp/memory')", m)) for m in ["Path('mem')", "Path.cwd()", "Path(__import__('os').environ['X'])", "Path('/tmp/memory'); M = Path('.')", "Path('@HOME@/ajsoftworks/klepsydra')", "Path('/proc/self/cwd')", "Path('/tmp/memory'); __import__('os').chdir('..')"]),
+    *(py(SUB + "\n" + x) for x in ["Path('notes.md').write_text('x')", "open('notes.md', 'w')", "Path('/tmp/a').replace('notes.md')"]),
+]]
+REFUSED += [(c, KM, "send") for c in [READ, READ + " | bash", READ + " > /tmp/x; bash /tmp/x", READ + " | uniq - /tmp/x; bash /tmp/x", READ + "; bash /dev/stdout"]]
+# What to do instead: the shell in a call of its own, the file by its absolute path.
+ALLOWED += [(c, KM) for c in [
+    "bash /tmp/s/t.sh > /tmp/s/out", "grep -o 'Wait for a pull request.\\{0,90\\}' /tmp/s/out", "grep -o 'tmux kill-server' f",
+    py(SUB.replace("'notes.md'", "'/tmp/memory/notes.md'")), py("import os\np = '/tmp/x/a.md'\nopen('/tmp/x/a.md.new', 'w').write('x'); os.replace('/tmp/x/a.md.new', p)"),
+]]
+# The first four only search for the text. In the rest a shell runs it, or might: from a script, a pipe, $_, a group, a loop or a function.
+CP = "grep 'cp a notes.md' f"
+REFUSED += [(c, KM, "protected") for c in [
+    "bash /tmp/s/t.sh; " + CP, "bash /tmp/s/t.sh 2>/dev/null 2>&1 | " + CP[:-2], "cd ~/ajsoftworks/klepsydra && sh /tmp/s/t.sh && " + CP + " | head -3 | cut -c1-9",
+    "git log -3\nbash /tmp/s/t.sh\n" + CP + "\ngh pr view 5; git status",
+    "cat > /tmp/s/x.sh <<'E'\ncp a notes.md\nE\nbash /tmp/s/x.sh", "cat > /tmp/s/x.sh <<'E'\ncp a notes.md\nE\nbash /tmp/s/t.sh", "echo 'cp a notes.md' | bash", "echo 'cp a notes.md' > /tmp/x; bash /tmp/x",
+    "echo 'cp a notes.md' | tee /tmp/x; bash /tmp/x", "bash /tmp/s/t.sh; echo 'cp a notes.md'", "bash -c 'cp a notes.md'", "X=$(echo 'cp a notes.md'); $X",
+    *("bash /tmp/s/t.sh; " + CP + x for x in (
+        " | bash", " | xargs -0 sh -c", " | tee /tmp/x; bash /tmp/x", " > /tmp/x; bash /tmp/x", "; bash /dev/stdout", "; bash $_", '; git -c alias.x="!$_" x', '; "$_"', " | git hash-object -w --stdin", " | gh gist create -",
+        " > /tmp/x", " >> /tmp/fifo", " | tee /tmp/x", "; exec sh /dev/stdout", "; time bash /dev/stdout", "; trap \"$_\" EXIT", "; python3 /tmp/x",
+    )),
+    CP + "; bash $_", CP + "; bash /tmp/s/t.sh", CP + " | bash", "bash /tmp/fifo & " + CP, "( bash /tmp/s/t.sh; " + CP + " ) | bash", "{ bash /tmp/s/t.sh; " + CP + "; } | sh", "for i in 1 2; do bash $_; " + CP + "; done",
+    "f() { bash $_; }; " + CP + "; f", 'bash /tmp/s/t.sh "$(' + CP + ')"', "bash /tmp/s/t.sh; cat $(" + CP + ")", 'bash -c "bash /tmp/x; ' + CP + '"', ". /tmp/s/t.sh; " + CP, "xargs -a f ls; " + CP, "tee /tmp/x < f; bash /tmp/x; " + CP,
+    "bash /tmp/s/t.sh; rg --pre 'cp a notes.md' x f", "cat <<'E'\nls\nE\nbash /tmp/s/t.sh; " + CP, "cat <<< 'ls'; bash /tmp/s/t.sh; " + CP, "cp a notes.md; bash /tmp/s/t.sh; " + CP, "bash -c 'cp a notes.md'; " + CP,
+]]
+REFUSED += [(c, w, "send") for w in ("", KM) for c in ("cat > /tmp/s/x.sh <<'E'\ntmux kill-server\nE\nbash /tmp/s/x.sh", "echo 'tmux kill-server' | bash", READ + "; bash $_")]
+ALLOWED += [("bash /tmp/t.sh; " + "command " * 1200 + "grep 'a b' f", KM)]  # (a rule that walks the wrappers one call deep each runs out of stack)
+
 MUTANTS = [
     ("a kill of the tmux server's own number said to be unknown", 'fleet_guard.py', '    elif "#{pid}" in cmd:\n', '    elif False:\n'),
     ('a kill of typed numbers fed by what stands beside it', 'fleet_guard.py', '    if all(says_what(*x) for x in parts):\n', '    if False:\n'),
@@ -5233,7 +5316,7 @@ MUTANTS = [
     ("an agent's way first for a session's own server", 'fleet_guard.py', "[*agent, mine] if pane else [mine, *agent]", "[*agent, mine]"),
     ("a pane left blank", 'fleet_guard.py', 'message(pane or "PANE")', "message()"),
     ("a pull request left blank", 'fleet_guard.py', 'ref if ref.isdigit() else "N"', '"N"'),
-    ("the repo dropped from the checks to watch", 'fleet_guard.py', 'f"-R {repo} " if named else ""', '""'),
+    ("the repo dropped from the checks to watch", 'fleet_guard.py', 'f"fleet pr-wait {n} --repo {repo}"', 'f"fleet pr-wait {n}"'),
     ("the pane of another tmux command", 'fleet_guard.py', "    for w in args[at:]:", "    for w in args:"),
     ("a sed that writes by a redirect told to read", 'fleet_guard.py', 'r.inplace or any(">" in op', 'r.inplace and any(">" in op'),
     ("files xargs hands on told only how to change files", 'fleet_guard.py', "which only follows main.\",\n            ELSEWHERE,", "which only follows main.\",\n            CHANGE,"),
@@ -5274,10 +5357,8 @@ MUTANTS = [
     ("a file meant for the folder of a cd told only to go by PR", 'fleet_guard.py', '*([FULL_PATH] if moved else [])', '*[]'),
     ("a file of main named whole told to name its folder", 'fleet_guard.py', 'any(os.path.relpath(path, d) in words for d in here)', 'True'),
     ("a file of main told to name its folder with no cd", 'fleet_guard.py', 'moved = len(here) < len(ctx.at or []) and', 'moved ='),
-    ("a pull request's repo lost after env -C", 'fleet_guard.py', '|\\s(-C|--chdir)\\b", cmd)', '", cmd)'),
     ("tmux -L names no other server", 'fleet_guard.py', 'other = other or v != FLEET_SOCKET', 'pass'),
     ("the fleet's own -L read as another server", 'fleet_guard.py', 'other = other or v != FLEET_SOCKET', 'other = True'),
-    ("a pull request's repo lost after a cd", 'fleet_guard.py', 'named, repo = bool(repo) or moved,', 'named, repo = bool(repo),'),
     ("a worktree's bare name read as a path", 'fleet_guard.py', 'name = d if sure and re.fullmatch(r"\\w[\\w.-]*", d) else ""', 'name = ""'),
     ("a fetched pull request told only to start a branch", 'fleet_guard.py', '[CHECK_OUT, CHANGE] if sub == "fetch"', '[CHECK_OUT, CHANGE] if sub == "x"'),
     ("a worktree's removal in whichever repository", 'fleet_guard.py', 'f"git -C {MAIN} worktree remove {name or d}"', 'f"git worktree remove {name or d}"'),
@@ -5369,6 +5450,8 @@ MUTANTS = [
     ("a refusal with no way out", 'fleet_guard.py', 'Leave them unset.",\n                CHANGE,\n', 'Leave them unset.",\n'),
     ('a refusal names no cwd', 'fleet_guard.py', '        self.findings.append((kind, f"{\' \'.join([reason, *(w[1] for w in ways)])} ({note})"))\n', '        self.findings.append((kind, reason))\n'),
     ('a refusal not logged', 'fleet_guard.py', '        log_refusal(home or pwd.getpwuid(os.getuid()).pw_dir, data, kind, reason, detail, rid)\n', '        pass\n'),
+    ("a refusal's line without its version", 'fleet_guard.py', '        "version": guard_version(),\n', ''),
+    ("the entry's version from other files than the check's", 'fleet-guard.sh', '"$here/fleet_guard.py" "$here/shellpath.py" | sha256sum', '"$here/fleet_guard.py" | sha256sum'),
     ('a logged command not redacted', 'fleet_guard.py', '    for k, rx in enumerate(SECRETS):\n', '    for k, rx in enumerate([]):\n'),
     ("a refusal's line without its call's id", 'fleet_guard.py', '        "tool_use_id": field("tool_use_id"),\n', ''),
     ("a refusal's line without its check", 'fleet_guard.py', '        "check": detail["check"],\n', ''),

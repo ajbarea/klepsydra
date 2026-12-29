@@ -65,6 +65,8 @@ pub type Assets = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
 
 /// keryx's latest reply clip for a session id (`reply::read`).
 pub type Clips = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
+/// The whole of a session's latest message, by session id, when its card cuts it.
+pub type Messages = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 /// Every usage reading, as `read_usage` gives the gauge (`usage::read`).
 pub type Usage = Arc<dyn Fn() -> Vec<Value> + Send + Sync>;
@@ -94,7 +96,7 @@ pub fn exact_assets<K: AsRef<str>>(
 /// (shown, never acted on: the phone has no wrap-up buttons). The rest (its
 /// tmux pane, Claude process, distro, full launch folder) serve the
 /// desktop's actions alone.
-const SESSION_FIELDS: [&str; 29] = [
+const SESSION_FIELDS: [&str; 30] = [
     "session_id",
     "name",
     "task",
@@ -105,6 +107,7 @@ const SESSION_FIELDS: [&str; 29] = [
     "active_at",
     "where",
     "touched",
+    "helper_places",
     "prompt",
     "said",
     "reply",
@@ -196,6 +199,8 @@ enum Route {
     WhatsNew,
     /// A session's latest spoken reply, by its id.
     Clip(String),
+    /// The whole of the message a session's card cuts, by its id.
+    Message(String),
 }
 
 /// The parts of a request that decide its answer.
@@ -306,6 +311,10 @@ fn route(path: &str) -> Option<Route> {
         _ if path.starts_with("/audio/") => {
             let id = &path["/audio/".len()..];
             crate::session::is_session_id(id).then(|| Route::Clip(id.into()))
+        }
+        _ if path.starts_with("/message/") => {
+            let id = &path["/message/".len()..];
+            crate::session::is_session_id(id).then(|| Route::Message(id.into()))
         }
         _ => {
             let file = path.strip_prefix('/')?;
@@ -447,6 +456,7 @@ struct Shared {
     bound: SocketAddr,
     assets: Assets,
     clips: Clips,
+    messages: Messages,
     snapshots: watch::Receiver<Option<Bytes>>,
     /// The fleet's day as JSON, once the app has read it.
     day: Arc<std::sync::Mutex<Option<Bytes>>>,
@@ -485,7 +495,7 @@ fn name_accounts(view: &mut Value, names: &BTreeMap<String, String>) {
 
 /// The parts of the phone's snapshot: the fleet's phone view, the usage
 /// readings' (and what each account is called there) once a usage source has been read, the character theme, the
-/// palette and the density once the app has named one, the CI watch's view once `ci.json` was read,
+/// palette, the density and whether the characters move once the app has named one, the CI watch's view once `ci.json` was read,
 /// the fleet's health once `fleet-health.json` was read, and how much is new once
 /// `whatsnew.json` was.
 #[derive(Default)]
@@ -496,6 +506,7 @@ struct Parts {
     theme: Option<&'static str>,
     palette: Option<Value>,
     density: Option<String>,
+    motion: Option<bool>,
     ci: Option<Value>,
     health: Option<Value>,
     whatsnew: Option<Value>,
@@ -530,6 +541,9 @@ impl Feed {
             }
             if let Some(density) = &parts.density {
                 map.insert("density".into(), Value::from(density.as_str()));
+            }
+            if let Some(motion) = parts.motion {
+                map.insert("motion".into(), Value::from(motion));
             }
             // Null too, once read: a phone that saw a view must hear it is gone.
             if let Some(ci) = &parts.ci {
@@ -643,6 +657,20 @@ fn handle(req: &Request<Incoming>, s: &Shared) -> Reply {
         },
         Route::Day => latest(&s.day, only_head),
         Route::WhatsNew => latest(&s.whatsnew, only_head),
+        // Only for a card the phone shows, and only its latest message: more of what the card says.
+        Route::Message(id) => match s.snapshots.borrow().clone() {
+            Some(json) if shows(&json, &id) => match (s.messages)(&id) {
+                Some(text) => answer(
+                    StatusCode::OK,
+                    Some("text/plain; charset=utf-8"),
+                    "no-store",
+                    Some(Bytes::from(text)),
+                    only_head,
+                ),
+                None => refuse(StatusCode::NOT_FOUND),
+            },
+            _ => refuse(StatusCode::NOT_FOUND),
+        },
         // Only a card the phone shows with a clip: what its wall would offer.
         Route::Clip(id) => match s.snapshots.borrow().clone() {
             Some(json) if offers_clip(&json, &id, req.uri().query()) => match (s.clips)(&id) {
@@ -763,6 +791,18 @@ fn ranged(
     r
 }
 
+/// Whether the phone's snapshot `json` shows session `id`.
+fn shows(json: &[u8], id: &str) -> bool {
+    serde_json::from_slice::<Value>(json).is_ok_and(|v| {
+        v.get("sessions")
+            .and_then(Value::as_array)
+            .is_some_and(|all| {
+                all.iter()
+                    .any(|s| s.get("session_id").and_then(Value::as_str) == Some(id))
+            })
+    })
+}
+
 /// Whether the phone's snapshot `json` shows session `id` with a reply clip.
 /// With `at=` in `query`, only that clip: Safari fetches a clip in several
 /// ranges, and a newer reply must not splice into the one already playing.
@@ -802,9 +842,10 @@ impl Server {
         addr: SocketAddrV4,
         assets: Assets,
         clips: Clips,
+        messages: Messages,
         usage: Option<Usage>,
     ) -> std::io::Result<Server> {
-        Self::spawn_with(addr, LIMITS, assets, clips, usage)
+        Self::spawn_with(addr, LIMITS, assets, clips, messages, usage)
     }
 
     pub fn spawn_with(
@@ -812,6 +853,7 @@ impl Server {
         limits: Limits,
         assets: Assets,
         clips: Clips,
+        messages: Messages,
         usage: Option<Usage>,
     ) -> std::io::Result<Server> {
         let std_listener = bind(addr)?;
@@ -833,6 +875,7 @@ impl Server {
             bound,
             assets,
             clips,
+            messages,
             snapshots: watcher,
             day: day.clone(),
             whatsnew: whatsnew.clone(),
@@ -887,15 +930,20 @@ impl Server {
         self.feed.update(|p| p.palette = Some(id));
     }
 
-    /// Have every phone's Today wear the wall's density `choice`: auto,
-    /// comfortable or compact. The phone has no Settings of its own.
+    /// Tell every phone the wall's density `choice`: auto, comfortable or
+    /// compact. A phone whose Density says "Same as PC" wears it.
     pub fn set_density(&self, choice: &str) {
         self.feed.update(|p| p.density = Some(choice.to_owned()));
     }
 
-    /// Show every phone the CI watch's view (`ci::view`); null clears it.
+    /// Tell every phone whether the wall's characters move.
+    pub fn set_motion(&self, on: bool) {
+        self.feed.update(|p| p.motion = Some(on));
+    }
+
+    /// Show every phone the CI watch's view (`ci::view`), as `ci::for_phone` cuts it; null clears it.
     pub fn set_ci(&self, view: &Value) {
-        let view = view.clone();
+        let view = crate::ci::for_phone(view);
         self.feed.update(|p| p.ci = Some(view));
     }
 
@@ -1264,7 +1312,7 @@ mod tests {
                 "session_id": "s1", "name": "n", "task": "t", "launch_dir": "/home/aj/repos/klepsydra/",
                 "face": "af_nova", "status": "working", "reason": null, "status_at": 1, "active_at": 2,
                 "where": {"repo": "r", "worktree": null, "branch": "b", "at": 1},
-                "touched": [], "prompt": {"text": "p", "at": 1}, "said": null, "reply": null, "error": null,
+                "touched": [], "helper_places": [{"repo": "h", "branch": "b", "at": 1}], "prompt": {"text": "p", "at": 1}, "said": null, "reply": null, "error": null,
                 "updated_at": 3, "quiet_since": null,
                 "tmux": {"socket": "/tmp/tmux-1000/klepsydra", "pane": "%1"},
                 "distro": "Ubuntu", "claude": {"pid": 42, "start": 7},
@@ -1340,6 +1388,7 @@ mod tests {
 
     /// The one session the stub clip store has a clip for, and the clip.
     const CLIP_ID: &str = "cb9fa591-1514-44d1-a31c-eba4a7cb41ed";
+    const MESSAGE: &str = "the whole message";
     const CLIP: &[u8] = b"RIFF....WAVEfmt  a clip";
 
     /// The stub bundle: the wall, one of its files, and the gauge's page.
@@ -1397,6 +1446,18 @@ mod tests {
     }
 
     fn serve_usage(limits: Limits, usage: Option<Usage>) -> Probe {
+        serve_on(Ipv4Addr::LOCALHOST, limits, usage)
+    }
+
+    /// A random loopback address, never 127.0.0.1: there another test's server
+    /// can be given a port as soon as it is free.
+    fn own_address() -> Ipv4Addr {
+        use std::hash::{BuildHasher, RandomState};
+        let [a, b, c, ..] = RandomState::new().hash_one(0).to_be_bytes();
+        Ipv4Addr::new(127, a % 254 + 1, b, c)
+    }
+
+    fn serve_on(ip: Ipv4Addr, limits: Limits, usage: Option<Usage>) -> Probe {
         let asked = Arc::new(Mutex::new(Vec::new()));
         let seen = asked.clone();
         // As the app builds it: Tauri's resolver held to the bundle's keys.
@@ -1406,11 +1467,13 @@ mod tests {
             exact(p)
         });
         let clips: Clips = Arc::new(|id: &str| (id == CLIP_ID).then(|| CLIP.to_vec()));
+        let messages: Messages = Arc::new(|id: &str| (id == CLIP_ID).then(|| MESSAGE.into()));
         let server = Server::spawn_with(
-            SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
+            SocketAddrV4::new(ip, 0),
             limits,
             assets,
             clips,
+            messages,
             usage,
         )
         .unwrap();
@@ -1461,7 +1524,13 @@ mod tests {
         let SocketAddr::V4(taken) = p.server.addr() else {
             unreachable!()
         };
-        let again = Server::spawn(taken, Arc::new(tauri_get), Arc::new(|_| None), None);
+        let again = Server::spawn(
+            taken,
+            Arc::new(tauri_get),
+            Arc::new(|_| None),
+            Arc::new(|_| None),
+            None,
+        );
         assert!(again.is_err());
     }
 
@@ -1742,6 +1811,42 @@ mod tests {
     }
 
     #[test]
+    fn a_message_is_served_only_for_a_card_the_phone_shows() {
+        let p = serve(QUICK);
+        let addr = p.server.addr();
+        let path = format!("/message/{CLIP_ID}");
+        assert_eq!(get(addr, "GET", &path, "").0, 404, "no snapshot yet");
+        let other = "0b6e1c5a-1111-4222-8333-444455556666";
+        p.server.publish(&json!({"sessions": [
+            {"session_id": CLIP_ID, "status": "done", "status_at": 1},
+            {"session_id": other, "status": "done", "status_at": 1},
+        ]}));
+        let (code, headers, body) = get(addr, "GET", &path, "");
+        let lower = headers.to_ascii_lowercase();
+        assert_eq!((code, body.as_slice()), (200, MESSAGE.as_bytes()));
+        assert!(
+            lower.contains("content-type: text/plain; charset=utf-8"),
+            "{headers}"
+        );
+        assert!(lower.contains("cache-control: no-store"), "{headers}");
+        assert_eq!(
+            get(addr, "GET", &format!("/message/{other}"), "").0,
+            404,
+            "its card already holds it whole"
+        );
+        assert_eq!(get(addr, "POST", &path, "").0, 405, "read-only");
+        for bad in ["/message/", "/message/../wall.html", "/message/x"] {
+            assert_eq!(get(addr, "GET", bad, "").0, 404, "{bad}");
+        }
+        p.server.publish(&json!({"sessions": []}));
+        assert_eq!(
+            get(addr, "GET", &path, "").0,
+            404,
+            "its card has left the wall"
+        );
+    }
+
+    #[test]
     fn a_clip_is_sent_in_the_ranges_safari_asks_for() {
         let p = serve(QUICK);
         let addr = p.server.addr();
@@ -2009,7 +2114,7 @@ mod tests {
 
     #[test]
     fn stopping_closes_the_port_and_open_streams() {
-        let p = serve(QUICK);
+        let p = serve_on(own_address(), QUICK, None);
         let addr = p.server.addr();
         p.server.publish(&snapshot(1));
         let (code, mut r) = open_events(addr);
@@ -2036,8 +2141,9 @@ mod tests {
 
     #[test]
     fn dropping_the_server_closes_the_port() {
-        let p = serve(QUICK);
+        let p = serve_on(own_address(), QUICK, None);
         let addr = p.server.addr();
+        assert!(TcpStream::connect(addr).is_ok());
         drop(p);
         assert!(TcpStream::connect(addr).is_err());
     }
@@ -2260,6 +2366,39 @@ mod tests {
             "comfortable",
             "a new choice is the next event, without a new fleet snapshot"
         );
+    }
+
+    /// The page needs no repo's owner and no unread repo's name, so none is sent.
+    #[test]
+    fn the_ci_view_leaves_its_names_on_the_pc() {
+        let p = serve(QUICK);
+        p.server.publish(&snapshot(1));
+        p.server.set_ci(
+            &json!({"red": [], "backlog": {"unread_repos": ["gone"], "repos": [
+            {"repo": "r", "full_name": "o/r", "issues": 1, "prs": 0}]}}),
+        );
+        let (_, _, body) = get(p.server.addr(), "GET", "/fleet.json", "");
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            v["ci"],
+            json!({"red": [], "backlog": {"repos": [{"repo": "r", "issues": 1, "prs": 0}]}})
+        );
+    }
+
+    #[test]
+    fn whether_characters_move_rides_on_the_snapshot_and_a_change_reaches_open_streams() {
+        let p = serve(QUICK);
+        let addr = p.server.addr();
+        p.server.publish(&snapshot(1));
+        let (_, _, body) = get(addr, "GET", "/fleet.json", "");
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert!(v.get("motion").is_none(), "not said yet");
+        p.server.set_motion(true);
+        let (code, mut r) = open_events(addr);
+        assert_eq!(code, 200);
+        assert_eq!(data(&next_item(&mut r))["motion"], true);
+        p.server.set_motion(false);
+        assert_eq!(data(&next_item(&mut r))["motion"], false);
     }
 
     #[test]

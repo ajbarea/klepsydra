@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod accounts;
+mod caption;
 mod early;
 mod fleet;
 mod folder;
@@ -1067,10 +1068,12 @@ fn with_state<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R
         .manage(fleet::Strip::default())
         .manage(fleet::Fleet::default())
         .manage(fleet::QueueFeed::default())
+        .manage(fleet::JobsFeed::default())
         .manage(fleet::NeedsFeed::default())
         .manage(fleet::CiFeed::default())
         .manage(fleet::HealthFeed::default())
         .manage(fleet::CoveredFeed::default())
+        .manage(caption::CaptionFeed::default())
         .manage(fleet::DayFeed::default())
         .manage(whatsnew::WhatsNew::default())
         .manage(Moved::default())
@@ -1160,6 +1163,10 @@ fn main() {
             set_grip,
             set_tray_level,
             fleet::fleet_subscribe,
+            caption::caption_subscribe,
+            caption::caption_place,
+            caption::caption_press,
+            fleet::jobs_subscribe,
             fleet::queue_subscribe,
             fleet::needs_subscribe,
             fleet::ci_subscribe,
@@ -1169,6 +1176,7 @@ fn main() {
             whatsnew::whatsnew_subscribe,
             whatsnew::whatsnew_seen,
             whatsnew::whatsnew_open,
+            fleet::open_work_list,
             whatsnew::get_whatsnew_mark,
             whatsnew::set_whatsnew_mark,
             fleet::open_wall,
@@ -1180,18 +1188,22 @@ fn main() {
             fleet::clear_session,
             fleet::ledger_today,
             fleet::reply_clip,
+            fleet::session_message,
+            fleet::session_chat,
             launch::end_session,
             launch::interrupt_session,
             launch::start_wrapup,
             launch::cancel_wrapup,
             fleet::get_wall_density,
             fleet::set_wall_density,
+            fleet::get_streams_density,
+            fleet::set_streams_density,
             fleet::get_character_motion,
             fleet::set_character_motion,
             fleet::get_needs_layout,
             fleet::set_needs_layout,
-            fleet::get_panel_width,
-            fleet::set_panel_width,
+            fleet::get_drawer_width,
+            fleet::set_drawer_width,
             fleet::needs_done,
             fleet::needs_undo,
             fleet::needs_open,
@@ -1201,6 +1213,7 @@ fn main() {
             palette::set_palette,
             voices::get_voices_mode,
             voices::set_voices_mode,
+            voices::voices_settled,
             get_autostart,
             set_autostart,
             get_ping,
@@ -1302,6 +1315,7 @@ fn main() {
             raise_above_taskbar(&window);
             watch_grip(app.handle().clone());
             fleet::start(app.handle(), klepsydra_dir(app.handle()));
+            fleet::start_jobs(app.handle(), klepsydra_dir(app.handle()));
             fleet::start_queue(app.handle());
             // A Linux desktop may show no tray: with the meter hidden too, only
             // the wall leads back to Settings.

@@ -1,7 +1,7 @@
 // What the fleet strip and wall show for each session, kept free of the DOM
 // so it can be unit tested. Sessions arrive from the reader already ordered.
 
-import { markerWidth, mix, mixOklab, readableOn } from "./contrast.js";
+import { MARKER_PX, mix, mixOklab, readableOn } from "./contrast.js";
 import { deepened } from "./palette.js";
 import { medallion } from "./medallion.js";
 import { ORCHESTRATOR_FACES, castAccent, castCharacter, castFiles, voiceName } from "./cast.js";
@@ -164,6 +164,7 @@ export function standOf(base, stand, loop = null) {
  * fraction: a well-formed one marks the loop). The files sit beside its face
  * files: "-idle.webm" (VP9 with alpha: the character cut out whole, at its
  * `stand` framing) at twice the card's column, "-idle-1x.webm" for a 1x display,
+ * "-idle.mp4" (HEVC with alpha, twice the column, for Safari, which draws no VP9 alpha),
  * and "-idle.webp", the loop's first frame; and the whole figure that opens from
  * it, "-idle-full.webm" (VP9) with "-idle-full.mp4" (H.264, for Safari) and
  * "-idle-full.webp", its first frame. Null without a well-formed `idle`.
@@ -174,6 +175,7 @@ export function idleLoop(base, idle) {
     ? {
         webm: `${base}-idle.webm`,
         webm1x: `${base}-idle-1x.webm`,
+        hevc: `${base}-idle.mp4`,
         poster: `${base}-idle.webp`,
         full: { webm: `${base}-idle-full.webm`, mp4: `${base}-idle-full.mp4`, poster: `${base}-idle-full.webp` },
       }
@@ -201,7 +203,7 @@ export function drawerCharacters(sessions, cast, day) {
 /**
  * The session that holds the orchestrator's role: of the live ones flagged with it, the newest
  * started. During a handover the old holder and the new one (or a warm backup) both carry the
- * flag (view.rs `one_orchestrator_a_face`), and Today's row picks its holder the same way
+ * flag (view.rs `one_orchestrator_a_face`), and the Timeline's row picks its holder the same way
  * (orch.js). A tie goes to the larger id, as in view.rs. Null when none runs.
  */
 export function roleHolder(sessions) {
@@ -299,10 +301,11 @@ export function arrivalLine(s, cast) {
   return [`${who.name} has arrived`, who.epithet, ...(usual ? [] : statusWords(s))].filter(Boolean).join(", ");
 }
 
-/** The compact card's "+2" for the repos a session touched besides its own, named in full for hover and its accessible name; null with none. */
-export function alsoChip(repos) {
-  if (!repos.length) return null;
-  return { text: `+${repos.length}`, label: `Also in ${listWords(repos)}` };
+/** The compact card's "+2" for the repos a session or its subagents touched besides its own, named in full for hover and its accessible name; null with none. */
+export function alsoChip(repos, helpers = []) {
+  if (!repos.length && !helpers.length) return null;
+  const parts = [repos.length && `Also in ${listWords(repos)}`, helpers.length && `Helpers in ${listWords(helpers)}`].filter(Boolean);
+  return { text: `+${repos.length + helpers.length}`, label: parts.join(". ") };
 }
 
 /**
@@ -373,7 +376,7 @@ export function stripItems(sessions, cast, nowMs, before, speaking = null) {
 /** Whether the card can jump to the session's terminal, and why not: by its name, or by its tmux pane and Claude process. */
 function jumpable(s, native) {
   if (s.status === "ended") return { enabled: false, why: "session ended" };
-  if (!terminalKnown(s, native)) return { enabled: false, why: "no session name yet" };
+  if (!terminalKnown(s, native)) return { enabled: false, why: s.name ? "no terminal is known for it" : "no session name yet" };
   return { enabled: true, why: null };
 }
 
@@ -429,7 +432,7 @@ const accentInkLight = (accent) => {
  */
 function jumpStyle(jump, s, accent) {
   const kind = !jump.enabled ? "off" : s.status === "needs_you" ? "needs" : accent ? "accent" : "plain";
-  return { jumpKind: kind, jumpMark: kind === "accent" ? { color: accent, width: markerWidth(accent, BUTTON_BGS) } : null };
+  return { jumpKind: kind, jumpMark: kind === "accent" ? { color: accent, width: MARKER_PX } : null };
 }
 
 /** A session's background crew: its subagents, background shells and other background tasks still running, as the reader counts them. */
@@ -548,19 +551,63 @@ export function tally(sessions) {
   return t;
 }
 
+/** Where the hook cuts a message (PROMPT_CHARS in klepsydra-fleet.sh): only one this long may have lost its end. */
+export const KEPT_CHARS = 300;
+
+/** Whether `line` is the row under a table's headings, all dashes (GFM), `cut` when the text may end inside it. */
+function isRule(line, cut) {
+  const cells = line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+  if (cut && /^:?$/.test(cells.at(-1))) cells.pop();
+  return cells.every((c) => /^:?-+:?$/.test(c));
+}
+
+/** The words of a table's row, its first cell naming the rest: "main: 9 failed, 3 passed". */
+function rowText(line) {
+  const cells = line.trim().replace(/^\|/, "").split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, "|").trim());
+  const said = cells.slice(1).filter(Boolean).join(", ");
+  return cells[0] && said ? `${cells[0]}: ${said}` : cells[0] || said;
+}
+
 // Markdown to clean one-line text for a preview. The wall sets it with
 // textContent, so this only removes markers; it never produces markup.
 // Emphasis needs a word boundary outside (snake_case, a*b, 2 * 3 stay); a
 // double marker is stripped even with a space inside, as `** x**` is still noise
 // in a preview. A "- " after "label: " is a list item the agent's reply had
 // flattened onto one line, so it goes too; a spaced dash elsewhere is prose.
+// A table keeps its words, "; " between its rows. The kept text is cut at a length,
+// so a marker may have lost its other half: an opening `**` left alone goes as well.
 export function plainText(md) {
   if (md == null) return md;
   const codes = [];
   const hold = (t) => `\u0000${codes.push(t) - 1}\u0000`;
   let fenced = false;
   const lines = [];
-  for (const raw of String(md).split(/\r?\n/)) {
+  let table = null; // the rows of the table being read
+  let blank = false; // whether the last line was
+  const endTable = (more) => {
+    if (!table) return;
+    const words = table.filter(Boolean).join("; ");
+    lines.push(more && words && !/[.!?:;][*_`]*$/.test(words) ? `${words}.` : words);
+    table = null;
+  };
+  const all = String(md).split(/\r?\n/);
+  const cut = [...String(md)].length >= KEPT_CHARS;
+  for (const [i, raw] of all.entries()) {
+    if (!fenced && raw.includes("|") && !/^\s*(```|~~~)/.test(raw)) {
+      if (table && !blank) { table.push(rowText(raw)); continue; }
+      endTable(true); // a blank line ends a table
+      // Headings: the rule is the next line, or a cut message ends before it could be.
+      const next = all[i + 1];
+      const last = cut && i + 2 >= all.length;
+      if (last && !next?.trim() ? /^\s*\|(?!\|).*\|/.test(raw) : next?.includes("|") && isRule(next, last)) {
+        table = [rowText(raw)];
+        blank = false;
+        all[i + 1] = "|"; // the rule says nothing
+        continue;
+      }
+    }
+    blank = !raw.trim();
+    if (!blank) endTable(true);
     if (/^\s*(```|~~~)/.test(raw)) { fenced = !fenced; continue; }
     if (fenced) { lines.push(hold(raw)); continue; }
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(raw)) continue;
@@ -568,6 +615,7 @@ export function plainText(md) {
       raw.replace(/^\s*(>\s?)+/, "").replace(/^\s*#{1,6}\s+/, "").replace(/^\s*(?:[-*+]|\d+[.)])\s+/, ""),
     );
   }
+  endTable(false);
   let t = lines.join(" ")
     .replace(/`+([^`]+?)`+/g, (_, c) => hold(c))
     .replace(/!?\[([^\]]*)\]\([^)\s]*\)/g, "$1")
@@ -579,6 +627,7 @@ export function plainText(md) {
     .replace(/~~(.+?)~~/g, "$1")
     .replace(/(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])/g, "$1")
     .replace(/(?<![\w_])_(?=[^\s_])(.+?)(?<=[^\s_])_(?![\w_])/g, "$1");
+  if (cut) t = t.replace(/(^|\s)\*\*(?=[^\s*/])(?!.*\*\*)/, "$1");
   return t.replace(/\u0000(\d+)\u0000/g, (_, i) => codes[i]).replace(/\s+/g, " ").trim();
 }
 
@@ -656,13 +705,20 @@ export function engineInfo(engine, model) {
   };
 }
 
+/** Whether the hook cut `text` at its 300 characters (PROMPT_CHARS): the rest is one question away. */
+const hookCut = (text) => [...(text ?? "")].length >= 300;
+
 /** One card on the wall; `request` is the snapshot's wrap-up, when one is shown, and `native` its flag for a native Linux app, which reaches tmux itself. */
 export function card(s, cast, nowMs, request = null, native = false) {
   const who = identity(s, cast);
   const wrapup = wrapupLine(s, request, nowMs, native);
   const st = statusOf(s.status, isQuiet(s));
   const crew = crewOf(s);
-  const also = [...new Set((s.touched ?? []).map((t) => t.repo))].filter((r) => r && r !== s.where?.repo);
+  const others = (places) => [...new Set((places ?? []).map((t) => t.repo))].filter((r) => r && r !== s.where?.repo);
+  const alsoIn = others(s.touched);
+  // Its subagents' repos, one the session was in itself only as its own.
+  const helpersIn = others(s.helper_places).filter((r) => !alsoIn.includes(r));
+  const also = [...alsoIn.map((r) => `also in ${r}`), ...helpersIn.map((r) => `helpers in ${r}`)];
   const jump = jumpable(s, native);
   const marks = crewMarks(crew);
   const eng = s.engine ? s.engine.trim().toLowerCase() : (s.session_id ? "claude" : null);
@@ -700,10 +756,12 @@ export function card(s, cast, nowMs, request = null, native = false) {
           github: githubPage(s.where.github),
         }
       : null,
-    also: also.slice(0, ALSO_NAMED).map((r) => `also in ${r}`),
-    alsoRest: alsoChip(also.slice(ALSO_NAMED)),
-    alsoPast: also.slice(ALSO_NAMED).map((r) => `also in ${r}`), // named only while a phone card shows its full text
-    alsoChip: alsoChip(also),
+    alsoIn,
+    helpersIn,
+    also: also.slice(0, ALSO_NAMED),
+    alsoRest: alsoChip(alsoIn.slice(ALSO_NAMED), helpersIn.slice(Math.max(0, ALSO_NAMED - alsoIn.length))),
+    alsoPast: also.slice(ALSO_NAMED), // named only while a phone card shows its full text
+    alsoChip: alsoChip(alsoIn, helpersIn),
     voiceTitle: who.voice ? `Voice: ${who.voice}` : null,
     name: who.name,
     session: s.name ?? null,
@@ -725,6 +783,10 @@ export function card(s, cast, nowMs, request = null, native = false) {
     prompt: plainText(s.prompt?.text ?? null),
     reply: plainText(nowReply),
     said: plainText(s.said?.text ?? null),
+    message: nowReply, // as the hook sent it, for the session view (sessionview.js)
+    messageAt: Math.max(saidAt, replyAt),
+    messageCut: hookCut(nowReply),
+    promptCut: hookCut(s.prompt?.text),
     error: s.status === "error" ? s.error ?? null : null,
     ledger: ledgerLine(s.ledger, s.ledger_partial === true, s.call_tokens),
     updated: s.status === "ended" ? null : updatedText(s, nowMs), // the pill's age says it

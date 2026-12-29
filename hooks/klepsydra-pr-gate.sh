@@ -884,7 +884,7 @@ branch_move_guard() {
   # refused, as the push guard refuses a push it cannot read.
   local force_re='(^|[^[:alnum:]-])-[[:alnum:]]*[BC]|--f'
   command -v jq >/dev/null 2>&1 || {
-    [[ $1 =~ $force_re ]] && echo "refused: jq is not installed, so the branch-move guard cannot read this command (klepsydra#679)"
+    [[ $1 =~ $force_re ]] && echo "refused: jq is not installed, so the branch-move guard cannot read this command, which holds ${BASH_REMATCH[0]@Q} (klepsydra#679)"
     return 0
   }
   local cmd cwd list dir branch why cur_top other_wt main_wt main_branch wt line advice gd held f
@@ -892,7 +892,7 @@ branch_move_guard() {
   [[ $cmd == *checkout* || $cmd == *switch* ]] || return 0
   cwd=$(pr_payload_cwd "$1")
   if ! list=$(pr_scan branch-move "$cwd" 3<<<"$cmd" 2>/dev/null) || ! jq -e 'type == "array"' >/dev/null 2>&1 <<<"$list"; then
-    [[ $cmd =~ $force_re ]] && echo "refused: this command could not be read for the branch-move guard (no python3?), so it does not run (klepsydra#679)"
+    [[ $cmd =~ $force_re ]] && echo "refused: this command, which holds ${BASH_REMATCH[0]@Q}, could not be read for the branch-move guard (no python3?), so it does not run (klepsydra#679)"
     return 0
   fi
   while IFS= read -r -d '' dir && IFS= read -r -d '' branch && IFS= read -r -d '' why; do

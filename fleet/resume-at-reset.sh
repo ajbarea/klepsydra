@@ -72,7 +72,7 @@ ROTATE_GRACE_S=$(num_env FLEET_ROTATE_GRACE_S 1800 60 3540) || exit 2
 ROTATE_F=$FLEET_STATE/orchestrator.rotate
 MSG='The usage limit has reset. Continue from where you stopped: re-run a subagent that failed on the limit only if you still need its result (each re-run starts cold and costs a full context), then carry on with your queue. Re-read PR comments before any merge.'
 
-declare -A last due seen_on rc_on note move_failed move_tries fresh_failed asked job_kind job_ctx held_said checkpointed screen_seen pane_session pane_claude
+declare -A last due seen_on rc_on note move_failed move_tries fresh_failed asked job_kind job_ctx checkpointed screen_seen pane_session pane_claude
 declare -A job=() # set, so ${#job[@]} reads 0 under set -u
 declare -A job_name=() cap_heard=()
 TP_SID="" TP_PATH=""
@@ -82,11 +82,11 @@ STATE_FILE=$FLEET_STATE/resume-state
 US=$'\x1f' # the field separator: a tab is IFS whitespace, so empty fields would collapse
 
 load_state() {
-  local server p d s r l n m k f a h c
+  local server p d s r l n m k f a c
   [[ -r $STATE_FILE ]] || return 0
   server=$(t display-message -p '#{pid}' 2>/dev/null)
   [[ -n $server && $(head -1 "$STATE_FILE") == "#server $server" ]] || return 0
-  while IFS=$US read -r p d s r l n m k f a h c; do
+  while IFS=$US read -r p d s r l n m k f a _ c; do
     [[ $p == %* ]] || continue
     [[ -n $d ]] && due[$p]=$d
     [[ -n $s ]] && seen_on[$p]=$s
@@ -97,7 +97,6 @@ load_state() {
     [[ -n $k ]] && move_tries[$p]=$k
     [[ -n $f ]] && fresh_failed[$p]=$f
     [[ -n $a ]] && asked[$p]=$a
-    [[ -n $h ]] && held_said[$p]=$h
     [[ -n $c ]] && checkpointed[$p]=$c
   done <"$STATE_FILE"
 }
@@ -114,7 +113,7 @@ save_state() {
     for p in "${panes[@]}"; do
       alive[$p]=1
       printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$p" "${due[$p]:-}" "${seen_on[$p]:-}" "${rc_on[$p]:-}" "${last[$p]:-}" \
-        "$(printf '%s' "${note[$p]:-}" | base64 -w0)" "${move_failed[$p]:-}" "${move_tries[$p]:-}" "${fresh_failed[$p]:-}" "${asked[$p]:-}" "${held_said[$p]:-}" "${checkpointed[$p]:-}"
+        "$(printf '%s' "${note[$p]:-}" | base64 -w0)" "${move_failed[$p]:-}" "${move_tries[$p]:-}" "${fresh_failed[$p]:-}" "${asked[$p]:-}" "" "${checkpointed[$p]:-}" # "": a field no longer used
     done
   } >"$tmp"
   mv -f -- "$tmp" "$STATE_FILE"
@@ -254,18 +253,19 @@ ask_back() { # PANE FROM TO
   text="Your preferred account, $(account_label "$3"), has room again, and the fleet moves you back to it as a fresh session from your brief. Save your resume state (IMPL.md, commit, push), stop your background shells and monitors, then end your turn with a reply whose first line is READY-TO-MOVE alone. If something must keep running, say why instead; you are asked again in an hour."
   (( urgent )) && text="Urgent: Heph's account has under 30% room left. $text"
   f=$FLEET_STATE/ask-back-${p#%}.txt
-  printf '%s' "$text" >"$f"
-  got=$(inbox_deliver "$p" "$f")
+  got=not-pasted
+  printf '%s' "$text" >"$f" && got=$(inbox_deliver "$p" "$f")
   rm -f -- "${f:?}"
+  [[ $got == not-pasted ]] || flog_change_end "ask-back-${p#%}"
   case $got in
-    not-pasted) flog WARN "move-back request not delivered: the prompt was not idle and empty, or another send held the pane; trying again next pass" pane="$p" to="$(account_label "$3")" ;;
+    not-pasted) flog_change "ask-back-${p#%}" "$got $(pane_who "$p")" WARN "move-back request not delivered: the prompt was not idle and empty, or another send held the pane; trying again next pass" event=fleet.move_back.ask_not_delivered pane="$p" to="$(account_label "$3")" ;;
     mixed | held)
       asked[$p]=$NOW
-      flog WARN "move-back request left in the prompt unsent; asked again in an hour" pane="$p" to="$(account_label "$3")" delivery="$got"
+      flog WARN "move-back request left in the prompt unsent; asked again in an hour" event=fleet.move_back.ask_not_delivered pane="$p" to="$(account_label "$3")" delivery="$got"
       ;;
     *)
       asked[$p]=$NOW
-      flog INFO "asked to save, stop background work and move back to the preferred account" pane="$p" from="$(account_label "$2")" to="$(account_label "$3")" urgent="$urgent" delivery="$got"
+      flog INFO "asked to save, stop background work and move back to the preferred account" event=fleet.move_back.asked pane="$p" from="$(account_label "$2")" to="$(account_label "$3")" urgent="$urgent" delivery="$got"
       ;;
   esac
 }
@@ -280,17 +280,16 @@ carry_on() { # PANE TO RC (3, 5, room: TO lost its room before the move, slot: i
     slot) why="the worker cap holds it (no free slot there, or who runs is unknown)" ;;
     *) why="the new session did not start" ;;
   esac
-  f=$FLEET_STATE/carry-on-${p#%}.txt
+  f=$FLEET_STATE/carry-on-${p#%}.txt got=not-pasted
   printf 'The move back to %s did not happen: %s. Carry on here, on this account, from your resume state; you are asked again when it has room.' \
-    "$(account_label "${ACCT_ID[$2]:-$2}")" "$why" >"$f"
-  got=$(inbox_deliver "$p" "$f")
+    "$(account_label "${ACCT_ID[$2]:-$2}")" "$why" >"$f" && got=$(inbox_deliver "$p" "$f")
   rm -f -- "${f:?}"
   # Asked again in an hour, as the ask itself says, not at the next 15-min try.
   asked[$p]=$NOW
   if [[ $got == sent ]]; then
-    flog INFO "told the worker to carry on: the move back did not happen" pane="$p" to="$2" why="$3" delivery="$got"
+    flog INFO "told the worker to carry on: the move back did not happen" event=fleet.move_back.carry_on_sent pane="$p" to="$2" why="$3" delivery="$got"
   else
-    flog WARN "the carry-on note did not reach the worker: the move back did not happen" pane="$p" to="$2" why="$3" delivery="$got"
+    flog WARN "the carry-on note did not reach the worker: the move back did not happen" event=fleet.move_back.carry_on_not_sent pane="$p" to="$2" why="$3" delivery="$got"
   fi
 }
 
@@ -308,7 +307,7 @@ carry_on() { # PANE TO RC (3, 5, room: TO lost its room before the move, slot: i
 # watchers, live_panes and note_voice (the face's voice, which the launch pins)
 # in the caller.
 heph_move_note() { # PANE TO WHY NOTE OSID
-  local p=$1 to=$2 why=$3 carried=$4 osid=$5 p2 sched crons face=""
+  local p=$1 to=$2 why=$3 carried=$4 osid=$5 p2 sched crons text face=""
   watchers=$(watcher_count "$p")
   # The panes the old watchers watched, joined with every registered agent and
   # every open session (agy and Copilot are never registered), live and not
@@ -324,7 +323,7 @@ heph_move_note() { # PANE TO WHY NOTE OSID
   case $note_voice in bf_emma) face=Athena ;; am_michael) face=Heph ;; *) note_voice="" ;; esac
   sched=$(python3 -I "$here/schedule.py" list 2>/dev/null)
   crons=$(orch_crons_of "$(live_session "$p")" | jq -r '"\(.fid)\t\(.schedule)\t\(if .recurring then "recurring" else "once" end)\t\(.prompt | tostring | gsub("\\s+"; " ") | .[0:90])\(if .cut then "\t(Claude Code cut its prompt at 1000 characters: fleet schedule add \(.fid) again with the whole prompt)" else "" end)"' 2>/dev/null)
-  {
+  text=$(
     heph_note "$why" "$osid" "$HEPH" "the resume service started you on $to and the agents run on meanwhile."
     [[ -n $face ]] && printf '\nYou wear %s'"'"'s face. The fleet writes orchestrator.pane, .session, .face and .config for you once you have started, and closes the last pane itself.\n' "$face"
     printf '\nYour first step: fleet handoff --resume (klepsydra#582). It checks the records, closes the last pane, adds the last session'"'"'s crons to fleet schedule, starts the pane watcher unit and writes handoff.json; it is safe to run again.\n'
@@ -341,7 +340,8 @@ heph_move_note() { # PANE TO WHY NOTE OSID
     [[ -n $crons ]] && printf '\nThe last face still held these session crons; they join fleet schedule under these ids as its pane closes (one fleet schedule cannot read is sent to you then, to add by hand):\n%s\n' "$crons"
     [[ -n $carried ]] && printf '\nAJ typed this to the last orchestrator and it was never sent; act on it:\n%s\n' "$carried"
     [[ -n $face ]] && printf '\nWhen you are settled, print one line: "%s READY".\n' "${face^^}"
-  }
+  )
+  printf '%s\n' "$text"
 }
 
 heph_move() { # PANE TO WHY [NOTE] [STAMP]
@@ -357,14 +357,14 @@ heph_move() { # PANE TO WHY [NOTE] [STAMP]
   if (( $# >= 5 )); then stamp=$5; else stamp=$(prompt_stamp "$1"); fi
   exec {tl}>>"$FLEET_STATE/.schedule-tick.lock"
   if ! flock -w 360 "$tl"; then
-    flog WARN "orchestrator move: a send held the tick lock for 360 s; a later pass decides again" pane="$1"
+    flog WARN "orchestrator move: a send held the tick lock for 360 s; a later pass decides again" event=fleet.orchestrator.move.put_off pane="$1"
     rc=1
   # Decided again under the lock, against the stamp taken when the move was
   # decided (killable: idle, the box empty or holding NOTE, no prompt since): a
   # send that finished while it waited changed his pane, and the move then waits
   # for a later pass, nothing launched.
   elif ! killable "$1" "${4:-}" "$stamp"; then
-    flog INFO "orchestrator move: his pane changed while it waited for the tick lock; a later pass decides again" pane="$1"
+    flog INFO "orchestrator move: his pane changed while it waited for the tick lock; a later pass decides again" event=fleet.orchestrator.move.put_off pane="$1"
     rc=1
   else
     heph_move_body "$1" "$2" "$3" "${4:-}" "$stamp" {tl}>&-
@@ -377,7 +377,7 @@ heph_move_body() { # PANE TO WHY [NOTE] [STAMP]
   local p=$1 to=$2 why=$3 carried=${4:-} box osid txt out new nsid got now_s stamp face="" old_sid
   box=$(input_text "$(screen "$p")")
   if ! [[ -z $box || ( -n $carried && $box == "$carried" ) ]]; then
-    flog INFO "orchestrator move: his box holds text other than the carried note; a later pass decides again" pane="$p" box_chars="${#box}"
+    flog INFO "orchestrator move: his box holds text other than the carried note; a later pass decides again" event=fleet.orchestrator.move.put_off pane="$p" box_chars="${#box}"
     return 1
   fi
   exec 7>>"$FLEET_STATE/.fresh.lock"
@@ -386,19 +386,22 @@ heph_move_body() { # PANE TO WHY [NOTE] [STAMP]
   # a session other than the one on record in his pane is never replaced.
   osid=$(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)
   if registered "$p" || { [[ -n $osid ]] && [[ $(live_session "$p") != "$osid" ]]; }; then
-    flog WARN "orchestrator not moved: the pane does not run the recorded orchestrator session" pane="$p" session="${osid:-none}"
+    flog WARN "orchestrator not moved: the pane does not run the recorded orchestrator session" event=fleet.orchestrator.move.refused pane="$p" session="${osid:-none}"
     return 2
   fi
   if (( $# >= 5 )); then stamp=$5; else stamp=$(prompt_stamp "$p"); fi
   old_sid=$(live_session "$p")
   txt="$FLEET_STATE/heph-move-$(date +%Y%m%d-%H%M).md"
   local watchers live_panes note_voice=""
-  heph_move_note "$p" "$to" "$why" "$carried" "$osid" >"$txt"
+  heph_move_note "$p" "$to" "$why" "$carried" "$osid" >"$txt" || {
+    flog ERROR "orchestrator not moved: his note could not be written whole" event=fleet.orchestrator.move.failed pane="$p" to="$to" note="$txt"
+    return 3
+  }
   # The state the new face's SessionStart hook gives it, written live now.
   timeout 60 bash "$here/handoff.sh" --note "The last orchestrator $why." >/dev/null 2>&1 ||
-    flog WARN "orchestrator move: the handoff state was not written; the new face rebuilds it with fleet handoff --resume" pane="$p"
+    flog WARN "orchestrator move: the handoff state was not written; the new face rebuilds it with fleet handoff --resume" event=fleet.orchestrator.move.state_not_written pane="$p"
   case $note_voice in bf_emma) face=Athena ;; am_michael) face=Heph ;; esac
-  flog INFO "orchestrator move note written" pane="$p" to="$to" watchers="$watchers" watch_panes="${live_panes% }" panes_from="watched+registered" face="${face:-unknown}" carried_chars="${#carried}"
+  flog INFO "orchestrator move note written" event=fleet.orchestrator.move.note_written pane="$p" to="$to" watchers="$watchers" watch_panes="${live_panes% }" panes_from="watched+registered" face="${face:-unknown}" carried_chars="${#carried}"
   mkdir -p -- "$FLEET_STATE/log"
   # The new session succeeds the one live in this pane: it takes that one's
   # face, never the warm backup's.
@@ -411,11 +414,11 @@ heph_move_body() { # PANE TO WHY [NOTE] [STAMP]
   # No pane (an expired login among the reasons: launch.sh closed its pane and
   # marked the folder, so the next pick skips it).
   if [[ -z $new ]]; then
-    flog ERROR "orchestrator not moved: the new session did not start" pane="$p" to="$to" brief="${got:-none}"
+    flog ERROR "orchestrator not moved: the new session did not start" event=fleet.orchestrator.move.failed pane="$p" to="$to" brief="${got:-none}"
     return 3
   fi
   if [[ $got != started ]]; then
-    flog ERROR "orchestrator not moved: its note did not start a turn; the new pane goes" pane="$p" new_pane="$new" to="$to" brief="$got"
+    flog ERROR "orchestrator not moved: its note did not start a turn; the new pane goes" event=fleet.orchestrator.move.failed pane="$p" new_pane="$new" to="$to" brief="$got"
     drop "$new"
     [[ $got == blocked-by-limit ]] && return 5
     return 3
@@ -424,7 +427,7 @@ heph_move_body() { # PANE TO WHY [NOTE] [STAMP]
   # it was but is a new prompt in his session: the old Heph stays.
   now_s=$(screen "$p")
   if busy "$now_s" || ! has_input_box "$now_s" || [[ $(input_text "$now_s") != "$box" || $(prompt_stamp "$p") != "$stamp" ]]; then
-    flog ERROR "the orchestrator's pane changed while its successor launched; the old one stays and the new one goes" pane="$p" new_pane="$new"
+    flog ERROR "the orchestrator's pane changed while its successor launched; the old one stays and the new one goes" event=fleet.orchestrator.move.failed pane="$p" new_pane="$new"
     drop "$new"
     return 4
   fi
@@ -436,7 +439,7 @@ heph_move_body() { # PANE TO WHY [NOTE] [STAMP]
   # takes the old pane's place in view when AJ was looking at it.
   # Ended by the fleet: /exit, else killed when idle at its box with no prompt since the stamp.
   if ! retire_into "$p" "$new" kill "$carried" "$stamp"; then
-    flog ERROR "the old orchestrator pane would not exit; it stays and its successor goes" pane="$p" new_pane="$new"
+    flog ERROR "the old orchestrator pane would not exit; it stays and its successor goes" event=fleet.orchestrator.move.failed pane="$p" new_pane="$new"
     drop "$new"
     return 3
   fi
@@ -463,7 +466,7 @@ back_hold() { # ID
   [[ -n $1 ]] || return 0
   { grep -v "^$1 " "$BACK_HOLD" 2>/dev/null; printf '%s %s %s\n' "$1" "$(reading_mtime "$1")" "$NOW"; } >"$BACK_HOLD.tmp" &&
     mv -f -- "$BACK_HOLD.tmp" "$BACK_HOLD"
-  flog WARN "moves back to the account held until its next usage reading" account="$(account_label "$1")" max_s="$BACK_HOLD_S"
+  flog WARN "moves back to the account held until its next usage reading" event=fleet.move_back.held account="$(account_label "$1")" max_s="$BACK_HOLD_S"
 }
 back_held() { # ID
   local held at
@@ -517,7 +520,7 @@ spawn() { # PANE KIND CTX CMD...
   local p=$1 kind=$2 ctx=$3 out
   shift 3
   if (( ${#job[@]} >= FLEET_MAX_MOVES )); then
-    flog INFO "move put off to a later pass: enough are running" pane="$p" kind="$kind" running="${#job[@]}"
+    flog INFO "move put off to a later pass: enough are running" event=fleet.move.put_off pane="$p" kind="$kind" running="${#job[@]}"
     return 1
   fi
   mkdir -p -- "$JOBS"
@@ -539,7 +542,7 @@ spawn() { # PANE KIND CTX CMD...
     printf '%s\t%s\n' "$rc" "$new" >"$out.tmp" && mv -f -- "$out.tmp" "$out"
   ) &
   job[$p]=$! job_kind[$p]=$kind job_ctx[$p]=$ctx
-  flog INFO "move started" pane="$p" kind="$kind"
+  flog INFO "move started" event=fleet.move.started pane="$p" kind="$kind"
 }
 # The worker cap: a worker's move or fresh session starts only with a
 # slot on the account it lands on, reserved here before the job forks, so the
@@ -567,7 +570,7 @@ cap_wait() { # PANE FOLDER WHAT
   said=$(cap_said "$2")
   [[ ${cap_heard[$1]:-} == "$3 $said" ]] && return 0
   cap_heard[$1]="$3 $said"
-  flog INFO "waits its turn under the worker cap" pane="$1" name="$(reg_field "$1" 2)" what="$3" said="$said" waiting="$CAP_WAITING"
+  flog INFO "waits its turn under the worker cap" event=fleet.cap.waiting pane="$1" name="$(reg_field "$1" 2)" what="$3" said="$said" waiting="$CAP_WAITING"
 }
 reap() {
   local p out rc new
@@ -580,7 +583,7 @@ reap() {
       continue
     else
       rc=3 new=""
-      flog ERROR "a move ended without a result" pane="$p" kind="${job_kind[$p]}"
+      flog ERROR "a move ended without a result" event=fleet.move.no_result pane="$p" kind="${job_kind[$p]}"
     fi
     done_move "$p" "${job_kind[$p]}" "${rc:-3}" "$new" "${job_ctx[$p]}"
     rm -f -- "$JOBS/${p#%}.ctx"
@@ -601,7 +604,7 @@ reap_left() {
       if [[ -n $server && $server == "$now_server" ]]; then
         done_move "$p" "$kind" "${rc:-3}" "$new" "$ctx"
       else
-        flog WARN "a move's result from another tmux server is dropped" pane="$p" kind="$kind"
+        flog WARN "a move's result from another tmux server is dropped" event=fleet.move.result_dropped pane="$p" kind="$kind"
       fi
     fi
     rm -f -- "$f" "$JOBS/${p#%}.ctx"
@@ -646,20 +649,20 @@ done_move() { # PANE KIND RC NEW CTX
     back | pre) # a=from b=to c=orch d=the preferred account's id e=stopped for it (back)
       if (( rc == 0 )); then
         if [[ $kind == back ]]; then
-          flog INFO "moved back to the preferred account" pane="$p" new_pane="${new:-none}" from="$a" to="$b" orchestrator="$c"
+          flog INFO "moved back to the preferred account" event=fleet.move_back.moved pane="$p" new_pane="${new:-none}" from="$a" to="$b" orchestrator="$c"
         else
-          flog INFO "moved before the limit" pane="$p" new_pane="${new:-none}" from="$a" to="$b"
+          flog INFO "moved before the limit" event=fleet.move_ahead.moved pane="$p" new_pane="${new:-none}" from="$a" to="$b"
         fi
         moved "$p" "$new"
       else
         move_refused "$p" "$rc"
         if [[ $kind == back ]]; then
-          flog WARN "could not move back to the preferred account; trying again later" pane="$p" to="$b" orchestrator="$c" why="$rc" tries="${move_tries[$p]:-0}"
+          flog WARN "could not move back to the preferred account; trying again later" event=fleet.move_back.failed pane="$p" to="$b" orchestrator="$c" why="$rc" tries="${move_tries[$p]:-0}"
           # A worker that stopped for the move (READY-TO-MOVE) waits on nothing:
           # it carries on here, unless AJ typed or resumed it meanwhile (1, 4).
           if (( !c )) && [[ ${e:-0} == 1 && ( $rc == 3 || $rc == 5 ) ]]; then carry_on "$p" "$b" "$rc"; fi
         else
-          flog WARN "could not move before the limit; trying again later" pane="$p" to="$b" why="$rc" tries="${move_tries[$p]:-0}"
+          flog WARN "could not move before the limit; trying again later" event=fleet.move_ahead.failed pane="$p" to="$b" why="$rc" tries="${move_tries[$p]:-0}"
         fi
         (( rc == 5 )) && blocked "${d:-${ACCT_ID[$b]:-}}"
       fi
@@ -667,22 +670,22 @@ done_move() { # PANE KIND RC NEW CTX
     limit) # a=name b=orch c=from d=to
       case $rc in
         0)
-          flog INFO "moved to the other account at a limit" pane="$p" name="${a:-orchestrator}" orchestrator="$b" from="$c" to="$d" new_pane="${new:-none}" resets="$(date -d @"$((${due[$p]:-$((NOW + 120))} - 120))" '+%a %F %H:%M')"
+          flog INFO "moved to the other account at a limit" event=fleet.limit.moved pane="$p" name="${a:-orchestrator}" orchestrator="$b" from="$c" to="$d" new_pane="${new:-none}" resets="$(date -d @"$((${due[$p]:-$((NOW + 120))} - 120))" '+%a %F %H:%M')"
           moved "$p" "$new"
           ;;
         1 | 4)
           move_refused "$p" "$rc"
-          flog INFO "AJ has the pane; leaving it to the next pass" pane="$p" why="$rc"
+          flog INFO "AJ has the pane; leaving it to the next pass" event=fleet.limit.pane_in_use pane="$p" why="$rc"
           ;;
-        6) flog INFO "no slot on the other account under the worker cap; the pane waits" pane="$p" name="$a" to="$d" ;;
+        6) flog INFO "no slot on the other account under the worker cap; the pane waits" event=fleet.limit.no_slot pane="$p" name="$a" to="$d" ;;
         *)
           moved "$p"
           (( b == 1 && move_tries[$p] < 2 )) && move_tries[$p]=2
           (( rc == 5 )) && blocked "${ACCT_ID[$d]:-}"
           if (( ${move_tries[$p]} <= 1 )); then
-            flog WARN "could not move to the other account; trying again next pass" pane="$p" name="$a" to="$d" why="$rc"
+            flog WARN "could not move to the other account; trying again next pass" event=fleet.limit.not_moved pane="$p" name="$a" to="$d" why="$rc"
           else
-            flog WARN "could not move to the other account; waiting for the reset, and trying again in 15 min" pane="$p" name="$a" to="$d" why="$rc" tries="${move_tries[$p]}"
+            flog WARN "could not move to the other account; waiting for the reset, and trying again in 15 min" event=fleet.limit.not_moved pane="$p" name="$a" to="$d" why="$rc" tries="${move_tries[$p]}"
           fi
           ;;
       esac
@@ -690,13 +693,13 @@ done_move() { # PANE KIND RC NEW CTX
     idle) # a=name b=idle minutes c=account
       case $rc in
         0)
-          flog INFO "fresh session after a long idle" pane="$p" name="$a" new_pane="${new:-none}" idle_min="$b" account="$c"
+          flog INFO "fresh session after a long idle" event=fleet.idle_fresh.started pane="$p" name="$a" new_pane="${new:-none}" idle_min="$b" account="$c"
           [[ -n $new ]] && last[$new]=$NOW
           last[$p]=$NOW
           forget "$p"
           ;;
-        1 | 4) flog INFO "AJ has the pane; leaving it to the next pass" pane="$p" why="$rc" ;;
-        6) flog INFO "the fresh session waits for a slot under the worker cap; the pane stays parked" pane="$p" name="$a" ;;
+        1 | 4) flog INFO "AJ has the pane; leaving it to the next pass" event=fleet.idle_fresh.pane_in_use pane="$p" why="$rc" ;;
+        6) flog INFO "the fresh session waits for a slot under the worker cap; the pane stays parked" event=fleet.idle_fresh.no_slot pane="$p" name="$a" ;;
         *)
           # Not started, or no longer its registered session (2): resumed in
           # place, now while it still sits idle at an empty prompt, else at
@@ -707,7 +710,7 @@ done_move() { # PANE KIND RC NEW CTX
             cap_wait "$p" "$(pane_config "$p")" resume
           elif fleet_panes | grep -qx -- "$p" && idle_empty "$(screen "$p")"; then
             got=$(pane_locked "$p" resume_typed "$p") || got="no: another typer held the pane"
-            flog INFO "resumed with the continue message" pane="$p" account="$c" switched=0 started="$got"
+            flog INFO "resumed with the continue message" event=fleet.limit.resumed pane="$p" account="$c" switched=0 started="$got"
             last[$p]=$NOW
             unset "fresh_failed[$p]"
             forget "$p"
@@ -732,14 +735,14 @@ done_move() { # PANE KIND RC NEW CTX
     context) # a=name b=tokens
       case $rc in
         0)
-          flog INFO "context budget: a fresh session took over" pane="$p" name="$a" new_pane="${new:-none}" tokens:="$b"
+          flog INFO "context budget: a fresh session took over" event=fleet.context_budget.moved pane="$p" name="$a" new_pane="${new:-none}" tokens:="$b"
           moved "$p" "$new"
           ;;
         *)
           # Refused or failed: the old session stays, and a later pass (held by
           # move_hold_ok) relaunches it, with no second ask.
           move_refused "$p" "$rc"
-          flog WARN "context budget: the fresh session did not start; the old one stays" pane="$p" name="$a" why="$rc" tries="${move_tries[$p]:-0}"
+          flog WARN "context budget: the fresh session did not start; the old one stays" event=fleet.context_budget.failed pane="$p" name="$a" why="$rc" tries="${move_tries[$p]:-0}"
           ;;
       esac
       ;;
@@ -751,12 +754,12 @@ done_move() { # PANE KIND RC NEW CTX
 # left ends the turn. Runs every pass, whether or not the
 # screen changed, and writes the hook's file under the hook's own lock, read
 # again there, so no hook write in between is lost; state_at moves with the
-# state, as the hook moves it. A call that ended while the turn still runs
+# state alone, as the hook moves agy's (#1191). A call that ended while the turn still runs
 # leaves the turn its own. `live` is live_shells' count; `st` is eng_state's word.
 # The calls are counted again under the lock: a count that changed while the
 # service waited (a call ended, a hook wrote) leaves this pass to the next.
 agy_state() { # SID LIVE ST PID
-  local f=$KLEPSYDRA_DIR/fleet/$1.json lk new tmp old=""
+  local f=$KLEPSYDRA_DIR/fleet/$1.json lk new old=""
   [[ -n ${LOCK_DIR:-} ]] || lock_dir || return 0
   { exec {lk}>>"$LOCK_DIR/klepsydra-fleet-$UID.lock"; } 2>/dev/null || return 0
   if flock -w 5 "$lk" && [[ -f $f && ! -L $f && $(live_shells "$4" "$$") == "$2" ]]; then
@@ -765,11 +768,10 @@ agy_state() { # SID LIVE ST PID
       select(.engine == "agy" and (.state == "working" or .state == "done"))
       | if $live > 0 then
           select(.state != "working" or .reason != "background" or .shells_live != $live)
-          | (if .state != "working" or .reason != "background" then .state_at = $now else . end)
+          | (if .state != "working" then .state_at = $now else . end)
           | .state = "working" | .reason = "background" | .shells_live = $live
         elif $st == "busy" then
           select(.state == "working" and (.reason == "background" or (.shells_live // 0) > 0))
-          | (if .reason != null then .state_at = $now else . end)
           | .reason = null | .shells_live = 0
         elif $st == "idle" then
           select(.state == "working" or (.shells_live // 0) > 0 or ((.background // []) | length) > 0)
@@ -778,8 +780,7 @@ agy_state() { # SID LIVE ST PID
         else empty end
       | .written_at = $now' "$f" 2>/dev/null)
     if [[ -n $new ]]; then
-      tmp=$f.$$.tmp
-      if printf '%s\n' "$new" >"$tmp" 2>/dev/null; then mv -f "$tmp" "$f" 2>/dev/null || rm -f "$tmp"; fi
+      put_session "$f" "$new"
       history_state "$KLEPSYDRA_DIR" "$NOW" "$1" "$old" "$new"
     fi
   fi
@@ -1018,8 +1019,7 @@ rotate_give_up() { # PANE SID WHY FAILED [QUIET]
   [[ $M_HOLD == hold && -n $M_HOLD_AT ]] && (( NOW > 10#$M_HOLD_AT )) && held=$((held + NOW - 10#$M_HOLD_AT))
   rotate_mark "$sid" "$M_WHY" "$M_AT" gave-up "$M_HOLD_AT" "$fails" "$held"
   if (( ! quiet )) && (( fails <= 2 )) && msg=$(mktemp); then
-    printf '%s\n' "Rotation (klepsydra#444) gave up: $why. You stay, and fleet schedule and keepalive send to you again. It is still due ($M_WHY): a later pass moves you at a quiet moment, or run fleet rotate --now once START HERE is current to start it over." >"$msg"
-    told=$(inbox_deliver "$p" "$msg" any)
+    printf '%s\n' "Rotation (klepsydra#444) gave up: $why. You stay, and fleet schedule and keepalive send to you again. It is still due ($M_WHY): a later pass moves you at a quiet moment, or run fleet rotate --now once START HERE is current to start it over." >"$msg" && told=$(inbox_deliver "$p" "$msg" any)
     rm -f -- "${msg:?}"
   fi
   flog WARN "orchestrator rotation gave up; fleet schedule and keepalive send again" event=fleet.orchestrator.rotate.gave_up pane="$p" session="$sid" why="$why" fails="$fails" told="$told"
@@ -1078,6 +1078,7 @@ rotate_orch() { # PANE CFG
       fi
     fi
   fi
+  [[ $RP_ACT == held ]] || flog_change_end "rotate-held-${p#%}"
   case $RP_ACT in
     move)
       flog INFO "orchestrator rotation starting" event=fleet.orchestrator.rotate.due pane="$p" session="$RP_SID" tokens:="$RP_TOKS" why="$RP_WHY"
@@ -1085,22 +1086,21 @@ rotate_orch() { # PANE CFG
       ;;
     ask)
       ask=$(mktemp)
-      rotate_ask_text "$RP_TOKS" >"$ask"
-      got=$(inbox_deliver "$p" "$ask")
+      got=not-pasted
+      rotate_ask_text "$RP_TOKS" >"$ask" && got=$(inbox_deliver "$p" "$ask")
       rm -f -- "${ask:?}"
       case $got in
         sent | queued | held | mixed) # held, mixed: in his box, sent with his next message
           asked[$p]=$NOW
+          flog_change_end "rotate-ask-${p#%}"
           flog INFO "orchestrator asked to hand over" event=fleet.orchestrator.rotate.asked pane="$p" session="$RP_SID" tokens:="$RP_TOKS" budget="$FLEET_ORCH_CONTEXT_BUDGET" result="$got"
           ;;
-        *) flog WARN "orchestrator rotation ask not delivered; trying again next pass" event=fleet.orchestrator.rotate.held pane="$p" tokens:="$RP_TOKS" result="$got" ;;
+        *) flog_change "rotate-ask-${p#%}" "$got $RP_SID" WARN "orchestrator rotation ask not delivered; trying again next pass" event=fleet.orchestrator.rotate.ask_not_delivered pane="$p" tokens:="$RP_TOKS" result="$got" ;;
       esac
       ;;
     held)
-      if (( NOW - ${held_said[$p]:-0} >= 3600 )); then
-        held_said[$p]=$NOW
-        flog WARN "orchestrator rotation held" event=fleet.orchestrator.rotate.held pane="$p" session="$RP_SID" tokens:="$RP_TOKS" why="$RP_WHY"
-      fi
+      # Numbers aside: his context and the minutes since the ask are in it.
+      flog_change "rotate-held-${p#%}" "$RP_SID ${RP_WHY//[0-9]/}" WARN "orchestrator rotation held" event=fleet.orchestrator.rotate.held pane="$p" session="$RP_SID" tokens:="$RP_TOKS" why="$RP_WHY"
       return 1
       ;;
     *) return 1 ;;
@@ -1108,7 +1108,7 @@ rotate_orch() { # PANE CFG
 }
 
 one() { # PANE
-  local p=$1 s ps typed orch=0 armed at limit reset reg name brief idle new got tmp rc
+  local p=$1 s ps typed orch=0 armed at limit reset reg name brief idle new got f rc
   # Heph is the session on record in the pane on record. A tmux restart reuses
   # pane ids, so another session there is him only when his recorded one has
   # ended on this same server (a /clear or a restart in place), or none is
@@ -1125,7 +1125,7 @@ one() { # PANE
       orch=1
     elif [[ $HEPH_DOUBT != "$p $cur" ]]; then
       HEPH_DOUBT="$p $cur"
-      flog WARN "the orchestrator's pane runs another session; it is not looked after as Heph until fleet recover or a new record" pane="$p" session="${cur:-none}" recorded="$OSID"
+      flog WARN "the orchestrator's pane runs another session; it is not looked after as Heph until fleet recover or a new record" event=fleet.orchestrator.other_session pane="$p" session="${cur:-none}" recorded="$OSID"
     fi
   fi
   # The pane's account: its config folder's login, named as the gauge names
@@ -1147,7 +1147,7 @@ one() { # PANE
   # on the next pass the pane reads as an ordinary limited one.
   if limit_menu "$s"; then
     t send-keys -t "$p" Enter
-    flog INFO "limit menu: chose stop and wait" pane="$p" account="${ACTIVE:-unknown}"
+    flog INFO "limit menu: chose stop and wait" event=fleet.limit.menu_answered pane="$p" account="${ACTIVE:-unknown}"
     return
   fi
 
@@ -1162,9 +1162,9 @@ one() { # PANE
     (( at > 0 && NOW - at > 21600 )) && at=$((at + 86400))
     t send-keys -t "$p" Escape
     if (( at - NOW >= FRESH_AFTER_S )); then
-      flog INFO "cancelled the built-in auto-continue: a fresh session at the reset instead" pane="$p" resets="$armed"
+      flog INFO "cancelled the built-in auto-continue: a fresh session at the reset instead" event=fleet.limit.auto_continue_cancelled pane="$p" resets="$armed"
     else
-      flog INFO "cancelled the built-in auto-continue: the resume at the reset waits for a slot under the worker cap" pane="$p" resets="$armed"
+      flog INFO "cancelled the built-in auto-continue: the resume at the reset waits for a slot under the worker cap" event=fleet.limit.auto_continue_cancelled pane="$p" resets="$armed"
     fi
     return
   fi
@@ -1184,9 +1184,10 @@ one() { # PANE
   if [[ -n $ACTIVE && ${rc_on[$p]:-} != "$ACTIVE" && -z ${due[$p]:-} && -z $limit ]] && { (( orch )) || registered "$p"; } && idle_empty "$s"; then
     if remote_control "$p"; then
       rc_on[$p]=$ACTIVE
-      flog INFO "remote control on" pane="$p" account="$ACTIVE" orchestrator="$orch"
+      flog_change_end "remote-control-${p#%}"
+      flog INFO "remote control on" event=fleet.remote_control.on pane="$p" account="$ACTIVE" orchestrator="$orch"
     else
-      flog WARN "remote control did not settle; trying again next pass" pane="$p" account="$ACTIVE" orchestrator="$orch"
+      flog_change "remote-control-${p#%}" "$ACTIVE $(pane_who "$p")" WARN "remote control did not settle; trying again next pass" event=fleet.remote_control.not_settled pane="$p" account="$ACTIVE" orchestrator="$orch"
     fi
     return
   fi
@@ -1230,6 +1231,7 @@ one() { # PANE
     (( !orch )) && ready_to_move "$p" "${asked[$p]:-}" >/dev/null && stopped=1
     back_why="moved back to its preferred account, $(account_label "$pref_id"), which has room again"
     if (( orch )); then
+      flog_change_end "move-held-${p#%}"
       spawn "$p" back "$cfg$US$pref$US$orch$US$pref_id$US$stopped" heph_move "$p" "$pref" "$back_why" "" "$idle_stamp"
     else
       cap_spawn "$pref" "$p" back "$cfg$US$pref$US$orch$US$pref_id$US$stopped" fresh "$p" "$(reg_field "$p" 2)" "$(reg_field "$p" 3)" "was $back_why" "$pref" "" "$idle_stamp"
@@ -1237,10 +1239,12 @@ one() { # PANE
     return
   fi
   # Heph is never asked (AJ talks with him): background work other than
-  # watchers keeps him where he is, logged once an hour so it can be found.
-  if (( back_ok && orch && NOW - ${held_said[$p]:-0} >= 3600 )) && idle_empty "$s" && turn_settled "$p"; then
-    held_said[$p]=$NOW
-    flog INFO "orchestrator stays: background work other than pane watchers is running" pane="$p" from="$(account_label "${PANE_ID:-}")" to="$(account_label "$pref_id")" watchers="$(watcher_count "$p")" room_since_s="$((NOW - since))"
+  # watchers keeps him where he is, logged when it starts and when it is over:
+  # he moves back (above), or there is no move back to make.
+  if (( back_ok && orch )) && idle_empty "$s" && turn_settled "$p"; then
+    flog_change "move-held-${p#%}" "$pref_id $(pane_who "$p")" INFO "orchestrator stays: background work other than pane watchers is running" event=fleet.orchestrator.move.held pane="$p" from="$(account_label "${PANE_ID:-}")" to="$(account_label "$pref_id")" watchers="$(watcher_count "$p")" room_since_s="$((NOW - since))"
+  elif (( orch && !back_ok )); then
+    flog_change_end "move-held-${p#%}"
   fi
   # His rotation: past his context budget, a compaction, or asked for.
   if (( orch )) && [[ -z $limit && -z ${due[$p]:-} ]] && idle_empty "$s" && rotate_orch "$p" "$cfg"; then
@@ -1262,7 +1266,7 @@ one() { # PANE
     (( seven <= 100 - FLEET_PREMOVE_PCT )) && left_txt="$seven% of its weekly window left"
     cap_spawn "$ahead" "$p" pre "$cfg$US$ahead$US$orch$US" fresh "$p" "$(reg_field "$p" 2)" "$(reg_field "$p" 3)" \
       "was near its usage limit on one account ($left_txt), and you continue on the other, which has room" "$ahead" "" "$idle_stamp" &&
-      flog INFO "near the limit at a finished turn; moving before it" pane="$p" account="${ACTIVE:-unknown}" five_hour_left="$five" seven_day_left="$seven" to="$ahead"
+      flog INFO "near the limit at a finished turn; moving before it" event=fleet.move_ahead.due pane="$p" account="${ACTIVE:-unknown}" five_hour_left="$five" seven_day_left="$seven" to="$ahead"
     return
   fi
 
@@ -1273,18 +1277,19 @@ one() { # PANE
     msg=$(find "$FLEET_STATE/inbox/$inbox_name" -maxdepth 1 -name '*.txt' -type f -printf '%T@ %p\n' 2>/dev/null | pick_file oldest) &&
     [[ -n $msg ]] && idle_empty "$s"; then
     got=$(inbox_deliver "$p" "$msg")
+    [[ $got == not-pasted ]] || flog_change_end "ci-alert-${p#%}-${msg##*/}"
     case $got in
-      not-pasted) flog WARN "CI alert not delivered: the prompt was not idle and empty, or another send held the pane; trying again next pass" pane="$p" name="$inbox_name" alert="${msg##*/}" ;;
+      not-pasted) flog_change "ci-alert-${p#%}-${msg##*/}" "$got $(pane_who "$p")" WARN "CI alert not delivered: the prompt was not idle and empty, or another send held the pane; trying again next pass" event=fleet.ci_alert.not_delivered pane="$p" name="$inbox_name" alert="${msg##*/}" ;;
       mixed)
-        flog WARN "CI alert pasted beside text typed meanwhile; left in the prompt unsent" pane="$p" name="$inbox_name" alert="${msg##*/}"
+        flog WARN "CI alert pasted beside text typed meanwhile; left in the prompt unsent" event=fleet.ci_alert.not_delivered pane="$p" name="$inbox_name" alert="${msg##*/}"
         rm -f -- "${msg:?}"
         ;;
       held)
-        flog WARN "CI alert left in the prompt: Enter did not take" pane="$p" name="$inbox_name" alert="${msg##*/}"
+        flog WARN "CI alert left in the prompt: Enter did not take" event=fleet.ci_alert.not_delivered pane="$p" name="$inbox_name" alert="${msg##*/}"
         rm -f -- "${msg:?}"
         ;;
       *)
-        flog INFO "CI alert delivered" pane="$p" name="$inbox_name" alert="${msg##*/}" result="$got"
+        flog INFO "CI alert delivered" event=fleet.ci_alert.delivered pane="$p" name="$inbox_name" alert="${msg##*/}" result="$got"
         rm -f -- "${msg:?}"
         ;;
     esac
@@ -1312,16 +1317,16 @@ one() { # PANE
       return
     elif (( cur_toks >= FLEET_CONTEXT_BUDGET )); then
       local ask
-      ask=$(mktemp)
-      printf '%s\n' "Your context is past the fleet's budget: your last request carried $cur_toks tokens (budget $FLEET_CONTEXT_BUDGET), re-sent with every call. Finish the step you are on, write your resume state to IMPL.md (slice, done, next, verify), commit and push it, then end your turn. A fresh session takes over from IMPL.md." >"$ask"
-      got=$(inbox_deliver "$p" "$ask")
+      ask=$(mktemp) got=not-pasted
+      printf '%s\n' "Your context is past the fleet's budget: your last request carried $cur_toks tokens (budget $FLEET_CONTEXT_BUDGET), re-sent with every call. Finish the step you are on, write your resume state to IMPL.md (slice, done, next, verify), commit and push it, then end your turn. A fresh session takes over from IMPL.md." >"$ask" && got=$(inbox_deliver "$p" "$ask")
       rm -f -- "${ask:?}"
       case $got in
         sent | queued | held) # held: in the box unsent; once sent, its turn is the checkpoint
           checkpointed[$p]="$cur_sid $cp_stamp"
-          flog WARN "context budget: asked the worker to write its resume state and stop" pane="$p" name="$inbox_name" tokens:="$cur_toks" budget="$FLEET_CONTEXT_BUDGET" result="$got"
+          flog_change_end "context-ask-${p#%}"
+          flog WARN "context budget: asked the worker to write its resume state and stop" event=fleet.context_budget.asked pane="$p" name="$inbox_name" tokens:="$cur_toks" budget="$FLEET_CONTEXT_BUDGET" result="$got"
           ;;
-        *) flog WARN "context budget: the ask was not delivered; trying again next pass" pane="$p" name="$inbox_name" tokens:="$cur_toks" result="$got" ;;
+        *) flog_change "context-ask-${p#%}" "$got $cur_sid" WARN "context budget: the ask was not delivered; trying again next pass" event=fleet.context_budget.ask_not_delivered pane="$p" name="$inbox_name" tokens:="$cur_toks" result="$got" ;;
       esac
       return
     fi
@@ -1333,7 +1338,7 @@ one() { # PANE
     if [[ -n $cur && $cur != "$OSID" ]] && session_alive "$cur" && ! cut -f4 "$REGISTRY" 2>/dev/null | grep -qxF -- "$cur"; then
       printf '%s\n' "$cur" >"$FLEET_STATE/orchestrator.session"
       OSID=$cur
-      flog INFO "orchestrator session recorded" pane="$p" session="$cur"
+      flog INFO "orchestrator session recorded" event=fleet.orchestrator.recorded pane="$p" session="$cur"
     fi
   fi
 
@@ -1347,7 +1352,7 @@ one() { # PANE
   local fresh_typing=0
   if [[ -n $typed && $typed != "${note[$p]:-}" ]]; then
     note[$p]=$typed fresh_typing=1
-    flog INFO "AJ typed at a limited pane; it goes out at the resume" pane="$p" chars="${#typed}" text="${typed:0:200}"
+    flog INFO "AJ typed at a limited pane; it goes out at the resume" event=fleet.limit.typed_text_seen pane="$p" chars="${#typed}" text="${typed:0:200}"
   fi
   if [[ -z ${due[$p]:-} ]]; then
     if (( limit_at > 0 )); then
@@ -1358,7 +1363,7 @@ one() { # PANE
     # reading says. Only where the folder is known (a row's, or Heph's).
     local marked=""
     [[ -n $PANE_ID ]] && { (( orch )) || registered "$p"; } && mark_limited "$PANE_ID" "$reset" "$(limit_window "$limit")" && marked="$PANE_ID.$(limit_window "$limit")"
-    flog INFO "limit seen" pane="$p" account="${seen_on[$p]}" resets="$(date -d @"$reset" '+%a %F %H:%M')" from="$limit_from" message="$limit" marked="${marked:-none}"
+    flog INFO "limit seen" event=fleet.limit.seen pane="$p" account="${seen_on[$p]}" resets="$(date -d @"$reset" '+%a %F %H:%M')" from="$limit_from" message="$limit" marked="${marked:-none}"
   fi
   reg=$(awk -F'\t' -v p="$p" '$1 == p { print $2 "\t" $3 }' "$REGISTRY" 2>/dev/null)
   name=${reg%%$'\t'*} brief=${reg#*$'\t'}
@@ -1388,7 +1393,7 @@ one() { # PANE
     # A pasted block or an image shows in the box only as its placeholder: its
     # content cannot be carried, so the pane keeps it and waits for its reset.
     if [[ $carry == *"[Pasted text #"* || $carry == *"[Image #"* ]]; then
-      flog WARN "a pasted block cannot be carried to the other account; the pane waits for its reset" pane="$p" text="$carry"
+      flog WARN "a pasted block cannot be carried to the other account; the pane waits for its reset" event=fleet.limit.paste_not_carried pane="$p" text="$carry"
     elif [[ -z $typed || -n $carry ]]; then
       if (( orch )); then
         STAMP_KIND=prompt spawn "$p" limit "$name$US$orch$US$cfg$US$other" heph_move "$p" "$other" "stopped at a usage limit on one account, and moves to the other, which has room" "$carry"
@@ -1407,23 +1412,22 @@ one() { # PANE
   if [[ -n $typed ]]; then
     # AJ's own line is his call: it goes out over the cap too, logged.
     [[ -n $reg ]] && ! cap_take "$cfg" "$name" "$p" &&
-      flog WARN "AJ's line goes out over the worker cap" pane="$p" name="$name" said="$(cap_said "$cfg")"
+      flog WARN "AJ's line goes out over the worker cap" event=fleet.cap.exceeded pane="$p" name="$name" said="$(cap_said "$cfg")"
     got=$(pane_locked "$p" submit "$p" "$typed") || got="no: another typer held the pane"
-    flog INFO "resumed: sent what AJ typed" pane="$p" account="${ACTIVE:-unknown}" switched="$switched" started="$got" text="${typed:0:200}"
+    flog INFO "resumed: sent what AJ typed" event=fleet.limit.resumed pane="$p" account="${ACTIVE:-unknown}" switched="$switched" started="$got" text="${typed:0:200}"
   elif [[ ${note[$p]:-} == "[Pasted text #"* ]] && { split_screen "$s"; ! grep -qF -- "❯ ${note[$p]}" <<<"$ABOVE"; }; then
-    flog WARN "a pasted block left the prompt unsent and cannot be typed again; resuming without it" pane="$p" text="${note[$p]}"
+    flog WARN "a pasted block left the prompt unsent and cannot be typed again; resuming without it" event=fleet.limit.paste_lost pane="$p" text="${note[$p]}"
     unset "note[$p]"
     return
   elif [[ -n ${note[$p]:-} ]] && ! sent_already "$s" "${note[$p]}"; then
     # Typed, then gone from the prompt without being sent (not in the
     # transcript above it): type it again. AJ's line, so over the cap too, logged.
     [[ -n $reg ]] && ! cap_take "$cfg" "$name" "$p" &&
-      flog WARN "AJ's line goes out over the worker cap" pane="$p" name="$name" said="$(cap_said "$cfg")"
-    tmp=$(mktemp)
-    printf '%s' "${note[$p]}" >"$tmp"
-    got=$(deliver "$p" "$tmp")
-    rm -f -- "${tmp:?}"
-    flog WARN "resumed: AJ's line had left the prompt unsent, so it was typed again" pane="$p" account="${ACTIVE:-unknown}" switched="$switched" delivered="$got" text="${note[$p]:0:200}"
+      flog WARN "AJ's line goes out over the worker cap" event=fleet.cap.exceeded pane="$p" name="$name" said="$(cap_said "$cfg")"
+    f=$(mktemp) got=not-delivered
+    printf '%s' "${note[$p]}" >"$f" && got=$(deliver "$p" "$f")
+    rm -f -- "${f:?}"
+    flog WARN "resumed: AJ's line had left the prompt unsent, so it was typed again" event=fleet.limit.resumed pane="$p" account="${ACTIVE:-unknown}" switched="$switched" delivered="$got" text="${note[$p]:0:200}"
   else
     # Past an hour idle a registered pane starts fresh from its brief; a pane
     # that no longer runs its registered session (2) is resumed in place instead.
@@ -1444,7 +1448,7 @@ one() { # PANE
     fi
     unset "fresh_failed[$p]"
     got=$(pane_locked "$p" resume_typed "$p") || got="no: another typer held the pane"
-    flog INFO "resumed with the continue message" pane="$p" account="${ACTIVE:-unknown}" switched="$switched" started="$got"
+    flog INFO "resumed with the continue message" event=fleet.limit.resumed pane="$p" account="${ACTIVE:-unknown}" switched="$switched" started="$got"
   fi
   last[$p]=$NOW
   forget "$p"
@@ -1468,15 +1472,15 @@ doctor_after_switch() {
   [[ -n $now_acct ]] || now_acct=$PREV_ACCT
   if [[ -n $now_acct && -n $PREV_ACCT && $now_acct != "$PREV_ACCT" ]]; then
     DOCTOR_DUE=$((NOW + DOCTOR_AFTER_S))
-    flog INFO "account switch seen; fleet doctor follows" from="$PREV_ACCT" to="$now_acct"
+    flog INFO "account switch seen; fleet doctor follows" event=fleet.account.switched from="$PREV_ACCT" to="$now_acct"
   fi
   PREV_ACCT=$now_acct
   if (( DOCTOR_DUE && NOW >= DOCTOR_DUE )); then
     DOCTOR_DUE=0
     if bash "$DOCTOR" >/dev/null 2>&1; then
-      flog INFO "fleet doctor after the account switch: healthy"
+      flog INFO "fleet doctor after the account switch: healthy" event=fleet.account.checked
     else
-      flog ERROR "fleet doctor after the account switch found a failure (fleet doctor for the list)"
+      flog ERROR "fleet doctor after the account switch found a failure (fleet doctor for the list)" event=fleet.account.check_failed
     fi
   fi
 }
@@ -1496,9 +1500,9 @@ reap_browsers() {
   local what pid dir after
   while IFS=$'\t' read -r what pid dir after; do
     case $what in
-      term) flog INFO "an orphaned MCP browser (its MCP server is gone) was sent TERM" pid="$pid" profile="$dir" ;;
-      kill) flog WARN "an orphaned MCP browser outlived TERM and was sent KILL" pid="$pid" profile="$dir" after_s="$after" ;;
-      closed) flog INFO "an orphaned MCP browser closed" pid="$pid" after_s="$after" ;;
+      term) flog INFO "an orphaned MCP browser (its MCP server is gone) was sent TERM" event=fleet.browser.stopped pid="$pid" profile="$dir" ;;
+      kill) flog WARN "an orphaned MCP browser outlived TERM and was sent KILL" event=fleet.browser.killed pid="$pid" profile="$dir" after_s="$after" ;;
+      closed) flog INFO "an orphaned MCP browser closed" event=fleet.browser.closed pid="$pid" after_s="$after" ;;
     esac
   done < <(KLEPSYDRA_PROC="${FLEET_PROC:-/proc}" KLEPSYDRA_NOW="$NOW" KLEPSYDRA_BROWSER_GRACE_S="$FLEET_BROWSER_GRACE_S" \
     bash "$BROWSER" --reap "$FLEET_STATE/browsers-reaped" 2>/dev/null </dev/null)
@@ -1548,7 +1552,7 @@ pass() {
   seen="panes=$(wc -w <<<"$panes") limited=${#PASS_LIMITED[@]} limited_panes=${PASS_LIMITED[*]}"
   printf '%s at=%s\n' "$seen" "$NOW" >"$FLEET_STATE/resume.beat.$$" && mv -f -- "$FLEET_STATE/resume.beat.$$" "$FLEET_STATE/resume.beat"
   if [[ $seen != "$PASS_SEEN" ]]; then
-    flog INFO "pass" panes="$(tr '\n' ' ' <<<"$panes" | sed 's/ $//')" limited="${PASS_LIMITED[*]}" limited_count="${#PASS_LIMITED[@]}"
+    flog INFO "pass" event=fleet.resume.pass panes="$(tr '\n' ' ' <<<"$panes" | sed 's/ $//')" limited="${PASS_LIMITED[*]}" limited_count="${#PASS_LIMITED[@]}"
     PASS_SEEN=$seen
   fi
 }
@@ -1568,7 +1572,7 @@ if [[ ${1:-} == --once ]]; then
   fi
   exit 0
 fi
-flog INFO "resume service started" poll_s="$POLL_S" fresh_after_s="$FRESH_AFTER_S" socket="$FLEET_SOCK"
+flog INFO "resume service started" event=fleet.resume.started poll_s="$POLL_S" fresh_after_s="$FRESH_AFTER_S" socket="$FLEET_SOCK"
 reap_left
 while :; do
   pass

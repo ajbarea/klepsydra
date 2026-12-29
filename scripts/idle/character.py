@@ -71,6 +71,7 @@ class Character:
             f"{self.name}-idle-full.mp4": "full",
             f"{self.name}-idle.webm": "2x",
             f"{self.name}-idle-1x.webm": "1x",
+            f"{self.name}-idle.mp4": "2x",
         }
         return {
             f: (None if c == "full" else self.sizes[c], *least[c])

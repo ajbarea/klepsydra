@@ -33,7 +33,7 @@ fi
 do_() { if (( dry )); then printf 'would: %s\n' "$*"; else "$@"; fi; }
 # A dry run writes nothing, its log included: its events go to stderr only.
 ilog() { if (( dry )); then printf '%s %s %s\n' "$(date '+%F %T')" "$1" "${*:2}" >&2; else flog "$@"; fi; }
-SCRIPTS=(launch.sh delegate.sh headless.sh engines.sh fresh-now.sh resume-at-reset.sh watch-panes.sh tmux-watch.sh keepalive.sh memfrag-log.sh relaunch-fresh.sh done.sh close.sh send.sh inbox.sh voices.sh brief.sh doctor.sh cutover.sh accounts-sync.sh recover.sh pause.sh registry-event.sh sync-briefing.sh push-guard.sh ci_gate.py ci_watch.py prune_shots.py whatsnew.py schedule.py rotate.sh handoff.sh handoff.py watch-loop.sh worker-settings.json)
+SCRIPTS=(launch.sh delegate.sh headless.sh engines.sh fresh-now.sh resume-at-reset.sh watch-panes.sh tmux-watch.sh keepalive.sh memfrag-log.sh relaunch-fresh.sh done.sh close.sh send.sh inbox.sh voices.sh brief.sh doctor.sh cutover.sh accounts-sync.sh recover.sh pause.sh registry-event.sh sync-briefing.sh push-guard.sh ci_gate.py ci_watch.py prune_shots.py whatsnew.py schedule.py rotate.sh handoff.sh handoff.py watch-loop.sh tidy.py worker-settings.json)
 # Scripts the checkout no longer has: their links in the state folder go.
 RETIRED=(agora.py digest.py)
 UNITS=$FLEET_UNIT_DIR
@@ -49,10 +49,10 @@ for c in "${HOOK_COPIES[@]}"; do
   src=$root/${c%% *} name=${c#* }
   dest=$FLEET_HOOK_DIR/$name tmp=$FLEET_HOOK_DIR/$name.new.$$
   if [[ ! -f $src ]]; then
-    ilog ERROR "a copy's source is missing from this checkout; not installed" file="$dest" from="$src"; failed=1; continue
+    ilog ERROR "a copy's source is missing from this checkout; not installed" event=fleet.install.copy_failed file="$dest" from="$src"; failed=1; continue
   fi
   if [[ -e $dest && ! -f $dest ]]; then
-    ilog ERROR "a copy's place is not a file; left alone" file="$dest"; failed=1; continue
+    ilog ERROR "a copy's place is not a file; left alone" event=fleet.install.copy_failed file="$dest"; failed=1; continue
   fi
   cmp -s -- "$src" "$dest" && continue
   mode=644; [[ $src == *.sh ]] && mode=755
@@ -62,10 +62,10 @@ for c in "${HOOK_COPIES[@]}"; do
   if mkdir -p -- "${dest%/*}" &&
      { [[ ! -e $dest ]] || { mkdir -p -- "$archive/claude" && cp -p -- "$dest" "$archive/claude/${name//\//_}.$stamp"; }; } &&
      install -m "$mode" -- "$src" "$tmp" && mv -f -- "$tmp" "$dest"; then
-    ilog INFO "installed a copy" file="$dest" from="$src"
+    ilog INFO "installed a copy" event=fleet.install.copied file="$dest" from="$src"
   else
     rm -f -- "${FLEET_HOOK_DIR:?}/${name:?}.new.$$"
-    ilog ERROR "a copy was not installed; the old one stays" file="$dest" from="$src"
+    ilog ERROR "a copy was not installed; the old one stays" event=fleet.install.copy_failed file="$dest" from="$src"
     failed=1
   fi
 done
@@ -84,9 +84,9 @@ if [[ -d ${gemini_config%/*} || -d $gemini_config ]]; then
           merged=$(jq -s '.[0] + .[1]' "$agy_dest" "$agy_src" 2>/dev/null) &&
             printf '%s\n' "$merged" >"$agy_dest.tmp.$$" &&
             mv -f "$agy_dest.tmp.$$" "$agy_dest" &&
-            ilog INFO "updated agy hooks" file="$agy_dest" || failed=1
+            ilog INFO "updated agy hooks" event=fleet.install.hooks_installed file="$agy_dest" || failed=1
         else
-          cp -p "$agy_src" "$agy_dest" && ilog INFO "installed agy hooks" file="$agy_dest" || failed=1
+          cp -p "$agy_src" "$agy_dest" && ilog INFO "installed agy hooks" event=fleet.install.hooks_installed file="$agy_dest" || failed=1
         fi
       else
         failed=1
@@ -105,7 +105,7 @@ if [[ -d ${cop_hooks%/*} ]]; then
     printf 'would: configure Copilot hooks in %s\n' "$cop_dest"
   elif ! cmp -s -- "$cop_src" "$cop_dest"; then
     if mkdir -p -- "${cop_dest%/*}" && cp -- "$cop_src" "$cop_dest.tmp.$$" && mv -f -- "$cop_dest.tmp.$$" "$cop_dest"; then
-      ilog INFO "installed Copilot hooks" file="$cop_dest"
+      ilog INFO "installed Copilot hooks" event=fleet.install.hooks_installed file="$cop_dest"
     else
       failed=1
     fi
@@ -133,10 +133,10 @@ fi
 # stays 0600; `fleet accounts sync` carries it to the second folder.
 register_hook() { # NAME SCRIPT EVENT ENTRY WHICH settings.json (WHICH: a jq regex on the entry's command)
   local name=$1 script=$2 event=$3 entry=$4 which=$5 cfg=$6 real want tmp
-  [[ -f $cfg ]] || { ilog INFO "no Claude Code settings; the $name hook is not registered" file="$cfg"; return 0; }
+  [[ -f $cfg ]] || { ilog INFO "no Claude Code settings; the $name hook is not registered" event=fleet.install.hook_skipped file="$cfg"; return 0; }
   # A dry run installed no copy: it says what a real run would register.
   if (( !dry )) && ! cmp -s -- "$root/hooks/$script" "$FLEET_HOOK_DIR/$script"; then
-    ilog ERROR "the $name script's copy is not this checkout's; its hook is not registered" file="$FLEET_HOOK_DIR/$script"
+    ilog ERROR "the $name script's copy is not this checkout's; its hook is not registered" event=fleet.install.hook_not_registered file="$FLEET_HOOK_DIR/$script"
     return 1
   fi
   want=$(jq --arg ev "$event" --argjson e "$entry" --arg re "$which" '
@@ -148,18 +148,18 @@ register_hook() { # NAME SCRIPT EVENT ENTRY WHICH settings.json (WHICH: a jq reg
         | if (.value | has_ours) | not then .value
           else (if .key == $at then $e else empty end),
                (.value | .hooks |= map(select(ours | not)) | select(.hooks | length > 0)) end] end' "$cfg") ||
-    { ilog ERROR "settings did not parse; the $name hook is not registered" file="$cfg"; return 1; }
-  [[ -n $want ]] || { ilog ERROR "settings are empty; the $name hook is not registered" file="$cfg"; return 1; }
+    { ilog ERROR "settings did not parse; the $name hook is not registered" event=fleet.install.hook_not_registered file="$cfg"; return 1; }
+  [[ -n $want ]] || { ilog ERROR "settings are empty; the $name hook is not registered" event=fleet.install.hook_not_registered file="$cfg"; return 1; }
   [[ $want == "$(jq . "$cfg")" ]] && return 0
   if (( dry )); then printf 'would: register the %s hook in %s\n' "$name" "$cfg"; return 0; fi
   if ! real=$(readlink -f -- "$cfg") || ! tmp=$(mktemp -- "$real.XXXXXX"); then
-    ilog ERROR "the $name hook was not registered" file="$cfg"; return 1
+    ilog ERROR "the $name hook was not registered" event=fleet.install.hook_not_registered file="$cfg"; return 1
   fi
   if chmod --reference="$real" -- "$tmp" && printf '%s\n' "$want" >"$tmp" && mv -f -- "$tmp" "$real"; then
-    ilog INFO "registered the $name hook" file="$real"
+    ilog INFO "registered the $name hook" event=fleet.install.hook_registered file="$real"
   else
     rm -f -- "${tmp:?}"
-    ilog ERROR "the $name hook was not registered; the settings stay as they were" file="$real"
+    ilog ERROR "the $name hook was not registered; the settings stay as they were" event=fleet.install.hook_not_registered file="$real"
     return 1
   fi
 }
@@ -199,12 +199,13 @@ done
 for f in "${RETIRED[@]}"; do
   [[ -L $FLEET_STATE/$f ]] || continue
   do_ rm -f -- "${FLEET_STATE:?}/${f:?}"
-  ilog INFO "a retired script's link removed" link="$FLEET_STATE/$f"
+  ilog INFO "a retired script's link removed" event=fleet.install.retired_link_removed link="$FLEET_STATE/$f"
 done
 do_ ln -sfn -- "$here/fleet" "$BIN/fleet"
 
 
-# The PATH the services run with: this shell's, as `systemd-run -E PATH` gave them.
+# The PATH the services run with: this shell's, without what belongs to one session.
+service_path=$(services_path "$PATH")
 # A unit already as written is left alone, and one that changed is rewritten in
 # place (never a temp file and mv), so its birth says when it was first written:
 # doctor dates the slices by it, and a test holds it.
@@ -216,7 +217,7 @@ unit fleet-resume-at-reset.service "[Unit]
 Description=klepsydra fleet: resume panes stopped on a usage limit
 
 [Service]
-Environment=\"PATH=$PATH\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
+Environment=\"PATH=$service_path\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
 ExecStart=/usr/bin/bash $FLEET_STATE/resume-at-reset.sh
 Restart=always
 RestartSec=30
@@ -246,7 +247,7 @@ Description=klepsydra fleet: keep the second Claude Code config folder like ~/.c
 
 [Service]
 Type=oneshot
-Environment=\"PATH=$PATH\" \"HOME=$HOME\"
+Environment=\"PATH=$service_path\" \"HOME=$HOME\"
 ExecStart=/usr/bin/bash $FLEET_STATE/accounts-sync.sh"
 # Each second folder's remote-settings.json too: what its login's organization sends
 # decides whether the folder needs the guard's own hook (#988).
@@ -279,7 +280,7 @@ Description=klepsydra fleet: commit and push the fleet-briefing repo
 [Service]
 Type=oneshot
 TimeoutStartSec=480
-Environment=\"PATH=$PATH\" \"HOME=$HOME\" \"FLEET_BRIEFING_DRIVE=gdrive:fleet-briefing\"
+Environment=\"PATH=$service_path\" \"HOME=$HOME\" \"FLEET_BRIEFING_DRIVE=gdrive:fleet-briefing\"
 ExecStart=/usr/bin/bash $FLEET_STATE/sync-briefing.sh"
 unit fleet-sync-briefing.timer "[Unit]
 Description=klepsydra fleet: sync the fleet-briefing repo every 5 min
@@ -301,7 +302,7 @@ TimeoutStartSec=120
 SuccessExitStatus=1
 # What it prints is in the report; the journal would keep a Remote Control link each run.
 StandardOutput=null
-Environment=\"PATH=$PATH\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
+Environment=\"PATH=$service_path\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
 ExecStart=/usr/bin/bash $FLEET_STATE/doctor.sh --json \"$KLEPSYDRA_DIR/fleet-health.json\""
 unit fleet-doctor.timer "[Unit]
 Description=klepsydra fleet: fleet doctor every 5 min
@@ -320,7 +321,7 @@ Description=klepsydra fleet: fleet recover when the fleet's tmux server crashes
 Type=oneshot
 # A recover staggers its launches a minute apart, so a fleet takes a while.
 TimeoutStartSec=3600
-Environment=\"PATH=$PATH\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
+Environment=\"PATH=$service_path\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
 ExecStart=/usr/bin/bash $FLEET_STATE/tmux-watch.sh"
 unit fleet-tmux-watch.timer "[Unit]
 Description=klepsydra fleet: check the fleet's tmux server every minute
@@ -341,7 +342,7 @@ Description=klepsydra fleet: keep the fleet working while any engine has room
 Type=oneshot
 # A recover staggers its launches a minute apart, so a fleet takes a while.
 TimeoutStartSec=3600
-Environment=\"PATH=$PATH\" \"HOME=$HOME\" \"FLEET_BRIEFING=$FLEET_BRIEFING\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
+Environment=\"PATH=$service_path\" \"HOME=$HOME\" \"FLEET_BRIEFING=$FLEET_BRIEFING\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
 ExecStart=/usr/bin/bash $FLEET_STATE/keepalive.sh"
 unit fleet-keepalive.timer "[Unit]
 Description=klepsydra fleet: fleet keepalive every 10 min
@@ -360,7 +361,7 @@ Description=klepsydra fleet: send the orchestrator's scheduled jobs
 [Service]
 Type=oneshot
 TimeoutStartSec=600
-Environment=\"PATH=$PATH\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
+Environment=\"PATH=$service_path\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
 ExecStart=/usr/bin/python3 -I $FLEET_STATE/schedule.py tick"
 unit fleet-schedule.timer "[Unit]
 Description=klepsydra fleet: fleet schedule every minute
@@ -372,13 +373,37 @@ Persistent=true
 
 [Install]
 WantedBy=timers.target"
+# The cleanup's report, once a day and never a removal; doctor reads what it saved.
+# Exit 1 is a part it could not look at, which doctor says, not a failed run.
+unit fleet-tidy.service "[Unit]
+Description=klepsydra fleet: save what fleet tidy would clean up, and move nothing
+
+[Service]
+Type=oneshot
+TimeoutStartSec=1800
+SuccessExitStatus=1
+# It quotes the private briefing; the saved copy is in $FLEET_STATE/tidy.
+StandardOutput=null
+Nice=10
+IOSchedulingClass=idle
+Environment=\"PATH=$service_path\" \"HOME=$HOME\" \"FLEET_STATE=$FLEET_STATE\" \"FLEET_BRIEFING=$FLEET_BRIEFING\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
+ExecStart=/usr/bin/python3 -I $FLEET_STATE/tidy.py report --save"
+unit fleet-tidy.timer "[Unit]
+Description=klepsydra fleet: fleet tidy report --save every day
+
+[Timer]
+OnCalendar=*-*-* 05:45
+Persistent=true
+
+[Install]
+WantedBy=timers.target"
 # The pane watcher: it wakes whoever orchestrator.pane names by fleet send
 # and keeps watching, so neither a wake nor a handover ends it.
 unit fleet-watch.service "[Unit]
 Description=klepsydra fleet: watch the agents' panes and wake the orchestrator
 
 [Service]
-Environment=\"PATH=$PATH\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
+Environment=\"PATH=$service_path\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
 ExecStart=/usr/bin/bash $FLEET_STATE/watch-loop.sh
 Restart=always
 RestartSec=10
@@ -390,7 +415,7 @@ unit fleet-ci-watch.service "[Unit]
 Description=klepsydra fleet: watch the sisters' CI for red runs
 
 [Service]
-Environment=\"PATH=$PATH\" \"HOME=$HOME\" \"TECHNE_CI_REPORT=${TECHNE_CI_REPORT:-$HOME/ajsoftworks/techne/plugins/techne/skills/ci-audit/scripts/report.sh}\" \"CI_SWEEP_HOUR=${CI_SWEEP_HOUR:-99}\" \"FLEET_BRIEFING=$FLEET_BRIEFING\"
+Environment=\"PATH=$service_path\" \"HOME=$HOME\" \"TECHNE_CI_REPORT=${TECHNE_CI_REPORT:-$HOME/ajsoftworks/techne/plugins/techne/skills/ci-audit/scripts/report.sh}\" \"CI_SWEEP_HOUR=${CI_SWEEP_HOUR:-99}\" \"FLEET_BRIEFING=$FLEET_BRIEFING\"
 ExecStart=/usr/bin/python3 -I $FLEET_STATE/ci_watch.py
 Restart=always
 RestartSec=60
@@ -403,7 +428,7 @@ if [[ -r $mem_watch ]]; then
 Description=WSL memory watch
 
 [Service]
-Environment=\"PATH=$PATH\" \"HOME=$HOME\"
+Environment=\"PATH=$service_path\" \"HOME=$HOME\"
 ExecStart=/usr/bin/bash $mem_watch
 Restart=always
 RestartSec=30
@@ -418,9 +443,9 @@ if caps=$(fleet_slice_caps); then
   read -r all workers margin <<<"$caps"
   unit "$FLEET_SLICE" "$(fleet_slice_unit "klepsydra fleet: every fleet scope's memory together, the orchestrator's included" "$all")"
   unit "$FLEET_WORKER_SLICE" "$(fleet_slice_unit "klepsydra fleet: the workers' memory, leaving the orchestrator its peak" "$workers")"
-  ilog INFO "memory slices sized" fleet_mb="$all" workers_mb="$workers" orchestrator_mb="$((all - workers))" margin_mb="$margin"
+  ilog INFO "memory slices sized" event=fleet.install.slices_sized fleet_mb="$all" workers_mb="$workers" orchestrator_mb="$((all - workers))" margin_mb="$margin"
 else
-  ilog ERROR "memory slices not sized: no MemTotal in /proc/meminfo, no orchestrator reading and no MEM_MAX size, or the orchestrator's peak leaves the workers nothing or all" mem_max="${MEM_MAX:-5G}"
+  ilog ERROR "memory slices not sized: no MemTotal in /proc/meminfo, no orchestrator reading and no MEM_MAX size, or the orchestrator's peak leaves the workers nothing or all" event=fleet.install.slices_not_sized mem_max="${MEM_MAX:-5G}"
   failed=1
 fi
 # Enabling and starting is the cut-over's: a transient unit of the same name
@@ -437,12 +462,12 @@ if (( ! dry )) && t has-session 2>/dev/null; then
 fi
 # The push gate in every repo under FLEET_DIR, pointing at this install.
 if (( ! dry )) && ! python3 -I "$here/ci_gate.py" ensure "${FLEET_DIR:-$HOME/ajsoftworks}"; then
-  ilog WARN "the CI gate's pre-push hook is not on in every repo; fleet ci-gate doctor lists where"
+  ilog WARN "the CI gate's pre-push hook is not on in every repo; fleet ci-gate doctor lists where" event=fleet.install.ci_gate_incomplete
 fi
-(( dry )) || flog INFO "fleet installed" from="$here" state="$FLEET_STATE" archive="$archive"
+(( dry )) || flog INFO "fleet installed" event=fleet.install.installed from="$here" state="$FLEET_STATE" archive="$archive"
 # The commit now in place, for the wall's What's new (#950). A failed install records nothing.
 if (( ! dry && ! failed )) && ! python3 -I "$here/whatsnew.py" installed; then
-  ilog WARN "the install is not recorded, so What's new on the wall stays as it was; its log is log/whatsnew.log"
+  ilog WARN "the install is not recorded, so What's new on the wall stays as it was; its log is log/whatsnew.log" event=fleet.install.not_recorded
 fi
 (( failed )) && exit 1
 (( dry )) && exit 0
@@ -450,11 +475,11 @@ fi
 # onto a live fleet cuts over at once, so the new scripts are the ones running.
 sc=${FLEET_SYSTEMCTL:-systemctl}
 if (( cut )) && command -v "$sc" >/dev/null && "$sc" --user is-active --quiet fleet-resume-at-reset.service 2>/dev/null; then
-  flog INFO "install cuts the running fleet over to the new scripts" from="$here"
+  flog INFO "install cuts the running fleet over to the new scripts" event=fleet.install.cutover_started from="$here"
   if bash "$here/cutover.sh"; then
     echo "installed from $here and cut over: the services run the new scripts"
   else
-    flog ERROR "install: the cut-over failed; the services may still run the old scripts" from="$here"
+    flog ERROR "install: the cut-over failed; the services may still run the old scripts" event=fleet.install.cutover_failed from="$here"
     err "installed, but the cut-over failed: run fleet cutover and read its log"
     exit 1
   fi

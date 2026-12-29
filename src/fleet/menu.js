@@ -1,8 +1,8 @@
 // The keys every menu on the wall answers (ARIA APG's menu and menu button
-// patterns): a card's session menu and Today's More.
+// patterns): a card's session menu and the Timeline's More.
 
-/** `menu`'s items in order, hidden ones left out. */
-export const menuItems = (menu) => [...menu.querySelectorAll('[role^="menuitem"]')].filter((i) => !i.hidden);
+/** `menu`'s items in order, less those hidden or in a hidden group. */
+export const menuItems = (menu) => [...menu.querySelectorAll('[role^="menuitem"]')].filter((i) => !i.closest("[hidden]"));
 
 /** Focus `menu`'s first item, or its last. */
 export function enterMenu(menu, last = false) {
@@ -16,6 +16,7 @@ export const heldEnter = (e) => e.repeat && e.key === "Enter";
 /**
  * Arrows walk `menu`'s items and wrap, Home and End go to the ends, Escape shuts it with the focus back on its button,
  * and Tab shuts it and moves on. `close(refocus)` shuts it.
+ * @part Menu's keys: a `role="menu"` list of actions under a button; you write its `role="menuitem"` buttons. Not: a choice that stays on screen.
  */
 export function wireMenuKeys(menu, close) {
   menu.addEventListener("keydown", (e) => {

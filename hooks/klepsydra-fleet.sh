@@ -169,6 +169,8 @@ lock_trace() { # WHY
 lock_dir || lock_trace "$LOCK_WHY"
 LOCK=${LOCK_DIR:+$LOCK_DIR/klepsydra-fleet-$UID.lock}
 PROMPT_CHARS=300
+# A message longer than that is also kept nearly whole, for the wall's session view: a snapshot never carries it.
+MESSAGE_CHARS=8000
 # The events README.md registers this hook on; any other is ignored.
 EVENTS="SessionStart UserPromptSubmit PermissionRequest PreToolUse Notification PostToolUse PostToolUseFailure SubagentStart SubagentStop Stop StopFailure SessionEnd"
 # Remote Control: the hook reads this much of the transcript's end for the
@@ -180,6 +182,8 @@ REMOTE_LINES=4
 REMOTE_LINE_MAX=8192
 # At most this many background entries are kept; past it the oldest go.
 BACKGROUND_MAX=64
+# At most this many places its subagents worked in are kept; past it the oldest go.
+HELPER_PLACES_MAX=12
 # Async hooks can land out of order: a subagent's stop seen before its start is
 # remembered this long, so the late start adds no phantom.
 STOPPED_TTL=60
@@ -189,7 +193,7 @@ STOPPED_TTL=60
 # written under the fleet lock. The hourly prune keeps HISTORY_DAYS days before
 # today, and marks a file past HISTORY_MAX_BYTES full, which ends its appends.
 TOOL_WAIT_MS=120000
-HISTORY_DAYS=2
+HISTORY_DAYS=90 # under 1 MB a day in December 2026 (#780)
 HISTORY_MAX_BYTES=$((16 * 1024 * 1024))
 
 # Sets where_repo, where_worktree and where_branch for `path` (empty when
@@ -850,10 +854,16 @@ face_now() { # sid [succeeds]
 read -r -d '' APPLY <<'JQ' || true
 def clip: if type == "string" and length > 0 then .[0:$chars] else null end;
 def text: if type == "string" and length > 0 then . else null end;
+# A message as the card shows it, and beside it the whole of one that fills the card's cut, so the view knows where it ends: each
+# field keeps its own, so the two never disagree.
+def told($full): {text: ($full | clip), at: $now} + (if ($full | length) >= $chars then {whole: $full[:$whole]} else {} end);
 def need_reason($tool): if $tool == "AskUserQuestion" then "question"
   elif $tool == "ExitPlanMode" then "approve plan" else "approve \($tool // "a tool")" end;
 def ended_as: {clear: "cleared", resume: "resumed elsewhere", logout: "logged out",
                prompt_input_exit: "exited", other: "stopped"}[.] // gsub("_"; " ");
+# A place one of its subagents worked in, kept once by repo and branch, the newest first.
+def helper_in($r; $b): [.helper_places[]? | objects] as $all
+  | if any($all[]; .repo == $r and .branch == $b) then . else .helper_places = ([{repo: $r, branch: $b, at: $now}] + $all)[0:$places_max] end;
 # The background set, by id: add keeps an entry's first time, drop takes ids (non-strings ignored).
 def bg_add($id; $kind): if ($id | text) == null then . elif any(.[]; .id == $id) then .
   else . + [{id: $id, kind: $kind, at: $now}] end;
@@ -924,13 +934,15 @@ def assistant_text($line):
 . as $ev
 | $ev.hook_event_name as $event
 | ($ev.agent_id // "") as $agent
+# Claude Code names the subagent an event came from; the session's own events carry no agent_id.
+| ($agent | text != null) as $helper
 | ($old | try fromjson catch null
    | if type == "object" and .v == 1 and .session_id == $ev.session_id then . else null end) as $was
 | if $was == null and $event == "SessionEnd" then empty
   elif $was.state == "ended" and $event != "SessionStart" then empty
   else
   ($was // {v: 1, session_id: $ev.session_id, name: null, started_at: $now,
-            launch_dir: ($ev.cwd | text), claude: null, tmux: null, host: null,
+            launch_dir: null, claude: null, tmux: null, host: null,
             face: [$old | scan("\"face\":\"([a-z0-9_]{1,64})\"")[0]][0],
             state: (if $event | IN("PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop") then "working" else "new" end),
             reason: null, needs: null, state_at: $now,
@@ -938,7 +950,21 @@ def assistant_text($line):
             ended: null, turns: 0, written_at: $now}) as $s
   | $s
   | .engine = (($ev.engine | strings | select(test("^[A-Za-z0-9._-]{1,32}$"))) // .engine // "claude")
-  | (if ($worktree != "" and $branch != "" and ($branch | IN("main", "master") | not)) then $branch
+  # agy says PreInvocation before every call of the model, not once a prompt (antigravity.google/docs/hooks), and
+  # the engine hook passes each on as a prompt. While it works, on the same words, it is a sign of life: the turn,
+  # its prompt and what was said keep their times (#1191).
+  | (if $event == "UserPromptSubmit" and .engine == "agy" and $was.state == "working" and $was.turn_at != null and (($ev.prompt | clip) as $p | $p == null or $p == $was.prompt.text)
+     then "ModelCall" else $event end) as $event
+  # A delegated job reads a copy of its repo and pushes nothing: with no branch, it takes no PR or red run of
+  # the session that works there (fleetDay in src/fleet/day.js), and no name from it (#1185).
+  | (if $ev.delegated == true then "" else $branch end) as $branch
+  # The folder, project and branch of a subagent's event are the subagent's, never the session's (#1178).
+  | if $helper then . else .launch_dir = (.launch_dir // ($ev.cwd | text)) end
+  # A place without `own` was written before #1178 and may be a subagent's: the session's next event sets it anew,
+  # and a name of one word goes with it, as it may be that place's branch. A title comes again with the next prompt.
+  | (($helper | not) and $repo != "" and .where != null and .where.own != true) as $unsure
+  | (if $unsure and (.name | text // "" | test("\\s") | not) then .name = null else . end)
+  | (if (($helper | not) and $worktree != "" and $branch != "" and ($branch | IN("main", "master") | not)) then $branch
      elif ($brief_title != "") then $brief_title
      else null end) as $fallback_name
   | .name = (($ev.session_title | text) // .name // $fallback_name)
@@ -1000,22 +1026,31 @@ def assistant_text($line):
       else .remote_url | rc_ok end)
   | if .remote_url == null then del(.remote_url) else . end
   | (if $account != null then .account = $account else . end)
-  # Where: the last edit's repo, or the cwd's until something is edited, or
+  # Where: the session's own last edit's repo, or its cwd's until it edits, or
   # once the edited checkout is gone (a removed worktree, its branch with it).
   # `git` is the checkout's git dir, kept only to tell that it is gone.
-  | (if $repo != "" and ($by == "edit" or .where == null or .where.by == "cwd" or $where_gone)
+  | (if $repo != "" and ($by == "edit" or .where == null or .where.by == "cwd" or $unsure or $where_gone)
      then {repo: $repo, worktree: ($worktree | text), branch: ($branch | text)}
      else null end) as $w
-  | if $w == null then .
+  | if $helper then
+      # What a subagent edited, or committed or pushed from its own folder: for "helpers in" on the card, and for
+      # a red run or a PR on that branch (agent_on in fleet/ci_watch.py, fleetDay in src/fleet/day.js).
+      (if $repo != "" and ($by == "edit" or $shipped) then helper_in($repo; $branch | text) else . end)
+      # A branch checked out in the session's own checkout is the session's too.
+      | if .where.git == $git and .where.branch != ($branch | text)
+        then .where.branch = ($branch | text) | .where.at = $now else . end
+    elif $w == null then .
     elif .where != null and (.where | {repo, worktree, branch}) == $w
-    then .where.by = (if $by == "edit" then "edit" else .where.by end) | .where.git = ($git | text)
+    then .where.by = (if $by == "edit" or $unsure then $by else .where.by end) | .where.own = true | .where.git = ($git | text)
       | .where.dir = ($dir | text) | .where.github = ($gh | text)
     else
       (if .where != null and .where.repo != $w.repo
        then .touched = ([{repo: .where.repo, at: $now}]
                         + (.touched | map(select(.repo != $s.where.repo and .repo != $w.repo))))[0:6]
        else . end)
-      | .where = $w + {by: $by, at: $now, git: ($git | text), dir: ($dir | text), github: ($gh | text)}
+      # A place given up unsure may be the session's own branch: it still finds the session.
+      | (if $unsure then helper_in(.where.repo; .where.branch) else . end)
+      | .where = $w + {by: $by, own: true, at: $now, git: ($git | text), dir: ($dir | text), github: ($gh | text)}
     end
   | if .where.git == null then del(.where.git) else . end
   | if .where != null and .where.dir == null then del(.where.dir) else . end
@@ -1115,7 +1150,7 @@ def assistant_text($line):
        if $was == null then {state: "new", reason: null}
        elif $ev.source == "compact" then {state: .state, reason: .reason}
        else {state: (if .prompt then "done" else "new" end), reason: null} end
-     elif $event == "UserPromptSubmit" then {state: "working", reason: null}
+     elif $event | IN("UserPromptSubmit", "ModelCall") then {state: "working", reason: null}
      elif $event == "PermissionRequest" then
        {state: "needs_you", reason: need_reason($ev.tool_name), needs: asked($agent; $ev.tool_name)}
      elif $event == "PreToolUse" and ($ev.tool_name | IN("AskUserQuestion", "ExitPlanMode")) then
@@ -1139,7 +1174,11 @@ def assistant_text($line):
      elif $event == "SessionEnd" then {state: "ended", reason: (($ev.reason // "other") | ended_as)}
      elif $adopt and .state == "done" then {state: "working", reason: "background"}
      else {state: .state, reason: .reason} end) as $t
-  | (if $t.state != .state or $t.reason != .reason or $event == "UserPromptSubmit" then .state_at = $now else . end)
+  # An agy that works is one spell of work, its own calls or none: the reason that comes and goes moves no time (#1191).
+  # A Stop does, whatever the reason was: its turn is over, though a command of it runs on.
+  | (if $t.state != .state or ($t.reason != .reason and [.engine, .state] != ["agy", "working"]) or $event == "UserPromptSubmit"
+       or ($event == "Stop" and [.engine, .state] == ["agy", "working"])
+     then .state_at = $now else . end)
   | .needs = (if $t.state != "needs_you" then null else ($t.needs // .needs) end)
   | .state = $t.state
   | .reason = $t.reason
@@ -1160,13 +1199,14 @@ def assistant_text($line):
           | (if $brief_here != "" then $brief_title elif $head.task or ($head.hash and $head.gap) then ($head.title[:1000] | sub("\\s+\\z"; "")) else null end) as $title
           | .task = (($title | clip) // .task) end
     elif ($event | IN("PostToolUse", "PostToolUseFailure")) and $agent == "" then
-      ((assistant_text($said_line) // $ev.last_assistant_message) | clip) as $narration
+      (assistant_text($said_line) // $ev.last_assistant_message) as $full
+      | ($full | clip) as $narration
       | if $narration then
-          if .said.text == $narration then .
-          else .said = {text: $narration, at: $now} end
+          if .said.text == $narration and (($full | length) < $chars or .said.whole == $full[:$whole]) then .
+          else .said = told($full) end
         else . end
     elif $event == "Stop" then
-      (($ev.last_assistant_message | clip) as $r | if $r then .reply = {text: $r, at: $now} else . end)
+      (if $ev.last_assistant_message | clip then .reply = told($ev.last_assistant_message) else . end)
       # Turns ended so far; Stop is the only event that ends one.
       | .turns += 1
     elif $event == "StopFailure" then
@@ -1188,10 +1228,11 @@ def assistant_text($line):
   | if .background_stopped == [] then del(.background_stopped) else . end
   | if .background_listed == null then del(.background_listed) else . end
 
-  # An event that changes nothing still refreshes written_at, once a minute.
+  # An event that changes nothing still refreshes written_at, once a minute. A model call does at once: an agy job
+  # with no pane has no other sign of life, and view.rs calls it silent after 90 s without one.
   # turns_at stamps the count with the write, so a reader can tell a count an
   # older hook carried along unchanged from one this hook kept.
-  | if $was != null and (del(.written_at, .turns_at) == ($was | del(.written_at, .turns_at)))
+  | if $was != null and $event != "ModelCall" and (del(.written_at, .turns_at) == ($was | del(.written_at, .turns_at)))
        and $now - $was.written_at < 60 then empty
     else .written_at = $now | .turns_at = $now end
   end
@@ -1248,10 +1289,10 @@ FIELDS=$FIELD_DEFS$'\n'$FIELD_ROW
 FIELDS_LITE='def s: if type == "string" then gsub("[\u001f\n]"; " ") else "" end; def raw: ""; def simple_cmds: []; def tool_note: "";'$'\n'$FIELD_ROW
 
 # Replace the file with `text` through a temp file in the same directory, so a
-# reader never sees half of it.
+# reader never sees half of it. Its owner's alone: a session's file holds what was said.
 write_atomic() { # file text
   local tmp="$1.$$.tmp"
-  if printf '%s\n' "$2" >"$tmp" 2>/dev/null; then
+  if (umask 077 && printf '%s\n' "$2" >"$tmp") 2>/dev/null; then
     mv -f "$tmp" "$1" 2>/dev/null || rm -f "$tmp" 2>/dev/null
   else
     rm -f "$tmp" 2>/dev/null
@@ -1730,14 +1771,16 @@ main() {
     brief_title=${brief_title#"${brief_title%%[![:space:]]*}"}
     brief_title=${brief_title%"${brief_title##*[![:space:]]}"}
   fi
-  new=$(printf '%s' "$input" | jq -c --arg old "$old" --argjson now "$now" --argjson chars "$PROMPT_CHARS" --argjson bg_max "$BACKGROUND_MAX" --argjson stopped_ttl "$STOPPED_TTL" \
+  # The old file and the transcript's lines hold what was said: they go in through file descriptors, since any user
+  # may read a command line.
+  new=$(printf '%s' "$input" | jq -c --rawfile old /dev/fd/3 --argjson now "$now" --argjson chars "$PROMPT_CHARS" --argjson whole "$MESSAGE_CHARS" --argjson bg_max "$BACKGROUND_MAX" --argjson stopped_ttl "$STOPPED_TTL" --argjson places_max "$HELPER_PLACES_MAX" --argjson shipped "$([[ -n $ships ]] && echo true || echo false)" \
     --arg repo "$where_repo" --arg worktree "$where_worktree" --arg branch "$where_branch" --arg brief_title "$brief_title" --arg brief_here "$brief_here" \
     --arg git "$where_git" --argjson where_gone "$where_gone" --arg by "$by" --arg dir "$where_dir" --arg gh "$where_remote" \
     --arg tmux_socket "$tmux_socket" --arg tmux_pane "$tmux_pane" --arg boot "$host_boot" --arg distro "$host_distro" \
-    --arg face "$face" --arg pid "$found_pid" --arg start "$found_start" --arg remote "$remote" --arg cleared "$cleared" --argjson account "$account" --arg live "$live" \
+    --arg face "$face" --arg pid "$found_pid" --arg start "$found_start" --rawfile remote /dev/fd/4 --arg cleared "$cleared" --argjson account "$account" --arg live "$live" \
     --arg fleet_agent "$agent" --argjson orchestrator "$orchestrator" \
     --arg call_tokens "$call_tokens" \
-    "$APPLY" 2>/dev/null) || new=""
+    "$APPLY" 3<<<"$old" 4<<<"$remote" 2>/dev/null) || new=""
   # A cast newer than this session's file: the theme changed under it. The
   # file's time is moved past the cast's, so one switch recolours it once.
   local recolour=0

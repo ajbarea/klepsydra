@@ -34,6 +34,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import character  # noqa: E402
 import compose  # noqa: E402
+import hevc  # noqa: E402
 from key import backdrop  # noqa: E402
 
 FACES = HERE.parents[1] / "src/fleet/faces/kourai"
@@ -84,7 +85,10 @@ SWS = ["-sws_flags", "+accurate_rnd+bitexact+full_chroma_int"]
 
 
 def decode(path):
-    """All frames as RGBA bytes (N, H, W, 4); VP9's alpha needs the libvpx decoder."""
+    """All frames as RGBA bytes (N, H, W, 4); VP9's alpha needs the libvpx decoder, and HEVC's
+    each layer read on its own (hevc.py)."""
+    if path.name.endswith("-idle.mp4"):
+        return hevc.decode(path)
     probe = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
              "stream=width,height", "-of", "csv=p=0", str(path)]  # fmt: skip
     w, h = (int(v) for v in ffmpeg(probe, text=True).strip().split(","))

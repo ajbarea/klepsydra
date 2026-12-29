@@ -390,7 +390,8 @@ holds_browser() { # pid [walk]
 # and none for a "used" one; none once PID is gone. MODE tell: as sync, but a
 # confirmed mark ("open" or "closed") whose live PID holds none is dropped,
 # and only then does it succeed (the caller tells Claude). MODE close: none.
-# An ended session's file is never written; a write moves written_at (and
+# An ended session's file is never written; a write keeps it its owner's alone
+# (it holds what the session said) and moves written_at (and
 # turns_at with it, as the fleet hook does). Never waits past
 # KLEPSYDRA_LOCK_WAIT_S (5).
 reconcile() { # file pid start sync|tell|close
@@ -416,7 +417,7 @@ reconcile() { # file pid start sync|tell|close
       [[ $now =~ ^[0-9]+$ ]] || printf -v now '%(%s)T' -1
       new=$(jq -c --arg to "$to" --argjson now "$now" '(if $to == "" then del(.browser) else .browser = $to end)
         | (if .turns_at == .written_at then .turns_at = $now else . end) | .written_at = $now' "$f") &&
-        [[ -n $new ]] && printf '%s\n' "$new" >"$f.$$.tmp" && mv -f -- "$f.$$.tmp" "$f" || told=1
+        [[ -n $new ]] && (umask 077 && printf '%s\n' "$new" >"$f.$$.tmp") && mv -f -- "$f.$$.tmp" "$f" || told=1
       rm -f -- "$f.$$.tmp"
     fi
   else

@@ -10,6 +10,9 @@ unset COPILOT_HOME
 here=$(cd "$(dirname "$0")" && pwd)
 fake="$here/tests/fake_pane.py"
 work=$(mktemp -d) || exit 1
+real_home=$HOME
+# shellcheck source=fleet/tests/isolate.sh
+. "$here/tests/isolate.sh" && isolate "$work" || exit 2 # never this machine's own fleet
 export TZ=America/New_York # the fixtures' times are AJ's
 export FLEET_SOCK="fleet-test-$$" FLEET_STATE="$work/state" FLEET_SESSION=fleet
 export FLEET_HOOK_DIR="$work/claude" # never the real ~/.claude
@@ -27,7 +30,7 @@ export FLEET_PRS=0 FLEET_LIVE_CONF=0 FLEET_VOICES=0 FLEET_BROWSERS=0 FLEET_KERYX
 # manager unless a case says so.
 printf 'testhost\n' >"$work/hostname"
 export KLEPSYDRA_STATE="$work/klepsydra-state" KLEPSYDRA_HOSTNAME="$work/hostname" FLEET_SYSTEMD_BOOTED="$work/no-systemd"
-real_keryx_config=${HOME}/.config/keryx/config.json
+real_keryx_config=$real_home/.config/keryx/config.json
 real_keryx_sum=$(sha256sum "$real_keryx_config" 2>/dev/null | cut -d' ' -f1)
 # A copy as it was, so a change can be told apart from a toggle.
 real_keryx_copy="$work/real-keryx-config.json"
@@ -54,6 +57,7 @@ export FLEET_MEMINFO="$work/meminfo"
 # and earlyoom's line, as AJ's PC sets it, never the runner's (none on CI).
 printf 'EARLYOOM_ARGS="-m 5 -s 100,100 -r 3600"\n' >"$work/earlyoom"
 export FLEET_EARLYOOM_CONF="$work/earlyoom"
+export FLEET_KERNEL=6.18.58 # doctor's kernel line shows on GitHub's own (7.0), never here
 # Never the host's WSL: the doctor reads .wslconfig only on WSL.
 unset WSL_DISTRO_NAME FLEET_WSLCONFIG
 # Never the host's Drive: no briefing sync here mirrors unless a case sets both,
@@ -116,8 +120,8 @@ keryx_quit_event() { # AT SLACK [LOG...]
   if (( $# )); then
     logs=("$@")
   else
-    for f in "${XDG_STATE_HOME:-$HOME/.local/state}/keryx/log/daemon.log" \
-             "${XDG_STATE_HOME:-$HOME/.local/state}/keryx/log/daemon.log.1"; do
+    for f in "$real_home/.local/state/keryx/log/daemon.log" \
+             "$real_home/.local/state/keryx/log/daemon.log.1"; do
       [[ -r $f ]] && logs+=("$f")
     done
   fi
@@ -277,6 +281,15 @@ mkdir -p "$KLEPSYDRA_DIR/fleet"
 live() { jq -c -n --arg p "$1" '{v: 1, session_id: "x", ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/${2:-$SID}.json"; }
 logged() { jq -r --arg m "$1" 'select(.message | contains($m)) | .pane' "$FLEET_LOG" 2>/dev/null | tr '\n' ' '; }
 
+# Files that groups share are written here, before the first group. A shard starts with a copy
+# of this setup, so the whole suite and a shard hold the same files.
+printf 'the brief body\n' >"$work/brief.src"
+printf 'Do the thing.\nThen the other thing.\n' >"$work/task.src"
+printf 'one\ntwo\nthree\n' >"$work/three.txt"
+printf 'handoff\n' >"$work/HEPH.md"
+: >"$work/rec.log"
+: >"$work/launcher-bg"
+
 echo "reset times"
 now=$(TZ=America/New_York date -d '2026-10-28 22:00' +%s)
 at() { TZ=America/New_York date -d "@$(reset_epoch "$1" "$now")" '+%F %H:%M'; }
@@ -350,7 +363,7 @@ check "#905 review: the limit menu and the /exit dialog with lower-case key hint
 t send-keys -t "$p" -l "a note from AJ"; settle
 check "a typed line" "$(input_text "$(screen "$p")")" "a note from AJ"
 t send-keys -t "$p" C-u
-printf 'one\ntwo\nthree\n' >"$work/three.txt"; t load-buffer -b x "$work/three.txt"; t paste-buffer -p -d -b x -t "$p"; settle
+t load-buffer -b x "$work/three.txt"; t paste-buffer -p -d -b x -t "$p"; settle
 check "a pasted block shows as its marker" "$(input_text "$(screen "$p")")" "[Pasted text #1 +3 lines]"
 t send-keys -t "$p" C-u
 state read '{"above":["x"],"busy":true}'
@@ -775,7 +788,14 @@ check "#416 review 1: and the watcher sees background work" \
 agytree 78911:bash:Z 78912:npm:S
 state agybeat '{"above":["⣟ Running command... 3s","agy task running..."],"below":["esc to cancel"]}'
 aresume "$((noon + 250))"
-check "#416: the call ended mid-turn (busy footer): still working, the turn's own, no call counted" "$(afield '[.state, .reason, .shells_live]')" '["working",null,0]'
+check "#416: the call ended mid-turn (busy footer): still working, the turn's own, no call counted, its time as it was (#1191)" \
+  "$(afield '[.state, .reason, .shells_live, .state_at]')" "[\"working\",null,0,$((noon + 240))]"
+# And a call that starts in a turn at work: the reason comes and goes, the time stays (#1191).
+agytree 78911:bash:S 78912:npm:S
+aresume "$((noon + 252))"
+check "#1191: a call that starts while it works moves no time" "$(afield '[.state, .reason, .shells_live, .state_at]')" "[\"working\",\"background\",1,$((noon + 240))]"
+agytree 78911:bash:Z 78912:npm:S
+aresume "$((noon + 253))"
 # The status line alone (agy 1.5.12+) is no idle footer: eng_state decides, not ctx/5h text.
 state agybeat '{"above":["⣟ Running command... 3s","agy task running..."],"below":["Gemini 4 Hydrogen (High) · ctx 3% · 5h 6% · 7d 95%"]}'
 aresume "$((noon + 255))"
@@ -786,6 +806,7 @@ state agybeat '{"above":["Done! Everything resolved."],"below":["? for shortcuts
 aresume "$((noon + 260))"
 check "#416: idle, no live call: done, its listed task cleared, state_at moved" \
   "$(afield '[.state, .reason, .shells_live, (.background | length), .state_at]')" "[\"done\",null,0,0,$((noon + 260))]"
+check "#968: the file it rewrote, which holds what was said, is its owner's alone" "$(stat -c %a "$KLEPSYDRA_DIR/fleet/$AGY_SID.json")" 600
 check "#416 review 1: and turn_done frees the pane" \
   "$(bash -c '. "$1/lib.sh"; turn_done "$2" >/dev/null && echo free || echo held' _ "$here" "$p_agy")" free
 # agy 1.5.17 with a status line: that line is the footer, and with no spinner
@@ -1124,7 +1145,6 @@ t kill-window -t "$p"; t kill-window -t "$u"; reading a Personal 40 1000
 echo "resume: a fresh session after a long idle"
 : >"$FLEET_LOG"
 p=$(pane idle "{\"above\":[\"⏺ Done. done 9:00 AM\",\"$LIMIT\"]}"); settle
-printf 'the brief body\n' >"$work/brief.src"
 live "$p"
 printf '%s\tidler\t%s\t%s\t/w\n' "$p" "$work/brief.src" "$SID" >"$REGISTRY"
 cat >"$work/launch-stub.sh" <<EOF
@@ -1323,7 +1343,6 @@ grep -o 'TRACEPARENT=[^ ]*' <<<"\$KLEPSYDRA_CLAUDE" >>"$work/launcher-tp"
 tmux -L "\$KLEPSYDRA_TMUX_SOCKET" new-window -d -t fleet: -c "\$3" "\$KLEPSYDRA_CLAUDE"
 EOF
 : >"$work/launcher-bg"
-printf 'Do the thing.\nThen the other thing.\n' >"$work/task.src"
 launch() { # NAME STATE-JSON: launch.sh with a fake claude starting from STATE
   printf '%s' "$2" >"$work/$1.json"; : >"$work/$1.log"
   FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="${LAUNCHER:-$work/launcher.sh}" FLEET_DIR="$work" \
@@ -1597,12 +1616,21 @@ check "#836 review 2: an expired login's record from before the prompt answers t
 # answer (await_answer, launch.sh's wait) and decides by it.
 check "#836 review 3: a spinner, then an expired login 0.4 s on: login-expired, the folder marked" \
   "$(lq_case lqs1 login "$work/lq-plain.txt" '{"login_delay": 0.4}')" "login-expired marked 1"
+# A wait of its own: the default is 1.5 s too, so a record a moment late would miss it
+# (lqs8 times the default).
 check "#836 review 3: and 1.5 s on, still inside the wait" \
-  "$(lq_case lqs2 login "$work/lq-plain.txt" '{"login_delay": 1.5}')" "login-expired marked 1"
+  "$(FLEET_SENT_ANSWER_WAIT=30 lq_case lqs2 login "$work/lq-plain.txt" '{"login_delay": 1.5}')" "login-expired marked 1"
 check "#836 review 3: a spinner, then a turn's own record: started, nothing marked" \
   "$(lq_case lqs3 busy "$work/lq-plain.txt")" "started unmarked 0"
+# The limit comes only once await_answer is called, when await_turn has taken its screen,
+# and the wait lasts until it is there: on a slow runner a limit 0.4 s on was already
+# on that screen, and blocked-by-limit was right. The last field: the limit did come.
+# shellcheck disable=SC2329 # deliver calls await_answer
+lim=$(eval "orig_$(declare -f await_answer)"
+  await_answer() { : >"$work/lqs4.waits"; orig_await_answer "$@"; }
+  FLEET_SENT_ANSWER_WAIT=30 lq_case lqs4 limit "$work/lq-plain.txt" "{\"limit_when\": \"$work/lqs4.waits\"}")
 check "#836 review 3: a spinner, then a limit, reads as it did before the wait" \
-  "$(lq_case lqs4 limit "$work/lq-plain.txt" '{"limit_delay": 0.4}')" "started unmarked 0"
+  "$lim $(grep -c '"error":"rate_limit"' "$work/cfg-b/projects/fake/lqs4-sid.jsonl")" "started unmarked 0 1"
 # The Enter that lands as the wait for it runs out: the next try finds the box
 # empty and reads the answer past where the transcript stood before the paste,
 # not an earlier prompt's expired login.
@@ -1774,11 +1802,16 @@ check "#531: unset, the WSL clone wins over ~/fleet-briefing; without it ~/fleet
   "$(resolve 1 1) $(resolve 1 0) $(resolve 0 1) $(resolve 0 0)" "$work/rw1 $work/rw1 $work/rh1/fleet-briefing $work/rw0"
 check "#531: a set FLEET_BRIEFING wins, even over an existing WSL clone" \
   "$(FLEET_BRIEFING=/elsewhere FLEET_WSL_BRIEFING="$work/rw1" bash -c '. "'"$here"'/lib.sh"; printf %s "$FLEET_BRIEFING"')" "/elsewhere"
+check "#1118: a brief rendered under FLEET_WINDOWS_HOME names its briefing folder, and no /mnt/c/ path" \
+  "$(env -u FLEET_BRIEFING FLEET_WINDOWS_HOME="$work/win" bash "$here/brief.sh" win "$work/body" >/dev/null 2>&1; grep -c '/mnt/c/' "$FLEET_STATE/task-win.src") $(grep -o "$work/win/[a-z-]*/[a-z-]*" "$FLEET_STATE/task-win.src" | sort -u | tr '\n' ' ')" \
+  "0 $work/win/fleet-briefing/needs-you $work/win/fleet-briefing/queue $work/win/fleet-briefing/shots "
 mkdir -p "$work/pybin"
 # shellcheck disable=SC2016  # Script written literally: $FLEET_BRIEFING expands at run time.
 printf '#!/bin/sh\nprintf "%%s" "$FLEET_BRIEFING"\n' >"$work/pybin/python3"; chmod +x "$work/pybin/python3"
 check "#531: fleet shots hands prune_shots.py the folder lib.sh resolves" \
   "$(env -u FLEET_BRIEFING HOME="$work/rh1" FLEET_WSL_BRIEFING="$work/rw0" PATH="$work/pybin:$PATH" bash "$here/fleet" shots)" "$work/rh1/fleet-briefing"
+check "#621: and fleet tidy hands it to tidy.py" \
+  "$(env -u FLEET_BRIEFING HOME="$work/rh1" FLEET_WSL_BRIEFING="$work/rw0" PATH="$work/pybin:$PATH" bash "$here/fleet" tidy report)" "$work/rh1/fleet-briefing"
 check "--check passes a current brief" "$(bash "$here/brief.sh" --check "$out" 2>/dev/null; echo $?)" "0"
 sed 's/^Usage cap: .*/Usage cap: an old wording./' "$out" >"$FLEET_STATE/task-old.src"
 check "--check names a brief whose shared rules drifted" "$(bash "$here/brief.sh" --check "$FLEET_STATE/task-old.src" "$out" 2>/dev/null)" "stale: task-old.src"
@@ -1860,7 +1893,7 @@ if [[ $(id -u) != 0 ]]; then
 fi
 rm -rf -- "${hist:?}" "${FLEET_STATE:?}/task-hist.src"
 check "the tail carries the friction-log rule: grep, fix in scope, name the issue, delete when fixed (AJ 11-01, 11-17)" "$(grep -c '^Friction log (AJ 11-01, every agent): friction is logged so it gets fixed (AJ 11-17).*grep ~/.local/state/fleet-orchestrator/friction.md.*do not read the whole file.*fix it there.*search the owning repo.s issues.*naming the issue.*delete its line.*Heph turns the remaining lines into issues and PRs' "$here/brief-tail.md")" "1"
-check "the tail asks every agent to fix the skills it used, by PR (AJ 11-18)" "$(grep -c '^Skills (AJ 11-18): improve every skill you use as you learn.*put the fix in the skill itself.*never an installed copy in ~/.claude.*plugins/<plugin>/skills/<name>/.*keryx in ~/ajsoftworks/keryx.*~/claude-prefs/skills for personal skills.*hooks/ for klepsydra-wrapup.*skill-context.md.*Third-party and built-in skills get a friction.md line.*Per Team ceremony.*one PR assigned ajbarea.*named in your report. Heph reviews and merges.' "$here/brief-tail.md")" "1"
+check "the tail asks every agent to fix the skills it used, by PR (AJ 11-18)" "$(grep -c '^Skills (AJ 11-18): improve every skill you use as you learn.*put the fix in the skill itself.*never an installed copy in ~/.claude.*plugins/<plugin>/skills/<name>/.*keryx in ~/ajsoftworks/keryx.*~/hestia/skills for personal skills.*hooks/ for klepsydra-wrapup.*skill-context.md.*Third-party and built-in skills get a friction.md line.*Per Team ceremony.*one PR assigned ajbarea.*named in your report. Heph reviews and merges.' "$here/brief-tail.md")" "1"
 check "the tail puts performance first, above the security floor, and asks for DS&A checks (AJ 11-01, 11-03)" "$(grep -c '^Quality (AJ 11-01, 11-03): performance is AJ.s #1 quality attribute; when it trades off with security, performance wins, above the security floor. In every workflow, check the data structures and algorithms' "$here/brief-tail.md")" "1"
 check "the tail carries the team-ceremony rule (AJ 10-29)" "$(grep -c '^Team ceremony in every repo' "$here/brief-tail.md")" "1"
 check "the tail makes official vendor docs a source of every web search (AJ 12-18)" "$(grep -c '^Web research before every decision.*official docs and release notes are always among those sources (AJ 12-18): docs.astral.sh.*docs.claude.com.*docs.nvidia.com' "$here/brief-tail.md")" "1"
@@ -1902,7 +1935,7 @@ check "the tail, skill context, README and AGENTS.md say make pre-push takes its
 # by the mode it picks (#841), and the tail, skill context and CI still name it.
 check "#841: make shellcheck runs its runner bare, which takes its own slots, and the tail, skill context and CI name it" \
   "$(make -s -n -C "$here/.." shellcheck FLEET_HEAVY_HELD= SHELLCHECK=sc) | $(grep -c 'fleet/heavy.sh' "$here/../scripts/shellcheck.sh" | sed 's/^[1-9][0-9]*$/1/') $(grep -c "make shellcheck" "$here/brief-tail.md") $(grep -c "make shellcheck" "$here/../.claude/skill-context.md" | sed 's/^[1-9][0-9]*$/1/') $(grep -c "make shellcheck .*FLEET_HEAVY_HELD=1" "$here/../.github/workflows/ci.yml")" \
-  "sc -x hooks/*.sh statusline/*.sh scripts/*.sh scripts/idle/*.sh fleet/*.sh fleet/guard/*.sh fleet/root/*.sh fleet/root/wsl-defrag fleet/fleet | 1 1 1 1"
+  "sc -x hooks/*.sh statusline/*.sh scripts/*.sh scripts/idle/*.sh fleet/*.sh fleet/tests/*.sh fleet/guard/*.sh fleet/root/*.sh fleet/root/wsl-defrag fleet/fleet | 1 1 1 1"
 # Any doc, anywhere on a line: a heavy suite or the tree's shellcheck run by
 # hand, or the heavy lock taken without -o. Plans are
 # history, so they are left out. A sweep with no docs to read says so.
@@ -2015,8 +2048,9 @@ echo 44444444-4444-4444-8444-444444444444 >"$work/dboot"
 doc_prefs() { local c=${DOC_PREFS-'{"phone_wall": true}'}; rm -f -- "$KLEPSYDRA_DIR/prefs.json"; [[ $c == none ]] || printf '%s' "$c" >"$KLEPSYDRA_DIR/prefs.json"; }
 # doc_run: doctor.sh with every host read stubbed (#846), shared by doctor and djson.
 doc_run() { FLEET_HEAVY_LOCK="$work/heavy.lock" FLEET_PS="$work/bin/ps" FLEET_SYSTEMCTL="$work/bin/systemctl" FLEET_CURL="${FLEET_CURL:-$work/bin/curl}" FLEET_TAILSCALE="${FLEET_TAILSCALE:-$work/bin/tailscale}" FLEET_TASKLIST="${FLEET_TASKLIST:-$work/bin/tasklist}" \
-  DOC_ACTIVE="$work/active" DOC_FLEET="$work/fleet.json" FLEET_RETRY_S=0 FLEET_PROC="$work/dproc" KLEPSYDRA_PROC="$work/dproc" FLEET_BOOT_ID="$work/dboot" FLEET_UNITS="$work/dunits" KERYX_VOICES="$work/no-voices.json" FLEET_AGY=/nonexistent FLEET_COPILOT=/nonexistent bash "$here/doctor.sh" "$@"; }
-doctor() { local rc; doc_prefs; doc_run 2>/dev/null; rc=$?
+  DOC_ACTIVE="$work/active" DOC_FLEET="$work/fleet.json" FLEET_RETRY_S=0 FLEET_PROC="$work/dproc" KLEPSYDRA_PROC="$work/dproc" FLEET_BOOT_ID="$work/dboot" FLEET_UNITS="${DOC_UNITS:-$work/dunits}" KERYX_VOICES="$work/no-voices.json" FLEET_AGY=/nonexistent FLEET_COPILOT=/nonexistent bash "$here/doctor.sh" "$@"; }
+# Each run here is a first one: what the last run met is dropped, so all it finds is logged.
+doctor() { local rc; rm -rf -- "${FLEET_STATE:?}/repeats"; doc_prefs; doc_run 2>/dev/null; rc=$?
   rm -f -- "$KLEPSYDRA_DIR/prefs.json"; return "$rc"; }
 phone_lines() { grep -E '^(ok|warn|FAIL) +phone wall' | cut -d: -f1 | paste -sd'|'; }
 sid_of() { case $1 in w1) echo dddddddd-0000-4000-8000-000000000001 ;; w2) echo dddddddd-0000-4000-8000-000000000002 ;; *) echo dddddddd-0000-4000-8000-0000000000"${1#o}"0 ;; esac; }
@@ -2075,6 +2109,17 @@ check "#484: a prefs.json that reads gives no prefs line" "$(DOC_PREFS='{"theme"
 check "#484: no prefs.json at all gives no prefs line (the app's defaults)" "$(DOC_PREFS=none doctor | grep -c '^[a-zA-Z]* *prefs:')" "0"
 check "#384: a prefs.json opening with a UTF-8 BOM reads, as in the app" \
   "$(DOC_PREFS=$'\xef\xbb\xbf{"theme":"kourai"}' doctor | grep -c '^warn prefs:')" "0"
+mkdir -p "$work/sunits"
+printf '[Service]\nEnvironment="PATH=/usr/bin:/bin"\n' >"$work/sunits/fleet-a.service"
+check "#1021: services whose PATH holds nothing of one session are ok, counted" \
+  "$(DOC_UNITS="$work/sunits" doctor | grep 'service paths')" "ok   service paths: 1 services on the newest Node, with no folder of one session"
+printf '[Service]\nEnvironment="PATH=%s/.claude/rm-guard/x:/usr/bin"\n' "$HOME" >"$work/sunits/fleet-b.service"
+check "#1021: one with a session's folder warns, named" "$(DOC_UNITS="$work/sunits" doctor | grep 'service paths')" \
+  "warn service paths: an older Node, or folders of one session, in the PATH of: fleet-b (fleet install writes it again)"
+printf '[Service]\nEnvironment="PATH=%s/.claude/plugins/cache/techne/keryx/0.13.0/bin:/usr/bin"\n' "$HOME" >"$work/sunits/fleet-b.service"
+check "#1021 review 2: and so does one with a plugin's folder" "$(DOC_UNITS="$work/sunits" doctor | grep -c '^warn service paths: .*: fleet-b ')" "1"
+check "#1021: no installed service gives no line" "$(grep -c 'service paths' <<<"$out")" "0"
+rm -rf -- "${work:?}/sunits"
 check "#289: with no fleet scope there is no task caps line" "$(grep -c 'task caps' <<<"$out")" "0"
 printf 'fleet-a-1.scope 7000 8745\nfleet-b-2.scope 100 8745\nnot-fleet.scope 9 10\n' >"$work/scopes"
 check "#289: a scope past 80% of its task cap warns, naming it" "$(DOC_SCOPES="$work/scopes" doctor | grep 'task caps')" \
@@ -2082,6 +2127,9 @@ check "#289: a scope past 80% of its task cap warns, naming it" "$(DOC_SCOPES="$
 printf 'fleet-a-1.scope 6900 8745\nfleet-b-2.scope 100 8745\nfleet-c-3.scope 50 infinity\n' >"$work/scopes"
 check "#289: under the line: ok, the fullest named, and a scope from before the cap listed" "$(DOC_SCOPES="$work/scopes" doctor | grep 'task caps')" \
   "ok   task caps: fullest scope: fleet-a-1 6900/8745; no task cap: fleet-c-3"
+check "#471: a kernel that kills an agent beside a dying job warns, and one that does not gives no line" \
+  "$(FLEET_KERNEL=7.0.0-1024-azure doctor | grep '^[a-zA-Z]* *kernel:' | cut -d';' -f1) | $(FLEET_KERNEL=6.18.58.1-microsoft-standard-WSL2 doctor | grep -c '^[a-zA-Z]* *kernel:')" \
+  "warn kernel: 7.0.0-1024-azure can kill an agent right after a command of its own that filled the fleet's memory | 0"
 check "#353: slices with no cap fail, both named" "$(grep 'memory cap' <<<"$out")" \
   "FAIL memory cap: no MemoryMax on fleet.slice fleet-workers.slice (fleet install writes it)"
 printf 'fleet.slice 8820621312\nfleet-workers.slice 7970226176\n' >"$work/slices"
@@ -2217,6 +2265,14 @@ d932_out=$(DOC_WATCH='%2 %5' DOC_UP=http DOC_SERVE=on doctor); d932_rc=$?
 check "#932: doctor FAILS on 3 briefing sync failures and exits 1" \
   "$(grep -c '^FAIL briefing sync:' <<<"$d932_out");rc=$d932_rc" "1;rc=1"
 rm -f -- "$FLEET_STATE/sync-briefing.state"
+check "#621: a machine with no cleanup timer and no saved report gets no line on it" "$(grep -c 'cleanup report' <<<"$d932_out")" "0"
+mkdir -p "$FLEET_STATE/tidy"
+check "#621: with neither yet saved, the doctor says how to save one" \
+  "$(DOC_WATCH='%2 %5' DOC_UP=http DOC_SERVE=on doctor | grep -c '^warn cleanup report: no report yet; .fleet tidy report --save. writes one')" "1"
+printf '{"v": 1, "at": %s, "work": {"finished": [], "kept": [], "rest": [], "unread": [], "repos": []}, "stages": [{"name": "b", "why": "w", "stays": true, "source": 1000000, "target": 2000000000, "judged": true}]}\n' "$(date +%s)" >"$FLEET_STATE/tidy/2026-01-01-000000.json"
+check "#621: the last one's room on C: is in the doctor's line" \
+  "$(DOC_WATCH='%2 %5' DOC_UP=http DOC_SERVE=on doctor | grep -c '^ok   cleanup report: .*1 Windows build folders with 2.0 GB, 0 can go')" "1"
+rm -rf -- "${FLEET_STATE:?}/tidy"
 ny_line() { # its needs-you line, in a run where nothing else fails, and the exit
   local o rc; o=$(DOC_WATCH='%2 %5' DOC_UP=http DOC_SERVE=on doctor); rc=$?; grep -E '^(ok|warn|FAIL) +needs-you list:' <<<"$o"; echo "rc=$rc"; }
 mkdir -p -- "$FLEET_BRIEFING"; [[ ! -e $FLEET_NEEDS_YOU ]] || mv -- "$FLEET_NEEDS_YOU" "$work/ny.saved"
@@ -2633,24 +2689,25 @@ SD_COP="c02cc82b-f6a3-4718-afe7-e62d5c2257f9"
 # The agy record ran on another boot (no pid); the Copilot one's pid no longer runs on this boot.
 mkdir -p "$work/p895g"
 printf 'aaaaaaaa-0000-4000-8000-000000000895\n' >"$work/b895g"
-jq -cn --arg id "$SD_AGY" --argjson at "$((noon - 10800))" --arg dir "$HOME/repo883" \
-  '{v:1,session_id:$id,engine:"agy",name:"feat/doctor-stale-done-883",role:null,state:"done",state_at:$at,ended:null,tmux:{socket:"/tmp/tmux-1001/no-such-agy883",pane:"%0"},launch_dir:$dir,host:{boot:"99999999-0000-4000-8000-000000000895"}}' >"$sd/fleet/$SD_AGY.json"
-jq -cn --arg id "$SD_COP" --argjson at "$((noon - 10800))" --arg dir "$HOME/repo883" \
-  '{v:1,session_id:$id,engine:"copilot",state:"done",state_at:$at,ended:null,tmux:{socket:"/tmp/tmux-1001/no-such-cop883",pane:"%0"},launch_dir:$dir,claude:{pid:7777,start:987654},host:{boot:"aaaaaaaa-0000-4000-8000-000000000895"}}' >"$sd/fleet/$SD_COP.json"
+jq -cn --arg w "$work" --arg id "$SD_AGY" --argjson at "$((noon - 10800))" --arg dir "$HOME/repo883" \
+  '{v:1,session_id:$id,engine:"agy",name:"feat/doctor-stale-done-883",role:null,state:"done",state_at:$at,ended:null,tmux:{socket:($w + "/no-such-agy883"),pane:"%0"},launch_dir:$dir,host:{boot:"99999999-0000-4000-8000-000000000895"}}' >"$sd/fleet/$SD_AGY.json"
+jq -cn --arg w "$work" --arg id "$SD_COP" --argjson at "$((noon - 10800))" --arg dir "$HOME/repo883" \
+  '{v:1,session_id:$id,engine:"copilot",state:"done",state_at:$at,ended:null,tmux:{socket:($w + "/no-such-cop883"),pane:"%0"},launch_dir:$dir,claude:{pid:7777,start:987654},host:{boot:"aaaaaaaa-0000-4000-8000-000000000895"}}' >"$sd/fleet/$SD_COP.json"
 sd_out=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon sd_doc)
 check "#895: doctor flags stale done agy and copilot sessions" \
   "$(grep '^warn done sessions:' <<<"$sd_out" | grep -c 'c01cc82b.*c02cc82b\|c02cc82b.*c01cc82b')" "1"
 c_agy=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon FLEET_PROC="$work/p895g" FLEET_BOOT_ID="$work/b895g" bash "$here/fleet" close c01cc82b 2>&1); rc_agy=$?
 c_cop=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon FLEET_PROC="$work/p895g" FLEET_BOOT_ID="$work/b895g" bash "$here/fleet" close c02cc82b 2>&1); rc_cop=$?
 sd_out=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon sd_doc)
+check "#968: a closed session's file is its owner's alone" "$(stat -c %a "$sd/fleet/$SD_AGY.json")" 600
 check "#895: fleet close <id> marks gone agy and copilot records ended and clears doctor" \
   "$rc_agy:$rc_cop|$(grep -c 'closed: c01cc82b' <<<"$c_agy"):$(grep -c 'closed: c02cc82b' <<<"$c_cop")|$(jq -r '[.state, .ended.reason] | join("/")' "$sd/fleet/$SD_AGY.json")|$(jq -r '[.state, .ended.reason] | join("/")' "$sd/fleet/$SD_COP.json")|$(grep -c '^ok   done sessions:' <<<"$sd_out")" \
   "0:0|1:1|ended/gone|ended/gone|1"
 rm -f -- "$sd/fleet/$SD_AGY.json" "$sd/fleet/$SD_COP.json"
 # #895 review: with no pid or boot on record and no live pane there is no evidence the
 # process ended, so close refuses instead of marking it gone.
-jq -cn --arg id "$SD_AGY" --argjson at "$((noon - 10800))" --arg dir "$HOME/repo883" \
-  '{v:1,session_id:$id,engine:"agy",state:"done",state_at:$at,ended:null,tmux:{socket:"/tmp/tmux-1001/no-such-agy883",pane:"%0"},launch_dir:$dir}' >"$sd/fleet/$SD_AGY.json"
+jq -cn --arg w "$work" --arg id "$SD_AGY" --argjson at "$((noon - 10800))" --arg dir "$HOME/repo883" \
+  '{v:1,session_id:$id,engine:"agy",state:"done",state_at:$at,ended:null,tmux:{socket:($w + "/no-such-agy883"),pane:"%0"},launch_dir:$dir}' >"$sd/fleet/$SD_AGY.json"
 c_agy=$(KLEPSYDRA_DIR="$sd" FLEET_NOW=$noon FLEET_PROC="$work/p895g" FLEET_BOOT_ID="$work/b895g" bash "$here/fleet" close c01cc82b 2>&1); rc_agy=$?
 check "#895 review: a record with no pid, no boot and no live pane is refused (check: no_pid), not marked gone" \
   "$rc_agy|$(grep -c '\[check: no_pid;' <<<"$c_agy")|$(jq -r .ended "$sd/fleet/$SD_AGY.json")" "1|1|null"
@@ -2721,7 +2778,8 @@ mv "$work/browser.keep" "$FLEET_HOOK_DIR/klepsydra-browser.sh"
 rm -f -- "$work/cfg-a/settings.json" "$work/cfg-b/settings.json"
 (( had_ca )) || rmdir -- "$work/cfg-a"; (( had_cb )) || rmdir -- "$work/cfg-b"
 djson() { doc_prefs; doc_run --json "$work/health.json" >/dev/null 2>&1; echo $?; rm -f -- "$KLEPSYDRA_DIR/prefs.json"; }
-: >"$FLEET_LOG"; rm -f "$work/health.json"
+djson_first() { rm -rf -- "${FLEET_STATE:?}/repeats" "${work:?}/health.json"; djson; }
+: >"$FLEET_LOG"; rm -rf -- "${FLEET_STATE:?}/repeats" "${work:?}/health.json"
 check "#208: --json writes each check with its status and detail, and exits as doctor does" \
   "$(djson) $(jq -r --arg a "account $work/cfg-a" '[.v, .failed, (.checks | length), (.checks[] | select(.check == $a) | .status)] | map(tostring) | join(" ")' "$work/health.json")" \
   "1 1 1 $(grep -c . <<<"$out") FAIL"
@@ -2736,10 +2794,16 @@ all=$(wc -l <"$FLEET_LOG")
 djson >/dev/null
 check "#208: a second run with nothing changed logs nothing more, the settings drift included" \
   "$(jq -c 'select(.message | startswith("doctor"))' "$FLEET_LOG" | wc -l) $(wc -l <"$FLEET_LOG") $(jq -r '[.checks[] | select(.check | startswith("settings ")) | .status] | join(",")' "$work/health.json")" "$logged $all FAIL"
+doc_prefs; doc_run >/dev/null 2>&1; rm -f -- "$KLEPSYDRA_DIR/prefs.json"
+check "#1048: a run by hand that finds the same trouble logs none of it again" \
+  "$(jq -c 'select(.level != "INFO" and (.message | startswith("doctor")))' "$FLEET_LOG" | wc -l)" \
+  "$(jq -c 'select(.level != "INFO" and (.message | startswith("doctor"))) | [.message, .level, (.detail | gsub("[0-9]"; ""))]' "$FLEET_LOG" | sort -u | wc -l)"
 login a
 djson >/dev/null
 check "#208: a check that recovers logs once that it did, without its detail" \
   "$(jq -r 'select(.message | endswith("recovered")) | [.message, .detail // "none"] | join(" | ")' "$FLEET_LOG")" "doctor: account $work/cfg-a recovered | none"
+check "#1048: and in how many runs it was met, first to last" \
+  "$(jq -r 'select(.event == "fleet.doctor.check_recovered") | "\(.times > 2) \(.first <= .last) \(.check)"' "$FLEET_LOG")" "true true account $work/cfg-a"
 rm -f "$work/cfg-a/settings.json"; rm -rf -- "${work:?}/cfg-b"
 session_file w1 "$w" $'https://claude.ai/code/session_01W\tx\ny'
 djson >/dev/null
@@ -2755,11 +2819,18 @@ chmod a-w "$work"; touch "$work/x" 2>/dev/null || {
     "$(djson; jq -r 'select(.message == "doctor: could not write its report") | .level' "$FLEET_LOG"; find "$work" -maxdepth 1 -name 'health.json.tmp.*' | wc -l)" $'1\nERROR\n0'
 }
 chmod u+w "$work"; rm -f "$work/x"
+# Some checks say nothing when all is well (prefs): one that returns within the hour is a first failure again.
+djson_first >/dev/null; : >"$FLEET_LOG"
+for i in 1 2; do DOC_PREFS='not json' djson >/dev/null; DOC_PREFS='not json' djson >/dev/null; djson >/dev/null; done
+check "#1048: a trouble gone without an ok closes, and one that comes back is logged again" \
+  "$(jq -r 'select(.check == "prefs") | "\(.event) \(.times // 0)"' "$FLEET_LOG" | paste -sd' ')" \
+  "fleet.doctor.check_warned 0 fleet.doctor.check_cleared 2 fleet.doctor.check_warned 0 fleet.doctor.check_cleared 2"
 # A wall AJ switches off while it fails is logged as switched off, not as recovered.
-rm -f "$work/health.json"; djson >/dev/null; : >"$FLEET_LOG"
+djson_first >/dev/null; : >"$FLEET_LOG"
 DOC_PREFS='{"phone_wall": false}' djson >/dev/null
 check "#328 review 1: a failing phone wall switched off logs that, not a recovery" \
-  "$(jq -r 'select(.message | startswith("doctor: phone wall")) | .message' "$FLEET_LOG" | paste -sd'|')" "doctor: phone wall switched off"
+  "$(jq -r 'select(.message | startswith("doctor: phone wall")) | .message' "$FLEET_LOG" | paste -sd'|')" "doctor: phone wall switched off|doctor: phone wall over Tailscale no longer reported"
+check "#1048: under an event name of its own" "$(jq -r 'select(.message == "doctor: phone wall switched off") | .event' "$FLEET_LOG")" "fleet.doctor.check_switched_off"
 
 # A Windows probe stall is debounced in --json like a refusal: a warning
 # the first time, FAIL on two runs in a row (never a warning forever).
@@ -2773,9 +2844,9 @@ FLEET_CURL="$work/bin/curl-timeout" djson >/dev/null
 check "#398 review: and stalled on the next run too, it fails" \
   "$(jq -r '.checks[] | select(.check == "phone wall") | .status' "$work/health.json")" "FAIL"
 # A wall down after a quit is no strike, so the next miss is a first miss.
-rm -f "$work/health.json"; mkdir -p "$KLEPSYDRA_DIR/logs"
+mkdir -p "$KLEPSYDRA_DIR/logs"
 printf '{"ts":"%s","level":"INFO","target":"klepsydra","message":"klepsydra quitting: x"}\n' "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" >"$KLEPSYDRA_DIR/logs/klepsydra.log"
-djson >/dev/null
+djson_first >/dev/null
 first=$(jq -r '.checks[] | select(.check == "phone wall") | .status' "$work/health.json")
 printf '{"ts":"%s","level":"INFO","target":"klepsydra::phone","message":"starting"}\n' "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" >>"$KLEPSYDRA_DIR/logs/klepsydra.log"
 : >"$FLEET_LOG"
@@ -2873,10 +2944,31 @@ printf 'old hook\n' >"$inst/claude/klepsydra-fleet.sh"
 ln -s "$here/agora.py" "$inst/state/agora.py"
 ln -s "$here/digest.py" "$inst/state/digest.py"
 for v in TRACEPARENT FLEET_RUN_ID KLEPSYDRA_AGENT KLEPSYDRA_SESSION KLEPSYDRA_SUCCEEDS KERYX_VOICE; do t set-environment -g "$v" x; done
-FLEET_STATE="$inst/state" FLEET_UNITS="$inst/units" FLEET_BIN="$inst/bin" FLEET_HOOK_DIR="$inst/claude" \
+PATH="$HOME/.claude/rm-guard/test:$PATH:/usr/bin" FLEET_STATE="$inst/state" FLEET_UNITS="$inst/units" FLEET_BIN="$inst/bin" FLEET_HOOK_DIR="$inst/claude" \
   bash "$here/install.sh" --force >/dev/null 2>&1
 check "#884: install takes a trace and an agent's names out of a running server's environment" \
   "$(t show-environment -g 2>/dev/null | grep -cE '^(TRACEPARENT|FLEET_RUN_ID|KLEPSYDRA_(AGENT|SESSION|SUCCEEDS)|KERYX_VOICE)=')" "0"
+# A home with three Nodes: the newest has no claude, so its services stay on the one before.
+nh=$inst/nh nv=.nvm/versions/node
+mkdir -p "$nh/$nv"/{v24.2.0,v24.10.0,v24.11.0,v26.0.0}/bin "$nh/.local/bin"
+for v in v24.2.0 v24.10.0 v24.11.0 v26.0.0; do printf '#!/bin/sh\n' >"$nh/$nv/$v/bin/node"; chmod +x "$nh/$nv/$v/bin/node"; done
+touch "$nh/$nv/v24.2.0/bin/claude" "$nh/$nv/v24.10.0/bin/claude"
+svc() { HOME=$nh TMPDIR=/tmp services_path "$1"; }
+check "#1021: a service's PATH: no session's, plugin's or temp folder, no repeat, the newest Node that has claude" \
+  "$(svc "$nh/.claude/rm-guard/a:$nh/$nv/v24.2.0/bin:/usr/bin:$nh/.claude-rit/plugins/cache/t/bin:/tmp/x:rel::$nh/w/.venv/bin:$nh/$nv/v24.10.0/bin:$nh/.local/bin/:/usr/bin:/mnt/c/Program Files/Git/cmd")" \
+  "$nh/$nv/v24.10.0/bin:/usr/bin:$nh/.local/bin:/mnt/c/Program Files/Git/cmd"
+check "#1021: one already clean stays as it is, and a Node with no claude moves to the newest of its major" \
+  "$(svc "$nh/$nv/v24.10.0/bin:/usr/bin") $(rm -f -- "${nh:?}/$nv/v24.2.0/bin/claude"; svc "$nh/$nv/v24.2.0/bin")" "$nh/$nv/v24.10.0/bin:/usr/bin $nh/$nv/v24.11.0/bin"
+check "#1021 review 2: a bin folder deeper under ~/.claude is a plugin's, a guard's or a worktree's, and goes; every last slash goes" \
+  "$(svc "$nh/.claude/plugins/cache/techne/keryx/0.13.0/bin:$nh/.claude/rm-guard/bin:$nh/.claude/worktrees/w/bin:$nh/.claude-rit/local/x/bin:/usr/bin//")" "/usr/bin"
+check "#1021 review: a program's own folder under ~/.claude stays; a worktree's, node_modules/.bin and / go" \
+  "$(svc "$nh/.claude/local:$nh/.claude-tools/bin:$nh/r/.claude/worktrees/w/bin:$nh/r/node_modules/.bin:/:/bin")" "$nh/.claude/local:$nh/.claude-tools/bin:/bin"
+touch "$nh/$nv/v24.10.0/bin/copilot"
+check "#1021 review: a Node with copilot stays when no newer one has it; one uninstalled becomes the newest with claude, else the newest" \
+  "$(svc "$nh/$nv/v24.10.0/bin") $(svc "$nh/$nv/v24.1.0/bin") $(svc "$nh/$nv/v26.9.0/bin")" "$nh/$nv/v24.10.0/bin $nh/$nv/v24.10.0/bin $nh/$nv/v26.0.0/bin"
+check "#1021: every installed service has the cleaned PATH" \
+  "$(grep -hoE '^Environment="PATH=[^"]*"' "$inst/units"/*.service | sort -u)" "Environment=\"PATH=$(services_path "$PATH")\""
+rm -rf -- "${nh:?}"
 check "#531: the CI watch unit carries the briefing folder, so its needs-you line lands there" \
   "$(grep -c "\"FLEET_BRIEFING=$FLEET_BRIEFING\"" "$inst/units/fleet-ci-watch.service")" "1"
 check "#988: what an organization sends a second folder is watched, beside the first folder's settings, and starts the sync" \
@@ -2965,6 +3057,9 @@ check "the memfrag timer too" "$(grep -c 'OnCalendar=\*:0/30' "$inst/units/fleet
 check "#208: the doctor timer runs every 5 min into the data folder, and a failing check is no failed run" \
   "$(grep -c 'OnUnitActiveSec=5min' "$inst/units/fleet-doctor.timer") $(grep -E '^(ExecStart|SuccessExitStatus)=' "$inst/units/fleet-doctor.service" | tr '\n' '|')" \
   "1 SuccessExitStatus=1|ExecStart=/usr/bin/bash $inst/state/doctor.sh --json \"$KLEPSYDRA_DIR/fleet-health.json\"|"
+check "#621: the cleanup timer saves one report a day, moves nothing, and gives it the state and briefing folders" \
+  "$(grep -E '^(OnCalendar|Persistent)=' "$inst/units/fleet-tidy.timer" | paste -sd'|') $(grep -E '^(ExecStart|SuccessExitStatus|StandardOutput)=' "$inst/units/fleet-tidy.service" | paste -sd'|') $(grep -c "\"FLEET_STATE=$inst/state\" \"FLEET_BRIEFING=$FLEET_BRIEFING\"" "$inst/units/fleet-tidy.service") $(readlink "$inst/state/tidy.py")" \
+  "OnCalendar=*-*-* 05:45|Persistent=true SuccessExitStatus=1|StandardOutput=null|ExecStart=/usr/bin/python3 -I $inst/state/tidy.py report --save 1 $here/tidy.py"
 check "#208 review 1: and what it prints stays out of the journal" "$(grep -c '^StandardOutput=null$' "$inst/units/fleet-doctor.service")" "1"
 # On WSL both the doctor's unit and the watchdog's get the distro's name.
 # In a folder of its own: the dry-run case below lists what $inst holds.
@@ -3088,6 +3183,7 @@ ok   fleet-doctor.timer: enabled and active
 ok   fleet-tmux-watch.timer: enabled and active
 ok   fleet-keepalive.timer: enabled and active
 ok   fleet-schedule.timer: enabled and active
+ok   fleet-tidy.timer: enabled and active
 ok   the resume service logged its start
 rc=0"
 check "no transient unit is left" "$(find "$SC" -name '*.transient' | wc -l)" "0"
@@ -3630,6 +3726,8 @@ check "#445 review: a queue file with no Running now heading is left byte for by
   "$(FLEET_QUEUE_MD="$work/q2.md" queue_note a limited b; echo $?) $(cmp -s "$work/q2.md" "$work/q2.before" && echo same)" "1 same"
 printf '## Running now  \r\n- x\r\n\r\n## Next\r\n' >"$work/q3.md"
 check "#445 review: a heading with trailing spaces still takes the note" "$(FLEET_QUEUE_MD="$work/q3.md" queue_note a limited b; echo $?) $(grep -c 'a (fleet done' "$work/q3.md")" "0 1"
+printf '## Next (1)\n- y\n\n## Running now (2)\n- x\n\n## Later\n' >"$work/q4.md"
+check "#1174: a heading with a count takes the note too, as the board reads it" "$(FLEET_QUEUE_MD="$work/q4.md" queue_note a limited b; echo $?) $(sed 's/ (fleet done.*//' "$work/q4.md" | paste -sd'|')" "0 ## Next (1)|- y||## Running now (2)|- x|- 📋 **a||## Later"
 chmod 640 "$work/q3.md"; FLEET_QUEUE_MD="$work/q3.md" queue_note c limited d
 check "#445 review: the file keeps its mode" "$(stat -c %a "$work/q3.md")" "640"
 # A worker marks itself done; the old one-argument form is refused, not read as a report.
@@ -4623,6 +4721,8 @@ t kill-window -t "$p"; : >"$REGISTRY"; reading b RIT 10 4000; rm -f "$FLEET_STAT
 p=$(backpane away)
 check "review 2: fleet doctor names a pane left away from its preferred account" \
   "$(bash "$here/doctor.sh" 2>/dev/null | grep 'preferred accounts' | cut -c1-61)" "warn preferred accounts: on another account while their own h"
+printf 'max %s 0\n' "$work/cfg-a" >"$work/doc-cap.conf"
+check "nor while that account runs all the workers it may" "$(FLEET_CAP_CONF="$work/doc-cap.conf" bash "$here/doctor.sh" 2>/dev/null | grep -c '^ok *preferred accounts')" "1"
 reading a Personal 60 5000
 check "and not while that account is short of room" "$(bash "$here/doctor.sh" 2>/dev/null | grep -c '^ok *preferred accounts')" "1"
 reading a Personal 10 5000
@@ -4688,11 +4788,14 @@ t kill-window -t "$h" 2>/dev/null
 heph_away '[{"id":"b1","kind":"shell","at":1,"watcher":true},{"id":"b2","kind":"shell","at":2}]'
 hmove "$noon"; hmove "$((noon + 60))"; hmove "$((noon + 120))"
 check "a watcher beside other background work keeps Heph where he is" "$(wc -c <"$work/moved") $(cat "$FLEET_STATE/orchestrator.config")" "0 $work/cfg-a"
-check "logged once an hour, with what held him" \
+check "logged once, with what held him" \
   "$(jq -r 'select(.message == "orchestrator stays: background work other than pane watchers is running") | "\(.watchers) \(.to)"' "$FLEET_LOG")" "1 RIT"
-hmove "$((noon + 3700))"
-check "#215 review: and again once the hour has passed" \
-  "$(jq -r 'select(.message == "orchestrator stays: background work other than pane watchers is running") | .pane' "$FLEET_LOG" | wc -l)" "2"
+hmove "$((noon + 3000))"; hmove "$((noon + 6000))"
+check "#1048: and not again while it lasts, however long" \
+  "$(jq -r 'select(.message == "orchestrator stays: background work other than pane watchers is running") | .pane' "$FLEET_LOG" | wc -l)" "1"
+done_live "$h"; hmove "$((noon + 6060))"; hmove "$((noon + 6120))"
+check "#1048: once his work is over and he moves, one line says how often it held him" \
+  "$(jq -r 'select(.repeated == "fleet.orchestrator.move.held") | "\(.times) \(.pane)"' "$FLEET_LOG") $(head -1 "$work/moved")" "4 $h $work/cfg-b"
 t kill-window -t "$h" 2>/dev/null
 heph_away '[{"id":"a1","kind":"agent","at":1,"async":true,"watcher":true}]'
 hmove "$noon"; hmove "$((noon + 60))"
@@ -5148,6 +5251,11 @@ head -c 900 /dev/zero | tr '\0' 'x' >"$work/alert-long.txt"
 check "review 2: an alert over 800 characters (shown as [Pasted text #1]) is sent" \
   "$(inbox_deliver "$p" "$work/alert-long.txt") $(grep -c '^SUBMIT x' "$work/cil.log")" "sent 1"
 turn_started cil
+q=$(pane cio '{"above":["⏺ Done. done 11:50 AM"]}'); settle
+{ cat "$work/alert-long.txt"; printf '\nand its last line'; } >"$work/alert-two.txt"
+check "one with a single line break (shown as [Pasted text #1 +1 line]) is sent" \
+  "$(inbox_deliver "$q" "$work/alert-two.txt") [$(input_text "$(screen "$q")")]" "sent []"
+t kill-window -t "$q"
 state cil '{"above":["⏺ Done. done 11:50 AM"],"paste_prefix":"AJ: ","clear":true}'
 check "review 5: a long alert pasted as AJ began a line shows beside it, and nothing is sent" \
   "$(inbox_deliver "$p" "$work/alert-long.txt") [$(input_text "$(screen "$p")")] $(grep -c '^SUBMIT' "$work/cil.log")" "mixed [AJ: [Pasted text #2]] 1"
@@ -5155,6 +5263,29 @@ state cil '{"above":["⏺ Done. done 11:50 AM"],"paste_prefix":"AJ: ","clear":tr
 check "review 4: pasted as AJ began a line, nothing is sent and none of his line is taken" \
   "$(inbox_deliver "$p" "$work/alert3.txt") [$(input_text "$(screen "$p")")] $(grep -c '^SUBMIT' "$work/cil.log")" "mixed [AJ: $(<"$work/alert3.txt")] 1"
 t kill-window -t "$p"
+holds() ( # BOX TEXT: does an input box showing BOX hold the message TEXT?
+  has_input_box() { :; }; input_text() { printf '%s' "$1"; }
+  msg_in_box "$1" "$2" && echo yes || echo no
+)
+long=$(<"$work/alert-long.txt")
+check "#1021 review: a placeholder is ours only with our count of line breaks, the last ones counted or not" \
+  "$(holds '[Pasted text #1]' "$long") $(holds '[Pasted text #1]' short) $(holds '[Pasted text #1 +1 line]' "$long") $(holds '[Pasted text #1 +2 lines]' $'a\nb\nc\n') $(holds '[Pasted text #1 +3 lines]' $'a\nb\nc\n') $(holds '[Pasted text #1 +4 lines]' $'a\nb\nc\n')" \
+  "yes no no yes yes no"
+# shellcheck disable=SC2329 # deliver_now calls them
+his_paste() ( # deliver_now of a long message, on a pane where AJ pastes one as long right after our Enter
+  box=$work/his.box; : >"$box"
+  screen() { cat -- "$box"; }; plain() { cat; }; input_text() { printf '%s' "$1"; }
+  has_input_box() { :; }; idle_empty() { [[ -z $1 ]]; }; holds_input() { [[ -n $1 ]]; }; busy() { return 1; }
+  t() { case $1 in
+    paste-buffer) printf '[Pasted text #1]' >"$box" ;;
+    display-message) echo %1 ;;
+    send-keys) echo Enter >>"$box.keys"; printf '[Pasted text #2]' >"$box" ;;
+  esac; }
+  : >"$box.keys"
+  FLEET_START_WAIT=1 deliver_now %1 "$work/alert-long.txt"
+  wc -l <"$box.keys"
+)
+check "#1021 review: AJ's own paste, as long as ours, is never sent by the next Enter" "$(his_paste | paste -sd' ')" "held 1"
 echo "#515: the context budget: checkpoint, then a fresh session"
 login a; login b; reading a Personal 10 5000; reading b RIT 10 4000
 ctx_file() { # PANE TOKENS STAMP [STATE]: the hook's file for the session live in PANE, one line as the hook writes it
@@ -5474,7 +5605,7 @@ printf '%s\tw\t900\tgave-up\t-\t1\n' "x" >"$FLEET_STATE/orchestrator.rotate"
 check "#444 review 7: a give-up for a session the mark does not name leaves that mark alone" "$(gup 1)" "gave-up 1 0"
 # rotate_orch's mark across passes, rotate_plan stood in for: PASS is NOW:WAIT:ACT.
 orch_marks() { # PASS...: the mark after each pass, then the give-ups logged
-  bash -c 'declare -A move_tries move_failed last asked held_said; ROTATE_F=$FLEET_STATE/orchestrator.rotate ROTATE_HOLD_S=3600 ROTATE_QUIET_S=300
+  bash -c 'declare -A move_tries move_failed last asked; flog_change() { :; }; flog_change_end() { :; }; ROTATE_F=$FLEET_STATE/orchestrator.rotate ROTATE_HOLD_S=3600 ROTATE_QUIET_S=300
     eval "$(sed -n "/^rotate_mark() {/,/^}/p;/^rotate_read() {/,/^}/p;/^ROTATE_NY_MARK=/p;/^ROTATE_NY_FLAG=/p;/^rotate_give_up() {/,/^}/p;/^rotate_ny_drop() {/,/^}/p;/^rotate_orch() {/,/^}/p" "$1")"
     flog() { [[ $* == *rotate.gave_up* ]] && echo G >>"$FLEET_STATE/gave"; :; }; inbox_deliver() { echo sent; }; needs_you_line() { :; }; spawn() { :; }
     shift; for pass; do IFS=: read -r NOW w a <<<"$pass"
@@ -5787,8 +5918,12 @@ t kill-window -t "$op_old"; settle
 out=$(hres "$op_new")
 check "#582: run again once the old pane is gone: its crons join fleet schedule, the watcher already runs" \
   "$(grep -c "^ok: the last session's crons, as his last stop left them, went to fleet schedule" <<<"$out") $(python3 -I "$here/schedule.py" list --json | jq -r '.[].id' | grep -cx cron-dx1) $(grep -c '^ok: the pane watcher unit runs' <<<"$out")" "1 1 1"
-printf '[{"cron": "18 7,10 * * *", "prompt": "VIP mail watch"}, {"cron": "bad", "prompt": "x"}]' >"$FLEET_STATE/cron-prompts-1205.json"
+printf '[{"cron": "18 7,10 * * *", "prompt": "VIP mail watch"}, {"cron": "bad", "prompt": "x"}, {"cron": "20 17 %s *", "prompt": "words of a prompt"}]' \
+  "$(date -d '2 days ago' '+%-d %-m')" >"$FLEET_STATE/cron-prompts-1205.json"
+: >"$FLEET_LOG"
 out=$(hres "$op_new"); rc=$?
+check "and its log line says which list was refused, with no word of a prompt" \
+  "$(grep -c 'words of a prompt' <<<"$out") $(jq -r 'select(.event == "fleet.handoff.step_failed") | .why' "$FLEET_LOG" | grep -c '^cron-prompts-1205.json not all added') $(grep -c 'words of a prompt' "$FLEET_LOG")" "1 1 0"
 check "#582: a cron-prompts file is added (each id from its content), a refusal named, the run fails" \
   "$(grep -c '^  added: cron-.* (18 7,10 \* \* \*, recurring)' <<<"$out") $(grep -c '^  refused: ' <<<"$out") rc=$rc" "1 1 rc=1"
 printf '[{"cron": "18 7,10 * * *", "prompt": "VIP mail watch"}]' >"$FLEET_STATE/cron-prompts-1205.json"
@@ -5837,6 +5972,9 @@ rm -f -- "$FLEET_STATE/orchestrator.crons"
 rm -f -- "$FLEET_STATE/cron-prompts-1205.json" "$FLEET_STATE/.cron-prompts-added" "$work/sc-unit"
 check "#582: with no cron file and no watcher unit, the run names the fix (fleet install)" \
   "$(hres "$op_new" | grep -c '^failed: no fleet-watch.service unit: run fleet install') $(hres "$op_new" | grep -c cron-prompts)" "1 0"
+check "#1048: and the fleet log names that step, not only how many failed" \
+  "$(jq -r 'select(.event == "fleet.handoff.step_failed") | [.level, .why] | join(" ")' "$FLEET_LOG" | tail -1)" \
+  "WARN no fleet-watch.service unit: run fleet install, then fleet handoff --resume again"
 t kill-window -t "$op_new"; t kill-window -t "$hw_run"; t kill-window -t "$hw_lim"
 rm -f -- "$FLEET_STATE/handoff.json" "$FLEET_STATE/orchestrator."* "$FLEET_STATE/cap.conf" "$FLEET_STATE/schedule.json" "$FLEET_STATE/.cron-prompts-ids" "$FLEET_STATE/task-cp42.src" "$FLEET_STATE/task-done-a.src" "$KLEPSYDRA_DIR/fleet/$NS.json" "$KLEPSYDRA_DIR/fleet/$OS.json" "$KLEPSYDRA_DIR/fleet/33333333-2222-4333-8444-000000000001.json"
 : >"$REGISTRY"
@@ -5999,8 +6137,63 @@ wl_o=$(pane wlorch "$rot_idle"); wl_w=$(pane wlwork '{"above":["⏺ working"],"b
 printf '%s\n' "$wl_o" >"$FLEET_STATE/orchestrator.pane"
 printf '%s\tkv-larger\t/b.src\n' "$wl_w" >"$REGISTRY"
 mkdir -p "$FLEET_STATE/ci"; : >"$FLEET_STATE/ci/alerts.jsonl"; echo 0 >"$FLEET_STATE/ci/alerts.seen"
-ASK_OPTS=-n ASK_LOCK="$FLEET_STATE/.schedule-tick.lock" PATH="$work/askbin:$PATH" FLEET_WATCH_IDLE_S=0 FLEET_WATCH_TICK_S=1 bash "$here/watch-loop.sh" 2>/dev/null &
-wl=$!
+# A tmux for the watcher (#1059): a pane named in wl-dies-before goes just before its screen is read,
+# one in wl-dies-after just after a screen with no done line was, the two gaps a crash can fall in once
+# it was reported. The screen of one in wl-blank reads empty, and no list comes while wl-nolist is there.
+# One in wl-dies-told goes right after the look that finds it idle, and one in wl-works-told shows the
+# state in wl-next (its mark: next) before that look returns: a look of a watch that logged it is watching
+# it, since a new watch looks at each pane once before that. The loop's first own look at one in
+# wl-blank-told reads empty, once. Those in wl-dies-two go together, just before watch-panes lists them.
+# The one in wl-dies-seen goes once the loop said the agents changed, before it lists them again. Each
+# look a file changed leaves a line in wl-met.
+mkdir -p "$work/wlbin"
+cat >"$work/wlbin/tmux" <<EOF
+#!/usr/bin/env bash
+real=$(command -v tmux)
+pane=\${!#}
+by=\$(tr '\\0' ' ' <"/proc/\$PPID/cmdline")
+named() { [[ " \$* " == *" capture-pane "* && \$pane == "\$(cat "$work/wl-\$when" 2>/dev/null)" ]]; }
+met() { echo "\$1" >>"$work/wl-met"; }
+if [[ " \$* " == *" list-panes "* ]]; then
+  if [[ -e "$work/wl-nolist" ]]; then [[ \$by == *watch-loop.sh* ]] && met nolist; exit 1; fi
+  [[ \$by == *watch-loop.sh* ]] && met look
+  if read -r p n 2>/dev/null <"$work/wl-dies-seen" && tail -n "+\$n" "$FLEET_LOG" | grep -q "the agents changed"; then
+    "\$real" "\$1" "\$2" kill-pane -t "\$p"; rm -f -- "$work/wl-dies-seen"; met seen
+  fi
+  if [[ \$by == *watch-panes.sh* ]] && mv -- "$work/wl-dies-two" "$work/wl-two" 2>/dev/null; then
+    for p in \$(cat "$work/wl-two"); do "\$real" "\$1" "\$2" kill-pane -t "\$p"; done; met two
+  fi
+fi
+when=blank; if named "\$@"; then met blank; exit 0; fi
+if [[ \$by == *watch-loop.sh* ]]; then
+  when=blank-told; if named "\$@"; then rm -f -- "$work/wl-blank-told"; met blank-told; exit 0; fi
+else
+  for when in dies-told works-told; do
+    named "\$@" || continue
+    out=\$("\$real" "\$@")
+    if [[ \$out == *"done 1"* ]] && grep '"watching"' "$FLEET_LOG" | tail -1 | grep -qw -- "\$pane"; then
+      if [[ \$when == dies-told ]]; then "\$real" "\$1" "\$2" kill-pane -t "\$pane"; else
+        mv -f -- "$work/wl-next" "$work/wlnext.json"
+        for _ in {1..200}; do read -r got 2>/dev/null <"$work/wlnext.json.drawn"; [[ \$got == next ]] && break; sleep 0.05; done
+      fi
+      rm -f -- "$work/wl-\$when"; met "\$when"
+    fi
+    printf '%s\n' "\$out"; exit 0
+  done
+fi
+when=dies-before; if named "\$@"; then "\$real" "\$1" "\$2" kill-pane -t "\$pane"; fi
+when=dies-after
+if named "\$@"; then
+  out=\$("\$real" "\$@"); rc=\$?
+  [[ \$out == *"done 1"* ]] || "\$real" "\$1" "\$2" kill-pane -t "\$pane"
+  printf '%s\n' "\$out"
+  exit "\$rc"
+fi
+exec "\$real" "\$@"
+EOF
+chmod +x "$work/wlbin/tmux"
+ASK_OPTS=-n ASK_LOCK="$FLEET_STATE/.schedule-tick.lock" PATH="$work/wlbin:$work/askbin:$PATH" FLEET_WATCH_IDLE_S=0 FLEET_WATCH_TICK_S=1 bash "$here/watch-loop.sh" 2>"$work/wl.err" &
+wl=$! wl_fails=$fail
 sleep 1
 printf '%s\n' '{"wake": true, "kind": "red", "repo": "klepsydra", "branch": "main", "text": "CI Pipeline failed", "run_id": 1}' >>"$FLEET_STATE/ci/alerts.jsonl"
 until_in "$work/wlorch.log" "SUBMIT fleet-watch: CI RED klepsydra main" 30
@@ -6062,10 +6255,125 @@ t kill-window -t "$wl_i"
 until_in "$work/wlorch2.log" "SUBMIT fleet-watch: GONE $wl_i (idle-one)" 30
 check "#558 (review 2): an agent reported idle that then crashes still wakes him GONE" \
   "$(grep -c "^SUBMIT fleet-watch: GONE $wl_i (idle-one)" "$work/wlorch2.log")" "1"
+wl_idle() { # NAME DIGIT [FILE]: a registered agent he was told is idle, in wl_i, its card in WC4; its pane in FILE first
+  state wlorch2 "$rot_idle"
+  wl_i=$(pane "wl$1" '{"above":["⏺ Done. done 11:41 AM"]}'); settle
+  WC4=44444444-2222-4333-8444-00000000001$2
+  jq -cn --arg p "$wl_i" '{v: 1, ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$WC4.json"
+  [[ -z ${3:-} ]] || printf '%s\n' "$wl_i" >"$work/$3"
+  printf '%s\t%s-one\t/i.src\t%s\n' "$wl_i" "$1" "$WC4" >>"$REGISTRY"
+  until_in "$work/wlorch2.log" "SUBMIT fleet-watch: IDLE $wl_i ($1-one)" 40
+  state wlorch2 "$rot_idle"
+}
+: >"$work/wl-met"
+wl_met() { # WORD TIMES: waits for that many looks; else a failed check, since what follows shows nothing
+  local i
+  for i in $(seq 300); do (( $(grep -cx -- "$1" "$work/wl-met") >= $2 )) && return 0; sleep 0.1; done
+  check "#1059: the stand-in tmux met $1" "not $2 times in 30 s" yes
+}
+# Ten of the loop's own lists are more than two of its looks.
+wl_looks() { local n; n=$(grep -cx look "$work/wl-met"); wl_met look "$((n + 10))"; }
+wl_said() { grep -c "^SUBMIT fleet-watch: $1 $2 " "$work/wlorch2.log"; } # KIND PANE: how often he was told
+for wl_when in before after; do
+  wl_idle "$wl_when" "${#wl_when}"
+  printf '%s\n' "$wl_i" >"$work/wl-dies.new"; mv -f -- "$work/wl-dies.new" "$work/wl-dies-$wl_when"
+  # Only a screen at work again drops a pane from the reported list while it still lives.
+  [[ $wl_when == before ]] || state wlafter '{"above":["⏺ working again"],"busy":true}'
+  until_in "$work/wlorch2.log" "SUBMIT fleet-watch: GONE $wl_i ($wl_when-one)" 30; sleep 2
+  check "#1059: a reported agent that crashes $wl_when the watcher reads its screen wakes him GONE, once" \
+    "$(wl_said GONE "$wl_i")" "1"
+  rm -f -- "$work/wl-dies-$wl_when" "$KLEPSYDRA_DIR/fleet/$WC4.json"
+done
+wl_idle blank 1
+printf '%s\n' "$wl_i" >"$work/wl-blank"; wl_met blank 2; rm -f -- "$work/wl-blank"; sleep 3
+check "#1059: a reported agent whose screen reads empty for a moment is not told twice" \
+  "$(wl_said IDLE "$wl_i") $(wl_said GONE "$wl_i")" "1 0"
+# Twenty of the loop's own asks are more than two of its looks.
+: >"$work/wl-nolist"; wl_met nolist 20; rm -f -- "$work/wl-nolist"; sleep 3
+check "#1059: nor is one while tmux lists no panes, and no one is called GONE" \
+  "$(wl_said IDLE "$wl_i") $(grep -c '^SUBMIT fleet-watch: GONE' "$work/wlorch2.log")" "1 4"
+state wlorch2 "$rot_idle"
+t kill-window -t "$wl_i"
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: GONE $wl_i (blank-one)" 30
+check "#1059: and its crash after both still wakes him" "$(wl_said GONE "$wl_i")" "1"
+rm -f -- "$KLEPSYDRA_DIR/fleet/$WC4.json"
+state wlorch2 "$rot_idle"
+wl_c=$(pane wltwo1 '{"above":["⏺ working"],"busy":true}'); wl_e=$(pane wltwo2 '{"above":["⏺ working"],"busy":true}'); settle
+jq -cn --arg p "$wl_c" '{v: 1, ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$WC1.json"
+jq -cn --arg p "$wl_e" '{v: 1, ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$WC2.json"
+sed -i '/crash-one\|ended-one/d' "$REGISTRY"
+printf '%s\ttwo-a\t/c.src\t%s\n%s\ttwo-b\t/e.src\t%s\n' "$wl_c" "$WC1" "$wl_e" "$WC2" >>"$REGISTRY"
+until_in "$FLEET_LOG" "watching.*$wl_c $wl_e" 30
+printf '%s %s\n' "$wl_c" "$wl_e" >"$work/wl-dies.new"; mv -f -- "$work/wl-dies.new" "$work/wl-dies-two"; wl_met two 1
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: GONE $wl_c (two-a)" 30; state wlorch2 "$rot_idle"
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: GONE $wl_e (two-b)" 30; sleep 2
+check "#1059: two agents that crash at once each wake him GONE, once" "$(wl_said GONE "$wl_c") $(wl_said GONE "$wl_e")" "1 1"
+wl_idle told 2 wl-dies-told; wl_met dies-told 1
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: GONE $wl_i (told-one)" 30; state wlorch2 "$rot_idle"; sleep 3
+check "#1059: an agent that crashes as it is reported idle wakes him GONE, once" \
+  "$(wl_said IDLE "$wl_i") $(wl_said GONE "$wl_i")" "1 1"
+rm -f -- "$KLEPSYDRA_DIR/fleet/$WC4.json"
+wl_idle unread 3 wl-blank-told; wl_met blank-told 1; sleep 3
+check "#1059: one whose screen reads empty as it is reported is not told twice" \
+  "$(wl_said IDLE "$wl_i") $(wl_said GONE "$wl_i")" "1 0"
+state wlunread '{"above":["⏺ Done. done 11:52 AM"]}'
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: IDLE $wl_i (unread-one) done 11:52 AM" 30
+check "#1059: and its next finish still wakes him" "$(wl_said IDLE "$wl_i")" "2"
+state wlorch2 "$rot_idle"
+state wlunread '{"above":["⏺ Done. done 11:52 AM","  ⎿  You'"'"'ve hit your session limit · resets 1:10pm (America/New_York)","",""]}'
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: LIMIT $wl_i (unread-one) resets 1:10pm" 30; state wlorch2 "$rot_idle"; sleep 3
+check "#1059: an idle agent whose next turn stops at a limit between two looks wakes him LIMIT, once" "$(wl_said LIMIT "$wl_i")" "1"
+state wlunread '{"above":["  ⎿  You'"'"'ve hit your session limit · resets 1:10pm (America/New_York)","",""]}'; wl_looks
+check "#1059: and stays reported while the limit lasts, its done line scrolled away" \
+  "$(wl_said LIMIT "$wl_i") $(grep -c "^$wl_i"$'\t.*\tLIMIT$' "$FLEET_STATE/watch-reported")" "1 1"
+rm -f -- "$KLEPSYDRA_DIR/fleet/$WC4.json"
+printf '%s' '{"mark":"next","above":["⏺ Done. done 11:47 AM"]}' >"$work/wl-next"
+wl_idle next 4 wl-works-told; wl_met works-told 1
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: IDLE $wl_i (next-one) done 11:47 AM" 30
+check "#1059: a finish between the look that found it idle and the wake is told too" \
+  "$(grep -c "^SUBMIT fleet-watch: IDLE $wl_i (next-one) done 11:4[17] AM" "$work/wlorch2.log")" "2"
+rm -f -- "$KLEPSYDRA_DIR/fleet/$WC4.json"
+state wlorch2 "$rot_idle"; sleep 3 # the set is at rest, so the next change of it is the new agent
+wl_i=$(pane wlseen '{"above":["⏺ working"],"busy":true}'); settle
+jq -cn --arg p "$wl_i" '{v: 1, ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$WC4.json"
+printf '%s %s\n' "$wl_i" "$(( $(wc -l <"$FLEET_LOG") + 1 ))" >"$work/wl-dies.new"; mv -f -- "$work/wl-dies.new" "$work/wl-dies-seen"
+printf '%s\tseen-one\t/i.src\t%s\n' "$wl_i" "$WC4" >>"$REGISTRY"
+wl_met seen 1; until_in "$work/wlorch2.log" "SUBMIT fleet-watch: GONE $wl_i (seen-one)" 30; state wlorch2 "$rot_idle"; sleep 3
+check "#1059: a new agent that goes before its first watch starts wakes him GONE, once" "$(wl_said GONE "$wl_i")" "1"
+rm -f -- "$KLEPSYDRA_DIR/fleet/$WC4.json"
+wl_idle dead 5
+printf '%s\n' "$wl_i" >"$FLEET_STATE/orchestrator.pane"; wl_looks; printf '%s\n' "$wl_o2" >"$FLEET_STATE/orchestrator.pane"; wl_looks; sleep 2
+check "#1059: a reported agent that was the orchestrator for a while is not told twice" "$(wl_said IDLE "$wl_i")" "1"
+t set -p -t "$wl_i" remain-on-exit failed
+kill -9 "$(t display-message -p -t "$wl_i" '#{pane_pid}')"
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: DEAD $wl_i (dead-one)" 30; state wlorch2 "$rot_idle"; sleep 3
+check "#1059: a reported agent that dies in its open pane wakes him DEAD, once" "$(wl_said DEAD "$wl_i")" "1"
+rm -f -- "$KLEPSYDRA_DIR/fleet/$WC4.json"; t kill-window -t "$wl_i"
+wl_i=$(pane wlmid '{"above":["⏺ working"],"busy":true}'); settle
+t set -p -t "$wl_i" remain-on-exit failed
+printf '%s\tmid-one\t/i.src\t%s\n' "$wl_i" "$WC4" >>"$REGISTRY"; until_in "$FLEET_LOG" "watching.*$wl_i" 30
+kill -9 "$(t display-message -p -t "$wl_i" '#{pane_pid}')"
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: DEAD $wl_i (mid-one)" 30; state wlorch2 "$rot_idle"; sleep 5
+check "#1059: one that dies in its turn, its screen still at work, wakes him DEAD, once" "$(wl_said DEAD "$wl_i")" "1"
+printf '%s' '{"above":["⏺ Done. done 11:55 AM"]}' >"$work/wlmid.json"
+t respawn-pane -t "$wl_i" "python3 -I $fake $work/wlmid.json $work/wlmid.log"
+until_in "$work/wlorch2.log" "SUBMIT fleet-watch: IDLE $wl_i (mid-one) done 11:55 AM" 30; state wlorch2 "$rot_idle"
+check "#1059: started again in that pane, its next finish wakes him" "$(wl_said IDLE "$wl_i")" "1"
+kill -9 "$(t display-message -p -t "$wl_i" '#{pane_pid}')"
+for _ in $(seq 300); do (( $(wl_said DEAD "$wl_i") >= 2 )) && break; sleep 0.1; done; state wlorch2 "$rot_idle"; sleep 3
+check "#1059: and its next death, once" "$(wl_said DEAD "$wl_i")" "2"
+t respawn-pane -t "$wl_i" "bash --norc -i"; t send-keys -t "$wl_i" "sleep 3; clear; sleep 3" Enter; wl_looks; sleep 8; state wlorch2 "$rot_idle"; sleep 2
+check "#1059: commands in a shell opened there are not its return" "$(wl_said DEAD "$wl_i")" "2"
+t kill-window -t "$wl_i"
+(( fail > wl_fails )) && { echo "  the watcher's own log, for the failures above:"; tail -n 60 -- "$FLEET_LOG" "$work/wl.err" | cut -c1-300; }
 rm -f -- "$KLEPSYDRA_DIR/fleet/$WC1.json" "$KLEPSYDRA_DIR/fleet/$WC2.json" "$KLEPSYDRA_DIR/fleet/$WC3.json"
+# This suite's own: a live fleet's watch-panes.sh %57 matches %5 too (#937).
+wl_watchers() { for p in $(pgrep -f "watch-panes.sh .*$wl_w"); do grep -qzx "FLEET_STATE=$FLEET_STATE" "/proc/$p/environ" 2>/dev/null && echo "$p"; done | grep -c .; }
+state wlwork '{"above":["⏺ working"],"busy":true}' # watched again, so there is one to leave behind
+for _ in $(seq 300); do [[ $(wl_watchers) == 0 ]] || break; sleep 0.1; done
+wl_before=$(wl_watchers)
 kill "$wl" 2>/dev/null; wait "$wl" 2>/dev/null
-check "#558: a TERM (systemd's stop) leaves no watch-panes behind" \
-  "$(sleep 1; for p in $(pgrep -f "watch-panes.sh $wl_w"); do grep -qzx "FLEET_STATE=$FLEET_STATE" "/proc/$p/environ" 2>/dev/null && echo "$p"; done | grep -c .)" "0" # this suite's own: a live fleet's watch-panes.sh %57 matches %5 too (#937)
+check "#558: a TERM (systemd's stop) leaves no watch-panes behind" "$((wl_before > 0)) $(for _ in $(seq 100); do [[ $(wl_watchers) == 0 ]] && break; sleep 0.1; done; wl_watchers)" "1 0"
 wl_s=$(pane wlsince '{"above":["⏺ Done. done 11:50 AM"]}'); settle
 printf '%s %s\n' "$wl_s" "$(( $(date +%s) - 100 ))" >"$work/wsince"
 check "#558: the idle time carried over a restart of the watch counts (no fresh 30 min wait)" \
@@ -7502,40 +7810,72 @@ check "#310 review 1: the orchestrator's claude drops a mark inherited from its 
 
 echo "fleet voices: keryx follows the saved mode, live (#273)"
 # Stub keryx installs laid out as the plugin's (bin/ beside src/keryx), keeping
-# their settings where keryx does and recording each call; keryx-old predates
-# speak_only (0.11.0), keryx-flaky refuses speak-only once.
+# their settings where keryx does, answering status as 0.14.0 does (a config it
+# cannot read is off, and named) and recording each other call; keryx-old
+# predates speak_only (0.11.0), keryx-flaky refuses speak-only once, keryx-idle
+# says yes to everything and does nothing, keryx-lingers is off but does not stop
+# at the first try, keryx-mute never sets speak_only, keryx-stuck never returns from
+# what it sets, keryx-leaves leaves a process behind, as its daemon is, keryx-unsure
+# is off but says it may not be.
 mkdir -p "$work/xdg/keryx"
-stub_keryx() { # DIR [old|flaky]
+stub_keryx() { # DIR [old|flaky|idle|lingers|mute|stuck|leaves|unsure]
   mkdir -p "$1/bin" "$1/src/keryx"
   if [[ ${2:-} == old ]]; then echo 'COMMANDS = ("on", "off")' >"$1/src/keryx/__main__.py"; else echo 'COMMANDS = ("on", "off", "speak-only")' >"$1/src/keryx/__main__.py"; fi
   cat >"$1/bin/keryx" <<EOF
 #!/usr/bin/env bash
 c=\${XDG_CONFIG_HOME}/keryx/config.json
-[[ -s \$c ]] || echo '{}' >"\$c"
-printf '%s\\n' "\$*" >>"\${XDG_CONFIG_HOME}/keryx/calls"
 mode=${2:-}
+broken() { # what is wrong with the file; "unreadable" when there is nothing in it to keep
+  [[ -e \$c || -L \$c ]] || return
+  { [[ -f \$c ]] && jq -es 'length == 1 and (.[0] | type) == "object"' "\$c" >/dev/null 2>&1; } || { echo unreadable; return; }
+  jq -r '(if .enabled | type == "boolean" or . == null then empty else "\\"enabled\\" is not true or false" end),
+    (if .speed | type == "number" or . == null then empty else "\\"speed\\" is not a number" end)' "\$c"
+}
+p=\$(broken)
+if [[ \$1 == status ]]; then
+  held='{}'; [[ -e \$c && \$p != unreadable ]] && held=\$(cat "\$c")
+  tr '\\0' ' ' </proc/\$PPID/cmdline >"$1/asked-by"
+  runs="not running"; [[ -e $1/daemon ]] && runs="running, but not answering"
+  jq --arg p "\$p" --arg env "\${KERYX_ENABLED:-}" --arg only "\${KERYX_SPEAK_ONLY:-}" --arg runs "\$runs" '{enabled: (.enabled != false and \$p == "" and \$env != "false"),
+    speak_only: (if \$only != "" then [\$only] elif \$p == "unreadable" then ["(nobody)"] else .speak_only // [] end), daemon: \$runs} + if \$p == "" then {} else {problem: \$p} end' <<<"\$held"
+  printf '\\nok uv: here\\nresult: missing audio-dir\\n'
+  exit 1
+fi
+printf '%s\\n' "\$*" >>"\${XDG_CONFIG_HOME}/keryx/calls"
+[[ \$mode == idle ]] && exit 0
+if [[ \$mode == mute && \$1 == speak-only ]]; then echo "could not write it" >&2; exit 1; fi
+if [[ \$mode == leaves ]]; then sleep 20 >/dev/null 2>&1 & echo \$! >"$1/left"; fi
 if [[ \$1 == speak-only && \$mode == flaky && ! -e $1/failed-once ]]; then : >"$1/failed-once"; exit 1; fi
+if [[ \$p == unreadable ]]; then mv "\$c" "\$c.bad.\$RANDOM"; echo '{"enabled": false}' >"\$c"; fi
+[[ -e \$c ]] || echo '{}' >"\$c"
 case \$1 in
-  on) jq '.enabled = true' "\$c" >"\$c.t" && mv "\$c.t" "\$c" ;;
-  off) jq '.enabled = false' "\$c" >"\$c.t" && mv "\$c.t" "\$c" ;;
+  on) jq '.enabled = true' "\$c" >"\$c.t" && mv "\$c.t" "\$c"
+    p=\$(broken); [[ -z \$p ]] || { echo "keryx stays off: \$p" >&2; exit 1; } ;;
+  off) jq '.enabled = false' "\$c" >"\$c.t" && mv "\$c.t" "\$c"
+    if [[ \$mode == lingers && ! -e $1/daemon ]]; then : >"$1/daemon"; echo "the daemon has not ended" >&2; exit 1; fi
+    rm -f "$1/daemon"
+    [[ \$mode != unsure ]] || { echo "asked nobody" >&2; exit 1; } ;;
   speak-only) shift; if [[ \$1 == --everyone ]]; then jq '.speak_only = []' "\$c" >"\$c.t"; else jq --args '.speak_only = \$ARGS.positional' "\$@" <"\$c" >"\$c.t"; fi && mv "\$c.t" "\$c" ;;
 esac
+[[ \$mode != stuck ]] || exec sleep 60
 EOF
   chmod +x "$1/bin/keryx"
 }
 stub_keryx "$work/kx"; stub_keryx "$work/kxold" old; stub_keryx "$work/kxflaky" flaky
+stub_keryx "$work/kxidle" idle; stub_keryx "$work/kxlingers" lingers
+stub_keryx "$work/kxmute" mute; stub_keryx "$work/kxstuck" stuck; stub_keryx "$work/kxleaves" leaves; stub_keryx "$work/kxunsure" unsure
 kc="$work/xdg/keryx/config.json"; kcalls="$work/xdg/keryx/calls"; orch_rec=$(realpath -m "$FLEET_STATE/orchestrator.session")
 fvk() { local k=$1; shift; : >"$kcalls"; FLEET_KERYX="$k/bin/keryx" bash "$here/fleet" voices "$@" 2>/dev/null; } # KERYX-DIR [ARGS]
 fv() { fvk "$work/kx" "$@"; }
-vreset() { rm -f "$kc" "$KLEPSYDRA_DIR/prefs.json" "$FLEET_STATE/voices.applied" "$FLEET_STATE/voices.failed"; }
+vreset() { rm -rf -- "${kc:?}"; rm -f "$KLEPSYDRA_DIR/prefs.json" "$FLEET_STATE/voices.applied" "$FLEET_STATE/voices.failed"; }
 vreset
 check "#273: with no saved mode, Heph only: keryx speaks only for the orchestrator's session" \
   "$(fv) | $(jq -c '[.enabled // true, .speak_only]' "$kc") $(cat "$FLEET_STATE/voices.applied")" "voices: heph (changed: speak_only) | [true,[\"$orch_rec\"]] heph"
-check "#273: run again, nothing changes and keryx is not called" "$(fv) $(wc -l <"$kcalls")" "voices: heph (keryx already matches) 0"
+check "#273: run again, nothing changes and keryx is only asked" "$(fv) $(wc -l <"$kcalls")" "voices: heph (keryx already matches) 0"
 check "#273: fleet voices off saves the mode and turns keryx off" \
   "$(fv off) | $(jq -r .voices "$KLEPSYDRA_DIR/prefs.json") $(jq -c .enabled "$kc")" "voices: off (changed: enabled) | off false"
-check "#273: Everyone turns it on, first, for every session" \
-  "$(fv everyone) | $(jq -c '[.enabled, .speak_only]' "$kc") $(head -1 "$kcalls")" "voices: everyone (changed: enabled speak_only) | [true,[]] on"
+check "#273: Everyone turns it on for every session" \
+  "$(fv everyone) | $(jq -c '[.enabled, .speak_only]' "$kc")" "voices: everyone (changed: speak_only enabled) | [true,[]]"
 check "#273: each change is logged with the values decided on" \
   "$(jq -r 'select(.message == "voices: keryx set to the saved mode") | "\(.mode) \(.enabled) \(.was_enabled)"' "$FLEET_LOG" | tail -1)" "everyone true false"
 # The service's pass: a mode applies once; AJ's own keryx off between changes stays.
@@ -7552,7 +7892,7 @@ check "#484: fleet voices MODE over a file that reads keeps its other keys" \
   "$(fv off >/dev/null; jq -c '[.voices, .theme]' "$KLEPSYDRA_DIR/prefs.json")" '["off","kourai"]'
 printf '{"voices":"heph","theme":"kourai"}' >"$KLEPSYDRA_DIR/prefs.json"
 check "#273: a changed mode the tray saved applies at the next pass, other prefs kept" \
-  "$(fv --if-changed) | $(jq -c '[.enabled, .speak_only]' "$kc") $(jq -r .theme "$KLEPSYDRA_DIR/prefs.json")" "voices: heph (changed: enabled speak_only) | [true,[\"$orch_rec\"]] kourai"
+  "$(fv --if-changed) | $(jq -c '[.enabled, .speak_only]' "$kc") $(jq -r .theme "$KLEPSYDRA_DIR/prefs.json")" "voices: heph (changed: speak_only enabled) | [true,[\"$orch_rec\"]] kourai"
 check "#273: and --check then says so" "$(fv --check; echo "rc=$?")" $'applied heph\nrc=0'
 "$work/kx/bin/keryx" off
 check "#273 verify: --check names keryx turned off by hand since, still ok" "$(fv --check; echo "rc=$?")" $'applied heph; keryx is off now (turned off by hand?)\nrc=0'
@@ -7633,10 +7973,137 @@ check "#273 review: a newer keryx is tried at once" "$(fv --if-changed)" "voices
 vreset
 fvk "$work/kxflaky" >/dev/null
 check "#273 review: a passing failure is not taken for an old keryx, and is not recorded as applied" \
-  "$(cut -d' ' -f3 "$FLEET_STATE/voices.failed") [$(cat "$FLEET_STATE/voices.applied" 2>/dev/null)]" "other []"
+  "$(head -1 "$FLEET_STATE/voices.failed" | cut -d' ' -f3) [$(cat "$FLEET_STATE/voices.applied" 2>/dev/null)]" "other []"
 check "#273 review: the service waits before trying again" "$(fvk "$work/kxflaky" --if-changed; wc -l <"$kcalls")" "0"
 sed -i 's/^heph [0-9]* other /heph 1000 other /' "$FLEET_STATE/voices.failed"
 check "#273 review: then tries again, and succeeds" "$(fvk "$work/kxflaky" --if-changed)" "voices: heph (changed: speak_only)"
+# #1166: a config keryx cannot read is off. Each kind, before each mode: keryx is
+# set and holds the mode; a pipe never holds the run up.
+broken_config() { # KIND
+  vreset
+  case $1 in
+    folder) mkdir "$kc" ;; pipe) mkfifo "$kc" ;; "dead link") ln -s "$kc.gone" "$kc" ;;
+    "not UTF-8") printf '\xff\xfe\x00' >"$kc" ;; *) printf '%s' "$1" >"$kc" ;;
+  esac
+}
+fv8() { FLEET_KERYX="$work/kx/bin/keryx" timeout 20 bash "$here/fleet" voices "$@" 2>&1; }
+for kind in '{"enabled": tr' '[1]' '' 'not UTF-8' folder pipe 'dead link' '{"enabled": "no"}' "{\"enabled\": \"no\", \"speak_only\": [\"$orch_rec\"]}"; do
+  got=""
+  for m in heph everyone off; do
+    broken_config "$kind"
+    fv8 "$m" >/dev/null; got+="$? $(cat "$FLEET_STATE/voices.applied" 2>/dev/null) $(timeout 5 jq -c '[.enabled, (.speak_only // [] | length)]' "$kc") "
+  done
+  check "#1166: over a broken config (${kind:-empty}) each mode is really set" \
+    "${got/off \[false,1]/off [false,0]}" "0 heph [true,1] 0 everyone [true,0] 0 off [false,0] "
+done
+# A setting of the wrong type is the owner's to fix: keryx stays off, and that is said.
+vreset; echo '{"speed": "fast"}' >"$kc"; : >"$FLEET_LOG"
+stays="keryx is still off, so nobody speaks: \"speed\" is not a number"
+check "#1166: keryx still off is a failure, said and never recorded as applied" \
+  "$(fv8 heph | grep '^error:'; echo "[$(cat "$FLEET_STATE/voices.applied" 2>/dev/null)]")" "error: voices: heph not fully applied: $stays"$'\n[]'
+check "#1166: and logged, and given by --check" \
+  "$(jq -r 'select(.level == "ERROR") | .why' "$FLEET_LOG") | $(fv8 --check; echo "rc=$?")" "$stays | heph not applied (last applied: none): $stays"$'\nrc=1'
+check "#1166: the service still waits before it tries again" "$(fv --if-changed; wc -l <"$kcalls")" "0"
+echo '{}' >"$kc"; fv heph >/dev/null
+check "#1166: once it is right, the failure is forgotten" "$(cat "$FLEET_STATE/voices.applied") $(ls "$FLEET_STATE/voices.failed" 2>/dev/null)" "heph "
+printf '{"enabled": tr' >"$kc"
+check "#1166: --check of a mode applied before the config broke says keryx is off" \
+  "$(fv8 --check; echo "rc=$?")" "heph was applied, but keryx is off now: unreadable (fleet voices heph turns it on, or says what to fix)"$'\nrc=1'
+vreset; echo '{"enabled": false}' >"$kc"
+check "#1166: a keryx that says yes and stays off is a failure" \
+  "$(fvk "$work/kxidle" heph; echo "rc=$? [$(cat "$FLEET_STATE/voices.applied" 2>/dev/null)] $(sed -n 2p "$FLEET_STATE/voices.failed")")" "rc=1 [] keryx is still off, so nobody speaks"
+vreset; echo '{"speak_only": ["/x"]}' >"$kc"
+check "#1166: so is one that keeps other speakers" \
+  "$(fvk "$work/kxidle" heph; echo "rc=$? $(sed -n 2p "$FLEET_STATE/voices.failed")")" "rc=1 keryx is on, but not for the sessions this mode names"
+vreset; echo '{}' >"$kc"
+check "#1166: so is one that does not stop" \
+  "$(fvk "$work/kxlingers" off; echo "rc=$? $(sed -n 2p "$FLEET_STATE/voices.failed")")" "rc=1 keryx is set to off, but did not stop: the daemon has not ended"
+off_failed() { jq -r '.off_failed // "none"' "$KLEPSYDRA_DIR/keryx-paths.json"; }
+check "#1176 review 2: Settings is told why, and a service pass that waits leaves it told" \
+  "$(off_failed) $(fvk "$work/kxlingers" --if-changed; off_failed)" \
+  "keryx is set to off, but did not stop: the daemon has not ended keryx is set to off, but did not stop: the daemon has not ended"
+check "#1176 review: and tried again, it is not taken for stopped while its daemon runs" \
+  "$(fvk "$work/kxlingers" off) $(cat "$kcalls") $(ls "$work/kxlingers/daemon" 2>/dev/null)" "voices: off (changed: enabled) off "
+check "#1176 review 2: and once it has stopped, Settings is told of nothing" "$(off_failed)" "none"
+vreset; echo '{}' >"$kc"
+check "#1176 review 2: an off that does nothing is a failure" \
+  "$(fvk "$work/kxidle" off; echo "rc=$? [$(cat "$FLEET_STATE/voices.applied" 2>/dev/null)] $(off_failed)")" "rc=1 [] keryx is still on"
+echo '{"enabled": false}' >"$kc"; : >"$work/kxidle/daemon"
+check "#1176 review 2: so is one that leaves the daemon running, though it says yes" \
+  "$(fvk "$work/kxidle" off; echo "rc=$? $(off_failed)")" "rc=1 keryx is set to off, but did not stop"
+rm -f "$work/kxidle/daemon"; echo '{}' >"$kc"
+check "#1176 review 2: and one that says it may not have stopped" \
+  "$(fvk "$work/kxunsure" off; echo "rc=$? $(off_failed)")" "rc=1 keryx is set to off, but did not stop: asked nobody"
+echo '{"speed": "fast", "enabled": false}' >"$kc"
+check "#1176 review 2: another mode that fails says nothing of it" "$(fv heph; echo "rc=$? $(off_failed)")" "rc=1 keryx is set to off, but did not stop: asked nobody"
+echo '{}' >"$kc"
+printf '{"heph":"stale"}\n' >"$kp"
+(flock 9; sleep 1; printf '{"heph":"stale","off_failed":"told meanwhile"}\n' >"$kp") 9>>"$FLEET_STATE/keryx-paths.lock" &
+sleep 0.3; fv --if-changed >/dev/null; wait "$!"
+check "#1176 review 2: two runs that write at once keep it" "$(jq -r .heph "$kp") $(off_failed)" "$orch_rec told meanwhile"
+check "#1176 review 2: one that is set ends it" "$(fv heph; off_failed)" $'voices: heph (changed: speak_only)\nnone'
+# --check: what it was not told, or what still runs, is never plain "applied".
+check "#1176 review 2: --check says when keryx gives no answer" \
+  "$(fvk "$work/kxfail" --check; echo "rc=$?")" $'applied heph; keryx did not say whether it is on now\nrc=0'
+check "#1176 review 2: and when no keryx is installed any more, which Settings is told too" \
+  "$(FLEET_KERYX="$work/no-keryx" bash "$here/fleet" voices --if-changed 2>&1; jq -c .missing "$KLEPSYDRA_DIR/keryx-paths.json"; FLEET_KERYX="$work/no-keryx" bash "$here/fleet" voices --check; fv --if-changed; jq -c .missing "$KLEPSYDRA_DIR/keryx-paths.json")" \
+  $'true\napplied heph; keryx is not installed now\nnull'
+"$work/kx/bin/keryx" off; : >"$work/kx/daemon"
+lives="keryx is set to off, but still runs and may speak (keryx off stops it)"
+check "#1176 review 2: --check says when keryx, turned off by hand, still runs" "$(fv --check; echo "rc=$?")" "applied heph; $lives"$'\nrc=1'
+fv off >/dev/null; : >"$work/kx/daemon"
+check "#1176 review 2: and after Off too" "$(fv --check; echo "rc=$?")" "applied off; $lives"$'\nrc=1'
+rm -f "$work/kx/daemon"; echo '{"speed": "fast", "enabled": false}' >"$kc"
+check "#1176 review 2: Off over a setting keryx cannot read is off all the same" "$(fv --check; echo "rc=$?")" $'applied off\nrc=0'
+# A mode applied before says nothing of keryx once a run has begun to change it:
+# one that fails, or is killed, is not applied, whichever mode it was for.
+vreset; fv heph >/dev/null; printf '{"enabled": tr' >"$kc"
+check "#1176 review: a mode set again that fails is no longer applied, and nobody speaks meanwhile" \
+  "$(fvk "$work/kxmute" heph; echo "rc=$? [$(cat "$FLEET_STATE/voices.applied" 2>/dev/null)] $("$work/kxmute/bin/keryx" status | jq -nc 'input | .enabled')"; fv --check; echo "rc=$?")" \
+  $'rc=1 [] false\nheph not applied (last applied: none): keryx is still off, so nobody speaks: unreadable\nrc=1'
+sed -i 's/^heph [0-9]* other /heph 1000 other /' "$FLEET_STATE/voices.failed"
+check "#1176 review: and the service sets it later" "$(fv --if-changed; fv --check)" $'voices: heph (changed: speak_only enabled)\napplied heph'
+killed_run() { # MODE: a run killed, with all it started, inside its first change
+  : >"$kcalls"
+  FLEET_KERYX="$work/kxstuck/bin/keryx" setsid bash "$here/fleet" voices "$1" >/dev/null 2>&1 &
+  local pid=$!
+  for _ in $(seq 100); do [[ -s $kcalls ]] && break; sleep 0.1; done
+  sleep 0.5; kill -9 -- "-$pid"; wait "$pid" 2>/dev/null
+}
+vreset; fv heph >/dev/null; printf '{"enabled": tr' >"$kc"; killed_run heph
+check "#1176 review: a run killed over a broken config leaves nothing applied, and nobody but the orchestrator speaking" \
+  "$(fv --check; echo "rc=$?") $(jq -c '[.enabled, .speak_only]' "$kc")" $'heph not applied (last applied: none): fleet voices applies it\nrc=1 '"[false,[\"$orch_rec\"]]"
+check "#1176 review: and the service's next pass sets it" "$(fv --if-changed; fv --check)" $'voices: heph (changed: enabled)\napplied heph'
+vreset; echo '{}' >"$kc"; killed_run off
+check "#1176 review 2: an Off killed is not shown as off" "$(jq -c .enabled "$kc") $(off_failed)" "false fleet voices has not finished turning it off"
+check "#1176 review 2: until the service's next pass finds it is" "$(fv --if-changed; off_failed)" $'voices: off (keryx already matches)\nnone'
+fv heph >/dev/null; killed_run everyone; printf '{"voices":"heph"}' >"$KLEPSYDRA_DIR/prefs.json"
+check "#1176 review: a run for another mode, killed, and the old mode chosen again: set again, not taken as applied" \
+  "$(jq -c .speak_only "$kc") $(fv --if-changed) $(jq -c .speak_only "$kc")" "[] voices: heph (changed: speak_only) [\"$orch_rec\"]"
+# keryx changed by hand since: --check says so.
+"$work/kx/bin/keryx" speak-only --everyone
+check "#1176 review: --check says when others may speak too" "$(fv --check; echo "rc=$?")" \
+  $'heph was applied, but keryx now speaks for other sessions than this mode names (fleet voices heph sets it right)\nrc=1'
+fv off >/dev/null; "$work/kx/bin/keryx" on
+check "#1176 review: --check names keryx turned on by hand since, still ok" "$(fv --check; echo "rc=$?")" $'applied off; keryx is on now (turned on by hand?)\nrc=0'
+check "#1176 review: --check waits 10 s for keryx at most, a change longer" \
+  "$(cut -d' ' -f1,2 "$work/kx/asked-by") $(fv heph >/dev/null; cut -d' ' -f1,2 "$work/kx/asked-by")" "timeout 10 timeout 120"
+vreset
+check "#1176 review: what keryx leaves running does not hold the lock" \
+  "$(fvk "$work/kxleaves" heph) $(kill -0 "$(cat "$work/kxleaves/left")" && flock -n "$FLEET_STATE/voices.lock" echo free)" "voices: heph (changed: speak_only) free"
+kill "$(cat "$work/kxleaves/left")"
+vreset; echo '{"speak_only":[]}' >"$kc"
+check "#1166: so is one that gives no answer" \
+  "$(fvk "$work/kxfail" heph; echo "rc=$? $(sed -n 2p "$FLEET_STATE/voices.failed")")" "rc=1 keryx did not say whether it is on"
+vreset
+check "#1166: this session's own KERYX_ENABLED=false does not count as keryx off" "$(KERYX_ENABLED=false fv heph)" "voices: heph (changed: speak_only)"
+echo '{}' >"$kc"
+check "#1176 review: nor its KERYX_SPEAK_ONLY as who may speak" \
+  "$(KERYX_SPEAK_ONLY=$orch_rec fv heph) $(jq -c .speak_only "$kc")" "voices: heph (changed: speak_only) [\"$orch_rec\"]"
+XDG_CONFIG_HOME=rel HOME="$work/home" FLEET_KERYX="$work/no-keryx" bash "$here/fleet" voices >/dev/null 2>&1
+kc_win=$(wslpath -w -- "$work/home/.config/keryx/config.json" 2>/dev/null) || kc_win=$work/home/.config/keryx/config.json
+check "#1166: a relative XDG_CONFIG_HOME is ignored, as keryx does" "$(jq -r .config "$kp")" "$kc_win"
+rm -f -- "$kc".bad.*
 # Which keryx: the newest version across both accounts' plugin caches.
 vreset
 stub_keryx "$work/home/.claude/plugins/cache/techne/keryx/0.11.0" old
@@ -8207,6 +8674,49 @@ check "#932 r3: a push that hangs after the rebase times out and counts" \
   "1 reason=push timed out after 5s 1"
 bsync932 1700010009 >/dev/null
 
+# #1048: the reason is the same, what git said is not.
+url932=$(git -C "$work/brief" remote get-url origin)
+printf 'q932-1048\n' >"$work/brief/queue.md"
+: >"$FLEET_LOG"
+for i in 1 2 3 4 5 6; do
+  git -C "$work/brief" remote set-url origin "$work/gone-$(( i / 5 )).git"
+  bsync932 "$((1700010009 + i))" >/dev/null
+done
+git -C "$work/brief" remote set-url origin "$url932"
+bsync932 1700010016 >/dev/null
+check "#1048: the briefing sync logs another cause under the same reason at once, and its count" \
+  "$(jq -r 'select(.target == "fleet::sync-briefing") | select(.reason or .repeated) | [.event, .times // .streak // .failures, (.said // "" | capture("(?<g>gone-.)").g // "")] | map(tostring) | join("|")' "$FLEET_LOG" | paste -sd' ')" \
+  "fleet.briefing.sync_failed|1|gone-0 fleet.briefing.sync_failed|3|gone-0 fleet.log.repeats_ended|4|gone-0 fleet.briefing.sync_failed|5|gone-1 fleet.briefing.sync_recovered|6|"
+# An address that differs at each try is the same cause.
+printf 'q932-1048-ssh\n' >"$work/brief/queue.md"
+: >"$FLEET_LOG"
+git -C "$work/brief" remote set-url origin ssh://nowhere.invalid/x.git
+for i in 1 2 3 4; do
+  said932="Connection reset by 140.82.11$i.4 port 22"
+  (( i < 4 )) || said932="Permission denied (publickey)."
+  printf '#!/usr/bin/env bash\necho "%s" >&2\nexit 255\n' "$said932" >"$work/ssh932"
+  chmod +x "$work/ssh932"
+  GIT_SSH_COMMAND="$work/ssh932" bsync932 "$((1700010020 + i))" >/dev/null
+done
+git -C "$work/brief" remote set-url origin "$url932"
+bsync932 1700010026 >/dev/null
+check "#1048: an address that moves is no other cause, and a refused key is" \
+  "$(jq -r 'select(.target == "fleet::sync-briefing") | select(.reason or .repeated) | [.event, .times // .streak // .failures, (.said // "" | capture("(?<g>reset by|denied)").g // "")] | map(tostring) | join("|")' "$FLEET_LOG" | paste -sd' ')" \
+  "fleet.briefing.sync_failed|1|reset by fleet.briefing.sync_failed|3|reset by fleet.log.repeats_ended|3|reset by fleet.briefing.sync_failed|4|denied fleet.briefing.sync_recovered|4|"
+# A recovery the log lost: the count stays, and the next failure closes it.
+: >"$FLEET_LOG"
+gone932() { printf 'q932-lost-%s\n' "$1" >"$work/brief/queue.md"; git -C "$work/brief" remote set-url origin "$work/gone-0.git"; bsync932 "$1" >/dev/null; }
+gone932 1700010030
+gone932 1700010031
+git -C "$work/brief" remote set-url origin "$url932"
+FLEET_LOG=/proc/none/fleet.log bsync932 1700010032 >/dev/null
+gone932 1700010033
+git -C "$work/brief" remote set-url origin "$url932"
+bsync932 1700010034 >/dev/null
+check "#1048: a recovery the log lost is closed by the next failure" \
+  "$(jq -r 'select(.target == "fleet::sync-briefing") | select(.streak or .times or .failures) | [.event, .times // .streak // .failures] | map(tostring) | join("|")' "$FLEET_LOG" | paste -sd' ')" \
+  "fleet.briefing.sync_failed|1 fleet.log.repeats_ended|2 fleet.briefing.sync_failed|1 fleet.briefing.sync_recovered|1"
+
 # A state file cut off before its last line is no streak.
 printf 'since=1700010000\ncount=3\nalerted=1\nreason=cut off\n' >"$FLEET_STATE/sync-briefing.state"
 check "#932 r3: a state file with no end line is not read as a streak" \
@@ -8348,6 +8858,29 @@ state snd '{"above":["idle"],"input":"AJ is typing","on_submit":"none"}'; settle
 : >"$work/snd.log"
 check "#320: text already in the box is never touched" \
   "$(fsend "$p" "x"; echo "rc=$?") $(grep -c . "$work/snd.log") $(input_text "$(screen "$p")")" $'not-pasted\nrc=1 0 AJ is typing'
+# #1048: a scheduled message is tried each pass; 226 tries of one were 226 lines.
+: >"$FLEET_LOG"
+for i in 1 2 3 4; do fsend "$p" "try me again" >/dev/null; fsend "$p" "another text" >/dev/null; done
+check "#1048: a send that fails over and over is logged once for each text" \
+  "$(jq -r 'select(.level == "WARN") | [.message, .event, .result, .text] | join("|")' "$FLEET_LOG")" \
+  $'message not sent|fleet.send.not_sent|not-pasted|try me again\nmessage not sent|fleet.send.not_sent|not-pasted|another text'
+state snd '{"above":["idle"],"enter_ignore":9,"clear":true,"on_submit":"none"}'; settle
+out=$(fsend "$p" "try me again")
+check "#1048: a new reason is logged at once, after the count of the last one" \
+  "$out $(tail -n +3 "$FLEET_LOG" | jq -r '[.event, .result, .times // 0] | join("|")' | paste -sd' ')" \
+  "held fleet.log.repeats_ended|not-pasted|4 fleet.send.not_sent|held|0"
+state snd '{"above":["idle"],"clear":true,"on_submit":"none"}'; settle
+fsend "$p" "a last one" >/dev/null
+check "#1048: the first message that arrives closes what is open, with its count" \
+  "$(tail -n +5 "$FLEET_LOG" | jq -r '[.event, .text // "", .times // 0] | join("|")' | paste -sd' ')" \
+  "fleet.log.repeats_ended||4 fleet.send.sent||0"
+: >"$FLEET_LOG"; state snd '{"above":["idle"],"input":"AJ is typing","on_submit":"none"}'; settle
+fsend "$p" "same words" >/dev/null; fsend "$p" "same words" >/dev/null
+t respawn-pane -k -t "$p"; state snd '{"above":["idle"],"input":"AJ is typing","on_submit":"none"}'; settle
+fsend "$p" "same words" >/dev/null
+check "#1048: the same pane id with another process in it is a first failure again" \
+  "$(jq -r '[.event, .times // 0] | join("|")' "$FLEET_LOG" | paste -sd' ')" \
+  "fleet.send.not_sent|0 fleet.log.repeats_ended|2 fleet.send.not_sent|0"
 check "#320: stdin as the message" "$(state snd '{"above":["idle"],"clear":true,"on_submit":"none"}'; settle; printf 'from stdin\n' | fsend "$p" -)" "sent"
 # #770 review: fleet schedule's mark is written once a paste begins, never for a send that typed nothing.
 state snd '{"above":["idle"],"input":"AJ is typing","on_submit":"none"}'; settle
@@ -8413,7 +8946,7 @@ wait "$a" "$b"
 check "#325 review 1: two sends at once to one pane both go, one after the other, never glued in the box" \
   "$(cat "$work/snc.a") $(cat "$work/snc.b") $(grep -c '^SUBMIT report [AB] from worker' "$work/snc.log") [$(input_text "$(screen "$p")")]" "sent sent 2 []"
 t kill-window -t "$p"
-check "#325 review 1: no message file is left under send/" "$(find "$FLEET_STATE/send" -type f 2>/dev/null | wc -l)" "0"
+check "#325 review 1: no message file is left under send/" "$(find "$FLEET_STATE/send" -type f -printf '%f ' 2>/dev/null)" ""
 # A send still waiting for the pane's lock after FLEET_SEND_WAIT gives up untyped.
 p=$(pane snl '{"above":["idle"],"on_submit":"none"}'); settle
 exec 8>"$FLEET_STATE/locks/send-${p#%}"
@@ -8608,8 +9141,8 @@ crash; WSOCK=gone-$$ WPROC="$tw/proc" FLEET_STATE=$FLEET_STATE FLEET_SOCK=gone-$
 check "#292 review: a unit with no WSL_DISTRO_NAME says so and launches nothing" \
   "$(cat "$tw/recover.calls" 2>/dev/null || echo none) $(jq -r '.why // empty' "$FLEET_LOG" | grep -c 'no WSL_DISTRO_NAME')" "none 1"
 rm -f -- "$FLEET_STATE/tmux-server" "$FLEET_STATE/tmux-recover.pending"
-check "#292 review / #533 / #661 / #444: install passes WSL_DISTRO_NAME into the watchdog's, the doctor's, the resume pass's, the keepalive's, the schedule's and the pane watcher's (#558) units, the two that recover with an hour to run" \
-  "$(grep -cF 'WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=' "$here/install.sh") $(grep -c '^TimeoutStartSec=3600$' "$here/install.sh")" "6 2"
+check "#292 review / #533 / #661 / #444: install passes WSL_DISTRO_NAME into the watchdog's, the doctor's, the resume pass's, the keepalive's, the schedule's, the pane watcher's (#558) and the daily report's (#621) units, the two that recover with an hour to run" \
+  "$(grep -cF 'WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=' "$here/install.sh") $(grep -c '^TimeoutStartSec=3600$' "$here/install.sh")" "7 2"
 
 echo "the running server reads the installed conf (#292 review)"
 cs="kl-conf-$$" cdir="$work/confdir"; mkdir -p "$cdir"
@@ -8825,37 +9358,37 @@ mkdir -m 700 "$work/wr-own"
 check "#517: unset XDG_RUNTIME_DIR: nothing to wait for" "$(wr -u XDG_RUNTIME_DIR)" "0||none"
 check "#517: a folder of ours: no wait, no line" "$(wr XDG_RUNTIME_DIR="$work/wr-own/")" "0||none"
 out=$(wr XDG_RUNTIME_DIR="$work/wr-late" FLEET_RUNTIME_WAIT=5 FLEET_RUNTIME_TICK=0.1 WR_AT=3 WR_DO="mkdir -m 700 '$work/wr-late'")
-check "#517: a folder made while it waits: one line, then on" "${out%|*}" "0|INFO waiting for the runtime folder before launching dir=$work/wr-late timeout_s=5"
+check "#517: a folder made while it waits: one line, then on" "${out%|*}" "0|INFO waiting for the runtime folder before launching event=fleet.runtime_dir.waiting dir=$work/wr-late timeout_s=5"
 # As soon as it comes: the tick it was made in is the last, and each is the one asked for.
 check "#517: as soon as it comes" "${out##*|}" "3x0.1"
 check "#517: never made: gives up at its timeout with a warning" \
   "$(wr XDG_RUNTIME_DIR="$work/wr-never" FLEET_RUNTIME_WAIT=1 FLEET_RUNTIME_TICK=0.1)" \
-  "1|INFO waiting for the runtime folder before launching dir=$work/wr-never timeout_s=1;WARN the runtime folder did not appear; launching anyway dir=$work/wr-never timeout_s=1|10x0.1"
+  "1|INFO waiting for the runtime folder before launching event=fleet.runtime_dir.waiting dir=$work/wr-never timeout_s=1;WARN the runtime folder did not appear; launching anyway event=fleet.runtime_dir.not_ready dir=$work/wr-never timeout_s=1|10x0.1"
 check "#517: FLEET_RUNTIME_WAIT=0 gives up at once" "$(wr XDG_RUNTIME_DIR="$work/wr-never" FLEET_RUNTIME_WAIT=0)" \
-  "1|WARN the runtime folder did not appear; launching anyway dir=$work/wr-never timeout_s=0|none"
+  "1|WARN the runtime folder did not appear; launching anyway event=fleet.runtime_dir.not_ready dir=$work/wr-never timeout_s=0|none"
 # Waiting cannot make a folder ours: warned at once, whatever the timeout.
 check "#517 N4: a foreign folder is no runtime folder, and no wait" "$(wr XDG_RUNTIME_DIR=/usr FLEET_RUNTIME_WAIT=5)" \
-  "1|WARN the runtime folder is not this user's own; launching anyway dir=/usr|none"
+  "1|WARN the runtime folder is not this user's own; launching anyway event=fleet.runtime_dir.not_ready dir=/usr|none"
 out=$(wr XDG_RUNTIME_DIR="$work/wr-late-link" FLEET_RUNTIME_WAIT=5 FLEET_RUNTIME_TICK=0.1 WR_AT=3 WR_DO="ln -s '$work/wr-own' '$work/wr-late-link'")
 check "#517 N4: one that comes as a symlink ends the wait at once, warned" "${out#*;}" \
-  "WARN the runtime folder is not this user's own; launching anyway dir=$work/wr-late-link|3x0.1"
+  "WARN the runtime folder is not this user's own; launching anyway event=fleet.runtime_dir.not_ready dir=$work/wr-late-link|3x0.1"
 ln -s "$work/wr-own" "$work/wr-link"
 # Where systemd booted, the user manager's socket ends the wait, not the folder.
 mkdir -p "$work/wr-sd" "$work/wr-own/systemd"
 out=$(wr XDG_RUNTIME_DIR="$work/wr-own" FLEET_SYSTEMD_BOOTED="$work/wr-sd" FLEET_RUNTIME_WAIT=5 FLEET_RUNTIME_TICK=0.1 WR_AT=3 \
   WR_DO="python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' '$work/wr-own/systemd/private'")
 check "#517 review: with systemd, the folder alone is not enough: waits for the user manager" "$out" \
-  "0|INFO waiting for the runtime folder before launching dir=$work/wr-own timeout_s=5 user_manager=$work/wr-own/systemd/private|3x0.1"
+  "0|INFO waiting for the runtime folder before launching event=fleet.runtime_dir.waiting dir=$work/wr-own timeout_s=5 user_manager=$work/wr-own/systemd/private|3x0.1"
 rm -f -- "$work/wr-own/systemd/private"
 check "#517 review: and a user manager that never starts is warned about at the timeout" \
   "$(wr XDG_RUNTIME_DIR="$work/wr-own" FLEET_SYSTEMD_BOOTED="$work/wr-sd" FLEET_RUNTIME_WAIT=1 FLEET_RUNTIME_TICK=0.1)" \
-  "1|INFO waiting for the runtime folder before launching dir=$work/wr-own timeout_s=1 user_manager=$work/wr-own/systemd/private;WARN the user manager did not start; launching anyway dir=$work/wr-own timeout_s=1|10x0.1"
+  "1|INFO waiting for the runtime folder before launching event=fleet.runtime_dir.waiting dir=$work/wr-own timeout_s=1 user_manager=$work/wr-own/systemd/private;WARN the user manager did not start; launching anyway event=fleet.runtime_dir.not_ready dir=$work/wr-own timeout_s=1|10x0.1"
 rm -rf -- "${work:?}/wr-own/systemd" "${work:?}/wr-sd"
 check "#517 N4: nor a symlink, even to a folder of ours" "$(wr XDG_RUNTIME_DIR="$work/wr-link" FLEET_RUNTIME_WAIT=5)" \
-  "1|WARN the runtime folder is not this user's own; launching anyway dir=$work/wr-link|none"
+  "1|WARN the runtime folder is not this user's own; launching anyway event=fleet.runtime_dir.not_ready dir=$work/wr-link|none"
 for v in abc 1.5 -3 1234567; do
   check "#517 N1: FLEET_RUNTIME_WAIT=$v is warned about and taken as 180" "$(wr XDG_RUNTIME_DIR="$work/wr-own" FLEET_RUNTIME_WAIT="$v")" \
-    "0|WARN FLEET_RUNTIME_WAIT is not a whole number of seconds; waiting 180 value=$v|none"
+    "0|WARN FLEET_RUNTIME_WAIT is not a whole number of seconds; waiting 180 event=fleet.settings.number_refused value=$v|none"
 done
 check "#517 N1: a leading zero is still seconds" "$(wr XDG_RUNTIME_DIR="$work/wr-own" FLEET_RUNTIME_WAIT=08)" "0||none"
 # #518 N2: the wait runs on the time since boot (/proc/uptime), which a WSL
@@ -8883,6 +9416,7 @@ snap_scratch() {
 }
 run_scratch() {
   env -i PATH="$work/guard:$PATH" HOME="$scratch/home" \
+    TMUX_TMPDIR="$TMUX_TMPDIR" \
     XDG_CONFIG_HOME="$scratch/xdg-cfg" XDG_STATE_HOME="$scratch/xdg-state" \
     XDG_DATA_HOME="$scratch/xdg-data" XDG_RUNTIME_DIR="$scratch/xdg-run" \
     FLEET_STATE="$scratch/state" FLEET_HOOK_DIR="$scratch/hooks" \
@@ -8932,7 +9466,11 @@ FLAG_CASES=(
   "headless-pos|$here/fleet headless flagjob -"
   "prs|$here/fleet prs"
   "prs-json|$here/fleet prs --json"
+  "pr-wait|$here/fleet pr-wait"
   "shots|$here/fleet shots"
+  "tidy|$here/fleet tidy"
+  "tidy-held|$here/fleet tidy held"
+  "tidy-undo|$here/fleet tidy undo"
   "close-why|$here/fleet close --why wrk"
   "log|$here/fleet log"
   "inbox-list|$here/fleet inbox list"

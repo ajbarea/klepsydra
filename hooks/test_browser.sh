@@ -7,6 +7,8 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 script="$here/klepsydra-browser.sh"
 work=$(mktemp -d)
+# shellcheck source=fleet/tests/isolate.sh
+. "$here/../fleet/tests/isolate.sh" && isolate "$work" || exit 2 # never this machine's own fleet
 trap 'rm -rf "$work"' EXIT
 
 pass=0 fail=0
@@ -154,6 +156,7 @@ sessions() { rm -rf -- "${K:?}/fleet"; sess $S1 100 1000; sess $S2 700 7000; ses
 tree; sessions
 bash "$script" --sync
 check "a sync marks each live session whose claude holds a browser open" "$(mark $S1),$(mark $S2)" "open,open"
+check "a written session's file is its owner's alone" "$(stat -c %a "$K/fleet/$S1.json")" "600"
 check "an earlier claude on a reused pid (another start time) died: its mark goes" "$(mark $S3)" "-"
 before=$(stat -c '%i %Y' "$K/fleet/$S1.json"); touch -d @1 "$K/fleet/$S1.json"; before=$(stat -c '%i %Y' "$K/fleet/$S1.json")
 bash "$script" --sync

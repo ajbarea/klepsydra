@@ -8,6 +8,8 @@ unset KERYX_VOICE
 here=$(cd "$(dirname "$0")" && pwd)
 launch="$here/klepsydra-launch.sh"
 work=$(mktemp -d)
+# shellcheck source=fleet/tests/isolate.sh
+. "$here/../fleet/tests/isolate.sh" && isolate "$work" || exit 2 # never this machine's own fleet
 unset KLEPSYDRA_BACKGROUND # a fleet pane's own, never this suite's
 # A headless job's own config folder sets an API key helper, which the
 # launcher refuses: the suite runs on none of its caller's.
@@ -115,7 +117,7 @@ detach_all() {
 echo "new"
 out=$(bash "$launch" new "$work/repos" 2>&1); rc=$?
 check "first: exit 0" "$rc" "0"
-check "first: says where" "$out" "Started a session in $work/repos."
+check "first: a tab that opened needs no words" "$out" ""
 check "first: one window" "$(windows)" "1"
 check "first: one tab" "$(tabs)" "1"
 check "first: the tab attaches by the socket's path" "$(head -1 "$WT_LOG")" \
@@ -175,8 +177,9 @@ check "#440: with no quota answer the launch goes ahead (agy reports a spent quo
 t list-panes -a -F '#{window_id} #{pane_start_command}' | awk -v a="$work/bin/agy" 'index($0, a) { print $1 }' | xargs -r -n1 tmux -L "$sock" kill-window -t
 before=$(windows)
 out=$(bash "$launch" new "$work/repos" agy gemini-3.8-flash-high 2>&1); rc=$?
-check "#323: an agy session starts in a window of its own, said so" "$rc $(( $(windows) - before )) $out" "0 1 Started a locked Antigravity session (gemini-3.8-flash-high) in $work/repos."
+check "#323: an agy session starts in a window of its own" "$rc $(( $(windows) - before )) $out" "0 1 "
 check "#323: on the model asked for" "$(t list-panes -a -F '#{pane_start_command}' | grep -c -- "$work/bin/agy --model gemini-3.8-flash-high")" "1"
+check "#448: it starts with Remote Control on, to be opened from the phone" "$(t list-panes -a -F '#{pane_start_command}' | grep -- "$work/bin/agy" | grep -c -- "--remote-control")" "1"
 # The lock (agy-copilot lanes): every agy session the fleet starts is read-only, no shell, sandboxed.
 sf=$(t list-panes -a -F '#{pane_start_command}' | grep -o -- "--settings [^ ]*" | head -1 | cut -d' ' -f2 | tr -d "'\"")
 check "#323 lock: the session gets --sandbox and a settings file of its own, never AJ's" \
@@ -245,7 +248,7 @@ printf '#!/usr/bin/env bash\nexec sleep 600\n' >"$work/bin/copilot"; chmod +x "$
 export KLEPSYDRA_COPILOT="$work/bin/copilot"
 before=$(windows)
 out=$(bash "$launch" new "$work/repos" copilot 2>&1); rc=$?
-check "#440: a Copilot session starts in a window of its own, on auto when no model is named" "$rc $(( $(windows) - before )) $out" "0 1 Started a locked Copilot session (auto) in $work/repos."
+check "#440: a Copilot session starts in a window of its own, on auto when no model is named, said so: it has no card" "$rc $(( $(windows) - before )) $out" "0 1 Started a locked Copilot session (auto) in $work/repos."
 check "#440: locked as fleet delegate runs it: reads only, no writes, no shell, no built-in MCP" \
   "$(t list-panes -a -F '#{pane_start_command}' | grep -c -- "$work/bin/copilot --model auto --allow-all-tools --available-tools view,grep,glob --deny-tool=write --deny-tool=shell --disable-builtin-mcps --disallow-temp-dir")" "1"
 out=$(bash "$launch" new "$work/repos" copilot gpt-5.6-sol 2>&1); rc=$?
@@ -305,7 +308,7 @@ out=$(KLEPSYDRA_CLAUDE="$work/bin/claude" bash "$launch" new "$work/repos" claud
 check "#440: the default folder's account starts with CLAUDE_CONFIG_DIR unset, no --model when none is named" \
   "$rc $(t list-panes -a -F '#{pane_start_command}' | grep -c -- "env -u CLAUDE_CONFIG_DIR $work/bin/claude\"\$")" "0 1"
 check "#440: both still run on the subscription only (#260)" \
-  "$(t list-panes -a -F '#{pane_start_command}' | grep -- "$work/bin/claude" | grep -c 'env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_PROFILE env ')" "2"
+  "$(t list-panes -a -F '#{pane_start_command}' | grep -- "$work/bin/claude" | grep -c 'env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_PROFILE .* -u HTTPS_PROXY .* env ')" "2"
 before=$(windows)
 out=$(KLEPSYDRA_CLAUDE="$work/bin/claude" bash "$launch" new "$work/repos" claude cccc3333-0000-0000-0000-000000000003 2>&1); rc=$?
 check "#440: an account whose folder holds no login starts nothing" "$rc $(( $(windows) - before )) $(grep -c 'No Claude Code folder here is logged in' <<<"$out")" "1 0 1"

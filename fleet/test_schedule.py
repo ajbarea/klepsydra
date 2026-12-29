@@ -15,6 +15,10 @@ from pathlib import Path
 os.environ["TZ"] = "America/New_York"
 time.tzset()
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "tests"))
+import isolate  # noqa: E402
+
+isolate.here()  # before anything reads a default: never this machine's own fleet
 sys.path.insert(0, str(HERE))
 import schedule  # noqa: E402
 

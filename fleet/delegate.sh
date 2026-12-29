@@ -6,13 +6,16 @@
 #
 #   fleet delegate [--engine auto|agy|copilot] [--kind research|draft|review|ci]
 #                  [--model M] [--dir REPO] [--timeout S] [--notify PANE]
-#                  [--interactive] TASK-FILE
+#                  [--name TEXT] [--interactive] TASK-FILE
 #   (--kind draft is refused while FLEET_REVIEW_CAP free-engine PRs wait for review: fleet prs)
 #   fleet delegate msg ID TEXT     a follow-up to an interactive lane (TEXT - reads stdin)
 #   fleet delegate read ID         the lane's latest answer
 #   fleet delegate stop ID         end the lane, remove its snapshot
-#   fleet delegate ls              the lanes and their state
+#   fleet delegate ls              the lanes, their state and their names
 #
+# --name is what the job is called on its card, in the Timeline and in ls;
+# without it, the first line of the task that holds words. Plain text, cut at
+# about 60 characters.
 # Print mode (default) runs one locked, timed, memory-capped one-shot and prints
 # one line: engine, model, status, path. `auto` falls back to the other engine
 # on a quota, limit or auth failure, or when the engine denied itself a tool, and
@@ -113,6 +116,33 @@ meta_set() { # ID KEY=VALUE...: merge string fields into meta.json
   [[ -f $f ]] || echo '{}' >"$f"
   jq -c "${a[@]}" '. + $ARGS.named' "$f" >"$f.tmp" && mv -f -- "$f.tmp" "$f"
 }
+# A job's name from stdin, as one plain line: the whole text, or with `task` the
+# first line that holds a letter or a digit, without its Markdown marks, past any
+# front matter, comment and code fence (a line is read to 500 characters). Control
+# characters, and the marks that turn a line's direction, are taken out; past 60
+# characters it is cut at a word. Nothing when it holds no word.
+NAME_MAX=60
+plain_name() { # [task]
+  jq -Rsr --arg from "${1:-}" --argjson max "$NAME_MAX" '
+    def plain: gsub("[\\p{Cc}\\s\u2028\u2029]+"; " ")
+      | gsub("[\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]"; "") | gsub("^ +| +$"; "");
+    def unmarked: plain | select(test("^(```|~~~)") | not)
+      | sub("^((#{1,6}|>|[-*+]( \\[[ xX]\\])?) +)+"; "") | sub("^Task: +"; "") | gsub("(?<a>^|[ (])\\*\\*(?<w>[^* ]([^*]*[^* ])?)\\*\\*"; .a + .w) | gsub("`"; "");
+    def cut: if length <= $max then . else
+      (if .[$max:$max + 1] == " " then .[:$max] else .[:$max] | sub(" [^ ]*$"; "") end) + "…" end;
+    # The task past its front matter and its comments; one left open hides nothing.
+    def body: .[:8000] | sub("^[\\s\ufeff]+"; "")
+      | (split("\n") | (map(sub("\\s+$"; ""))) as $l | ($l[1:] | index($l[0])) as $end
+          | if ($l[0] | IN("---", "+++")) and $end != null then .[$end + 2:] else . end | join("\n"))
+      | split("<!--") | .[0], (.[1:][] | index("-->") as $end | if $end then .[$end + 3:] else . end);
+    first((if $from == "task" then [body] | join("") | split("\n")[] | .[:500] | unmarked else .[:500] | plain end) | select(test("[\\p{L}\\p{N}]")) | cut) // empty'
+}
+# What a job is called, from its record: its name, else (a job from before names,
+# or a task with no words) its kind and engine. hooks/klepsydra-engine.sh says the
+# same on the card; test_delegate.sh holds the two together.
+CALLED_JQ='def called: (.name | strings | select(. != "")) // ([
+    {research: "Research", draft: "Draft", review: "Review", ci: "CI triage"}[.kind | strings // ""],
+    {agy: "Antigravity", copilot: "Copilot"}[.engine | strings // ""]] | map(strings) | join(", "));'
 # The pid of lane ID's live watcher, or fails. A watcher exits after each turn, so
 # the recorded pid may be stale and reused: it counts only while its command line
 # still is this lane's `__watch`.
@@ -130,8 +160,8 @@ meta_get() { jq -r --arg k "$2" '.[$k] // empty' "$DEL_ROOT/$1/meta.json" 2>/dev
 # tree is never exposed: .env files are usually untracked, and a tracked one
 # is filtered out anyway.
 SNAP_DROPPED=0 SNAP_BINARY=0
-snapshot() { # REPO TASK SNAP (sets SNAP_DROPPED)
-  local repo=$1 task=$2 snap=$3 top mb
+snapshot() { # REPO SNAP (sets SNAP_DROPPED); TASK_TEXT is the task
+  local repo=$1 snap=$2 top mb
   SNAP_DROPPED=0 SNAP_BINARY=0
   top=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null) || { snap_refuse git_repo "$repo is not inside a git repository" "$repo"; return 1; }
   [[ $top != "$HOME" && $top != / ]] || { snap_refuse not_home_or_root "refusing to snapshot $top" "$top"; return 1; }
@@ -166,10 +196,10 @@ snapshot() { # REPO TASK SNAP (sets SNAP_DROPPED)
   xargs -0 -r rm -f -- <"$list"
   SNAP_BINARY=$(( nul + big ))
   if (( dropped )); then
-    flog INFO "snapshot: files withheld for looking like a credential" count="$dropped" files="$(tr '\0' ' ' <"$list" | sed "s|$snap/||g" | cut -c1-300)"
+    flog INFO "snapshot: files withheld for looking like a credential" event=fleet.delegate.files_withheld count="$dropped" files="$(tr '\0' ' ' <"$list" | sed "s|$snap/||g" | cut -c1-300)"
     SNAP_DROPPED=$dropped
   fi
-  (( SNAP_BINARY )) && flog INFO "snapshot: binary or oversized files withheld" count="$SNAP_BINARY"
+  (( SNAP_BINARY )) && flog INFO "snapshot: binary or oversized files withheld" event=fleet.delegate.files_withheld count="$SNAP_BINARY"
   rm -f -- "${list:?}"
   mb=$(du -sm -- "$snap" | cut -f1)
   (( mb <= SNAP_MAX_MB )) || { snap_refuse snapshot_size "the snapshot of $top is ${mb} MB, over the ${SNAP_MAX_MB} MB limit" "${mb} MB > ${SNAP_MAX_MB} MB"; return 1; }
@@ -194,7 +224,7 @@ snapshot() { # REPO TASK SNAP (sets SNAP_DROPPED)
   done
   awk 'NR == FNR { tops[++n] = $0; next }
     { for (k = 1; k <= n; k++) { out = ""; while ((i = index($0, tops[k])) > 0) { out = out substr($0, 1, i - 1); $0 = substr($0, i + length(tops[k])) } $0 = out $0 } print }' \
-    <(printf '%s/\n' "${roots[@]}" | awk '{ print length($0) "\t" $0 }' | sort -rn | cut -f2-) "$task" >"$snap/TASK.md" || return 1
+    <(printf '%s/\n' "${roots[@]}" | awk '{ print length($0) "\t" $0 }' | sort -rn | cut -f2-) <(printf '%s' "$TASK_TEXT") >"$snap/TASK.md" || return 1
   outside=$(grep -Eom1 -- "${OUTSIDE_PATH_RE}[^[:space:]\"'\`]*" "$snap/TASK.md" 2>/dev/null || true)
   if [[ -n $outside ]]; then
     outside=${outside#[[:space:]\"\'\`]}
@@ -227,7 +257,7 @@ notify() { # ID TEXT: tell the orchestrator (or the pane that asked) through fle
   [[ -n $pane ]] || return 0
   got=$("$SEND" "$pane" - <<<"$2" 2>/dev/null) || true
   meta_set "$id" notified="${got:-failed}"
-  flog INFO "delegate notified" id="$id" pane="$pane" result="${got:-failed}"
+  flog INFO "delegate notified" event=fleet.delegate.notified id="$id" pane="$pane" result="${got:-failed}"
 }
 
 # Where a notification goes: the pane that asked if it is on the fleet's tmux
@@ -248,7 +278,7 @@ run_print() { # ID ENGINE MODEL KIND SNAP TIMEOUT  -> sets RUN_STATUS, RUN_TEXT
     eng_settings "$kind" "$snap" "$settings" || { RUN_STATUS=error RUN_TEXT="the lock policy ($ENG_LOCK) cannot be read; nothing was started"; return; }
   fi
   eng_argv "$engine" print "$model" "$kind" "$settings" "$prompt" || { RUN_STATUS=error RUN_TEXT="no print lane for $engine"; return; }
-  (cd "$snap" && scoped "$id" timeout -k 10 "$timeout" "${ENG_ARGV[@]}" </dev/null >"$dir/$engine.out" 2>"$dir/$engine.err")
+  (cd "$snap" && engine_env "$FLEET_DEFAULT_CONFIG" && scoped "$id" timeout -k 10 "$timeout" "${ENG_ARGV[@]}" </dev/null >"$dir/$engine.out" 2>"$dir/$engine.err")
   rc=$?
   RUN_TEXT=$(head -c "${FLEET_DELEGATE_OUT_MAX:-1048576}" "$dir/$engine.out" 2>/dev/null)
   if (( rc == 124 || rc == 137 )); then RUN_STATUS="timeout"; return; fi
@@ -281,8 +311,8 @@ cmd_print() { # args after option parsing
   id=$(new_id) kind=$KIND
   dir=$DEL_ROOT/$id snap=$DEL_ROOT/$id/work
   mkdir -p -- "$dir" || die "cannot write in $DEL_ROOT"
-  meta_set "$id" kind="$kind" mode=print dir="$REPO" notify="$NOTIFY" caller_session="${CLAUDE_CODE_SESSION_ID:-}" trace_id="$FLEET_TRACE_ID" parent_trace="${FLEET_CALLER_TRACE:-}"
-  snapshot "$REPO" "$TASK" "$snap" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="snapshot" test="${SNAP_TEST:-snapshot}" input="${SNAP_INPUT:-}" 2>/dev/null; drop_snapshot "$snap"; report "$id" - - refused "$dir" "snapshot"; return 1; }
+  meta_set "$id" name="$NAME" kind="$kind" mode=print dir="$REPO" notify="$NOTIFY" caller_session="${CLAUDE_CODE_SESSION_ID:-}" trace_id="$FLEET_TRACE_ID" parent_trace="${FLEET_CALLER_TRACE:-}"
+  snapshot "$REPO" "$snap" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="snapshot" test="${SNAP_TEST:-snapshot}" input="${SNAP_INPUT:-}" 2>/dev/null; drop_snapshot "$snap"; report "$id" - - refused "$dir" "snapshot"; return 1; }
   if [[ $ENGINE == auto ]]; then auto_order "$kind"; order=$ORDER note=$SKIPPED; else order=$ENGINE; fi
   t0=$SECONDS
   for e in $order; do
@@ -301,7 +331,7 @@ cmd_print() { # args after option parsing
   done
   drop_snapshot "$snap"
   if [[ -z $used ]]; then
-    flog WARN "delegate: no engine available" id="$id" kind="$kind" note="$note"
+    flog WARN "delegate: no engine available" event=fleet.delegate.no_engine id="$id" kind="$kind" note="$note"
     report "$id" - - unavailable "$dir" "${note:-none}"
     return 3
   fi
@@ -318,7 +348,7 @@ cmd_print() { # args after option parsing
   # Both engines out: say so, never fall to Claude.
   if [[ $ENGINE == auto && ( $status == limit || $status == auth || $status == denied ) ]]; then status="both-out"; fi
   meta_set "$id" engine="$used" model="$model" status="$status" secs="$((SECONDS - t0))" tried="${note%,}"
-  flog INFO "delegate call" id="$id" engine="$used" model="$model" kind="$kind" mode=print status="$status" secs="$((SECONDS - t0))" path="$out"
+  flog INFO "delegate call" event=fleet.delegate.called id="$id" engine="$used" model="$model" kind="$kind" mode=print status="$status" secs="$((SECONDS - t0))" path="$out"
   # An engine that could not do the task answers, and says so in its first lines
   # (a lane that could not open a URL would otherwise read as ok).
   local blocked
@@ -334,7 +364,18 @@ cmd_print() { # args after option parsing
 
 # --- interactive lanes ---
 
-pane_screen() { t capture-pane -p -J -S -3000 -t "$1" 2>/dev/null; }
+# A lane's screen without agy's Remote Control lines (#448): their link opens the session, so it is
+# kept out of screen.txt and answer.md. Only agy's own block goes, by its indent: an answer may name such a link.
+pane_screen() { # PANE
+  t capture-pane -p -J -S -3000 -t "$1" 2>/dev/null | no_remote_lines
+}
+no_remote_lines() {
+  awk '
+    /^> \/remote-control *$/ { next }
+    /^ *⎿ +Remote control o(n|ff)/ || /^     Open https:\/\/antigravity\.google\.com\/r\// { on = 1; next }
+    on && /^     / { next }
+    { on = 0; print }'
+}
 # Lane ID's pane, only while that pane id still names the lane's own window: after a tmux
 # server restart the same %N can be another session's pane, which must get no keys and no kill;
 # a pane the fleet's pane-died hook brought back keeps its id and name, so its process counts too.
@@ -348,13 +389,10 @@ lane_pane() { # ID
 # Paste TEXT into PANE as a bracketed paste, then Enter, and confirm the engine
 # started a turn; one more Enter if it did not. Only into an idle prompt.
 deliver() { # ENGINE PANE TEXT
-  local engine=$1 pane=$2 text=$3 f st
+  local engine=$1 pane=$2 text=$3 st
   st=$(eng_state "$engine" "$(pane_screen "$pane")")
   [[ $st == idle || $st == limit || $st == auth ]] || { echo "not-idle:$st"; return 1; }
-  f=$(mktemp "$FLEET_STATE/send/dlg-XXXXXX" 2>/dev/null || mktemp) || return 1
-  printf '%s' "$text" >"$f"
-  t load-buffer -b "dlg$$" "$f" && t paste-buffer -p -d -b "dlg$$" -t "$pane"
-  rm -f -- "${f:?}"
+  pane_paste "$pane" < <(printf '%s' "$text") || { echo not-delivered; return 1; }
   sleep 0.5
   local pre now
   for _ in 1 2; do
@@ -376,15 +414,15 @@ cmd_interactive() {
   local id dir snap engine model kind order e pane name settings st=""
   id=$(new_id) kind=$KIND
   dir=$DEL_ROOT/$id snap=$DEL_ROOT/$id/work
-  mkdir -p -- "$dir" "$FLEET_STATE/send" || die "cannot write in $DEL_ROOT"
+  mkdir -p -- "$dir" || die "cannot write in $DEL_ROOT"
   local skipped=""
   if [[ $ENGINE == auto ]]; then auto_order "$kind"; order=$ORDER skipped=$SKIPPED; else order=$ENGINE; fi
   engine=""
   for e in $order; do eng_can "$e" interactive && eng_has "$e" && { engine=$e; break; }; done
   [[ -n $engine ]] || { report "$id" - - unavailable "$dir" "no interactive lane for: ${order:-none}${skipped:+ (${skipped%,})}"; return 3; }
   model=${MODEL:-$(eng_model "$engine" "$kind")}
-  meta_set "$id" kind="$kind" mode=interactive dir="$REPO" engine="$engine" model="$model" status=starting notify="$(notify_target "$NOTIFY")" caller_session="${CLAUDE_CODE_SESSION_ID:-}" trace_id="$FLEET_TRACE_ID" parent_trace="${FLEET_CALLER_TRACE:-}"
-  snapshot "$REPO" "$TASK" "$snap" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="snapshot" test="${SNAP_TEST:-snapshot}" input="${SNAP_INPUT:-}" 2>/dev/null; drop_snapshot "$snap"; report "$id" - - refused "$dir" snapshot; return 1; }
+  meta_set "$id" name="$NAME" kind="$kind" mode=interactive dir="$REPO" engine="$engine" model="$model" status=starting notify="$(notify_target "$NOTIFY")" caller_session="${CLAUDE_CODE_SESSION_ID:-}" trace_id="$FLEET_TRACE_ID" parent_trace="${FLEET_CALLER_TRACE:-}"
+  snapshot "$REPO" "$snap" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="snapshot" test="${SNAP_TEST:-snapshot}" input="${SNAP_INPUT:-}" 2>/dev/null; drop_snapshot "$snap"; report "$id" - - refused "$dir" snapshot; return 1; }
   settings=$dir/agy-settings.json
   eng_settings "$kind" "$snap" "$settings" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="lock policy unreadable" engine="$engine"; drop_snapshot "$snap"; report "$id" "$engine" "$model" refused "$dir" "lock policy unreadable"; return 1; }
   eng_argv "$engine" interactive "$model" "$kind" "$settings" "" || { drop_snapshot "$snap"; return 1; }
@@ -393,8 +431,9 @@ cmd_interactive() {
   scope_prefix "$id"
   # Its own session, not the caller's helper: no agent's names in its window (t keeps
   # them out of a server it starts; docs/faces.md).
+  # The pane reads the settings itself (__engine), so what they keep is in no command.
   printf -v cmd '%q ' env -u KLEPSYDRA_AGENT -u KLEPSYDRA_SESSION -u KLEPSYDRA_SUCCEEDS -u KERYX_VOICE \
-    "${SCOPE_ARGV[@]}" "${ENG_ARGV[@]}"
+    FLEET_DEFAULT_CONFIG="$FLEET_DEFAULT_CONFIG" bash "$here/delegate.sh" __engine "${SCOPE_ARGV[@]}" "${ENG_ARGV[@]}"
   if t has-session -t "=$ENG_SESSION" 2>/dev/null; then
     pane=$(t new-window -d -P -F '#{pane_id}' -t "=$ENG_SESSION:" -n "$name" -c "$snap" "$cmd")
   else
@@ -402,6 +441,13 @@ cmd_interactive() {
   fi
   t resize-window -t "$pane" -x 200 -y 50 2>/dev/null
   [[ $pane =~ ^%[0-9]+$ ]] || { drop_snapshot "$snap"; report "$id" "$engine" "$model" error "$dir" "tmux could not open a window"; return 1; }
+  # The window keeps its machine name, which lane_pane finds it by; the readable one is the pane's title.
+  # tmux expands a title as a format, where #(...) is a shell command: a doubled # is a plain one. A ; at its end would part two commands.
+  local called
+  called=$(jq -r "$CALLED_JQ called" "$dir/meta.json")
+  called=${called//\#/\#\#}
+  [[ $called != *\; ]] || called="${called%;}\\;"
+  t select-pane -t "$pane" -T "$called"
   meta_set "$id" pane="$pane" window="$name" pid="$(t display-message -p -t "$pane" '#{pane_pid}')" prompt="Read TASK.md in the working folder and carry it out. Follow AGENTS.md."
   # The engine's prompt must show before the task goes in.
   local trusted=0
@@ -414,7 +460,7 @@ cmd_interactive() {
   if [[ $st != idle ]]; then
     meta_set "$id" status="$st"
     pane_screen "$pane" >"$dir/screen.txt"
-    flog WARN "delegate: lane did not reach its prompt" id="$id" engine="$engine" state="$st"
+    flog WARN "delegate: lane did not reach its prompt" event=fleet.delegate.lane_not_ready id="$id" engine="$engine" state="$st"
     t kill-window -t "$pane" 2>/dev/null; drop_snapshot "$snap"
     report "$id" "$engine" "$model" "${st/unknown/error}" "$dir/screen.txt"
     return 1
@@ -423,7 +469,7 @@ cmd_interactive() {
     meta_set "$id" status=not-delivered; t kill-window -t "$pane" 2>/dev/null; drop_snapshot "$snap"
     report "$id" "$engine" "$model" not-delivered "$dir"; return 1; }
   meta_set "$id" status=working turn=0
-  flog INFO "delegate lane started" id="$id" engine="$engine" model="$model" kind="$kind" pane="$pane" window="$name"
+  flog INFO "delegate lane started" event=fleet.delegate.lane_started id="$id" engine="$engine" model="$model" kind="$kind" pane="$pane" window="$name"
   start_watcher "$id"
   report "$id" "$engine" "$model" working "$dir/answer.md" "pane=$pane window=$name"
 }
@@ -450,7 +496,7 @@ cmd_watch() { # ID
     sleep "$POLL"
     if ! lane_pane "$id" >/dev/null; then
       meta_set "$id" status=gone
-      flog WARN "delegate lane gone" id="$id" engine="$engine"
+      flog WARN "delegate lane gone" event=fleet.delegate.lane_gone id="$id" engine="$engine"
       notify "$id" "[fleet delegate] $id engine=$engine status=gone: the window closed (answer so far: $dir/answer.md)"
       return 0
     fi
@@ -464,7 +510,7 @@ cmd_watch() { # ID
           flog WARN "delegate: Copilot's monthly quota is spent; marked until its reset" event=fleet.delegate.spent id="$id" engine=copilot
         { stamp "$engine" "$(meta_get "$id" model)"; eng_answer "$engine" "$screen" "$(meta_get "$id" prompt)"; } >"$dir/answer.md"
         meta_set "$id" status="$st"
-        flog WARN "delegate lane stopped on a limit" id="$id" engine="$engine" state="$st"
+        flog WARN "delegate lane stopped on a limit" event=fleet.delegate.lane_limited id="$id" engine="$engine" state="$st"
         notify "$id" "[fleet delegate] $id engine=$engine status=$st: the lane stopped (screen: $dir/screen.txt; the reply is in $dir/answer.md in case it is an answer that mentions a limit). Re-run with the other engine."
         return 0 ;;
       idle)
@@ -478,7 +524,7 @@ cmd_watch() { # ID
           cp -f -- "$dir/answer-$turn.md" "$dir/answer.md"
           printf '%s\n' "$screen" >"$dir/screen.txt"
           meta_set "$id" status=idle turn="$turn"
-          flog INFO "delegate turn done" id="$id" engine="$engine" turn="$turn" path="$dir/answer.md"
+          flog INFO "delegate turn done" event=fleet.delegate.turn_done id="$id" engine="$engine" turn="$turn" path="$dir/answer.md"
           notify "$id" "[fleet delegate] $id engine=$engine status=ok turn=$turn answer=$dir/answer.md (an unverified lead: read it, verify what you use; follow up: fleet delegate msg $id TEXT)"
           return 0
         fi ;;
@@ -489,7 +535,7 @@ cmd_watch() { # ID
       meta_set "$id" status=timeout
       # The last reply on screen, whatever turn it belongs to, labeled: the prompt's echo never matched.
       { stamp "$engine" "$(meta_get "$id" model)"; echo "Best effort after a timeout (no echo of the prompt sent was matched): the last reply on screen, perhaps an earlier turn's."; echo; eng_answer "$engine" "$screen"; } >"$dir/answer-unverified.md"
-      flog WARN "delegate lane timed out" id="$id" engine="$engine" secs="$((SECONDS - started))"
+      flog WARN "delegate lane timed out" event=fleet.delegate.lane_timed_out id="$id" engine="$engine" secs="$((SECONDS - started))"
       notify "$id" "[fleet delegate] $id engine=$engine status=timeout after ${TURN_TIMEOUT}s (screen: $dir/screen.txt; best effort: $dir/answer-unverified.md)"
       return 0
     fi
@@ -501,7 +547,12 @@ cmd_msg() { # ID TEXT
   shift
   valid_id "$id" || die "no lane $id" test=lane_exists asked="$id" # not id=: no such lane, no unit
   fleet_start_unit "$(meta_get "$id" trace_id)" # a follow-up is part of its lane's unit
-  if [[ ${1:-} == - && $# -eq 1 ]]; then text=$(cat); else text="$*"; fi
+  # Cleaned here too: the checks below, and the echo the turn's end is read from, are of what goes in.
+  local whose
+  whose=pane=$(meta_get "$id" pane)
+  plain_text "$whose" < <(if [[ ${1:-} == - && $# -eq 1 ]]; then cat; else printf '%s' "$*"; fi) || die "the message could not be cleaned" test=msg_plain id="$id"
+  text=$PLAIN
+  plain_said "$whose"
   [[ -n ${text//[[:space:]]/} ]] || die "nothing to send" test=msg_nonempty id="$id"
   # One short line: both engines fold a long or multi-line paste into a placeholder, and the turn end is read from the echo.
   text=$(tr -s '[:space:]' ' ' <<<"$text" | sed 's/^ //; s/ $//')
@@ -548,7 +599,7 @@ cmd_stop() { # ID
   if pane=$(lane_pane "$id"); then t kill-window -t "$pane" 2>/dev/null; fi
   drop_snapshot "$DEL_ROOT/$id/work"
   meta_set "$id" status=stopped
-  flog INFO "delegate lane stopped by request" id="$id"
+  flog INFO "delegate lane stopped by request" event=fleet.delegate.lane_stopped id="$id"
   echo stopped
 }
 
@@ -557,7 +608,7 @@ cmd_ls() {
   for m in "$DEL_ROOT"/*/meta.json; do
     [[ -f $m ]] || continue
     id=${m%/meta.json}; id=${id##*/}
-    jq -r --arg id "$id" '"\($id) \(.mode // "?") \(.engine // "-") \(.model // "-") \(.status // "?") turn=\(.turn // 0)"' "$m"
+    jq -r --arg id "$id" "$CALLED_JQ"'"\($id) \(.mode // "?") \(.engine // "-") \(.model // "-") \(.status // "?") turn=\(.turn // 0) \(called)"' "$m"
   done
 }
 
@@ -604,12 +655,18 @@ case $sub in
     cmd_ls
     exit
     ;;
+  __engine) # CMD...: a lane's engine, in its pane; this script's own names stay behind
+    shift
+    engine_env "$FLEET_DEFAULT_CONFIG"
+    export -n TRACEPARENT FLEET_RUN_ID FLEET_BRIEFING FLEET_DEFAULT_CONFIG
+    exec "$@"
+    ;;
   __watch) shift; valid_id "${1:-}" || exit 2; cmd_watch "$1"; exit ;;
   -h | --help | help) usage; exit 0 ;;
 esac
 
 fleet_start_unit # a new delegate is a unit of work: its own trace, its caller's as parent_trace
-ENGINE=auto KIND=research MODEL="" REPO=$PWD TIMEOUT=$PRINT_TIMEOUT NOTIFY="" INTERACTIVE=0 TASK=""
+ENGINE=auto KIND=research MODEL="" REPO=$PWD TIMEOUT=$PRINT_TIMEOUT NOTIFY="" INTERACTIVE=0 TASK="" NAME="" NAMED=0
 while (( $# )); do
   case $1 in
     --engine) ENGINE=${2:-}; shift 2 || die "--engine needs a value" ;;
@@ -618,6 +675,7 @@ while (( $# )); do
     --dir) REPO=${2:-}; shift 2 || die "--dir needs a value" ;;
     --timeout) TIMEOUT=${2:-}; shift 2 || die "--timeout needs a value" ;;
     --notify) NOTIFY=${2:-}; shift 2 || die "--notify needs a value" ;;
+    --name) NAME=${2:-} NAMED=1; shift 2 || die "--name needs a value" ;;
     --interactive) INTERACTIVE=1; shift ;;
     -h | --help) usage; exit 0 ;;
     -*) die "unknown option $1 (fleet delegate --help)" ;;
@@ -637,9 +695,22 @@ task_bytes=$(stat -c %s -- "$TASK")
 REPO_SPELLED=$(cd "$REPO" && pwd -L) # as the caller spells it (a link): its TASK.md paths may too
 REPO=$(cd "$REPO" && pwd -P)
 # The task goes to another vendor's service: a file that looks like a secret is refused.
-if looks_secret <"$TASK"; then
+# It is cleaned first, as a message is: what is checked is what goes.
+plain_text "task=$TASK" <"$TASK" || die "the task could not be cleaned; nothing was sent" test=task_plain
+TASK_TEXT=$PLAIN
+plain_said "task=$TASK"
+if looks_secret <<<"$TASK_TEXT"; then
   die "the task file holds what looks like a secret; nothing was sent" test=no_secret
 fi
+if (( NAMED )); then
+  if looks_secret <<<"$NAME"; then die "--name holds what looks like a secret; nothing was sent" test=no_secret; fi
+  NAME=$(printf '%s' "$NAME" | plain_name)
+  [[ -n $NAME ]] || die "--name needs a letter or a digit"
+else
+  NAME=$(plain_name task <"$TASK")
+fi
+# Again: a mark that a name drops, inside a token, hid it from the first look.
+if looks_secret <<<"$NAME"; then die "the job's name holds what looks like a secret; nothing was sent" test=no_secret; fi
 # A draft is new code that becomes a PR someone reviews: refused while the
 # review queue is full.
 # Research, review and ci are read-only and drain the queue, so they never ask.
@@ -651,7 +722,7 @@ fi
 
 avail=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
 if (( avail < ${FLEET_MIN_AVAIL_MB:-3000} )); then
-  flog WARN "delegate held: too little memory" avail_mb="$avail"
+  flog WARN "delegate held: too little memory" event=fleet.delegate.held avail_mb="$avail"
   echo "HOLD: only ${avail} MiB available" # logcheck: ignore[stderr-for-errors] # the result line callers read; flog has it on stderr
   exit 2
 fi

@@ -10,6 +10,630 @@
   `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py new_session_menu new_session_effort`.
 - **Next**: the whole list once, one push, PR, CI. Never merged from here.
 
+## Branch feat/streams-compact (#1187): Compact in Streams is one line a stream
+- **Slice**: `SIZES.compact`, `lineSeat`, `emptyParts`, `endWord` and `busyTimes` in `calm.js` (pure, `fleet-calm.test.js`); `seatLines`, `speak`, `saysOf` and `addUnsaid` in `clock.js`; `.says` and `.is-lines` in `clock.css`. The picture AJ approved is the spec; its prototype and script are gone.
+- **Decided**: 56, 40 and 24 px, never stretched, the free room at the foot of the stage, where a card may stand. The names' column is 152 px. Words take the first empty part of the row that holds them, else the widest. A strip of 16 px over the water holds them, with no change of the row's height, on a live stream with less than 240 px empty and on any other row where the task or the words would go. On a touch page rows stay 44 px and the words stay in the strip.
+- **How it ended**, from the day log of the session the row names, never one before it: API error, Ended on a question, the latest of PR merged, PR opened and CI red with that event's own time, Done if it ever worked, Ended.
+- **Not on the row any more**: "asked you, 8 m" and a tool's name where there is no strip. The card lists each ask, long tool call and handover, by pointer, keyboard and tap; so does a pinned stream's panel, whose card is shut, from the very switch to Compact.
+- **The switch**: one glide. The plot starts from the width it is drawn at, also halfway through another switch, and is as tall as both sizes need until the rows are in.
+- **Done**: code; `compact_lines`, `compact_card`, `compact_ends`, `compact_glide` (their date stands still: a minute that passed mid-case failed CI once); the older calm, water clock and phone cases on the new Compact; frame cost against main; a look at the real day (no data of it kept).
+- **Reviewed**: r1 (fresh Opus, 483a7d46): 8 Should-fix, 5 nits, all fixed. r2 (fresh Opus, ad9e810c): 3 Should-fix (an empty day's words at the foot of the window, a pinned panel left as the old size wrote it, a merge's diamond in the next row), 3 nits; all fixed, each behaviour with a check that fails without its fix. r3 (fresh Opus, b31f2bf9): 1 Should-fix from r2's own fix (on an empty day the cards were cut off); the stage keeps its free room there at both sizes and the words stand in it. r4 (fresh Opus, 964285fa): 2 Should-fix (under 486 px a card from the faces lay on the faces below; an empty day scrolled a short window), 3 nits on the empty day; all fixed. r5 (fresh Opus, 5a50efcb): clean, 2 nits (an open card crept in the narrowest window; the PR text), fixed.
+- **Next**: PR #1227: green CI; the orchestrator merges and installs.
+- **Verify**: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py compact_lines compact_card compact_ends compact_glide calm_streams calm_moves`; `scripts/test_phone_browser.py`.
+
+## Branch fix/chat-agy-tags (#1208): an Antigravity session's own tags and notes are not the person's words
+- **Slice**: `typed_agy` in `src-tauri/fleet/src/chat.rs`. The view shows what stands in `<USER_REQUEST>`; the notes after it are left out, as Claude Code's are.
+- **Found** (counts only, one PC, 12-28): 1,213 typed messages in 491 sessions, all in the tags. `<ADDITIONAL_METADATA>` follows in all (the time; what a mention, command or folder stands for; an upload), `<USER_SETTINGS_CHANGE>` in 497. One was a picture with no words.
+  Antigravity's docs and release notes name none of the tags. All 47 session files name `transcript_full.jsonl`; `transcript.jsonl` beside it cuts long texts in the middle, and one message there lost its closing tag.
+- **Decided**: the words end at the last closing tag, so a person may type or paste the tags. A note of an unknown kind stays in sight, and so does a text in another shape. A picture alone says "(attached media)", as Antigravity's own list does (its 1.6.1 release notes).
+- **Verify**: `(cd src-tauri && cargo test -p klepsydra-fleet --lib chat::)`.
+- **Next**: review, green CI, merge by the orchestrator, then an app build.
+
+## Branch fix/ci-503 (#1138): one case of the root helpers' CI run downloads, the others read the checkout
+- **Slice**: `ci-root.sh checkout|GitHub`, two machines of one matrix job. The checkout half runs the same paste text; `ci-served.sh`, read through `BASH_ENV`, defines bash functions named `/usr/bin/curl` and
+  `/usr/local/sbin/fleet-guard-update` that serve the tested commit from disk, and the runner's `/etc/hosts` sends GitHub nowhere, so a new download in those cases fails on every run. `ci-lib.sh` reads the installer's output for the `::error::` line.
+- **Decided**: the GitHub half tries three times (waits of 60 and 120 s: GitHub's advice is a minute at least, then longer). GitHub's own 5xx at every try: a warning that names file, address and status, and the job passes.
+  No answer, a 4xx or anything else: it fails. `bootstrap.sh` and `fleet-guard-update` are unchanged, so no new paste.
+- **Found by the proof runs**: a function named `paste` hid the program that the error text used, so a failure ran the installer again without end; with a fast updater the timer case saw only the first run after a start, never a repeat.
+- **Left**: an outage in the middle of git's fetch (`could not fetch`, `expected 'packfile'`, `expected flush after ref listing`) reaches us with no status: tried three times, then the job fails.
+- **Verify**: `python3 -I fleet/root/test_root.py`, the same with `--mutate`; CI's "Root helpers, installed for real (from ...)". Each case broken on purpose: a throwaway workflow on `proof/ci-503`.
+- **Reviewed**: r1 (fresh Opus, efe0e5d7): 2 Should-fix (a 503 to a later request of git was not tried again; no test held the retry loop), 2 nits; all fixed, the loop is now `tries` in `ci-lib.sh`.
+- **Next**: PR #1195: one verify pass, green CI, merge by the orchestrator.
+
+## Branch feat/chat-1172 (#1172): the session view scrolls back through the conversation
+- **Slice**: a read-only chat in the session view: what the person typed and what the agent answered, older messages in pieces as you scroll up. Beside the terminal in the wall (#221, #150), not instead of it.
+- **Found** (40 newest transcripts on one PC, kinds and sizes only):
+  - A file is 12 MB at the median and 354 MB at most; one line can be 4.7 MB. So it is read from its end, in pieces of a fixed size (`bounded::read_from`), and a line longer than a piece is stepped over.
+  - The person's words are `type: user`, text, `origin.kind: human`, and a `queued_command` attachment for what was typed while a turn ran. `task-notification`, `peer`, `isMeta` and `isCompactSummary` lines are a machine's.
+  - The agent's answers are `type: assistant` with `text`. `tool_use` lines are counted into one quiet line; `thinking` is not shown.
+  - Each live session's file names `transcript_path` and its `host.distro`. From Windows that is `\\wsl.localhost\DISTRO` and the path ([Microsoft: file systems](https://learn.microsoft.com/en-us/windows/wsl/filesystems)): one file opened, no process started, no folder searched. A read has a budget all the same: Microsoft calls the share slow, and a cold distro is.
+  - Antigravity's `transcript_full.jsonl` holds `USER_INPUT` (source `USER_EXPLICIT`) and `PLANNER_RESPONSE` (`content` is the answer, `tool_calls` the runs). Copilot's session file names no transcript, so its view stays as it is.
+- **Decided**:
+  - `chat.rs` reads back from an offset to a line's start and gives messages with the offset to go on from. A line longer than the window doubles the window up to a limit, then is stepped over. A line with no end yet is left for the next read. Newer messages are read the same way from the last offset.
+  - One quiet line for the tool runs between two answers. No thinking, as in the Normal view of [Claude's desktop app](https://code.claude.com/docs/en/desktop#switch-view-modes).
+  - The view sets its own scroll place when older messages come in at the top: the browser's [scroll anchoring](https://drafts.csswg.org/css-scroll-anchoring/) does nothing at offset 0.
+  - Not `role="log"`: that is a live region whose news comes at the end ([MDN](https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Reference/Roles/log_role)), so older messages would be read aloud.
+  - PC window only: a Tauri command, no route in `phone.rs`, and a test that says so.
+  - Measured on real files, a build with no optimization: the newest piece of a 354 MB transcript in 0.19 s, no piece over 0.27 s. From Windows over the share: 256 KB in 13 ms (0.3 s for the first read of all), 16 MB, the most one call reads, in 0.17 s.
+  - 189 of 466 messages a person typed were in the `queued_command` form. A paste is wrapped in two lines the person never typed: left out.
+- **The view**: the caption and the task are a pinned head; the older messages stand between it and the current message, so the view opens as before and scrolling up reads back. A new message sends the shown one into the history above without moving it on the screen, and a button counts what is new. No file to read, or the phone: the view as it was.
+- **Done**: `chat.rs` (reader, place, limits, tests), the `session_chat` command, `chat.js` (order, seams, what is not said twice), `chatview.js` (the view: pieces on scroll, the place held, Jump to newest, copy), `chat_in_the_view` in the wall's browser cases at three widths, a guard that only the app's command reads a chat.
+- **The place** (`chatview.js`): one record, the first line in sight under the head and where it stands, taken on every scroll and put back after any change: a piece, a message, a prompt, another width, the words hidden and back. Measured in the page's own pixels, since the view opens scaled.
+- **Learned**: an entry's key is its place in the file as read, so that nothing hidden, shown, older or newer renames the rest. A read that failed is not asked for again but by a scroll or the wheel. A read belongs to its opening, not to its session. A message the file does not hold yet is carried until it does.
+- **Reviewed**: r1 (fresh Opus, a5123c25): 2 Blocking (the opening motion put the view in the wrong place; with the character alone and a question waiting the whole file was read), 7 Should-fix (another width, a new prompt, a read left from the last opening, a card ahead of its file, marks in a prompt, the head over text and focus, guards with no test), 5 nits; all fixed, each with a test in `chat_keeps_its_place`, `fleet-chat.test.js` or `chat.rs`.
+- r2 (fresh Opus, ed209ea2): 1 Blocking (while a tool runs the file is ahead of the card: the message stood twice, and the reader's place was lost), 5 Should-fix (a question that comes hidden under the head, a long message shifted by its Copy button, a cut copy, a link cut in the card, tests that checked nothing), 4 nits; all fixed. **The rule now**: the chat follows the card (`reached` in `chat.js`): the current message is found by its words and time, and what the file holds beyond it waits. On 60 real transcripts all 855 long answers are known by their card's words (17 were not).
+- r3 (fresh Opus, the merge of 4801a274): 2 Blocking (a prompt sent while a turn runs takes the last words off the card, and the view went back with it; an answered question gave its place to the next message), 3 Should-fix (reads while the words are hidden, the same short answer never counted, two messages in one second), 2 nits; all fixed. **Also the rule**: the open view never goes back to an older message (`follow` in `chatview.js`), and the message that goes up is what holds the place.
+- r4 (fresh Opus, 89b8e33f): 1 Should-fix (a message that comes while the words are hidden was given a place measured on hidden words), 4 nits: two fixed (a message drawn nowhere, reads after a failed first one), a question that goes with no new message lets the text close up (meant so), and a PC clock set back holds the message until the clock has caught up or the view is opened again (left: rare, and it mends itself). Now `note` keeps the current message's own spot while it is in sight, and nothing hidden is measured.
+- r5 (fresh Opus, 043bdd6e and 79da2597): 1 Should-fix (the character alone and back put the first line 24 px lower), 2 nits (words hidden while the first piece loads came back on the oldest message; a message went up 8 px, since the gap over the current one was wider than between two entries); all fixed. `keep` picks the first line only when the words are in sight, and the place is taken from the opening on.
+- **Mutation check**: 35 ways to break the view, each caught by `chat_keeps_its_place`, `chat_in_the_view` or `fleet-chat.test.js`; the browser cases steady over six runs, three at once.
+- **CI**: PR #1207. The first run failed on Windows alone: a test gave the reader a `C:` path, which it refuses as it should, since the hook names a path of Linux on every PC. The test names one now.
+- **Next**: CI green, the merge, an app build.
+- **Verify**: `node --test src/fleet-chat.test.js src/guards.test.js`; `cargo test -p klepsydra-fleet chat`; `scripts/test_wall_browser.py chat_in_the_view chat_keeps_its_place session_view`.
+
+## Branch fix/figures-1186 (#1186, #1188, #1199): the orchestrator at the workers' scale, a working figure to the waist, a glow behind it
+- **Slice**: in the app his picture is as high as a worker's whole one wherever his card is no wider than theirs, cut by the bar as theirs is; what stands beside him in it passes behind his words. A worker's card in the scrolling layout has a least height, so that its figure shows to the waist with nothing said yet.
+- **Decided**:
+  - Heads are about the same share of the picture in all the art, so equal pictures give equal faces: one number for figure and face.
+  - His column (`fig`) and his picture (`art`) are two sizes now (`leadCell` in `cardfit.js`; `--art-w` for the scrolling layout in `wall.css`). Only his head must stay in the column.
+  - A card of more columns than theirs, or alone, keeps its form, column, picture and words as they were (the issue's "Keep"): `wide` in `leadCell`, and in `wall.css` the widths at which his row is his own.
+  - Of two layouts (`stood`, under his words; `sat`, beside them) he takes the one where he is larger, unless his words would there be clearly smaller than theirs. The two are compared by `smoothScale`, not by the sizes in steps: those traded places over and over while a window was dragged.
+  - Exception: under his words in a narrow card (most often two cards in half a window) his words are smaller than theirs, by a third at most. His figure is as large as theirs there and his name takes more room; beside his words he would be smaller. On a window wider than 1920 his words can be half of theirs (1 against 2.1): theirs grow there, his never go under 1.
+  - The glow (#1199) is `grow.css`'s alone, for a figure under the words; beside them the wash stays. No rays for workers: Heph's word, from the research in the issue.
+  - Each card has its own `zoom`: compare widths by `getBoundingClientRect`, never `offsetWidth`.
+  - The least height is the app's alone; the phone's pages keep theirs.
+  - The ring round the letters and the ground behind them (`--veil`) are one rule in `wall.css` for the phone (#1155) and the app. The ground is behind the words only, so the anvil stays as it is drawn.
+  - `cards_read` takes the letters' rings away before it measures, so it leaves his words to `ringed`, which reads them with the ring, the arrival's banner too.
+  - His crew's plaque ends before his words. The ground behind his words stops short of the frame's inner line.
+  - Drawn taller than 365 px he plays the 2x loop, by the rule that was there (`setLoop`).
+  - The least height comes from the figure: `--waist` of the art, less what rises over the card, plus the bar. A finished card stays small.
+- **Verify**: `node --test src/fleet-placing.test.js src/fleet-style.test.js`; `scripts/test_wall_browser.py orchestrator_as_large_as_they his_card_keeps_its_parts glow_behind_the_figure few_words_show_the_figure figure_stands_on_its_card frame_passes_behind_him hero_takes_the_room`; `scripts/test_phone_browser.py`.
+- **Also**: two checks in `fleet-meterhand.test.js` raced a 40 ms limit on a busy machine; they have a long one now.
+- **Reviewed**: r1 (fresh Opus, 08a32d36): 1 Blocking (his arrival's banner at his card's foot), 5 Should-fix (a tight question kept his message; his words shrank under a larger picture; a line across his art; two wide cards that changed), 2 nits; all fixed.
+- r2 (fresh Opus, 6ce95135): 0 Blocking, 3 Should-fix (the layout flipped back and forth in a drag; three fixes no test held; the exception above unsaid), 3 nits; fixed, each new test seen to fail without its fix.
+- r3 (fresh Opus, 7faa3c81): 1 Blocking (three cards on a window of 2560 or wider: his picture left his words no room, so the whole wall took the smallest cards), 4 nits; all fixed, tested up to 3840 wide.
+- r4 (fresh Opus, 58d4398a, the last fix only): 1 Should-fix (three cards on a window of about 3200 or wider: rounding picked his layout, so it flipped at each pixel of a side drag), 4 nits; fixed, each new test seen to fail without its fix.
+- r5 (fresh Opus, e4e0dc17, that fix only): clean, 2 nits, fixed.
+- CI at 58d4398a found what five reviews and the picked cases did not: `clip-path` hides his picture's foot, but the page still scrolled for it (a worker's has `contain: layout` for that; his copy of the rule had not), and the ring round his face reached his name. **For the next change to his picture: run every `never_scrolls` case, `band_clear`, `cards_beside_a_drawer` and `wall_fits_while_dragged` too.**
+- r6 (fresh Opus, e282b291 only): the smaller ring that had cleared his name hid behind his head: 97 px of it seen, 673 on main. It now grows with his picture (80 px in 220, as before) and a `clip-path` cuts out the corner his words stand in. `his_ring_is_seen` reads both from the pixels, at four widths and above status lanes.
+- r7 (fresh Opus, 9f17c3d0 only): 0 Blocking, 2 Should-fix (his loudest waves were cut flat at the picture's top: the ring is capped so that they fit; an exception in `band_clear` that let his ring off its top check too: now off its words alone, whose cut no box knows), 1 nit (a ring in front of him passed: an upper bound). All fixed.
+- r8 (fresh Opus, 2977792f only): that commit clean; 1 Should-fix from earlier in this PR: on a wall that fills the window his picture had grown and the ring had not (17 % of it seen, 60 % on main). One rule now sizes and cuts it in both layouts, and each says where his words begin (`--says-x`, `--says-y`); `his_ring_is_seen` runs every form he stands in.
+- r9 (fresh Opus, 7479deac only): clean on 404 walls; 1 nit, fixed: the low wall's rule had no test (Athena's crest on the frame's edge), now two walls of hers.
+- **Next**: green CI, merge, build.
+
+## Branch feat/delegate-name-1185 (#1185): a delegated job has a name
+- **Slice**: `fleet/delegate.sh` keeps one `name` in `meta.json` (`--name`, else the task's first line with words; `plain_name`). `ls` and an interactive lane's pane title read it there. `hooks/klepsydra-engine.sh` finds the record beside the snapshot folder and hands the card's hook the name and the repo. The Timeline names each run with its engine and result, in its card and in the panel a click on the row opens.
+- **Decided**:
+  - The engine hook, not `klepsydra-fleet.sh`: only agy and Copilot sessions pay for the read, and the card, the day log and the phone follow by themselves.
+  - A name says there is a terminal only for a Claude session (`titlesTab`): only Claude Code titles its tab with it (`tabs.rs`). Else a named job would become a river with an Open terminal button that finds nothing.
+  - A job's card has the repo it was sent to and no branch: it reads a copy and pushes nothing, so it can take no PR or red CI from the session that works there. Rounds 1 to 5 each found one more case in rules that chose between the two (`day.js`); with no branch there is nothing to choose, and `day.js` picks as main does.
+  - tmux expands a pane title as a format, and `#(...)` in one is a shell command: every `#` is doubled.
+- **Left**: a job that ended before this has no name in the day log, and still has its branch there, until it leaves the 24 hours. A job alive during the install whose record is older than #1178 can keep its branch as a helper's place.
+- **With it, #1191**: agy says `PreInvocation` before every call of the model, and the card took each for a new prompt, so two jobs traded places and said "working <1m". While it works, on the same words, `klepsydra-fleet.sh` now takes it as a sign of life (`ModelCall`), written at once: a job with no pane has no other, and `view.rs` calls it silent after 90 s. An agy's `state_at` moves with its state alone, in the service's pass too (`agy_state`). The test drives two jobs through ten made-up minutes.
+- **Also decided**: an agy or Copilot run whose turn is over says "done", as its card does (`turnOver`), though its process is marked gone a minute later; one whose process went while it worked says "ended", since the log cannot say why.
+- **Reviewed**: r1 (fresh Opus, 15e732b6): 0 Blocking, 2 Should-fix (a run's PR moved to an agent that came later; "it runs in no terminal" said of an agy started by hand), 7 nits; all fixed in the commit after it. r2 (fresh Opus, f36c3247): 0 Blocking, 2 Should-fix (the card went silent sooner; an agy in a fleet pane that runs a command still lost its time), 8 nits; all fixed but one (`#[` in a pane title shows as `##[`).
+- r3 (fresh Opus, bf439986): 0 Blocking, 2 Should-fix (a merge after the worker had gone fell to its job; no test on `agy_state`'s time), 4 nits; all fixed.
+- r4 (fresh Opus, d2a94922): 0 Blocking, 2 Should-fix (the pane-title test's name was cut in the default temp folder; a job sent to look at a branch took its PR from the session whose subagent works there), 3 nits; all fixed.
+- r5 (fresh Opus, a543e7bb): 0 Blocking, 3 Should-fix (an interactive job and two mixes still took a PR; a job done before the window said "ended" once its process went), 3 nits. The branch is gone from a job's card instead; one helper says whether a run ever worked.
+- r6 (fresh Opus, 22b0f819, that change alone): clean; 3 nits, noted under Left.
+- **Next**: merged (#1198); `fleet install` and an app build.
+- **Verify**: `make test-delegate test-engine`; `node --test src/fleet-day.test.js src/fleet-model.test.js`; `scripts/test_wall_browser.py delegated_runs_named`.
+
+## Branch feat/ends-1189 (#1189): the session view's line goes all the way, to the words or the character alone
+- **Slice**: `src/fleet/viewsplit.js` has a third state beside the split: `alone`, "words" or "figure" (`data-only` on the view, styled in `wall.css`). The handle, `grip.js`, only says now whether a key repeats.
+- **Decided**:
+  - The point of no return is halfway from a limit to the view's edge, taken on release; the drag shows the limit, dims the side that would go and says what letting go does.
+  - Words only is kept in its own key (`klepsydra.session.words`), so the split stays kept beside it. Character only is never written.
+  - Alone, a picture is whole (`object-fit: contain`). A cut-out stands on the theme's backdrop; an orchestrator's scene has its own blurred copy round it, and a face or an emblem the color of its own edge (`--scene`, `data-scene`, set by `fillPortrait`): no bands, no seam.
+  - Words alone run to 60rem, in the middle, not the view's 1240 px: about 110 characters a line.
+  - Where there is no handle (stacked, no picture, no room to slide) neither side stands alone; what was kept waits.
+- **Verify**: `node --test src/fleet-viewsplit.test.js`; `scripts/test_wall_browser.py session_split_ends session_split session_view`.
+- **Left**: a pointer alone still gets to an end only by a drag (WCAG 2.5.7), as #1171 left it; the way back is a button. A moving figure hidden by words alone begins again at its first frame when it is back, never loaded again. Words only shows more of a long message at once, so one read to its end comes back further up. With the character alone and a question waiting, a session that leaves the wall says so only in its dimmed button.
+- **Reviewed**: r1 (fresh Opus, 84952728): 2 Should-fix (with a question waiting, each repaint took the focus off it; after a view that closed on the character alone the next opened with the focus on the handle), 6 nits; all fixed but the two under Left.
+- r2 (fresh Opus, 1be571e4): clean; 2 nits: a test for a close told of late, added; the other under Left. The PR's clip then showed a fault no test had: a pointer between two pixels (a scaled screen) counted as past the right limit, so the hint stood there during any drag. Fixed, with a test.
+
+## Branch feat/view-names-1175 (#1175): the view Today is the Timeline
+- **Slice**: the view's name everywhere a person reads it (button, phone tab, shortcut list, screen reader, README and its phone picture); one pattern for a view's button: its name, then its key. "Today" stays where it means the date.
+- **Decided**: code names (`day`, `clock`, `assets/today.png`) and the key T stay. The README's heading is now `#timeline-the-water-clock`.
+- **Also**: on the scrolling Comfortable wall the orchestrator's bar has room for its buttons' focus ring over the cut (`grow.css`, a nit of #1173's review).
+- **Verify**: `node --test src/fleet-keys.test.js`; `scripts/test_wall_browser.py bar_clears_the_ring frame_passes_behind_him`; `scripts/test_rooms_browser.py`.
+- **Reviewed**: r1 (fresh Opus): 5 Should-fix (the old name in the screen reader's label, the Settings row, two docs, and the README's picture and clip), 1 nit; all fixed. r2 (fresh Opus, 65a01dc0): clean; nits fixed.
+- **Next**: merged (#1196); build.
+
+## Branch fix/view-flash-1190 (#1190): cards that change places stay behind an open view
+- **Slice**: `render` in `src/fleet/wall.js` starts no view transition while anything in `OVERLAYS` (dom.js) is open, and `endUnderViews` skips a running one in the frame that a view opens in. A transition's pictures are painted over the whole page, the top layer included (MDN, `::view-transition`).
+- **Decided**:
+  - The frames of the slide itself look for an open view, not an event per kind of view: a menu and the settings open by `hidden`, a popover and a dialog by their own events. `OVERLAYS` stays the one list.
+  - A drawer docked beside the wall is no overlay: the cards still slide, and none reaches it (tested at 1920). One that docks during a slide does end it: the slide was drawn on the whole width (tested at 1300, all four).
+  - `turnTo`, the palette's fade, needed nothing: the settings hide the cards, so the fade is one picture of the page (tested).
+- **Verify**: `scripts/test_wall_browser.py views_stay_on_top` (on main, up to 98% of a view's pixels change); `node --test src/fleet-speaking.test.js src/guards.test.js`.
+- **Left**: at the start of a slide the cards also cross a toast in a short window, the phone's tabs and a tooltip, as on main; none is a view.
+- **Reviewed**: r1 (fresh Opus, ff8951b6): 2 Should-fix (a drawer that docks during a slide; an unhandled rejection when a slide ends before it begins), 1 nit; all fixed. r2 (fresh Opus, 6b11c8d3): clean; 2 nits fixed (a docked drawer held out over the page; a comment).
+- **Next**: merged (#1194); build.
+
+## Branch feat/agy-remote-448 (#448): agy windows start with Remote Control
+- **Slice**: `--remote-control` in both places that open an agy window: `hooks/klepsydra-launch.sh` (`+ New session`) and `eng_argv agy:interactive` (`fleet/engines.sh`). Headless runs never get it.
+- **Verify**: `make test-launch`; `make test-delegate`; live, agy 1.6.4: a locked session connected at start.
+- **Left in #448**: `fleet doctor` reports the state per pane; a card before the first prompt; the card's link.
+- **Next**: live check that the lock refuses a write and a shell command with Remote Control on, asked at the terminal and from a phone; fresh review; merge; `fleet install --hooks`.
+
+## Branch fix/helper-place (#1178): a card shows where its session works, never where a subagent does
+- **Slice**: `hooks/klepsydra-fleet.sh` takes place, start folder and branch name only from the session's own events (no `agent_id`). What a subagent edits, commits or pushes goes to `helper_places` (repo, branch; 12 at most): the card says "helpers in REPO", and a red run or PR on such a branch is still its session's, in `agent_on` (`fleet/ci_watch.py`) and in Streams (`fleetDay`).
+- **Decided**:
+  - With only subagents' edits, the card shows the folder the session is in: that is where its own commands run, and one of several subagents' places would be chosen at random.
+  - `where.own` marks a place the session itself gave. One without it is set anew at the session's next event, and a name of one word goes with it. The old branch stays in `helper_places`, as it may be the session's own.
+  - A subagent that changes the branch of the session's own checkout changes the card's branch: it is the same folder.
+- **Left**: "also in" of a session that already runs may still list a subagent's project: older records do not say whose it was. A subagent that writes only through Bash and commits with `git -C` or `cd` leaves no place. Once a session has left the wall, Streams knows its own last branch alone (the day log's `who`).
+- **Verify**: `bash hooks/test_fleet.sh`; `python3 -I fleet/test_ci_watch.py`; `node --test src/fleet-model.test.js src/fleet-sessionview.test.js`; `cargo test -p klepsydra-fleet`.
+- **Reviewed**: r1 (2ff20a75): 2 Should-fix (an older record's own branch lost its CI routing; Streams matched the session's own branch alone), 3 nits; all fixed.
+- **Next**: green CI, merge, install the hook, build the app.
+
+## Branch feat/split-1171 (#1171): the session view's line between the figure and the words slides
+- **Slice**: `src/fleet/grip.js` + `grip.css` are the one handle, taken out of the side drawer, which uses it now; it knows a drag, a key and a double click, and nothing of sizes. `src/fleet/viewsplit.js` has the session view's limits and what is kept.
+- **Decided**:
+  - Limits, the same rule for every window: the words keep 400 px (a line of about 45 characters, the foot's buttons on one row); the picture is never wider than it is high, or a square scene would lose its foot; never narrower than 0.3 of its height for a whole figure (a theme's `stand`), 0.5 for a face or an emblem that fills its picture (DiceBear, Professions). Read off sheets of every picture of the three themes.
+  - A picture covers its column at every width, so no band can show. A worker's tall cut-out has no more scene to give: he grows to a half figure. The square scenes show more.
+  - Kept as the picture's share of the view (`klepsydra.session.split`), not of the app's window: the view is 1240 px at most, so a share of a wide window would be too narrow in half a screen. A window or a picture that allows less shows less and forgets nothing.
+  - The first split is the style sheet's own, but where it cut a face that fills its picture (half a screen: 378 px, now 430).
+  - Only the pointer that took the handle moves it (`pointerId`): `isPrimary` is false for a finger that comes down after a palm, and the drag stuck (r1).
+  - The phone's page has no handle, however wide it is.
+  - The drawers' handle says nothing in a tooltip: their Full screen button shows at that place.
+  - The second click of a double click on a card can land on the handle that the first brought there: the page stops that `dblclick`, as it does the click.
+- **Left**: WCAG 2.5.7 wants a way without a drag for a pointer alone; a drawer has its Full screen button, this handle has only its double click. A face that fills its picture has no handle in a window under 926 px (at full height), where neither side can give 48 px. The "?" sheet has no part for the session view, so its handle's keys are in the README alone.
+- **Verify**: `node --test src/fleet-grip.test.js src/fleet-viewsplit.test.js src/fleet-sidepanel.test.js src/fleet-drawers.test.js`; `scripts/test_wall_browser.py session_split session_view every_drawer ledger_snaps_by_drag ledger_separator_snaps_by_keyboard`.
+- **Reviewed**: r1 (fresh Opus, 2a3c720e): 1 Should-fix (a finger down after a palm left the drag stuck), 7 nits (rules without a test, no line in high contrast at rest, docs); all fixed. r2 (94006d49): clean; 3 nits, two fixed (a key or a drag against a limit overwrote the kept share; no test held a second pointer off), one left (above).
+- **Merged** Dec 27, 2026 (#1180, `df75baab`); #1171 is closed.
+
+## Branch feat/forge-data (#1174, part 1): what the board needs to know, and no view yet
+- **Slice**: the queue file's lines as jobs. `jobfile.rs` reads them, `jobs.rs` adds ages and what GitHub says, `jobs_subscribe` sends one view, `src/fleet/jobs.js` says who is on a job. `ci_watch.py` gives `ci.json` two lists, `pulls` and `merged`. The format is docs/fleet.md, "The queue file".
+- **Decided**:
+  - Fields sit in one pair of braces after the bold name: today's lines have none there, so old lines read as before. A field that cannot be read is left out and noted; the job stays.
+  - One reader, in Rust: its notes reach the view, so a second one for a check was taken out in review. `queue.jsonl` holds its cases, one a line.
+  - The mark on a line counts over its section, with a note, since it says what the job is doing now.
+  - A link has no state from the file: a mark near it belongs to it or to its neighbor, and only GitHub knows. `x#7` and `lab/x#7` are one link when the line names one owner.
+  - A block of code is text; one that never closes is a line with a note, so it hides no job. The same for a comment: one is unclosed when another starts before its end.
+  - `craft:` with a word that is no craft reads as "none", with a note.
+  - No new poll: a PR's CI comes from the runs already read at its head, Done from the issue list already read for the day's figures. Only a repo's first pass, or one after the watch was off, reads that list back over three days.
+  - A line that was there before the record began has a null age, never "just now".
+  - The age record is of one queue file, by a hash of its path; another file begins its own. A line is forgotten a week after a read first missed it, so time with the app off does not count.
+  - A line's age is kept by a hash of its name in `queue-seen.json`, so no private word is copied. `moved_at` is when it came to its section: "running for" and "moved since you looked" can use it.
+  - The queue file is read when its watch, its time or its length says it changed, not on each 5 s pass. One under 2 s old is read again, since two writes can share a tick.
+  - The view never goes near `phone.rs`. The phone keeps its count of 📋 lines.
+  - Who is on a job: "nobody" only when the file says so. A name no live session has, or two have, is "unknown".
+- # research(2026-12): a code fence is three or more of one sign, indented three spaces at most, and closes with as many or more (spec.commonmark.org/0.31.2/#fenced-code-blocks). The issue list has pull requests with `merged_at`, title and body (docs.github.com/en/rest/issues/issues).
+- **The view must know**: one agent's helpers share its session, so a job done by a helper has no state, last line or question of its own. Who made a merged pull request is not known. CI is GitHub Actions only. A character's name matches in the theme worn alone. Ages start when the app first runs this version.
+- **Verify**: `cargo test -p klepsydra-fleet --lib -- jobfile jobs:: queue ci::`; `node --test src/fleet-jobs.test.js`; `python3 -I fleet/test_ci_watch.py Board`.
+- **Reviewed**: r1 (1a0bfcd9): 1 Blocking (a link's guessed state), 4 Should-fix, 4 nits; all fixed, and the Python check, its hook and its tests taken out.
+- **Reviewed**: r2 (459ed75d): 2 Should-fix (a job written wrong under another was swallowed; `## Next (3)` read as no work by `keepalive.sh`), 4 nits; all fixed, `queue_note` in `lib.sh` too, which had the same pattern.
+- **Next**: review r3, green CI, merge, `fleet install` and an app build. Then the orchestrator writes the fields into the real file, and part 2 builds the view.
+
+## Branch fix/heph-line (#1153, first part): the frame's inner line passes behind the orchestrator
+- **Slice**: `grow.css` puts the frame's inner line under his figure (it crossed his forehead where his head stands over the card's edge); the bar and the crew's plaque end inside it. Taken out of fix/queue-room (#1164), whose scrolling work is still in review, so that it ships first.
+- **Verify**: `scripts/test_wall_browser.py frame_passes_behind_him`.
+- **Merged** Dec 26, 2026 (#1173, `a2af7daa`). #1164 was closed unmerged.
+
+## Branch feat/tips-cut-1127 (#1127, second half): text that is cut off is said whole
+- **Slice (PR 2)**: `tips.js` finds cut text by itself: what the page's style shortens (an ellipsis, a line clamp) and is short of room now says all of its words in the same tooltip, wider (`is-text`). No call per place, so task lines, names and Streams' labels have it too, which never had one. The last 20 browser `title`s of the wall page are gone; `ui-raw-counts.json` allows none.
+- **Decided**:
+  - Only while it is cut (Nord, Workday do the same): text that can be read says nothing again.
+  - Text takes no focus and gets no Tab stop (Primer, Workday: not for static text). The keyboard's way is a card's figure, whose session view has every text uncut (#968). A button whose own label is cut says it on Tab. A link in the queue says its address on its Copy link button.
+  - `data-tip-whole` marks one line made of parts (a card's ask, which loses its middle). The tip stands at the part under the pointer: beside a standing figure the whole has no box of its own.
+  - The style is asked as the pointer moves, the room only when the wait is over. A memory of the last element saved nothing that could be measured (4 to 9 us a move with and without) and could go stale, so there is none.
+  - A long note on the smallest Compact card ran out under the next card with no ellipsis (on main too): its strip is as wide as the card now.
+  - A menu that opens takes the tip away, as a panel and a dialog do (PR 1's r4, a nit).
+  - The portrait's `Voice:` title went: the figure button has lain over it since #968 (but for the "+N" chip of a card with more than five background tasks), and the session view says it.
+- **Left**: the meter (#481). A text less than one pixel too long: `scrollWidth` rounds (csswg-drafts), so it says nothing. In Streams, Tab to a lane whose name is cut (58 letters at 500 px) shows its card and the tooltip side by side: a pinned lane has no card, so the tooltip stays. A text that becomes cut under a pointer that rests on it says so once the pointer has left and come back.
+- **Verify**: `node --test src/fleet-tips.test.js src/ui-parts.test.js`; `scripts/test_wall_browser.py tooltip_cut tooltips_wide tooltips_narrow`.
+- **Reviewed**: r1 (fresh Opus, 699c7dcf): 1 Blocking (a cut ask on a full card said nothing), 1 Should-fix (the ring's tip threw: a drawing cannot be a popover's source), nits (a row that J leaves; the wide box and words for a screen reader alone had no test); all fixed but Streams' (Left). r2 (fresh Opus, 8d15dd5d): clean, one nit (Left). CI on 5d1b36ee: four browser cases still read `title` (`ci_watch`, `partial_mark`, `drawer_tables`, `ask_keeps_the_tool_name`); they read the app's tooltip now, and `ci_watch` hovers it.
+- **Merged** Dec 27, 2026 (#1169); #1127 is closed. The app needs a build.
+
+## Branch fix/voices-1166 (#1166): Voices follows keryx 0.14.0
+- **Slice**: a `config.json` keryx cannot read is off. `voices.rs` reads the file by keryx's rules and shows Off with the reason; `voices.sh` asks `keryx status` before and after a change and records a mode only when keryx holds it.
+- **Decided**:
+  - `voices.sh` never parses keryx's config: `keryx status` takes about 0.5 s and starts no daemon. Its exit code is no answer (1 when any setup check fails), its JSON is.
+  - Settings does read the file: asking would start processes on each open. `src-tauri/fleet/tests/voices_rules.rs` runs keryx's `Config.load` on the same files; CI's Linux Rust job checks out keryx main for it, so a new keryx setting turns it red.
+  - What only Python's parser may read (NaN, half a surrogate pair, deep nesting) and a file over 64 KB show "unknown", never a guess.
+  - `voices.applied` goes before the first change, so a run that fails or is killed leaves no mode applied; who may speak is set before keryx is turned on.
+  - A click shows "Saved; keryx is being set."; `voices_settled` answers when the run ends and the row is read again.
+  - Off over a broken file still runs `keryx off`: keryx 0.13.0 in an open session takes that file as on.
+- **Verify**: `fleet heavy cargo test -p klepsydra-fleet voices` in `src-tauri`; `make test-fleet FLEET_SHARD=misc`.
+  - keryx's config says off before its daemon has ended, so `voices.sh` writes `off_failed` into `keryx-paths.json` before `keryx off` and takes it out once a mode is set; `missing` there says that no keryx is installed.
+- **Left**: a `keryx off` by hand that does not stop shows as Off in Settings (only `--check` asks keryx). A `fleet voices` that never starts (no WSL, no fleet commands) shows keryx's state beside the saved mode, its reason only in the app's log.
+- **Reviewed**: r1 (6b25f3b3): 2 Should-fix (a failed re-apply kept the mode applied; a click showed a mode keryx did not hold), 3 nits. r2 (50b593c0): 2 Should-fix (a failed Off shown as Off; an untested check), 2 nits. All fixed.
+- **Next**: PR #1176: a fresh review, green CI, merge. The app needs a build, the fleet scripts an install.
+
+## Branch fix/plain-text: a message arrives as text, and a worker starts with no address or proxy of another's
+- **Slice**: `plain_text` and `pane_paste` in `fleet/lib.sh` (rules in `fleet/plain_text.py`) are the one way text gets into a pane: `fleet send`, briefs, inbox files, `delegate msg`, and `type_exactly`. The same `plain_text` cleans what goes in without a paste: `launch.sh`'s brief (its copy in `briefs/given-SESSION.txt`), a headless brief, a delegate's `TASK.md`, and `handoff.py`'s render. `API_ENV` and `NET_ENV` (the same block in `fleet/lib.sh` and `hooks/klepsydra-launch.sh`) are what launch, the wall's own starts, delegate and headless drop; `engine_env`, in the same block, is what agy and Copilot get, from the wall and from delegate.
+- **Decided**:
+  - Written out, not dropped: the reader sees what was in a log. One character at a time, no sequence is parsed. A carriage return is a line break, as tmux sends every line break of a paste as one.
+  - Invisible characters stay only where a script or an emoji needs them. Soft hyphens and a leading byte order mark go.
+  - tmux 3.7 escapes a paste itself, 3.4 (here) to 3.6 do not; no `-S`, which older versions refuse.
+  - A proxy is kept in `~/.claude/settings.json`'s `env`, where Claude Code's docs put it. agy and Copilot get its proxy and certificate variables from the same block, read inside the pane (`__engine` in `delegate.sh` and in the launcher), never on a command line.
+  - A write that fails stops the send or the start (`test_a_file_that_is_handed_on_was_written_whole` reads every script for one that does not).
+- **Verify**: `python3 -I fleet/test_plain_text.py`, `python3 -I fleet/test_worker_env.py`, each with `--mutate`; `make test-cap`, `make test-delegate`, `make test-launch`, `make test-headless`.
+- **Reviewed**: r1 (fresh Opus): 7 findings, all fixed. r2 (fresh Opus, 452fb895): 0 Blocking, 2 Should-fix, 2 nits, all fixed in the commit after it.
+- **Next**: one verify pass, green CI, merge, `make install-fleet` (the launcher is a copy). The app needs no build.
+
+## Branch feat/tips-1127 (#1127, part of #1125): one tooltip for the whole app
+- **Slice (PR 1)**: `src/fleet/tips.js` + `tips.css` are the one tooltip: one box, one set of listeners on the page. A button says its words with `setTip`, its key with `wearKeys`. Every button and icon link on the wall page has moved over, and a card's whole place row (repo, engine, GitHub, account, browser), as one line cannot have two kinds.
+- **Decided**:
+  - `popover="manual"`: the top layer, over any drawer, and Escape stays ours (`hint` and `auto` shut themselves on it). The browser places it: `position-area`, `position-try-fallbacks`, `position-visibility` (Chromium 125 and later; WebView2 is evergreen, 155 here).
+  - The box takes no press: it lies over other buttons, so a press goes to what is under it and hides it, as with the browser's own. Whether the pointer is on it (or on the way there) is told by place, never by the event's target.
+  - A page key that opens a dialog over a tip takes the tip away. So does scrolling its button out of sight.
+  - The element is marked with `data-tip-on`, not a class: classes are the page's to read and to write.
+  - Escape is spent on a tip that shows, unless the tip names Esc as its button's key (#1129).
+  - A hover needs the pointer to move: a button that a new layout slides under a still pointer names nothing (Escape after a click in Streams was spent on such a tip). Focus that Tab brings shows its own tip over a hover's.
+  - The box is hidden from a screen reader: the element's own name has the words, and `aria-description` what they add.
+  - While a tip shows, one MutationObserver follows the page; none does otherwise. It must write nothing that is already so: the same `hidden` again was an endless loop.
+- **The count** (Dec 26, 2026; `title` by hand is counted per file in `scripts/ui-raw-counts.json` and may only go down):
+  - Moved in PR 1, in HTML: Rush, Other engines, Ignite the forge, the two edge tabs, a card's ledger chip, Clear, the browser chip. In code: New session, Settings, a card's GitHub mark, Open terminal, Session actions, Play, its ask, place row, engine and account, the session view's Open terminal, CI, Fleet, Needs you's link, Copy link, Done and Answer, Settings' search, back and clear, a drawer's full screen and close, sign-in's hold button, Streams' Pin, Unpin and Open terminal, the phone's What's new. New: a card's figure, the window's three caption buttons, a toast's Dismiss.
+  - Left for PR 2, text that is cut off or explained: `wall.js` 11 (voice, delegate, `+N more` twice, error, prompt and reply, wrap-up, why, receipt, partial, a CI run's address), `queue.js` 2, `queuepanel.js` 2, `clock.js` 1 (time spent), `dom.js` 1 (a note), `drawer.js` 1 (a row's name), `settings.js` 1 (a path), `workdrawer.js` 1; and the ring's svg `<title>`.
+  - Not moved: the meter (`index.html` 2, `strip.js`, `chipview.js`): its window is as small as its row, so a box in the page would be cut. #481 has it. Streams keeps its card.
+- **Verify**: `node --test src/fleet-tips.test.js src/ui-parts.test.js`; `scripts/test_wall_browser.py tooltip_rules tooltips_wide tooltips_narrow`; `scripts/test_rooms_browser.py` (the view switch) and `--only keys-b`, `keys-e`, `keys-e2`, `keys-e3`.
+- **Reviewed**: r1 (fresh Opus, 22ba05f8): 1 Blocking (the tip swallowed clicks meant for the button under it), 3 Should-fix (gone after a card slide with motion on; Escape spent on a tip scrolled out of sight; an empty tip when the words went during the wait), 3 nits; all fixed.
+  r2 (fresh Opus, d1306c2c): r1's fixes hold; 3 Should-fix (a redraw that gave a button its focus back took a hover's tip away; the CI panel lay over a tip that then took the first Escape; a flaky wait in a browser case) and 3 nits (two rules no test held, spellings of `title`), all fixed. Two spellings stay unseen and are listed in `src/AGENTS.md`.
+  r3 (fresh Opus, 40ab43d3): 2 Should-fix from one line: `beforetoggle` hears dialogs too, so a drawer that opened by itself beside the page took a tip away, and it hid whether the dialog rule works. It minds popovers alone now; both cases are tests.
+- **Merged** Dec 27, 2026 (#1165), r4 clean. The app needs a build.
+
+## Branch feat/keys-1129 (#1129, part of #1125): every shown shortcut is true, and ? lists them all
+- **Slice**: `src/fleet/keys.js` is the one list. The handlers in `rooms.js`, `clock.js`, `wall.js` and `settings.js` look keys up in it; `wearKeys` puts them on a button (cap, title, `aria-keyshortcuts`); `keysheet.js` + `keysheet.css` draw the "?" sheet.
+- **Decided**: in Streams the Agents button names Esc, and T while a pinned stream, a card, a message or a drawer has Esc first. A drawer's x names Esc only while Esc shuts it. The sheet is a dialog of its own: a side drawer is one at a time and shut under Settings, and there is no shared dialog yet (said on #1125).
+- **Left out**: arrow keys inside a menu, a radio group or a slider (each control's standard keys). WCAG 2.1.4 (single letters need an off switch or a remap) is an issue of its own.
+- **Verify**: `node --test src/fleet-keys.test.js`; `scripts/test_rooms_browser.py --only sheet`, and `keys-b`, `keys-e`, `keys-e2`, `keys-e3` side by side. Three planted breaks (A back on the Agents button in Streams, a pinned stream forgotten, a key set by hand) each turn them red.
+- **Reviewed**: r1 (fresh Opus): no Blocking, 6 Should-fix (states where a label was still untrue, and ? dead over a full or narrow Needs you) and 5 nits; all fixed but one: a menu open over the wall rests every page key, and the sheet's foot says so.
+  r2 (fresh Opus): r1's fixes hold; 1 Should-fix (the search named "/" while it had the focus) and 3 nits, all fixed.
+  r3 (fresh Opus): r2's fixes hold; 1 Should-fix (the sheet on Esc over Amber Door's open row) and 4 nits, all fixed.
+  r4 (fresh Opus): clean; 5 nits left as they are and listed in the PR.
+- **Next**: PR, green CI, merge. The app needs a build.
+
+## Branch fix/quiet-messages (#1177): a message shows only when it says something new
+- **Slice**: 18 messages that said what the person had just done and could see are gone, at their source (`split.rs`, `jump.rs`, `launch.rs`, the launcher, `wall.js`, `rooms.js`). The rule is `src/AGENTS.md`, Messages; `src/commands.test.js` `SAYS` holds it for the app's commands. The pull request lists every message with its verdict.
+- **Why one button stacked three**: a toast's `key` replaced only a message that was still waiting (`pending`), never one that had been said. Now one source has one message, its newest; a toast with no key shares one place with the others that have none.
+- **Decided**: what goes on out of sight keeps its words (Interrupt: the card changes only once the session reports; Ignite; a launch whose terminal tab is not open yet). An Undo has a key apart, so no other message takes it away. U puts the focus on the row that came back. The meter's return is told to a screen reader alone: no button on the wall has its state. "X finished." stays for a card that is folded, scrolled away or covered.
+- **Left**: on Linux, Open terminal always says "Selected the session's tmux window.": the app cannot tell there whether the terminal came forward. No one has pressed the buttons in a built app yet.
+- **Verify**: `node --test src/commands.test.js src/fleet-wall.test.js src/fleet-split.test.js`; the wall suite's `split_toggle one_toast_no_header_shift undo_sends_nothing settings_keys_and_place`; the rooms suite's `--only cards`, `--only sight` and `--only layouts`; `bash hooks/test_signin.sh`; `make test-launch`; `scripts/build-windows.sh --check` (its tests move real windows).
+- **Reviewed**: r1 (33bdac20): 1 Blocking (in sight was asked before the cards were drawn again, so one that folded as it finished was never told of), 3 Should-fix (only the first of two finishes was looked at; a Copilot session has no card to say it started; three finishes dropped a waiting Undo), 3 nits. All seen to fail first (rooms suite `--only sight`), all fixed. A Show card message has a button too, so a full stack drops the oldest that is no offer to undo, not the oldest without a button. The rooms now hear of a snapshot after the clock is redrawn, and the clock took the focus back from a new block's row: it takes it back only when it was lost. r2 (9025d819): no Blocking, 1 Should-fix, fixed: a full stack dropped a failure before a finish.
+- **Next**: green CI, merge. The app needs a build, the launcher a `fleet install`.
+
+## Branch fix/logs-repeats (#1048, after #1167): a repeated state is logged when it changes
+- **Slice**: `flog_change`, `flog_change_end` and `flog_change_sweep` in `fleet/lib.sh`, with a count per key in `repeats/` under the state folder. Used by `send.sh` (per pane and text), `doctor.sh` (per check, by hand and by timer), the resume service's held rotation and retries, and the briefing sync.
+- **Decided**: the count is in a file, as each send and each doctor run is a process of its own. A lock (`.repeats.lock`, one `flock` a call): without it 1,200 tries at once gave some 145 first lines and a count of 14 to 27; with it 1 and 1,200. What goes on is said again once a day (`FLOG_AGAIN_S`), as the log is rotated away. After an hour without a try the same failure is a first one again. Only what the log has got is counted (`FLOG_LINE`), and the file holds that line, masked. WHY holds the pane's process and session (`pane_who`), as tmux uses pane ids again. doctor's WHY leaves out ages, sizes, times and run counts and keeps every other number; a trouble its run no longer finds is closed (`check_cleared`). The briefing sync compares what git said, not only its reason.
+- **Reviewed**: round 1 (a fresh reader) found four ways to lose a line, all fixed with a test each. Round 2 (another) found none that blocks: a folder nothing can be removed from ended a `set -e` caller, and a held move was closed only by the hourly sweep; both fixed. A verify round found two gaps in the masking of a WHY, fixed. CI showed that a failed push never named git's cause; a last verify round found that a moving address then counted as a new cause, fixed (`same_cause`). Every mutant of the helper is caught.
+- **Left**: `could not move` lines of the resume service, which its 15 min hold spaces already; `brief refreshed`, one line for each file of an install.
+- **Verify**: `python3 -I fleet/test_flog.py Repeats`; shards `doctor`, `brief`, `accounts-move` of `make test-fleet`.
+- **Next**: a fresh review, green CI, merge.
+
+## Branch fix/logs-standard (#1048): every log line names its event, and lint and CI hold it
+- **Slice**: each `flog` call carries a fixed `event=fleet.AREA.WHAT` (398 added); `ci_gate.py` logs through `applog.py`; the guard's lines carry `service` and `version`; logcheck's 22 findings are settled; `make lint` and CI run `scripts/check_log_events.py` and `scripts/logcheck.sh`.
+- **Decided**: messages stay word for word, as tests and `cutover.sh` read them. `ci_gate.py` never rotates `fleet.log`: flog does, under another lock and other names. It logs a hook only when it wrote one. The guard's `version` is a hash of its files, since the installed copy stands beside no checkout. `logcheck.sh` fetches techne at a pinned commit, like `ci-gate-finished.sh`.
+- **Left out**: the wall page's own log lines (no event names); repeated states are the next branch, `fix/logs-repeats`.
+- **Verify**: `make lint`; `python3 -I scripts/test_log_lints.py`; `python3 -I fleet/test_ci_gate.py`; `python3 -I fleet/guard/test_guard.py`.
+- **Reviewed**: an independent review of dac89324 found nothing that blocks. Fixed: the lints and their suite obeyed another repo's `GIT_DIR`; the handoff logged the start of session crons' prompts; `launch.sh` printed inline `FLEET_SETTINGS` with its key; and call forms the lint missed.
+- **Next**: green CI. The guard's change reaches the PC only by its own update line.
+
+## Branch feat/hall-color (#1156): the orchestrator's card takes its color from the theme
+- **Slice**: `--hall` is his ground itself, no longer a violet mixed into the card. `palette.js` `hallOf` gives it: the seed's own hue at L 0.32 C 0.06 (light: 0.86, 0.05), and copper (48) where that hue is near amber or red (`nearCall`). `wall.css` holds the two copper ones for Warm gray and Paper; Warm brown is near amber too.
+- **Decided**: near Material 3's `primaryContainer`, tone 30 dark and 90 light. The opposite hue gave the warm themes blue again, and a neighbor hue gave them a red that reads as an error. An error's words are 30% red, not 34%, and what is done 34% green (it wore the plain green, 2.8 to 3.8:1). The test lays a ray over the ground in sRGB, as the browser does. Hues 18 to 107 are copper: 18 to 40 lie near an error's red fill (29).
+- **Verify**: `node --test src/fleet-palette.test.js`; the wall suite's `grows`, `orchestrator_pinned`, `palette_light`, `palette_everywhere`, `palette_studio`.
+- **Reviewed**: r1 (fresh Opus, d207fcf7): 1 Blocking ("Ready" was too faint), 2 Should-fix (`--hall` could stop reaching the page with tests green; reds below 28 kept their own ground), 3 nits, all fixed.
+- **Next**: r2, green CI, merge, build and install with #1153 and #1155.
+
+## Branch test/limit-order-836 (#1149): two fleet tests set their order by an event, not by a time
+- **Slice**: tests only. `lqs4` holds the fake pane's limit (`limit_when`, `fleet/tests/fake_pane.py`) until `await_answer` is called, so it always lands after `await_turn` took its screen; `lqs2` waits up to 30 s, as its record and the default wait were both 1.5 s.
+- **Left**: `rl3`, `agent2b` and `agent2c` read a limit in either order; the other `login_delay` cases read the login in either order and leave the record 0.5 s or more inside the wait.
+- **Verify**: `make test-fleet FLEET_SHARD=launch`. With `await_turn` reading its screen after `sent_login`, `lqs4` turns red.
+- **Next**: green CI, merge; it closes #1149. Nothing to install.
+
+## Branch docs/design-rules-1125 (#1125, step 3): the shared parts are written down, and a test holds them
+- **Slice**: `src/AGENTS.md` (150 lines at most) lists the shared parts, what is not one part yet, and what may not be made by hand; the top `AGENTS.md` sends its reader there. `scripts/ui-parts.mjs` reads both lists from `@part`, `@draws` and `@once` comments in the code, counts hand-made buttons and colors per file (`scripts/ui-raw-counts.json`), and writes both with `--write`; `src/ui-parts.test.js` holds it. The app itself changes in comments only.
+- **Decided**: a Node test and not a Biome rule: Biome 2.6.3 lints only this repo's scripts, misses `createElement("button")` (tried), and has no count per file. A count that is too high fails too, as ESLint's unused suppressions do, so a removed button makes no room for a new one. `role="menuitem"` and `role="radio"` buttons belong to their parts. An exception is a `raw-ok: why` comment.
+  The parts' own files are counted too. A count is kept with a mark of its lines, so two branches that lower the same one conflict in git; without it both write the same number, git merges it, and main goes red. The tests hold none of today's numbers, so lowering a count never breaks them.
+- **Reviewed**: r1 (fresh Opus): 1 Blocking (the test held today's numbers, so the guide's own steps turned it red), 5 Should-fix (two branches at once, a file split in two, ways past the check that the guide did not name, a shared thing beside a listed part, a renamed token file) and 5 nits, all fixed; `Button off` and `Note` joined the list.
+  r2 (fresh Opus): no Blocking, 2 Should-fix (an `@part` that wraps was cut short in silence; a tag or role chosen by `? :` was missed, and `wall.js` has one) and 11 nits, all fixed but the rare false alarms on a three-digit issue number and an id outside a selector, which a `raw-ok` covers.
+  r3 (fresh Opus): no Blocking, 1 Should-fix (a part that one call wires for the whole page, as #1127's tooltip will be, could not be listed: `@once why` says so now) and 7 nits, all fixed; a row left under "Not one part yet" after its part has moved now fails.
+  r4 (fresh Opus): clean; it did a first version of #1126 by the guide alone and nothing misled it. Four of its five nits are fixed.
+- **Measured** (Claude Code 2.1.357, a probe file in `src/settings/`): `cat` on a file there did not load the folder's `AGENTS.md`; the Read tool did. Its docs say the same of `AGENTS.md`.
+- **Verify**: `node --test src/ui-parts.test.js src/fleet-drawers.test.js`; `node scripts/ui-parts.mjs`.
+- **Next**: `make pre-push`, green CI, merge; then #1126 to #1129, one worker each.
+
+## Branch fix/guard-1140 (#1140): two harmless calls stay refused, and tests hold why
+- **Slice**: tests and one paragraph in `docs/fleet-guard.md`; the guard's code is main's. 115 refused rows and 6 allowed ones in `test_guard.py`, from `GREP =` on.
+- **Decided**: no rule for either call. Rules that let them pass helped 6 of 1,046 logged refusals and review broke both (d5d1d4cb); advice that led their refusals reached 9, and its first form led to the write itself (72ec37fc, 2b0f963f).
+- **Verify**: `fleet heavy bash fleet/guard/test_all.sh checks`. With text beside a shell read as text, or a script's relative names not judged, the rows turn red.
+- **Next**: green CI, merge; it closes #1140. Nothing to install.
+
+## Branch feat/one-drawer-rules-1072 (#1072, slice 3): two tests hold the one drawer
+- **Slice**: `src/fleet-drawers.test.js` reads the sources: no drawer brings a close, a width or a header of its own, and nothing it can recognise opens as a panel on the right edge; 77 planted breaches of 20 kinds are each found, and 20 lines that must stay allowed are. The wall suite's `every_drawer`
+  runs every row of #1072's table on all four drawers at 1920, 1280, 960 and 450. A new drawer is named in both.
+- **From #1143's second review** (clean, five nits) and an older bug it found, all fixed here: Settings gave back a drawer scrolled to its foot 63 px higher (`placeDoor()` now runs before `edge.release()`); two days' dependency rows shared one key;
+  `onLayout(anew)` says the dialog was shown again, so What's new never plays in twice; what waits for a build is said as it changes; `onOpen` has no argument.
+- **Verify**: `node --test src/fleet-drawers.test.js`; the wall suite's `every_drawer`.
+- **Reviewed**: r1 (fresh Opus): no app bug, 4 Should-fix, all gaps in the two tests: a fixed `<aside>` at the edge, a close button of a drawer's own, no restart check for What's new and Open work, none for the expand button on focus. All closed:
+  the source check knows more spellings and has a list of what must stay allowed; `every_drawer` also reads what stands at the edge (`EDGE_NOW`), the shell's parts and look (`SHELL_NOW`), a restart, and the expand button. Nine breaks of the app each fail it; a tenth, without the second `edge.start()`, changes only the moment What's new reopens.
+- **Held against the research table** (`review/duet-1222/side-panel-behavior-research.md`, 22 rows, run on all four): one change, the edge is 24 px wide (WCAG 2.5.8), half in the page's gap and half in the drawer's padding. `every_drawer` now also holds the edge's size, value and arrow keys, Escape in the page, a window that narrows and widens, and 320 px.
+  Kept, with a reason: Escape shuts a docked drawer the focus is in (no standard forbids it, #1072's table asks for it); Needs you also from the page, as it is a view with page keys, which the rooms suite holds; the title takes the focus only when a narrowing window leaves it behind the drawer; a native `<dialog>` and not a region (ARIA in HTML allows it no such role).
+  r2 (fresh Opus): no Blocking, 1 Should-fix (Today's streams had no gap, so the wider edge took their last 12 px: a click there resized the drawer) and 4 nits, all fixed but one: Today ends where the edge begins; over the page the edge stands inside the drawer;
+  it keeps the distance it was taken hold of at, and a press that does not move changes nothing; on touch the words keep clear of the button. r3 (fresh Opus): no Blocking, 1 Should-fix (the phone wall's own padding beat Today's gap in a wide window) and 2 nits, all fixed. r4 (fresh Opus): clean, 717 states swept; it found two things on the phone wall beside a docked What's new, both fixed: the × of a stream's sheet lay under the drawer (since #1143) and the usage row's end under its edge; the phone suite's `check_beside_a_drawer` holds them. Left: in full screen 12 px of the edge are on screen, and the 28 px button there does the same.
+- **Next**: PR #1144 is open; a look at r4's two fixes, green CI, merge; it closes #1072.
+
+## Branch feat/one-drawer-news-1072 (#1072, slice 2): What's new on the shared drawer
+- **Slice**: `whatsnew.js` brings its list, river and character to `createSidePanel` (`art`); its own sheet code is gone. `#whatsnew-open` is a constant icon in the bar with a dot for what is new (count and makers in its tip and name); `#whatsnew-mark` is the phone's
+  pill in its status sheet. A list that lands while the drawer is open joins it; a drawer that opens with the page is no look until it is shut.
+- **Bar**: `barfit.js` tucks `none, tools, all, news`; under 1360 px it also tries one row with Split and Ledger under More, and of equal rows it takes the lowest. So the icon makes the bar no taller at any width `work_icon_costs_no_row` measures.
+- **Verify**: `node --test src/*.test.js`; `scripts/test_whatsnew_browser.py`; the wall suite's `work_icon_costs_no_row`, `bar_overflow`, `more_presses_what_it_holds`, `calm_moves`, `calm_bar`, `one_bar`.
+- **From #1142's fifth review** (clean, two nits, fixed here): the strip beside the edge ends where the content starts; a drawer opened over the Needs you page stays open as the window widens.
+- **Reviewed**: r1 (fresh Opus): no Blocking, 3 Should-fix (the list emptied and replayed at each change of mode; an open drawer kept the old character set; a list that landed folded the days being read and moved the focus) and 7 nits, all fixed but one:
+  with CI red and Fleet failing the bar's two rows are 11 px taller from about 1150 to 1175 px, still two rows, left as it is.
+- **More** (asked after the install): Ledger and Split work from it by mouse, Enter, Space and `click()` with no focus; `more_presses_what_it_holds` keeps the first three.
+- **A drag of the edge** (CI went red once in `ledger_snaps_by_drag`): the test took hold of the edge while the drawer was still sliding in, so the press landed on the words 48 px beside it (the failure's picture shows them selected). `browser_suite.grip` waits for the slide.
+  Looking for a real loss found one: a session that starts to need you opened Needs you over a drag in hand, and the release threw it out again. An edge in hand now counts as busy, like typing (a message says who), and a drawer replaced mid-drag lets go of its edge; `a_drag_outlasts_the_updates` holds both.
+  That fix's review (fresh Opus): clean, two wording nits, fixed.
+- **Next**: merged as #1143; slice 3 is on `feat/one-drawer-rules-1072`, stacked on this.
+
+## Branch feat/one-drawer-1072 (#1072, part of #1125): one side drawer for every panel on the right
+- **Slices**: 1 (this branch) Needs you, the Ledger and Open work on `sidepanel.js` + `sidepanel.css`; 2 What's new moves onto it, keeping its character and river, and its own sheet code goes; 3 the guard test (no drawer has its own close, width or
+  header code) and one browser test of every rule on all four at 1920, 1280, 960 and 450.
+- **Slice 1**: `createEdge` holds what drawers share (one width, one text size, one open at a time, Settings' hold, the toasts over a modal one), `createSidePanel` builds the shell (edge, expand button, title, line, ×). Docked at 1200 px and wider,
+  a modal dialog narrower, full on demand. The bar keeps its full width, so no icon moves. `carried()` and `drawer_width_of` (fleet.rs) take the largest of the old saved values until the shared key is saved; the old keys stay.
+- **Decided**: Needs you stays a page at 640 px and under, and in Two rooms and Inbox and Floor; What's new and Open work get no edge tab; text size is the Settings row `drawer_text` and the Ctrl keys, no buttons in the header.
+- **Verify**: `node --test src/*.test.js`; `scripts/test_rooms_browser.py`; the wall suite's `ledger_*`, `drawer_*`, `work_*`, `open_work`, `theme_list_is_dark`, `amber_door_sidepanel`, `panels_reduced_motion`, `one_bar`; `KLEPSYDRA_STAGE=klepsydra-build-drawer1072 bash scripts/build-windows.sh --check`.
+- **Reviewed**: r1 (fresh Opus): no Blocking, 6 Should-fix (messages under a covering drawer, the expand button on touch, the focus at 640 px, Ctrl+wheel over the header, a drawer closed as a page, 320 px at 200%), all fixed. r2: no Blocking,
+  2 Should-fix (the wheel over the header moved the page; the focus from the header's buttons at 640 px) and 5 nits, all fixed. r3: no Blocking, 4 Should-fix (keys and touch on the header moved the page, so the header now scrolls with its list; the focus from the edge at 640 px, and its test, which could not fail;
+  Needs you after a start on Settings) and 4 nits, all fixed. r4: no Blocking, 1 Should-fix (a drawer shut while scrolled opened with its row under the header, whose height was measured a moment late) and 5 nits, all fixed.
+- **Next**: merged as #1142. Slices 2 and 3 follow; hold the behaviour table against `review/duet-1222/side-panel-behavior-research.md` (Sat 12-26) before the last review.
+
+## Branch feat/open-work-flow-777 (#777, part 2): one timeout hides nothing, and the day shows its work
+- **Slice**: `ci_watch.py` `poll` tries a repo once more at the end of the pass (`worth_a_retry`: never after a rate limit, nor with more than `RETRY_MOST` unread), and `open_work` keeps each repo's last good counts in `ci/open-work.json`.
+  `repo_flow` counts opened, closed and merged in 24 h from GitHub's issue list by update, not the search API. `ci.rs` passes `flow_24h`, `behind_minutes`, `flow_behind_minutes` and `late` to the wall (the phone gets neither of the `flow_` ones);
+  `ci.js` `workView` turns them into the mark's tooltip, the table's small figures and the notes; `workdrawer.js` changes in its rows, header cells and total only.
+- **Decided**: the mark warns after 4 missed passes (`MISSED_WARN`): the log since 10-29 has no run of misses of 4 or 5 passes, only of 1 to 3 or of 6 and more. A repo's CI does not wait on its 24-hour figures.
+  A repo's age and its warning are about its counts alone; its 24-hour figures have an age of their own, in the line below the table, and are dropped after an hour. A rate limit, on a first or a second try, ends the second tries.
+  An older count is never kept as an hourly sample. The phone keeps its net change, and gains the age of an older count.
+- **Verify**: `python3 -I fleet/test_ci_watch.py`; `node --test src/fleet-ci.test.js src/fleet-phonebar.test.js`; `cargo test -p klepsydra-fleet ci::`; the wall suite's `open_work`, `work_icon_costs_no_row`.
+- **Reviewed**: r1 (fresh reader): no Blocking, 5 Should-fix (a second try's rate limit did not stop the rest; late figures made the row and the phone look late; the late note's wording; the signs were explained on hover only; a private name in the docs), 4 nits, all fixed, each held by a test but the wording of docs.
+- **Reviewed**: r2 (fresh reader): r1 settled, no Blocking, 2 Should-fix (long names were cut in the mark's tooltip and widened the page; after a long outage empty columns read as "none"), 4 nits, all fixed. One repo late for over an hour makes the day's total `?`, on purpose.
+- **Next**: verify pass on r2's fixes, merge; then the watcher restarts and the app is installed (an app from before shows a missed repo twice, once as not read).
+
+## Branch feat/pr-wait (#1133): one wait for CI that never says ready early
+- **Slice**: `fleet/pr_wait.py` (`fleet pr-wait N --repo OWNER/REPO`) asks the base branch's protection and rulesets which checks it requires and waits for them, listed yet or not. It reads GitHub through `ci_watch.GitHub`
+  (ETags, so an unchanged round costs no rate limit). The agent card, the guard's `wait-checks` advice and the docs name it; `gh pr checks --watch` still passes the guard.
+- **Decided**: exit 0 means nothing failed and nothing still runs, required or not; only a failed required check ends the wait at once. One rule sets results aside (`newest`): a newer result of the same check, workflow,
+  event and branch that really ran. `judge` reads one snapshot and GitHub's own clock, nothing else. No ready within a minute of a change to the pull request (`updated_at`), 3 minutes where nothing is required or no run is listed.
+  Three 401, 404 or 403 (no rate limit) answers in a row end the wait with exit 3, so a wrong number does not wait an hour.
+- **Verify**: `python3 -I fleet/test_pr_wait.py`, then `--mutate` (each decision broken in a copy).
+- **Reviewed**: r1: 2 Blocking (a run still going was ignored; so was an older run still going), 5 Should-fix, 3 nits, all fixed, each with a test that fails on a1a805f0.
+- **Reviewed**: r2: 1 Blocking (a label's run that skipped `test` hid its failure), 4 Should-fix, 2 nits, all fixed, with tests that fail on 28d15ff7. The special cases for re-runs, older runs and whole skipped runs are gone.
+- **Reviewed**: r3: 0 Blocking, 2 Should-fix, both a wrong exit 3 on a healthy PR (a repo whose workflows only cover certain files; ldqis: checks skipped by a job's `if` after a draft), the second fixed by reading the workflow file at GitHub's trial merge. A failed line now names every failed check.
+- **Reviewed**: r4: 1 Blocking (r3's exit 0 without a run also hid a dropped one). Decided: no run is always exit 3, and the code that read path filters is gone.
+- **Next**: verify pass on r4, merge. techne's phylax still names the old command (a change of its own there).
+
+## Branch feat/open-work-777 (#777, part 1): Open work is one icon and the shared side panel
+- **Slice**: `ci.js` `workView` says what the bar's GitHub mark and the drawer show; `workdrawer.js` draws both on `sidepanel.js`, which no longer needs an edge tab. The long Open line and its popover are gone; `#backlog` stays for the
+  phone's status sheet alone. `ci_watch.py` writes each repo's `full_name`; `ci.rs` passes it and the unread repos' names to the wall, never to the phone; `open_work_list` opens a list only for a repo in the last reading.
+- **Bar**: "session" leaves New session under 1400 px (was 1360), and the bar's gaps close up under 1440 (wall.css) and on Streams under 1400 and 480 (clock.css), so the icon makes it no taller: measured against main at 48 widths, 1560 to 420, on
+  both views, under Windows' own buttons. Without them (the Linux window) Agents is 11 px taller from 1000 to 1140, the same two rows, as its tools stand in the bar there now. In exchange More holds Split, Ledger or the sizes at more widths than before: around 1460 to 1560 with the account's badge and What's new in the bar, or with CI red.
+- **Verify**: `node --test src/fleet-ci.test.js src/fleet-sidepanel.test.js`; the wall suite's `open_work`, `work_icon_costs_no_row`, `work_reflows_at_every_size`, `bar_overflow`, `calm_bar`, `one_bar`; `cargo test -p klepsydra-fleet ci::`; `python3 -I fleet/test_ci_watch.py`.
+- **Reviewed**: r1 (fresh Opus): no Blocking, 4 Should-fix (a settings reset kept the panel's width; the bar grew at a few widths; the gear lay over New session's caret near 420; large text broke the names) and 6 nits, all fixed, each held by a test but the wording of comments.
+- **Reviewed**: r2 (fresh Opus): no Blocking, 1 Should-fix (the gap rules reached only the bar with Windows' own title bar), 5 nits, all fixed but one: at 320 px and 200% text the table runs 7 px into the panel's padding, nothing cut.
+- **Next**: merged as #1134; part 2 is the section above.
+
+## Branch fix/windows-home-1118 (#1118): the two fixed Windows paths can be moved by a test
+- **Slice**: `lib.sh`, `ci_watch.py`, `trace.py` and `prune_shots.py` build the app's data folder and the briefing folder under `FLEET_WINDOWS_HOME` when it is set. Only `fleet/tests/isolate.py` sets it, so the running fleet keeps today's paths.
+  `BRIEFING_WSL_DEFAULT` stays fixed: `briefing_paths` looks for that text in `brief-tail.md`.
+- **Verify**: `python3 -I fleet/tests/test_isolate.py` (the two #1118 tests), the `#1118` line of `fleet/test_fleet.sh`.
+- **Next**: review until clean, tell the orchestrator before merging (live agents run `lib.sh`), merge.
+
+## Branch fix/due-tags-1077 (#1077): a tag is a deadline, never history
+- **Slice** (`src/fleet/needs.js`): `itemDue` reads the bold title's date, else a date to come after "due", "deadline", "by", "before" or "no later than" or before "due" or "deadline" in its clause, else a past one right after them or in the clause of "due", "deadline" or "before", or one up to three words before "deadline" (none of them "with", "our" or the like); a line that opens with no bold may open with its date. Links and code lose
+  their digits first (`datedText`), a date in a file's name or a path is none, "Feb 1:" is a date. The wall and the phone page share this one module. `scripts/needs_scrub.py` keeps those words, so its pictures keep the chips.
+- **Verify**: the four `#1077` tests in `src/fleet-rooms.test.js`; each clause of the rule taken out alone fails one of them (single words of its lists are not all tested). A grid of 80 wordings by 12 date forms: no deadline lost, no history tagged, but "(12-24)" in brackets before "deadline".
+- **Reviewed**: r1 (fresh Opus): 2 Blocking (marks before the bold; "deadline is", "no later than", "end of"), both fixed; 5 Should-fix, 3 fixed. Left as they are: a link's date never counts (the issue's rule), and a passed
+  date in the title stays over a later deadline in the text, since hiding a missed one is worse.
+- **Reviewed**: r2 (fresh Opus): 2 Blocking ("**Form due:** 01-08"; "due back", "deadline for the form is"), fixed by reading "due" and "deadline" over their whole clause; 4 Should-fix, 3 fixed. Left: "was due 12-20, now due 01-08" says passed.
+- **Reviewed**: r3 (fresh Opus): 2 Blocking ("**Deadline for the form:** 01-08", "overdue since 12-20"), 1 Should-fix, 2 nits, all fixed: a date to come after "due" is never history, so only a past one needs its clause read.
+- **Reviewed**: r4 (fresh Opus): 3 Blocking ("due to the landlord 12-24"; "by" lacked the rule for dates to come; "asked for a deadline extension on 12-22"), 1 Should-fix, 1 nit, all fixed.
+- **Reviewed**: r5 (fresh Opus): 2 Blocking (talk about a deadline hid a later one; r4's "by" and "before" lines lost their tag once missed), 2 Should-fix, 1 nit, all fixed. Each fix after it had a verify pass by a fresh Opus reader.
+- **Reviewed**: last pass on the whole change (fresh Opus): clean. Its nits, left: "interview 01-12 (form due 01-05)" shows 01-12, as on main; "by about 12-24" gets no tag.
+- **Left**: the rule reads English, so a rare wording can still miss. Where the words could mean either, it tags: "finished before the call of 12-22" and "the 12-22 deadline was extended to 01-08" say passed.
+- **Next**: PR, merge; then the orchestrator installs and looks at the live app.
+
+## Branch fix/needs-date-1111 (#1111): nothing in Needs you takes the title's room
+- **Slice** (rooms.css): the first column of a row in Two rooms and Inbox and Floor holds the longest date, "Tomorrow, Wed 12-30"; what Answer says (`.ny-said`) wraps under the buttons, where it took the title's
+  whole width in Amber Door and most of it elsewhere.
+- **Verify**: `flow_dates` in `scripts/test_rooms_browser.py` (two layouts, four widths; each check fails with the old rule).
+- **Reviewed**: r1 (fresh Opus): clean on the dates; the Answer message was its find, fixed after it and measured in all three layouts at 600 to 1920 px.
+- **Next**: PR, merge.
+
+## Branch fix/account-always-1107 (#1107, reopened): no full card loses its account
+- **Seen live** at 974 px: a card on RIT-CS-DQL, worktree shots-968, branch docs/readme-shots-968, showed no account. Its repo's line was a pixel or two short of the icon, and the icon was never tried beside the branch.
+- **Slice**: `accountfit.js` tries two more forms after the icon beside the repo's marks: the icon beside the branch, then the icon in the engine mark's place (`data-swap`), as wide, so nothing is cut or grows.
+  The engine is still said to a screen reader and in the row's hover text. In `wall.css` the repo's widest width counts only the marks a card has.
+- **Verify**: the wall suite's `account_at_every_branch` (both accounts, 432 cards a size, branches of 3 to 44 letters, two lines and one), `account_in_sight`, `labels_never_a_sliver`, `tight_cards_give_and_take`.
+- **Reviewed**: r1 (fresh Opus): no Blocking, 3 Should-fix (the engine's mark stayed hidden once the second account was gone; a repo's name already cut lost 24 px more where the icon had room elsewhere; three rules no
+  test held), all fixed, each fault put back and caught. Open: a card with no engine mark, on two full lines, still leaves its account out (no engine we run lacks one).
+- **Reviewed**: r2 (fresh Opus): no Blocking, 1 Should-fix (half a pixel of allowance still cost a name that just fits two letters), fixed as the reviewer had tried it in a copy, and 2 nits: one test added;
+  left as on main, a line with the icon beside the marks is 3 to 4 px taller than one without an account.
+- **Merged** (#1113). **Next**: the live look at 974 px after the install; #1107 stays open until then.
+
+## Branch feat/account-in-sight-1107 (#1107): the account stays in sight on a narrow Comfortable card
+- **Slice**: `src/fleet/accountfit.js` gives each full card's account the largest form its row has room for: whole, whole beside the repo's marks (before the branch), its first word, that word beside the
+  marks, its icon there; left out only when the icon would cut the repo or push out the branch. The first word is used only when no other account starts with it. `wall.js` `seeAccounts()` runs it on every paint
+  and fit; the wall's copy is measured with whole labels, or a short form would hide that a row is short of room.
+- **Verify**: `src/fleet-accountfit.test.js`; the wall suite's `account_in_sight` (five widths, three branch lengths, every form met) and `labels_never_a_sliver`.
+- **Cost**: a card whose row is as it was is not tried again (`fitted`), so a quiet repaint of 24 cards costs what it did before (27 to 32 ms here, against 33 to 34 without the feature and 60 to 71 without the skip).
+- **Reviewed**: r1 (fresh Opus): no Blocking, 3 Should-fix (a focused branch scrolled the row and hid the account; two rules no test held; the cost) and 4 nits, all fixed, each fault put back and caught.
+- **Reviewed**: r2 (fresh Opus): no Blocking, 2 Should-fix (the skip read a row's width in whole pixels, and cards three across are thirds of one wide; no test held the scroll put back) and 2 nits
+  (a card made tight lost its account for one paint), fixed, each fault put back and caught. Open: no test tells the labels mode in the skip's key, and no fault was found there.
+- **Reviewed**: r3 (fresh Opus): 1 Should-fix (the account's form was part of tight.js's own key, so the two undid each other on a card near its figure's height: 30 px between paints; the key now has the
+  account's whole name) and 3 nits, fixed and held by paints repeated at twelve figure sizes. Open: no test for the fit after a note opens (`noteSizes`) or after a classic scrollbar goes (`dropBar`).
+- **Reviewed**: r4 (fresh Opus): 1 Should-fix, the same flip on a card with no branch, whose row went from 24 to 20 px without its account. Only step 2 changes the row's room, and at step 2 the row is now 24 px
+  whatever is on it, so no form can ask for the steps again. After its words change, a card may take two paints to settle.
+- **Merged** (#1109, `20095c2c`), installed 12-25; live at 974 px one card still had no account, hence the branch above. Its Needs you find, a passed date over the title in two layouts, is #1111.
+
+## Branch feat/safari-loop-1061 (#1061, on feat/phone-comfy-1061): the orchestrator moves in Safari
+- **Slice**: Safari draws no VP9 alpha, so each loop has a second copy, `-idle.mp4`, HEVC with alpha. `scripts/idle/hevc.py` makes it from the card's own frames, inside `build.sh`;
+  `idle.js` `loopKind()` picks the copy: VP9 in Chromium, HEVC in WebKit on Apple's systems, none elsewhere (the still stays).
+- **x265 leaves three things of Apple's profile undone**, and FFmpeg shows none of them: the alpha's full range flag, premultiplied colours and their mark, the `muxa` brand. hevc.py sets and checks them.
+- **CRF 20**: nearer the source frames than the VP9 copy on a dark card and a light one (1.26 and 1.41 levels against 1.41 and 1.53 for his), 682 KB against 870; hers 752 against 1,054.
+- **Encoder**: BtbN's FFmpeg n8.1 through `IDLE_HEVC_FFMPEG` (Ubuntu's 6.1 has x265 without alpha). Reading needs any FFmpeg, 6 on this PC and 8 on CI's runner: hevc.py splits the two layers itself.
+- **With it**: the four nits of #1108's last review (where an arrival is said on an icon card; a check that could pass on nothing; the sheet painted after the palette).
+- **Verify**: `uv run scripts/idle/test_hevc.py`, `uv run scripts/idle/check_backdrop.py`, `src/fleet-idle.test.js`, the phone suite's `check_look_edges`.
+- **Seen in Safari 27.2 on macOS 26.7** (a GitHub runner, 12-25): both HEVC copies stand see-through over the page and play; the VP9 copy stands on a black box. In Playwright's WebKit there, read back
+  through a canvas: edges 0.3 levels off the still, colours at most 0.7 off, and VP9's alpha drawn too (WebKit's fix of November), so a later Safari may not need this copy. Not yet seen on an iPhone.
+- **Reviewed**: r1 (fresh Opus): 1 Blocking (FFmpeg 8 names the alpha layer's format otherwise, so CI's idle job would have crashed), 2 Should-fix (a loop refused in Low Power Mode never tried again; a README line)
+  and 4 nits, all fixed and tested.
+- **Reviewed**: r2 (fresh Opus): no Blocking, 1 Should-fix (WebKit settles Low Power Mode's refusal per element, so a refused loop needs a new one, made as the page is shown again) and 4 nits, all fixed.
+- **Verified** (fresh Opus): no Blocking; 1 Should-fix, a figure below the fold, never asked, kept the refusal: every card loop that has not played is renewed with it (not "has not loaded": WebKit loads the first data unasked). On the real iPhone, try
+  Low Power Mode off by Control Center too: that may not hide the page, and then nothing renews the loop.
+- **Merged** (#1110, `6213ca98`). **Next**: once installed, a look on a real iPhone; #1061 stays open until then.
+
+## Branch feat/size-switch-1090 (#1090): the cards' size is one click in the bar, and More goes
+- **Slice**: `#size-switch` right of the view switch (Auto, Comfortable, Compact), a radio group (`src/fleet/radios.js`, taken out of settings.js) over the one saved `wall_density`; Split and Ledger are icons
+  with a tip; Wrap up's button and its confirm are gone from the wall (the rest is #1092's). `src/fleet/barfit.js` picks the bar's layout: one row from 1360 px, else one or two; what does not fit goes
+  under More, Split and Ledger first, then the sizes. `fitBar` (wall.js) lays each try out and reads it, and `data-rows` / `data-tuck` on `.bar` carry the pick to the CSS.
+- **With it**: a full Needs you dragged to where it docks previews at docked width (rooms.css, found by #1103's last review).
+- **With it** (Athena, 12-24, seen live at 974 px): a full card's repo, branch and account take two lines where the wall has the room, else one (`data-labels`, asked of the wall's copy after the cards' size
+  and the orchestrator's are picked, so labels never cost either); what needs one more is left out whole (`labels_never_a_sliver`).
+- **Verify**: `node --test src/*.test.js`; the wall suite's `size_switch bar_overflow one_bar one_line_toolbar gear_costs_no_height split_toggle`; the rooms suite's `show_card`.
+- **Reviewed**: r1 (fresh Opus), no Blocking, 5 Should-fix, all fixed and each held by a test that fails without it: More's keys counted the sizes it hides; Auto's name on Today was old until pointed at;
+  a chip that takes the bar to two rows left the cards scrolling (the bar's observer now has them look again). 4 nits, three fixed; left: a theme that fails to load writes its note in the bar, which grows, as on main.
+- **Reviewed**: r2 (fresh Opus): 1 Blocking (the second line made Auto pick smaller cards) and 3 Should-fix (a chip's border cut by a quarter pixel; an edge of a third line with no repo; cards left small after a chip came and went),
+  all fixed, each fault put back fails. Found on the way: a chip that left its half of the bar as large kept Split and Ledger under More. Left: with CI red, Fleet failing and a very long backlog label at once, the switch goes under More near 1800 px.
+- **Icons**: a fresh model that had not seen them named all three rightly at first guess, and one switch apart from the views. No person has been asked yet.
+- **Reviewed**: r3 (fresh Opus): no Blocking, 2 Should-fix (one card's note moved every card's labels and back; a branch left out, once tabbed to, stayed in the repo's place) and 2 nits, all fixed, both held by tests.
+- **Verified** (fresh Opus): 2 Should-fix on r3's fixes (the one line held on a wall that scrolls; another window hid the branch that kept the focus), both fixed and tested.
+- **Next**: a last look at those two lines, green CI on the PR, merge; then #1061.
+
+## Planned: cards that grow into the window (#968 steps 0 to 7, its own branch on this one; mockup first, no code before it is seen)
+- **Rule** (step 0, Windows 11's snap shapes): the cleanest shape wins (equal workers, straight edges, no holes), then the orchestrator is obvious in it. He is top left and takes every
+  spare cell as one block, across the top row or down the left column. The left column only where the wall is at least 1.4 times as wide as high: by his figure's size alone a
+  half-width window would take it too, against the sketch. Never under two columns where two cards fit. Two sessions in a wide window: 3 to 2, and he stands at the card's full height beside his words, 0.7 of its width (Athena, 12-24). Else the largest worker figure picks the columns.
+- **Check**: every wall as a small thumbnail, in colour and in grey: he is picked out at once, with four and six equal cards too.
+- **His marks, none by colour or movement alone**: first place, a crest with the word "Orchestrator", a neutral double frame (never amber), a violet backdrop. They replace the
+  larger moving figure as his sign in Compact too (#734 may move every figure, or none).
+- **The placing is one pure function** in `src/fleet/cardfit.js`, no DOM: the shape is an input beside the count, the room and the gaps; it returns the cells
+  (place, size, span, which is his), and `wall.js` only draws them. It knows one shape, `auto`; #1089 (picking a shape by hand) is set aside.
+
+## Branch feat/session-view-968 (#968, on top of feat/wall-fit-968): a click on a card opens its session, uncut
+- **Slice**: `src/fleet/sessionview.js` (pure text and the grow) fills the `#portrait` dialog: the figure, then everything the card holds, whole and repainted by each
+  snapshot. The hook keeps a message longer than the card's 300 characters (8,000 at most) in the session's file; `session_message` (app) and `/message/<id>` (phone
+  server, only for a card the phone shows) read it when a view opens, so no snapshot carries it. On the phone a tap opens the view, with Open in Claude in it.
+- **Verify**: `node --test src/*.test.js`; `cargo test -p klepsydra-fleet`; `bash hooks/test_fleet.sh`; the wall suite's `session_view portrait_dialog portrait_moves dialog_backdrop_only`; the phone suite.
+- **Reviewed**: r2 (fresh Opus), no Blocking, 3 Should-fix (a cut message could look whole; a press let go off its button had no test; the session's file was readable by other
+  users of a native Linux) and 4 nits, all fixed. The route has no pairing of its own: loopback or a `*.ts.net` Host, and Tailscale's rules.
+- **Reviewed**: r3 (fresh Opus, on the fixes alone), 1 Should-fix (the resume service and `fleet close` rewrote the session's file readable by all: both now go through
+  `put_session` in `fleet/lib.sh`) and 4 nits, all fixed.
+- **Reviewed**: r4 (fresh Opus, on r3's fixes), 1 Blocking (`put_session` sat inside the day-log block two files must share) and 3 Should-fix (the browser hook wrote the
+  session's file readable by all; a double click over a card's control, or a slow one, still pressed what the view uncovered): fixed. A double click is now one click by the view's state at its first, no clock.
+- **Reviewed**: r5 (fresh Opus, on r4's fixes), no Blocking, 2 Should-fix: the second click of a double click on a dialog's Cancel opened the session beneath (only a first click opens one now, `firstClick`);
+  `scripts-parse.test.js` read classic scripts as modules and skipped `.mjs`. Nits fixed: the README names the whole message, the hook hands the old file to jq by descriptor, never on its command line.
+- **Reviewed**: r6 (fresh Opus, on r5's fixes), no Blocking, 2 Should-fix, both the same fault beside the one fixed: a figure under Cancel still opened (the rule sits in `showPortrait` now), and the transcript's
+  newest words went to jq as an argument (by descriptor now, the other engines' reply too). A held modifier key no longer makes a second click a first.
+- **Reviewed**: r7 (fresh Opus, on r6's fixes): clean.
+- **Known limits**: a phone that counts each tap as a first click may act on a double tap's second one; `wrapup/<id>.json` keeps the default umask, as before.
+- **Checked** on the no-scroll wall's code: the wall suite's view, dialog, fold and group cases (40), the phone suite (296), the hook suite (812).
+- **Next**: #1097 (the no-scroll wall) merges first; then move this branch onto main, the push checks, the PR (its clip is on `pr-assets` in `968/`). Then the picked cards, on feat/cards-pick-968.
+
+## Branch feat/wall-fit-968 (#968, closes #967): in Auto the wall never scrolls
+- **Slice**: `src/fleet/cardfit.js` (pure: the sizes, the columns each allows, `pickFit`) and `wall.js`'s `wallProbe`, one unseen copy laid out for each try.
+  `wearFit` writes the pick on the wall as `data-density`, `data-fit`, `data-fold`, `data-cols`; `wall.css` draws it. Spare height goes to the messages through
+  `shareRoom` (`--more` lines on each card), laid out once more before it shows, since the orchestrator's card is never shorter than a worker's.
+- **Packing**: before a size gives way to a smaller one the lanes' names go (`packed`, the wall without `data-lanes`) and the cards run on: with names, eight cards take six rows and fell to the smallest size in a
+  half-empty 1920x1000 window. The wall suite wears layout E, which has no lanes; `groups_pack_before_cards_shrink` and the rooms suite wear them.
+- **Folding**: 1 the finished cards become the `#done-strip` line, 2 the resting ones keep name and state, 3 a working one's message waits for its click, 4 the resting ones join the line.
+- **Also here**: #967 (the served orchestrator card's empty column), Antigravity's old reading says when it last ran.
+- **Verify**: `node --test src/*.test.js`; the wall suite's `wall_never_scrolls_700` to `_2560`, `wall_fits_while_dragged`, `served_lead_card_spans`,
+  `never_scrolls_comfortable`, `comfortable_fits`; the phone and rooms suites.
+- **Reviewed**: r1 (fresh Opus): a card could fold away with its menu, sign-in or focus in it, a working wall grew a scrollbar it could not lose, and a look cost too much: fixed. Its nit,
+  that the smallest cards may leave half the window empty, is what the growing cards answer (planned on feat/cards-pick-968).
+- **Cost** of a status change that moves a card, main-thread time at 1920x1000 (Chromium, this PC, trees measured in turn, median of 24): 8 cards 100 ms (main 40), 12 cards 144 (55),
+  16 cards 185 (68), 24 cards 245 (79). Each size tried restyles every card. Tried and dropped, each inside the noise: starting from the size shown (246 to 220), a copy with empty icons (246 to 230).
+  `farOver` rules a hopeless size out in one layout. It must stay a lower bound on the true height, or the pick hangs on what showed before: `picks_alike_1280` and `_1920` hold it to that.
+- **Reviewed**: r2 (fresh Opus), no Blocking, 1 Should-fix: `farOver` measured rows at their widest spacing, so a wall whose groups have names could be passed over though it fitted; the 50 walls
+  compared before were in layout E, which has no names. Fixed, with five of its six nits. Left: a finished cards' line opened on a very full wall takes room from the messages of others; the growing cards redo that sum.
+- **Reviewed**: the verify pass of r2's fixes (fresh Opus): clean; 600,000 random walls through `rowlift.js` never put `farOver` above the true height, the nearest 22 px under.
+- **Known limit**, older than this branch: with the keyboard on the repo line of a full card, a wall that only just fits can be about 30 px taller than measured, and scrolls until the focus leaves.
+- **Reviewed**: the least height laid out once for both full sizes (fresh Opus): clean, 20,000 random cases the same.
+- **Tests that wait**: a test that resizes the wall must wait for its look (`resized`), never a time near its own 100 ms: `picks_alike_1280` once read the size of the window before.
+- **Next**: merge once CI is green. Then the session view, on feat/session-view-968.
+
+## Branch feat/needs-streams (#1067): Needs you opens beside Streams
+- **Slice**: `rooms.js` keeps the view in the wall's place (`base`) and whether Needs you is open as two states (`go`, `viewOf`). `body[data-view]` is the view in the
+  wall's place; `#needs[open]` is Amber Door's drawer beside it. In Two rooms, Inbox and Floor and at phone width Needs you still covers the view, and shutting it goes back there.
+  `clock.js` refits in the frame a panel moves (`ruler`, a line of no height it watches), and leaves the drawer its own keys and Escape (`keyTaken`).
+- **Also** (AJ, 12-24): midnight on the hours says "00:00 Thu 24 Dec" in the text ink, the date alone where that does not fit (`calm.js` `axisLabels`); the lock's card says what its gold bands are.
+- **Kept**: `poolShows()`: over live Streams a new ask raises the pool and no drawer; in a replay the drawer opens beside them.
+- **Drawer over the view** (`over()`, full screen or 641 to 1199 px): the pool does not count as showing, so a new block takes the focus to its row. Picking a view docks a
+  full drawer (`dock`), except Show card, which shuts it. Full screen rests the streams' loop (`clock.cover`).
+- **Reviewed**: r1 (fresh reviewer, on 8e862365): no Blocking, 2 Should-fix, 2 nits; both and one nit fixed, the last (unit tests for what the browser suite covers) skipped.
+- **Verify**: `node --test src/*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_rooms_browser.py` (`--only streams` for this part,
+  `--streams-shots DIR` for pictures); `scripts/test_wall_browser.py` `water_clock`, `calm_*`, `amber_door_sidepanel`.
+- **Next**: CI, an independent review, merge.
+
+## Branch fix/install-path-1021 (#1021): the services' PATH holds nothing of one session
+- **Slice**: `services_path` (lib.sh) cleans a PATH: no plugin, guard, temp, worktree or virtual environment folder, no repeat, and nvm's newest Node of the same major
+  that has the same `claude` and `copilot`. `fleet install` writes it into every unit. `fleet doctor` has a "service paths" row: a unit whose PATH it would change.
+- A list of kept folders was the issue's idea; a filter keeps the Windows folders, which differ per PC, and any tool folder of one's own.
+- Also: doctor's "preferred accounts" no longer warns of a worker whose own account already runs all the workers it may (the mover leaves it there too).
+- Also: `fleet send` left its own message unsent ("mixed") when it had one line break: Claude Code shows "+1 line", and `msg_in_box` knew only "lines".
+- Also (#780, first step): the day logs stay 90 days, not 2, so longer Streams spans have something to show. The app reads files by day, so Today costs the same.
+- **Next**: CI, merge, a full `fleet install` at a quiet moment (it also resizes the memory slices, doctor's other warning).
+- **Verify**: `make test-fleet FLEET_SHARD=doctor` (install and doctor checks), the shard with "back to the preferred account", and `python3 -I fleet/test_trace.py`.
+
+## Branch feat/card-art-824 (#824): the fourteen workers redrawn on one canvas
+- **Slice**: `assets/portraits/workers/` holds the pictures AJ's cast round kept, their prompts and `marks.json` (where each face sits, and the picture's SHA-256);
+  `scripts/cut_workers.py` puts each on the shared 9:16 canvas, cuts six sizes, writes the theme's `head` and `stand` and the licences, and refuses a face
+  off the shared lines or a body that stops short of, or fades at, the bottom edge. CI runs `scripts/test_cut_workers.py`.
+- **Back out one picture**: take its line out of `marks.json` and its source out of the folder, run `scripts/cut-portraits.py` (it then cuts that name again) and put the theme's old line back by git.
+- **Reviewed**: r1 (fresh Opus), no Blocking, 2 Should-fix (a refused cut wrote its faces; Argos's cloak squared the card's corner) and 4 nits, fixed. The verify pass: clean, two gaps in the tests and the script's crashes on a broken line, closed.
+- **Next**: merge PR #1085, then the stack on it: feat/wall-fit-968, feat/session-view-968, feat/cards-pick-968; and feat/titlebar-1051.
+- **Verify**: `uv run scripts/test_cut_workers.py`; `node --test src/*.test.js`; the wall suite's `workers_at_one_scale portrait_dialog figure_stands_on_its_card`.
+
+## Branch feat/fair-1065 (#1065): agents take turns in the heavy pool's line
+- **Slice**: `heavy.sh`: a ticket names its agent (the Claude Code session, "-" outside one). `first_in_line` picks the agent with the fewest runs in the pool,
+  then the one that has waited longest: since its ticket came, or since that agent last had a slot when that is later. `LOCK.d/turns` keeps each start and end.
+- A waiter reads the line again once it holds the door: a run may have started since. One that keeps a slot while it waits for room says so in its ticket and keeps its turn.
+- **Upgrade**: waiters of the version before go by arrival alone. While one of their tickets (no agent in it) waits, all do, or two could each wait for the other.
+- **Left as it was**: a script of many jobs under one `fleet heavy` keeps its slot for all of them; `docs/heavy.md` says to give each its own.
+- **Reviewed**: r1 at c68f3e1e: 0 Blocking, 2 Should-fix (a big run passed by every new agent; waiters in two pid namespaces that counted
+  each other's runs differently), 4 nits; all fixed but one: no test covers the second reading under the door (its window is microseconds).
+- **Reviewed**: r2 at d99035f1: 2 Should-fix, both fixed: agents never seen before passed one that had waited longer, without end; a run
+  killed with SIGKILL counted as running in another pid namespace, so two waiters waited for each other. 4 nits, fixed (tests, a folder in place of `turns`).
+- Kept on purpose: a big run that has its turn keeps it until it fits, so a small older one waits, as behind any first in line.
+- **Reviewed**: r3 at the merge of main: turns and admission held in 13 stress runs; 1 Should-fix (the count in "in line behind N" took the pool as frozen), 1 nit
+  (every poll read up to 120 ended runs; now one per agent), both fixed.
+- **Reviewed**: r4 at edbffb88: clean; whose turn it is never differed from before in 6,000 random lines. 3 nits left: the count can be one off with two slots or more
+  (the docs say so), and a clock set back can lose when an agent last had a slot until its next one.
+- **Next**: `make pre-push`, PR ("Closes #1065."), merge.
+- **Verify**: `make test-heavy-lock`.
+
+## Branch fix/watch-gone-1059 (#1059): the pane watcher never forgets a pane it let go
+- **Cause**: a pane was answered for by a running `watch-panes.sh` or by a row of `watch-reported`, and between the two by nothing. One that died there, or beside
+  another (`watch-panes.sh` names one pane and ends), was never GONE. A screen or a pane list that failed to read dropped a reported pane the same way.
+- **Fix**: `watch-loop.sh` keeps such panes in `OWED` until a watch on them starts or they are GONE (`settle_owed`). `queue_gone` says nothing while tmux does not answer.
+  A pane is in `OWED` or has a row, never both (`unowe`). A row holds the finish he was told of, not the one on the screen by then, so a later one is told too; and
+  its kind, so an idle agent found at a limit is told LIMIT and one found dead DEAD, each once, whatever its last screen shows.
+- **Tests** (`test_fleet.sh`, watcher shard): a stand-in `tmux` ends a pane just before or after its screen is read, blanks a screen, or lists nothing; two panes end at
+  once; one ends, finishes again or reads empty as it is reported; one ends before its first watch. A failure prints the watcher's own log.
+- Also: `test_heavy_lock.sh` writes its memory reading in one step and holds each level longer than a tenth of its time limit. That failure was seen once in CI (run
+  51566312819) and not reproduced.
+- **A dead pane** stays told until `pane_claude` finds Claude Code in it again, or its screen shows work or another finish: a command typed in
+  the shell it left is not its return.
+- **No TERM trap in the loop**: bash 5.2 can lose a trapped TERM that arrives while it reads a `$(...)` (1 of 90 here). TERM ends the loop by default, and `setpriv --pdeathsig` ends watch-panes with it.
+- **Known limits**, as before this branch: `OWED` is in memory, so a restart of the service between two watches forgets a pane; one registered and lost, or dead,
+  started again and finished, within one tick is not told; a limit hit between two watches is held as one there from the start.
+- **Known limits**, new: in the shell a dead agent left, a fresh `claude` beside a background job (or in a nested shell) counts as back only once a look sees it
+  work or finish; a `claude` subcommand running there at a look counts as its return, so DEAD is told again after it. A pane told DEAD before the upgrade is told once more.
+- **Reviewed**: 8 fresh rounds, the last at bfb9dd26: 0 Blocking, 2 Should-fix, 1 nit, all three kept as the new known limits.
+- **Next**: CI, merge, restart `fleet-watch`.
+- **Verify**: `make test-fleet FLEET_SHARD=watcher`, `make test-heavy-lock`.
+
+## Branch fix/news-tables-1062 (#1062): a table in a session's news shows its words
+- **Slice**: `plainText` in `src/fleet/model.js`, the one cleaner behind a card's prompt, reply and narration on the desktop wall and the phone. A table's rows read "name: cell, cell; ...", its marks go; a pipe in prose
+  or code stays. A message at the hook's length (`KEPT_CHARS` = `PROMPT_CHARS`) may have lost its end, so there alone headings with no rule yet, or half a rule, count as a table, and an opening `**` left alone goes.
+- **Checked**: about 24,700 of this PC's own messages, cut at 300, leave no `|---|` outside a code block (the reviewer's run). keryx cleans the spoken text itself and already drops tables.
+- **Reviewed**: r1 (fresh Opus, on 5f8b0fde): 2 Should-fix (whole messages were treated as cut; a cut after an alignment colon showed the rule), 4 nits; fixed but a quoted table (`> | a |`), which shows as on main. r2 (on 0b4bba6b): clean, 5 nits, fixed but one (a quote right under a table reads as a row).
+- **Verify**: `node --test src/fleet-model.test.js`. **Next**: CI, merge.
+
 ## Branch feat/root-helpers-830 (#830, #236): the root helpers, PR 1 of 2
 - **Slice**: `fleet/root/`: `wsl-defrag` with its service and timer (counts free 512 KiB blocks every 10 s, compacts under 48, drops the clean cache under 8),
   `fleet-guard-update` (installs the guard from GitHub's main at one commit, whole or not at all), `bootstrap.sh` (the one paste, printed by `paste.sh`), `update-line.txt`
@@ -854,3 +1478,108 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
 - Verify: local test-guard in parts: cases 2091/0, differential 5 seeds 0 let through, paths 0,
   sed 3 seeds 0, mutants 931 of 931 killed, superset 0 let through.
 - Next: an independent Opus review round of the diff since b0213dc, CI green, then squash-merge.
+
+## Branch browser-ci-659 (#659, #669, #1058): the wall, phone and rooms browser suites in CI
+- **Slice**: `.github/workflows/browser.yml` runs what `scripts/ci-gate-browser.sh --plan` lists: the wall in parts, phone, rooms. `scripts/browser_suite.py`
+  picks a part's cases at run time by `scripts/wall-case-seconds.json` (no case is moved or renamed: cards-968 has open branches on that file), and leaves
+  a picture of each open page when a check fails. An unknown case name, or a case that checks nothing, now fails.
+- **Done**: 14 red wall cases mended, each with its cause (#669's Start panel, a list a later name replaced, a light check on a dark wall, the runner's
+  missing Inter, #1058's race and the same one in `pick_density`: rows still gliding when a slow frame outlasted a fixed wait); `ci.yml` calls `browser.yml`,
+  which the required gate does not wait on yet.
+- **Broken on purpose** (a scratch branch, gone): a phone button of 30 px turned the phone job red; a first wall break, the size observer, passed every wall job, since the
+  next data update mends it (#1086); a row 6 px too tall turned `settings_over_today` red, one check, 60 px against 54 (run 51646986041).
+- **Five clean runs** on b660548b, 2,102 checks each, longest job 574 s.
+- **Next**: merge. Later, after stable runs on main: a `[[check]]` in ci-gate.toml and the gate job's `needs`.
+- **Reviewed** (PR #1081): r1 (fresh Opus, on 31a1dd5c): 0 Blocking, 3 Should-fix (the jobs' wiring was untested; two comments named a check that is not there; the
+  pull request path had not run yet), 5 nits; all fixed. r2 (fresh Opus, on a40269ec): 0 Blocking, 1 Should-fix (two lines of browser.yml
+  that could turn the gate green were held by no test), 5 nits; all fixed. r3 (fresh Opus, on e46654e7): clean, 3 nits, fixed. r4 (fresh Opus, on a777f617): 2 Should-fix (the new diagnostic named causes it had not measured; no test held that it speaks), 2 nits; rewritten. r5 (fresh Opus, on b660548b): 1 Should-fix (it blamed the page for frames the case plays itself), 3 nits, fixed. Verify pass on 324db584: clean, 1 nit, fixed. 67 mutants of the script, the workflow and the suites' ends are all caught.
+- **First pull request run** (51629062551): one flip, `settings_text_and_reset`: `calm_flow` left up to half a minute of drawing queued in the one GPU process, so the next
+  page got no frame (measured here: 27.2 s once in 3; 0.5 to 0.7 s with a pixel read back each played second). One job's Ubuntu packages took 18 minutes: each try now has 120 s.
+- **Second flip** (51654679831, one of five runs on a27043e6): `water_clock_fits` read the overlay between a new layout, which wipes it, and the page's next frame, which draws it
+  again before anything is painted. It is read in a frame now. The same runs met a Rust test that looked for "ada" in a line with a random hex id; it looks for "ada@" now.
+- **Verify**: `python3 -I scripts/test_browser_suite.py`; `gh run list --workflow browser.yml`.
+## Branch fleet-tidy-621 (#621, #1064): one cleanup that cannot lose unfinished work
+- **Slices**, one pull request each: 1 the holding folder and undo; 2 the planted cases; 3 briefing files, then worktrees and branches, then Windows build folders, report
+  only; 4 a timer that only writes its list for a week. Turning removal on is the orchestrator's decision after that week.
+- **PR #514 judged** (3,600 lines, 175 commits behind): this branch starts from main instead, and #514 closes with a link.
+  - *Kept, for slice 3*: how HEPH.md is cut (by position, never by a clock), the brief and queue rules, the folder checks (`not_the_briefing`, `is_state_folder`), the wait on the
+    briefing sync's lock with its timeout, finding techne's `cleanup.py`, and the test cases for all of these.
+  - *Rewritten*: every removal. #514 deletes for good (`rmtree`, `unlink`, `git rm`) after 7 days in `archive/`; here a thing moves to holding and one command brings it back.
+    Its own logger setup too: main has `applog.py` since.
+  - *Dropped*: `--apply`, the saved dry-run list and the timer that prunes, until a week of reports is over.
+- **Slice 1, done**: `fleet/holding.py` (hold, put back, list), `fleet/tidy.py` (`fleet tidy held | undo`), `fleet/test_holding.py`. No part calls `hold` yet, and nothing deletes a held item.
+- **Decided**: on one drive one rename (`RENAME_NOREPLACE`); between drives copy, compare every file, then remove only what was compared. What is held is read from the disk, not from
+  a written state, so a kill at any step loses nothing (tested at each step).
+- **Measured on C:** (planted data in the Windows temp folder): it has no `RENAME_NOREPLACE` (a link takes the name first instead), keeps of a mode only whether it can be written, and cuts
+  a time set from WSL to the second. A read-only file came back read-only. 306 files took 14 s into holding and 12 s back; a rename on C: keeps everything and is instant.
+- **First review** (Opus, hostile): 2 blocking and 5 should-fix, all fixed with a test each. A save on C: could vanish in the two steps of a single file's rename: it is one step now. A program on Linux
+  that still writes to a file stops a copy (`F_SETLEASE`; C: cannot tell). Left as is: a path over about 4,060 bytes can be held but not undone by the command.
+- **Second review**: 1 blocking and 6 should-fix, fixed with a test each. A program that opened a file while the original was being removed lost its text: each file is now removed under a kernel lease,
+  which makes such a program wait and shows it. Undo names what is left of an original, a refused copy never looks held, and private folders above come back private.
+- **Third review**: nothing blocking, 3 should-fix, fixed with a test each. On a memory drive a write through a memory map moves no time, so each file's contents are compared once more under the lease before it goes.
+  Every part copy of a killed undo is named, not only the last. Two checks that worked had no test. A program that is writing is now seen before the folder steps aside.
+- **Fourth review**: 1 blocking, from the third's fix: a save by rename while the contents were read was deleted. Now each file is first moved to a private name, looked at there, and only then deleted, so a later save is a new
+  file that stays. Real saves tried in 670 rounds: 189 landed, none lost. C: again: 306 files in 21.5 s, 12.9 s back.
+- **Fifth review**: nothing blocking, 3 should-fix, fixed: a lone file goes from the name its record holds; the way back over a newer save has a test; the limit is stated again (a program that opens a file in the very
+  instant of its removal is missed: 12 of 275,000 tries aimed at that instant, 1,104 of 47,687 before).
+- **Sixth review**: clean, 5 nits; the first four are fixed on the slice 2 branch (undo refuses while the drive it came from is not mounted; three messages).
+- **CI's red rooms job** was the clock: at 04:10 UTC midnight has no room for its time beside "now" on a narrow axis, and the page rightly says the date alone. The check now opens the page in a zone where it is midday.
+- **techne first** (the orchestrator, 12-24): done. techne#683 is merged and the installed 64dca236 keeps all 41 planted worktrees with work in them (the old one deleted 39). `clean_finished_work` stays off until the
+  sessions that began before 23:13 are gone; Heph switches it. Next there: the read-only survey (`hygiene.py --no-fetch`, branch `feat/hygiene-no-fetch`), then slice 2.
+- **For slice 3**: the report's list goes out of date at once, so ask techne and `held_by` again right before each move, and compare the commit (`Found` drops techne's `sha`: carry it). A git worktree is refused by `hold` (its links would break): use `git worktree move`. Windows build folders: weigh a holding folder on C: itself, for the reasons
+  above. techne's `hygiene.py --json` runs `git fetch --prune`, which drops remote-tracking refs: a report uses `--no-fetch`. Its `--auto` SessionStart hook still removes
+  merged worktrees for good, and is one of the paths to replace.
+- **Slice 2** (branch `feat/fleet-tidy-planted-621`, on slice 1): `fleet tidy report` (`fleet/finished.py`) asks techne's `hygiene.py --no-fetch`, takes only what its own merged pull request finished, and adds
+  one hold: a file written in the last two hours. `fleet/test_finished.py` plants every kind of unfinished work on a fake machine and `--mutate` breaks each guard of both repos.
+  It starts only in CI or a sandbox without home: on 12-24 and 12-25 a broken copy of `hygiene.py` ran the real cleanup from techne's own tests and removed three merged worktrees (techne#684).
+  techne#684 is merged (538db60b) and pinned in `scripts/ci-gate-finished.sh`: every case kept, 43 of 43 guards caught in the box. First review: the CI script could check techne out into
+  the caller's repo when git had set `GIT_DIR` (`rebase --exec`, an alias); `full = false` in ci-gate.toml keeps this check out of `make pre-push FULL=1` too.
+  Second review: no Blocking, one Should-fix (a closed worktree in use is counted, not listed: said so now) and eight nits, fixed.
+  Third review: no Blocking, two Should-fix (the CI job's time limit; what is only counted once a branch changed on GitHub), fixed.
+  Fourth review: one Should-fix, the words for that count, and two nits. Its fix was checked sentence by sentence against the code, and corrected once more. In #1115.
+- **After slice 2** (the orchestrator, 12-25): techne#545 and techne#685, box only. Nobody runs clean mode, `--auto` or `--apply` until both are closed.
+- **Slice 3, in parts** (branch `feat/fleet-tidy-reports-621` first): a) the pin on techne 436ea16c (techne#692 and techne#694: no path loses a commit) and the words of a lock; b) briefing files; c) Windows build
+  folders (#1064). Report only, each its own pull request. Then slice 4. The bans on `--auto`, `--apply`, clean mode and `clean_finished_work` stay until the orchestrator says so.
+  a) is done: `git worktree lock --reason` keeps a finished worktree on purpose and `fleet tidy report` shows the reason; 49 of 49 guards caught. Some mutants break two guards, as techne looks twice; a lock set while the survey ran is seen here.
+  On the real machine: 13 finished, 74 kept, none unread. Left for the moves: `Found` still drops techne's `sha`; a move needs it, a report does not.
+  b) (branch `feat/fleet-tidy-briefing-621`) `fleet/briefing.py`: the report ends with the briefing folder. queue.md lines whose links GitHub has all closed, needs-you.md lines done or past their date (only named: the list is
+  AJ's), lists over their word budget, and files with no owner and end date as techne's `cleanup.py` judges them, one line a folder. 56 rules, each broken once. A line stays out when a later part of it is marked open, or it names work on GitHub that no link of it goes to (a bare #123, a milestone); a date counts with its weekday or year.
+  Reviewed: r1 (fresh Opus): 1 Blocking (the mutants of test_holding.py copied a list of files without briefing.py; it copies all now), 3 Should-fix, 4 Minor, all fixed. r2 (fresh Opus, 9cd452ef): 1 Blocking (a mutant's text was in tidy.py twice, CI red; an ordinary test now checks that each is there once), 1 Should-fix (a line with a part still marked open was named), 4 Minor, all fixed. r3 (fresh Opus, 744e43bc): clean, 4 Minor; the three in code are fixed on part c's branch. Known limit: "techne #1", with a space, reads as a bare #1. Real folder: queue.md 2,185 of 1,400 words, 18 places with no end date.
+  Also there, from the review of a): no answer from git about locks keeps a worktree, and a lock set during the survey has words of its own. Left out: the 14 days after a queue line is gone (nothing records when it went); the doctor line comes with slice 4.
+  c) (branch `feat/fleet-tidy-stages-1064`, #1064) `fleet/stages.py`: each `klepsydra-build-<name>` folder on C: with its size. It can go when every source file in it is in main's history or a merged pull request (by blob id, not by
+  name or age), its branch has no open one, and nothing in it changed for two hours. `build-windows.sh` records the branch in `.klepsydra-stage`. Merged heads this clone lacks count as unknown, so their folder stays. 56 rules, each broken once.
+  Reviewed: r1 (fresh Opus, 1c644e4f): no Blocking, 3 Should-fix (a live worktree of another clone, or a moved one, could be called "can go"; a build by hand was not seen; no test held this part's place in the report), 5 Minor, all fixed. r2 (fresh Opus, f0bf2254): clean, 6 Minor, fixed on slice 4's branch (a failed look at C: or at the build script's rule must keep a folder, before anything moves one). Known limit: a drive that hangs holds the report.
+  Real machine: 56 folders, 36.7 GB, 35.5 GB of it compiled output in four of them; 14 can go. It takes about two minutes beside techne's survey.
+  Left for slice 4 and the moves: the `fleet doctor` line (it reads the timer's report); whether a Windows program runs from the folder; `src-tauri/target` could go first, also from a folder that stays.
+- **Slice 4** (branch `feat/fleet-tidy-week-621`, on part c): `fleet tidy report --save` (`fleet/week.py`) keeps each report in `$FLEET_STATE/tidy` as text and as a record, the last 30, and the `fleet-tidy` timer runs it daily at 05:45. Each
+  report compares all of them and names what one called finished and a later one keeps, by folder or by branch: cleanup would have taken it. `fleet doctor` has the line #1064 asks for. 74 rules, each broken once. Real machine, 12-25: 2 min 43 s, 15 finished, 82 kept, 15 of 56 build folders can go.
+  Reviewed: r1 (fresh Opus, 0240a35f): 1 Blocking (work that went on under another kind or in another folder was not named; `GoesOn` in test_finished.py has each way on real repos), 3 Should-fix (no answer read as "0 taken back"; C: not mounted was saved as an empty list; a record dated in the future kept doctor green), 6 Minor, all fixed. r2 (fresh Opus, 3daed47d): clean, 9 Minor, all fixed. A verify pass on those: clean, 5 Minor, fixed; /code-review medium: 2 false alarms (a folder that could not be read; new work under the name of something gone), fixed. A last pass on `compare` (06aa9d9d): clean, 4 Minor, fixed but one for techne (an empty ref file hides a branch). Known limit: a finished branch that is renamed, or a moved folder with a new branch in it, is not known again, so not named.
+  **Next**: c is merged (#1136); this one; the orchestrator installs (`fleet install` adds the timer) and runs `fleet tidy report --save` once, as a timer that never ran does not catch up.
+  **After seven whole days** (doctor says how many): read in the last report the lines "called finished by one report and kept by a later one" and "not compared", check the finished ones by hand, and give the orchestrator both. Only he turns removal on.
+- **Real machine, read only, 12-25**: 0 finished, 53 kept, one minute. Build output techne does not know yet, which holds merged worktrees: `src-tauri/gen/`, `_site/`, `site/search.json`.
+- **Verify**: `python3 -I fleet/test_holding.py`; `fleet heavy python3 -I fleet/test_holding.py --mutate`; `fleet/test_finished.py [--mutate]` in CI or in the box of `~/.local/state/fleet-orchestrator/sandbox-destructive-tests.md`.
+
+## Branch fix/phone-heph (#1155): the phone's figures take the PC's shares of their cards
+- **Slice**: `src/fleet/phonelook.css` only, plus tests. In Comfortable on a phone the orchestrator stands on his bar at 91% of his card's width upright (84% in a sideways column, 39% to 46% on a card as wide as the page, near the PC's when he is alone), his words over his art; workers take 46% (42% sideways).
+- **Decided**: his words lie over him and not beside him: at 58% of a phone's card, the PC's full-screen share, he would be only 40 px wider than before. A ring round each letter and small icon and a light veil of the card's color keep 4.5:1 (icons 3:1). His name's size follows the card's width, so it never breaks beside his head.
+- **Measured on main**: PC at 1920, 59% and 46% of the card's width; at 960, 91% and 57%; he alone, 32% to 49%.
+- **Verify**: the phone suite's `check_lead`, `check_look`, `check_look_edges`. With main's `phonelook.css`, 183 of `check_lead`'s 519 turn red.
+- **Next**: green CI, a fresh review, merge; it closes #1155. Not seen in Safari or on a real iPhone.
+
+## Branch feat/cards-grow-968 (#968, step 4): the cards grow into the window
+- **Slice**: `cardfit.js` `placeWall` reckons the grid from the count and the room alone (AJ's table, `src/fleet-placing.test.js`); `wall.js` `growWall` wears it on the wall itself and `grow.css` draws it (`data-placed="grown"`). The smaller sizes fill the same grid (`"filled"`): even rows, the first card over the spare cells (`leadBlock`). The orchestrator's crest, double frame and violet hall show at every size. The phone server's page (`served`) keeps its own fit.
+- **Decided**: a message never picks the shape: a card gives up its steps (`tight.js`), then the words of its kind shrink, then the measured smaller sizes. Words, chips and bar scale with CSS `zoom` (standard since Chrome 128); the message's lines are `round(down, 100cqh / 1lh)` (Chrome 140). With no orchestrator the first card takes the spare cells and keeps the shared figure and words. Lane names show only on a Comfortable wall that must scroll.
+  The orchestrator's crest stands on the frame's top edge on a low or compact card, so his card is no taller than a worker's and 16 cards at 1920 keep the compact size. One line of labels on a full card could no longer happen and is gone.
+- **Measured** (headless Chromium, 1920x1000): blank share 0.76 to 0.11 with one card, 0.46 to 0.21 with eight. A pass after a real resize: 90 to 4 ms with 8 cards, level with 14, 201 to 170 with 24. A quiet wall's CPU is level (all processes); his sharp loop, drawn past 365 px, decodes for about 6 points of a core more, and drawing takes less.
+- **Verify**: `node --test src/fleet-placing.test.js src/fleet-cardfit.test.js`; the wall suite's `cards_take_the_table`, `cards_fill_with_nobody_leading`, `cards_beside_a_drawer`, `cards_hold_still`, `cards_fill_odd_windows`, `one_card_shrinks_no_wall`, `wall_never_scrolls_*`, `wall_fits_while_dragged`, `workers_at_one_scale`. 29 deliberate breaks each turned one of them red.
+- **Reviewed**: r1 (fresh Opus): 4 Blocking (a docked panel left filled cards cut, one error made the wall Compact, his name cut in half on a broad card, the round-portrait themes scrolled), 6 Should-fix and 2 nits, all fixed with a check each. The last fold (`fold: 5`, `data-own-rows`) lets rows differ before the page scrolls; the unseen copy's bar is as wide as the window beside a docked panel.
+  r2 (fresh Opus): no Blocking, 3 Should-fix, all fixed: an account takes a larger form only while the card's bar stays inside (`accountfit.js`), the smaller cards follow a dragged foot (`followEdge`), an error in a small size asks for one line. Six cards return to their shape after a seventh leaves. Left: the bar's wrap shows one late look.
+  r3 (fresh Opus): no Blocking, 2 Should-fix and a nit, fixed: an error with no message takes its second line (`--kept`), and a look that only tries the bar's other size (`dressBar`) shuts no menu and moves no focus (`fitBar` does, once).
+  r4 (fresh Opus): no Blocking, 2 Should-fix and a nit, fixed: the small sizes are measured under their own bar, not the one the full cards were tried with, and a state gives up its reason, not its word, while an End may be undone. `cards_read_compact` failed now and then because the app clears a note after 8 s, between its pictures and its measuring; the test clears it first.
+- **Next**: PR #1151: review round 5 until clean (5 at most), green CI, merge; then #968, #824 and #388.
+
+## Branch feat/aletheia-green (#1225): Aletheia looks like herself again
+- **Slice**: her portrait (aletheia-5, from her picture before #1085, in the cast's present style), every size cut from it, and her accent: spring green `#8CE56B` for blue `#0072B2`, which is the usage strip's "working" badge and was under 3:1 on the button. With no dim accent left, the 6 px marker is gone and the test asks 3:1 of all.
+- **Decided**: the green stands clear of every other accent and of the wall's "done" and "working" as both schemes draw them: 0.077 or more in OKLab, 0.018 or more to a colour-blind eye (her blue: 0.048 and 0.017). A first pick, `#70C292`, turned into Puck's green on Paper (0.019). Hesychia stays.
+- **Verify**: `uv run scripts/cut_workers.py --check`; `node --test src/fleet-cast.test.js src/fleet-theme.test.js src/fleet-model.test.js`; the wall suite's `chip_costs_no_row`, `figure_stands_on_its_card`.
+- **Next**: a fresh look at the diff, green CI, merge; she shows after the next app build.

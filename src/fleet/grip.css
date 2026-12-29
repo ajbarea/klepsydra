@@ -1,0 +1,10 @@
+/* The handle between two panes (grip.js). Its owner says where it stands and how wide it is, 24 px or more for a finger or
+   an unsteady hand (WCAG 2.2, 2.5.8); the line shows while it is pointed at or has the focus. */
+.grip { position: absolute; inset: 0; cursor: col-resize; touch-action: none; }
+.grip[hidden] { display: none; }
+.grip::after { content: ""; position: absolute; inset: 0 11px 0 auto; width: 2px; background: transparent; }
+.grip:is(:hover, :focus-visible)::after { background: var(--text-dim); }
+.grip:focus-visible { outline: 2px solid var(--card-focus); outline-offset: -2px; }
+@media (forced-colors: active) {
+  .grip:is(:hover, :focus-visible)::after { background: Highlight; }
+}

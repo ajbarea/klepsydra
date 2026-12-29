@@ -34,7 +34,10 @@ function pip(row, lead, opts, big = lead) {
   return p;
 }
 
-/** An account's mark (chips.js markOf): its engine's logo, or its organisation's monogram. */
+/**
+ * An account's mark (chips.js markOf): its engine's logo, or its organisation's monogram.
+ * @part Account's mark: the logo or letters that stand for an account. Not: a session, which has a face.
+ */
 export function mark(chip) {
   const m = el("span", "mark");
   m.setAttribute("aria-hidden", "true");
@@ -82,7 +85,7 @@ function stackedBody(chip, opts) {
     const lead = r === chip.lead;
     // A window read longer ago than the lead says so in its own cell.
     const age = rowAge(r, opts.now);
-    const own = !lead && !(age <= chip.ageMs) ? ageText(age) : null;
+    const own = !lead && !(age <= chip.ageMs) ? ageText(age) : null; // its own age: the chip says when the tool last ran
     const when = lead ? chip.when : cellWhen(r, opts.now);
     cell.append(
       el("b", "", lead ? chip.value : r.isCapped ? "out" : `${Math.floor(r.pct ?? 0)}%`),
@@ -106,7 +109,7 @@ function paint(c, chip, opts) {
   looks.set(c, look);
   const body = c.firstChild;
   body.replaceChildren(...(opts.layout === "stacked" ? stackedBody(chip, opts) : linearBody(chip, opts)));
-  c.title = chip.detail.join("\n");
+  c.title = chip.detail.join("\n"); // raw-ok: the meter's window is as small as its row, which would cut a tooltip of the page's own (#481)
   c.setAttribute("aria-label", chip.spoken);
   c.dataset.harness = chip.harness;
   for (const [flag, on] of [["route", chip.route], ["stale", chip.stale], ["placeholder", chip.placeholder]]) {

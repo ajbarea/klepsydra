@@ -33,7 +33,7 @@ case ${1:-} in
     (( $# == 1 )) || { usage >&2; exit 2; }
     out=$(python3 -I "$REVIEW_QUEUE_PY" labels)
     rc=$?
-    flog INFO "engine labels ensured" created="$(jq -r '.created | join(", ")' <<<"$out")" failed="$(jq -r '.failed | join(", ")' <<<"$out")"
+    flog INFO "engine labels ensured" event=fleet.prs.labels_ensured created="$(jq -r '.created | join(", ")' <<<"$out")" failed="$(jq -r '.failed | join(", ")' <<<"$out")"
     jq -r '"created: \(.created | length) labels; failed: \(if .failed == [] then "none" else (.failed | join(", ")) end)"' <<<"$out"
     exit "$rc"
     ;;

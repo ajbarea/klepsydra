@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/wall-comfortable.png" alt="The fleet wall at 1920 px: eight session cards in two rows, each with a portrait, status and Open terminal, and most with a repo and branch and the last reply; the first waits for an answer, the second for approval, the fourth shows an API error" width="900">
+  <img src="assets/wall-comfortable.png" alt="The fleet wall at 1920 px: nine session cards in three rows, each with a character's figure, a task, a repo and a status strip with Open terminal; Hephaestus has just arrived and waits for approval, two more wait on you, the fourth shows an API error" width="900">
 </p>
 
 <h1 align="center">klepsydra</h1>
@@ -24,8 +24,8 @@ one per Claude Code or Antigravity session. Click one to open the fleet wall: a 
 status, where it works and its last exchange, and buttons to jump to its
 terminal or end it. From the wall you can open the
 [ledger](#the-ledger) of tokens and refused calls, work your to-do list in
-[Needs you](#needs-you-and-agents), [wrap up](#wrapping-up) every session before a
-restart, [split](#split-mode) the screen with the fleet terminal (Windows),
+[Needs you](#needs-you-and-agents),
+[split](#split-mode) the screen with the fleet terminal (Windows),
 and follow the wall [from your phone](#fleet-on-your-phone).
 
 ## Why "klepsydra"
@@ -143,7 +143,7 @@ Each account publishes to its own file, so terminals on different logins never
 overwrite each other, and the overlay shows each account on its own chip:
 
 <p align="center">
-  <img src="assets/two-accounts.png" alt="Three rows: Personal session 57% used, Personal week 27% used and Team session 12% used, each with its reset time" width="428">
+  <img src="assets/two-accounts.png" alt="The gauge with a line per account: Google AI Pro 7% of its session and 4% of its week, Copilot with no reading yet, Claude Personal 57% and 27%, Claude Team 12% of its session, each with the time to its reset" width="640">
 </p>
 
 A separate config dir is a separate *everything* though: settings,
@@ -270,10 +270,10 @@ lock's runs and waits go to `history/<UTC date>.jsonl` (`fleet/heavy.sh`,
 `history/wall-<UTC date>.jsonl`: its name, the face it wore, its engine, repo
 and branch, whether it ran in a pane and whether it was the orchestrator, when
 it first shows or that changes, and again each UTC day. So a session keeps its
-river, character and portrait on Today all day after it leaves the wall (#678).
+river, character and portrait on the Timeline all day after it leaves the wall (#678).
 agy and Copilot report no tool durations, so their long calls are not
-logged. The hook's hourly prune keeps today and the two days before, and a file
-past 16 MiB takes no more lines.
+logged. The hook's hourly prune keeps today and the 90 days before, and a file past
+16 MiB takes no more lines.
 
 For Wrap up (see [Wrapping up](#wrapping-up)), step 1 installs its script and
 skill; register the script as a second `Stop` hook. Unlike the fleet
@@ -539,7 +539,7 @@ itself alone; the tray's puts keryx back to **Orchestrator only**.
 [Watch it for 16 seconds](assets/settings.mp4).
 
 <p align="center">
-  <img src="assets/settings.png" alt="The Settings page at 1920 px: rows for density, the Needs you layout, the character set and the meter, and beside them a small desktop showing the DiceBear characters" width="800">
+  <img src="assets/settings.png" alt="The Settings page at 1920 px: the palette, the density of the cards and of the Timeline, and the Needs you layout, and beside them a small desktop showing Hephaestus, Athena and a list of agents" width="800">
 </p>
 
 Press `/` to search by name, description, choice or an everyday word (`audio` finds
@@ -554,14 +554,15 @@ each **Dark** or **Light** at one switch that keeps the hue; Warm gray's light t
 fixed lightness, so contrast stays the same all the way round; in a tinted palette
 the row says how much the faintest words keep. The colours that mean something (needs you, failed,
 done) never change, and a hue close to the amber or the red leaves the accents gold.
+The orchestrator's card is that hue too, deeper, and copper where it would read as amber or red.
 Light no longer follows the system. The choice is kept in `prefs.json` (`"palette"`),
 the gauge and the phone wall wear it too, and a character set may name a palette of its own, which your choice
 overrides.
 
 **Animated characters** off stands everyone still, on the cards and in the large
 portrait, at once and with no restart. It is on to begin with; when the system asks
-for reduced motion they stand still either way, and the row says so. Phones follow
-their own reduced motion setting. Kept in `prefs.json` (`"character_motion"`).
+for reduced motion they stand still either way, and the row says so. A phone
+follows this too until it has a choice of its own, and its own reduced motion setting always wins. Kept in `prefs.json` (`"character_motion"`).
 
 **Accounts** shows who your tools are signed in as and what your meter shows. Each account the meter knows has one switch, **Show on
 the meter**. A hidden account's part and its portraits leave, the rest close up in the same
@@ -602,7 +603,7 @@ accounts. Off, the gauge stacks them: a line per account with every
 window's percent and countdown.
 
 <p align="center">
-  <img src="assets/compact-taskbar.png" alt="The compact gauge at taskbar height: rings for 57% of the personal session with 7m to reset, 27% of the personal week with 6d 6h, 12% of the team session with 2h 29m, then sixteen session portraits with status badges" width="720">
+  <img src="assets/compact-taskbar.png" alt="The compact gauge at taskbar height, a chip per account: Google AI Pro 7% with 1h 51m to reset, Copilot with no reading yet, Personal 57% with 7m, Team 12% with 2h 29m, each chip with the portraits of its sessions and their status badges" width="720">
 </p>
 
 Each layout keeps its own size from the handle, since compact is sized to the
@@ -674,7 +675,7 @@ is revealed.
 ## The fleet strip
 
 <p align="center">
-  <img src="assets/fleet-strip.png" alt="The gauge's three account rows (57%, 27% and 12% used, each with its reset time), and beside them sixteen session portraits, each with a badge for its status" width="760">
+  <img src="assets/fleet-strip.png" alt="The gauge's line per account (Google AI Pro, Copilot, Claude Personal and Claude Team, each with its use and time to reset), and at the end of each line the portraits of its sessions, sixteen in all, each with a badge for its status" width="760">
 </p>
 
 With several Claude Code sessions open, klepsydra shows a portrait for each
@@ -724,12 +725,13 @@ Click a portrait to open the card wall at that session. It is an ordinary
 window, made on the first click and only hidden after that. The bar keeps
 status on the left: the counts of sessions that need you, work, are done, and
 are idle or ended (an error count only when one exists), then **CI** and
-**Fleet** only while something there needs a look. Split, Ledger and Wrap up,
+**Fleet** only while something there needs a look. Beside the Agents and Timeline switch
+three icons set the cards' size ([density](#density)). Split and Ledger, as icons,
 **+ New session** with its ▾ menu of the engines and the gear that opens
 [Settings](#settings) sit on the right. Each card shows:
 
 - the session's face in a ring showing its background crew (a Comfortable card
-  with a figure shows the same arcs in a row at its foot): one solid arc per
+  with a figure shows the same arcs in a row beside the name): one solid arc per
   piece of work, agents first, clockwise from 12 o'clock, in the character's
   colour (gold for a medallion). A subagent's arc is thick and a background
   shell's or other task's thin, so the kind rests on width, not colour. Arcs
@@ -737,16 +739,16 @@ are idle or ended (an error count only when one exists), then **CI** and
   keeps its gap at 12 o'clock, at most five show with "+N" beside the ring for
   the rest (a shell keeps at least one), and the ring is plain with none out.
   The ring's tooltip names the two kinds;
-- a status pill, top right, with the badge, label and age, and the reason on
-  an ended or error card;
+- its state: a badge, a label and an age, with the reason on an ended or error card. In Comfortable
+  they stand at the left of the card's base; in Compact, beside the name;
 - what is out ("2 agents, 1 shell, 1 task") and, once the turn has ended with
   that work still running, "prompt free": the session takes a new prompt
   meanwhile. Screen readers hear it; **Full text** shows it;
 - the session's name, where it works now (repo, worktree, branch chip: the
-  repo of its last edit, else its folder's, and its folder's again once that
-  worktree is removed; one line, cut short with all of it on hover, wrapped
-  instead on the phone wall), and under **Full text** the other repos it
-  touched: up to four by name, then a "+N" chip naming the rest on hover. The repo
+  repo of its own last edit, else its folder's, and its folder's again once that
+  worktree is removed; a subagent's edit never moves it; two lines at most on a full card, one on a compact
+  one, with all of it on hover, wrapped instead on the phone wall), and under **Full text** the other repos it
+  touched ("also in") and those only its subagents worked in ("helpers in"): up to four by name, then a "+N" chip naming the rest on hover. The repo
   name opens its folder; a GitHub icon and the branch chip open them on GitHub;
 - for a session that needs you, a line saying what it waits for, on one
   line with all of it on hover; cut short, it loses its middle, so the tool's
@@ -761,13 +763,31 @@ are idle or ended (an error count only when one exists), then **CI** and
   this machine, one card at a time; press it again to stop. keryx writes the
   clip to `replies/<session id>.wav` beside the fleet folder;
 - an icon for the model's maker, with the engine and model on hover, and an
-  account chip while live cards run on more than one account;
+  account chip while live cards run on more than one account (on a narrow card its
+  first word, or its icon alone with the name on hover, in the maker's place where the line is full);
 - a chip counting the tool calls a guardrail turned down, when there are any.
 
-Each card wears its character's colour: its edge, the line under its header,
-a wash behind the figure and its chips (#247). Status is the pill's. Only the
-exceptions are loud: a card that needs you takes an amber frame and a filled
-amber pill, and an error card a vermillion frame. A done, not-started, silent
+Click a card anywhere outside its own buttons and links, or its figure from the keyboard, to open the
+whole session (#968): the character standing on the left, and on the right everything the card holds
+with its lines uncut: its latest message in full (up to 8,000 characters), your last prompt (its first
+300 characters, as the card keeps it), where it works, its model and what it did today. It follows the session while it is open. Drag the line between the two,
+or reach it with Tab and use Left, Right, Home and End, for a bigger picture or more of the words (#1171): a scene shows more of itself, a tall figure grows until it shows to the waist. It stops where a face would
+be cut or the words would get too narrow, is kept for every character, and a double click puts it back. Let it go well past where it stops, or press
+Home or End once more, and one side stands alone (#1189): the words over the whole width, which the next view keeps, or the whole character, until the view
+closes. A question that waits and the buttons stay. The tab on the edge, Enter on the line or a drag back brings the other side again. A narrow window stacks the
+two, with no line to drag, and the phone's page has none either. Escape, **Close** or a click outside shuts it, and focus goes back to the card. The view grows out of its card in a quarter
+of a second, or opens at once when the system asks for reduced motion. The hook keeps a message longer
+than the card's 300 characters in the session's own file, and the wall reads it only when a view opens.
+
+Scroll up in that view, or press **Earlier messages**, to read back through the conversation (#1172): what you typed and what the agent answered, each run of tools as one quiet line
+("ran 6 commands"). Older messages come in a piece at a time, so a session of hundreds of megabytes opens as fast as a new one. A new message never moves what
+you are reading: **Jump to newest** counts what came in and takes you there. **Copy** under an answer copies it. It is for reading only: you answer
+in the terminal, one click away. The app reads the session's own transcript when you open the view and nothing while it is shut, copies it nowhere, and never serves it
+to the phone. Claude Code and Antigravity sessions have it; for one whose engine names no transcript, such as Copilot, the view is as before.
+
+Each card wears its character's colour: in Comfortable its edge (until it asks or errs), the light behind
+the figure and its name; in both looks its chips (#247). Status is the card's base in Comfortable, and the whole card in Compact
+([Density](#density)). Only the exceptions are loud: amber when a card needs you, red on an error. A done, not-started, silent
 or ended card shrinks to a slim row (its name, where it worked, its latest
 reply on one line and its buttons), and ended, silent and not-started ones are
 dimmer. The grid uses
@@ -804,7 +824,8 @@ window, then selects the Windows Terminal tab titled exactly "klepsydra
 sessions", the fixed title of the fleet tab; a hand-opened session of that name,
 whose title starts with a status glyph, is not it. If the pane now holds
 another session, or a Jump of that card is still running, the card says so
-and no tab is selected. If no tab matches, the window is still selected and the card
+and no tab is selected. A terminal that came to the front needs no words. If no
+tab matches, the window is still selected and the card
 says "Selected the session's tmux window."; hidden tabs, two matching tabs and
 a UI Automation failure are reported as they are. If Windows keeps the focus,
 the tab's taskbar button flashes instead. A session in tmux opens this way
@@ -865,58 +886,32 @@ session is still running 10 seconds after `/exit` was sent.
 
 ### Wrapping up
 
-<!-- budget: 320 words -->
-<p align="center">
-  <img src="assets/wrap-up.png" alt="The wall during a wrap-up: the bar says 1 of 8 ready, and each card has a line for where its session stands, such as Wrapping up, Ready, Answer it first or Ask by hand" width="900">
-</p>
-
-**Wrap up…**, beside Ledger, asks the live sessions to checkpoint, record
-what still runs, commit their handoff and report whether stopping is safe. A dialog lists who
-is asked and how, with Cancel focused, and only those sessions are asked.
-Idle sessions in klepsydra's tmux, including one idle with background work
-out, are marked asked, then have `/klepsydra-wrapup` typed, at most 8 at once. A
-working one is asked by the Stop hook when its turn ends; one that needs
-you, once you answer and its turn ends. Ask any other by hand: type
-`/klepsydra-wrapup` in its terminal. A failed typing is named in its card's note.
-The dialog closes if a session arrives or changes how it would be
-asked; starting over while a wrap-up still asks clears the answers so far,
-though a session mid-checkpoint stays asked.
-
-Each card then reads **Wrapping up…**, **Ready**, or **Not ready** with the
-session's reason. A ready answer counts only once the turn that gave it has
-ended (**Finishing its turn** until then), never while its background work
-runs, and not after another turn starts (then: ask again).
-After 10 minutes silence reads **No answer**, though a session already asked
-may still answer while the wall shows it. A later session reads **Not
-asked**. The bar counts "4 of 6 ready" over the cards that have not ended,
-and **Safe to restart** appears only when every one is ready, or once every
-session has ended (the bar then reads "Every session has ended"). **Stop
-wrap-up** stops the asking; answers stay on the wall for an hour.
-
-Once every card is ready, **End all ready sessions…** names each session it
-will end, with Cancel focused. Its button wakes a second after it opens, and
-it closes if any card stops being ready. Confirming starts each card's own
-5 s End with Undo; a session that stops being ready meanwhile is not ended,
-and its note says so. The dialog counts ready sessions outside
-klepsydra's tmux, which you end yourself.
+The wall no longer has a **Wrap up…** button: after a restart the keepalive brings the fleet
+back by itself. To have one session checkpoint, record what still runs and commit its
+handoff, type `/klepsydra-wrapup` in its terminal. The code behind the button is on its way out
+([#1092](https://github.com/ajbarea/klepsydra/issues/1092)).
 
 ### Density
 
-**Density** in Settings is **Auto** (the default), **Comfortable** and **Compact**, for the cards and for
-[Today's streams](#today-the-water-clock). For the cards, Comfortable is the wall at the top of this page:
+**Density** is **Auto** (the default), **Comfortable** and **Compact**, for the cards and for
+[the Timeline's streams](#timeline-the-water-clock): three icons in the bar, for the view on screen, and a row for each view in Settings. Auto says what it picked: "Auto (Compact)". For the cards, Comfortable is the wall at the top of this page:
 the orchestrator's row and two workers fit the wall in split mode (about 945 to 958x1000 of
-content), four cards while no orchestrator runs, and eight fit it maximised (4x2, about 1920x1000) with no scrollbar, as the
+content), four cards while no orchestrator runs, and eight fit it maximised (three columns, or four when what the cards ask needs the height, about 1920x1000) with no scrollbar, as the
 browser test measures them: every card waiting on you to approve a long
 MCP tool, or every card ending on a long API error, each with a long session
 name, place and branch, twelve other repos, a crew, a long prompt and reply,
 and a guardrail chip. A wrap-up line or a long note under a
-button can still make a forced Comfortable wall scroll; Auto turns compact
-then.
-Compact keeps three short rows: the header, with a 64 px portrait (crew ring
-and speaking waves included), the name and session name, the pill and a
-smaller **Open terminal**; one line for where it works, the crew and a "+N" chip
-for the other repos it touched (hover it for their names); and the exchange,
-the reply on two lines. "updated 7m ago" joins the pill's time ("30m · 7m
+button can still make a forced Comfortable wall scroll; Auto takes a smaller
+card then.
+Both give way as Auto does while the wall would scroll: Comfortable drops the names of the status lanes, and Compact goes on
+to the brief card and the line of finished ones described below.
+In Compact the card itself is the state: a card that needs you is amber all over, one that stopped on an error is red,
+a working one is tinted with a lit edge, and a finished or resting one is dark with only its edge. The task is
+the largest line, beside a 64 px portrait (crew ring and speaking waves included, in black or white on amber and red) and the smaller name;
+then one line for where it works, the crew and a "+N" chip
+for the other repos it or its subagents touched (hover it for their names); and the exchange,
+the reply on two lines. The orchestrator's card, the widest, is only tinted, and its figure moves there as it does in Comfortable.
+"updated 7m ago" joins the state's time ("30m · 7m
 ago"), and Clear sits beside Open terminal and takes
 its place when it is off. A line at the foot of each compact card is kept for
 a button's note, or the reason Open terminal is off, so neither covers the
@@ -925,25 +920,43 @@ carries its reason for screen readers too.
 Seven compact cards, the orchestrator's row among them, fit the wall snapped to half a
 1920x1080 screen (about 945x1000 of content) and sixteen fit it maximised (about 1920x1000).
 
-Auto turns compact as soon as the comfortable cards would scroll, measured on
-an unseen comfortable copy of the wall and its bar whenever the wall changes
-size (a card arriving, leaving or growing) and when the window is resized. It turns back only once the comfortable cards would
-still fit with one more card, so a session ending and another starting at the
-boundary leaves the wall as it is. The choice is saved as `wall_density` in
-`prefs.json`.
+In Auto the wall never scrolls. It tries the largest card first, at every number of columns the window has
+room for, on an unseen copy of the wall and its bar, and keeps the first that fits: Comfortable, then Compact,
+then a brief card with the name, the state, the task and one line of the message. Before it takes a smaller
+card it drops the names of the status lanes and packs the cards, still in the lanes' order: each lane starts a
+row of its own, which costs more room than a card does. Room left over goes to the messages, as more lines. When even brief cards do not fit, the finished ones fold into one line under the wall
+("6 done", with their names), which opens on a click; then the resting ones keep only their name and state;
+then the working ones leave their message out, and at last the resting ones join the line. A card that is working, asks you something or stopped on an error never folds,
+so a small window with more of those than it has room for still scrolls.
+It measures again when a card arrives, leaves or grows and when the window or a docked panel is resized. In a
+window that keeps its size it turns to a larger card only once one more would still fit, so a session ending and
+another starting at the boundary leaves the wall as it is. A window too small for the last step, or text enlarged past it, scrolls. The phone's page
+keeps one column and scrolls. The choice is saved as `wall_density` in `prefs.json`.
+The streams' own is `streams_density`; a phone has one size for both views, its own.
 
 <p align="center">
   <img src="assets/wall-compact.png" alt="The wall in Compact at 1920 px: sixteen smaller cards in four rows, each with its round portrait and status, and most with a place and the last exchange cut short" width="900">
 </p>
 
+### The window's bar
+
+On Windows the fleet window has one bar: its counts and buttons, with
+Minimize, Maximize and Close at the right end. Drag any empty part of it to
+move the window, double-click it to maximize or restore, and right-click it
+for the system menu (Alt+Space opens it too). Hovering over Maximize offers
+Windows 11's snap layouts. The bar stays at the top as the cards scroll. In
+the background only its three window buttons fade, since the counts are often
+read from the terminal beside it. In a window too narrow for all of it, **More** (three dots) holds
+what does not fit: Split and Ledger first, then the sizes, and What's new last. On Linux the window keeps the desktop's own
+title bar.
+
 ### Split mode
 
 <p align="center">
-  <img src="assets/wall-split.png" alt="The wall at split width, 958 px: the orchestrator's Comfortable card across the full row, workers in two columns under it, with the bar's counts, Ledger and Wrap up buttons above" width="480">
+  <img src="assets/wall-split.png" alt="The wall at split width, 958 px: the orchestrator's Comfortable card across the full row, workers in two columns under it, with the counts, the view and size switches and New Claude above" width="480">
 </p>
 
-On Windows, **Split** (beside **Ledger**; its full name is "Split with
-terminal") puts the wall on the
+On Windows, **Split with terminal** (the icon beside **Ledger**'s) puts the wall on the
 left half of its monitor and the `fleet` Windows Terminal window (the one
 holding the "klepsydra sessions" tab) on the right half. The halves are of
 the work area, so the taskbar stays clear. The windows' visible edges meet
@@ -959,8 +972,8 @@ note says so and nothing moves; **+ New session** opens it.
 
 While split is on, klepsydra watches both windows. As soon as either one
 leaves its half (dragged or resized by more than 4 px, maximized, minimized
-or closed, the wall's close included), Split turns itself off and saves off,
-and its note names the window and how it left. Both windows stay where you
+or closed, the wall's close included), Split turns itself off and saves off;
+the [log](#logs) names the window and how it left. Both windows stay where you
 put them; one press on **Split** snaps them back. The split's own moves, and
 half a second of settling after them, never count. The watcher is a
 `SetWinEventHook` on the two windows' threads, served by a thread of its
@@ -1019,10 +1032,12 @@ least room, or when a spent one comes back. Start opens the row's
 engine on its account (off while it is spent); **New button starts** in Settings picks the default. An
 engine not installed or not signed in stays listed, off, with the one command
 that fixes it. agy and Copilot start locked: read-only, no shell, in
-`launch_dir`. A spent Claude account (the app, from its readings) or agy quota
+`launch_dir`. agy starts with Remote Control on, so Google's Antigravity app
+or site can open the session. A spent Claude account (the app, from its readings) or agy quota
 group (the launcher, from agy's `/quota`) is refused even from a menu drawn
 before it ran out. A wall launch of Claude runs on your subscription only: it drops
-`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_PROFILE`, and refuses
+the variables that sign its requests or send them elsewhere, a proxy's included
+([how to keep a proxy](docs/headless.md#a-pc-that-needs-a-proxy)), and refuses
 to start when a settings file sets an API key or key helper.
 
 On a cold WSL the tab can take longer than the 5 seconds the launcher waits
@@ -1070,11 +1085,10 @@ another user's, writable by others, a read-only or full disk), the launcher says
 why, the fleet hook records no session and writes the reason to
 `lock-refused` in the overlay's data folder, and `fleet doctor` names it.
 
-Each kourai character's canon colour marks its session twice: its window in
+Each kourai character's own colour marks its session twice: its window in
 the tmux status bar and a 4 px left marker on its card's **Open terminal**
-button (6 px for Aletheia, the one accent under 3:1 on the button at rest or on hover), so the
-gold marker leads to the gold window. The fleet hook sets the window's colours
-(`window-status-style`, and `window-status-current-style` with black or white
+button, so the gold marker leads to the gold window. The fleet hook sets the
+window's colours (`window-status-style`, and `window-status-current-style` with black or white
 text, whichever reads better) at the session's start and at its first event
 after a theme switch, only on the
 `klepsydra` socket, from the theme worn (`<app data dir>/cast.json`, else
@@ -1094,7 +1108,7 @@ another character theme.
 
 Each session gets one face when it starts and keeps it for life, whatever repo
 it moves to and whatever ends or starts beside it. The fleet hook gives it, in
-the session's record, and the wall, Today, the Ledger, the strip, the phone
+the session's record, and the wall, the Timeline, the Ledger, the strip, the phone
 wall and keryx all read it there, so a session also speaks in its face's voice.
 A worker takes a face no session has shown in the last 24 hours; once all
 fourteen workers' faces are taken, the least shown. Hephaestus and Athena are
@@ -1114,23 +1128,22 @@ the visitors (Hermes, Chronos, Argos, Elpis, Hesychia, Aletheia, Cupid, Puck) as
 themselves. `docs/characters/portrait-briefs.md` holds a paste-ready kit for
 each painted character.
 
-On a Comfortable card the character arrives in a header band. Their cut-out
-half-figure stands on the band's foot and breaks the card's frame, rising 52 px
-over its top edge into the wall's taller row gap, lit from behind in their
-colour: a glow and rays over a dark, grained stage, with a wash of their colour
-behind the figure and a rule in it under the band. Beside it
-sits the nameplate: the name in classical capitals (Cinzel, bundled under the
-SIL Open Font License), their epithet ("Master of the Forge") in their colour
-with a laurel sprig, then the task; the status pill rides the corner. Only 15%
-of the light reaches past the figure, so the band's text keeps 4.5:1 in every
-light a card can wear. A test checks each character's own light, the needs-you
-amber, and a quiet card's dim light. A card that needs you is lit amber; a quiet or
-ended one dims its light and greys its figure. On a figure the crew ring would
-cross the face, so its arcs ride a plinth at the figure's foot instead, the
+On a Comfortable card the character stands at the left, over the card's top edge, lit from behind in their
+colour, which fades out before the words. The whole base of the card is its state: amber when it needs you, red
+on an error, a quiet tint otherwise, with the state and its time at the left and **Open terminal** at the right.
+The base cuts the figure in a straight line. Beside the figure
+sit the name in classical capitals (Cinzel, bundled under the
+SIL Open Font License) in the character's colour, the task at the same size on up to four lines, where it works, and the
+last message. The orchestrator's card also shows its epithet ("Master of the Forge"); a worker's is in the
+whole session, one click away. Tests check that every name, and the ink on each state's colour, keeps 4.5:1 on every
+palette, and measure the words on nine kinds of card against the pixels under them, dark and light. A resting card is slim: a
+half-figure in a short band, dimmed and grey when it is quiet or ended. On a figure the crew ring would
+cross the face, so its arcs ride a small plinth beside the name instead (a slim card leaves them out), the
 same thick and thin arcs in the same order, and the speaking waves rise behind
-the head. A medallion keeps its round portrait and ring on the band. A new
+the head. A medallion keeps its round portrait and ring. A new
 card's figure steps in and its light rises, once, unless the system asks for
-reduced motion, and a line ("NAME has arrived!") announces it once. Compact keeps the round portrait (64 px) and its ring.
+reduced motion, and a line ("NAME has arrived!", on the smallest cards the name alone) announces it once. Compact keeps the round portrait and its ring; the
+orchestrator's figure has the row of arcs at its foot there, and the waves behind his head.
 
 A character with an idle loop (Hephaestus, and Athena, the orchestrator's other
 face) breathes in their figure's place: a muted cut-out video of 2.6 s (his) or
@@ -1140,28 +1153,33 @@ her threads shimmer between her floating plans) and returns to its first frame. 
 while the card is on screen, the wall is shown and not minimized, and the card
 is not dimmed (the orchestrator's never is); otherwise it holds its first frame, as it does under reduced
 motion or with **Animated characters** off, where it never loads. A slim (done or dim) card and a wall under 500 px
-(one column) keep the still figure, and Compact the round portrait; the phone wall and engines that do not draw
-VP9's alpha (WebKit) show the first frame. A loop
-is three files beside the character's faces (`-idle.webm` at twice the
-figure's size, `-idle-1x.webm` at its size for a 1x display, and `-idle.webp`,
+(one column) keep the still figure, but a phone in Comfortable plays the loop. Safari draws no VP9 alpha,
+so an iPhone, an iPad or a Mac gets its own copy, HEVC with alpha; an engine that draws neither shows the first frame. A loop
+is four files beside the character's faces (`-idle.webm` at twice the
+figure's size, `-idle-1x.webm` at its size for a 1x display, `-idle.mp4` for Safari, and `-idle.webp`,
 its first frame), rebuilt with the portrait's `-idle-full` copies by
 `scripts/idle/build.sh NAME TAKE` from the take and the character's
 `scripts/idle/NAME/character.toml` (its backdrop grey, the loop's frames in the take,
 its crop and any embers; it keys the backdrop once for the whole loop and runs
-`scripts/idle/check_backdrop.py`, which CI runs too), and an `"idle": [x, y]` in its theme entry, where its head sits in the loop's
+`scripts/idle/check_backdrop.py`, which CI runs too; `scripts/idle/hevc.py` makes Safari's copy and needs an ffmpeg
+whose x265 has alpha, named by `IDLE_HEVC_FFMPEG`), and an `"idle": [x, y]` in its theme entry, where its head sits in the loop's
 frame, for the speaking waves.
 
 Click a character's figure (in Compact, their face), or press Enter or Space
-on it, to open their whole portrait with their name, epithet and voice.
+on it, to open their portrait large, with their name, epithet and voice.
 Escape, Close or a click outside closes it, and focus goes back to the figure,
 or to the wall if the card has left.
 
-The portraits are files in `src/fleet/faces`, each listed in `LICENSES.json`,
-and `scripts/cut-portraits.py` cuts them: ten from kourai-khryseai, six from
-`assets/portraits/`. Each character has a round face at 96 and 192 px, a
-half-figure (`-figure.webp`) and the whole portrait (`-full.webp`). The six
-newer figures are cut from their painted backdrops by `scripts/cutout-portraits.py`
-(rembg's `isnet-anime` model, Apache-2.0), run once; its output is committed. The medallion is
+The portraits are files in `src/fleet/faces`, each with its licence in
+`LICENSES.json`. The fourteen workers stand on one shared canvas at one scale: their
+pictures, prompts and marks are in `assets/portraits/workers/`, and
+`uv run scripts/cut_workers.py` cuts them and refuses one whose face is off the
+shared lines or whose body stops short of the bottom edge (CI runs its check).
+`scripts/cut-portraits.py` cuts the two orchestrators, Hephaestus from
+kourai-khryseai and Athena from `assets/portraits/`. Each character has a round
+face at 96 and 192 px, a half-figure (`-figure.webp`) and the whole portrait
+(`-full.webp`). Athena's figure is cut from its painted backdrop by
+`scripts/cutout-portraits.py`, run once; its output is committed. The medallion is
 an SVG drawn in `src/fleet/medallion.js`. The overlay loads no library and
 fetches nothing.
 
@@ -1177,19 +1195,26 @@ before keryx's daemon; Everyone lets every session speak; Off runs `keryx off`,
 which stops its daemon and frees the GPU. The resume service applies a changed
 mode within a pass (`fleet voices --if-changed`), so a `keryx off` of your own
 between changes stays, and `fleet doctor` warns while the saved mode is not
-applied, naming why (a keryx without `speak_only` on either account).
+applied, naming why (a keryx without `speak_only` on either account, or what
+keryx said when it stayed off). `fleet voices` asks keryx (`keryx status`) what
+it holds before a change and after it, so a mode counts as applied only once
+keryx says so. A `config.json` keryx cannot read (bad JSON, a setting of the
+wrong type) turns speech off since keryx 0.14.0: turning voices on starts a new
+one, with the old one kept beside it, or says which setting to fix.
 The row shows what keryx does, not only what was saved: each time Settings
 opens or its window comes back to the front, it reads keryx's own `config.json`
-(`enabled`, `speak_only`), found through `keryx-paths.json`, which `fleet voices`
+by keryx's rules, found through `keryx-paths.json`, which `fleet voices`
 keeps in the data folder, and selects the mode that config matches. A line under
 the row always says what keryx does, and names the saved mode when it differs
 (`keryx now: Off; saved: Orchestrator only` after a `/keryx off`). A state no
-mode matches (a bare `keryx speak-only` for other sessions, a malformed
-`speak_only`, an unreadable config) selects nothing; no config file is keryx's
-defaults, Everyone. A choice made while a slow read is on its way wins over it.
+mode matches (a bare `keryx speak-only` for other sessions, a config this side
+could not open) selects nothing; one keryx cannot read is Off, and the line says
+why; no config file is keryx's defaults, Everyone. A choice made while a slow read is on its way wins over it.
+A choice shows as saved, with keryx being set, until `fleet voices` ends; then the row shows what keryx does. An Off that failed or was
+cut short selects nothing: the line says why keryx may still speak. With no keryx installed it says that.
 A choice saves through `fleet
-voices`. Sessions are started with no `KERYX_ENABLED`, which would outrank
-keryx's own setting; a worker launched before 11-02 still carries `KERYX_ENABLED=false`
+voices`. Sessions are started with no `KERYX_ENABLED`: `false` there keeps a
+session silent whatever keryx's own setting is; a worker launched before 11-02 still carries `KERYX_ENABLED=false`
 until its next launch.
 
 ### Character themes
@@ -1218,12 +1243,13 @@ itself and another the first time it is worn, so a face key is one character in
 every theme and no session changes face key with the theme. A test holds every
 theme to every key. Only Kourai has
 half-figures and idle loops, so in the other two a card keeps its round face on the band
-and the portrait button opens the face drawn large. The empty wall's keeper
+and the portrait button opens the session. The empty wall's keeper
 is each theme's `af_nicole` (Hesychia, the Librarian, Luna). Picking with
 the arrow keys wears each theme at once and saves only where the picker
 rests.
 
-Each theme has its own colour per voice; Kourai keeps kourai's canon. The
+Each theme has its own colour per voice; Kourai keeps kourai's canon, but for
+Aletheia's green. The
 Professions and DiceBear colours are 15 OKLCH hues 24 degrees apart over
 three lightness steps (0.66, 0.78, 0.90), so neighbours differ in lightness
 as well as hue, which a colour-blind eye still sees; the orchestrator's second
@@ -1233,9 +1259,10 @@ to 3:1 or more on the card, the plinth and the button at rest and on hover
 every light (1.4.3), every pair apart in OKLab by 0.08 or more, and by
 0.015 or more as seen with protanopia, deuteranopia or tritanopia (Machado,
 Oliveira and Fernandes 2009); the closest is DiceBear's 0.016 under
-deuteranopia. Kourai's canon colours are kept as they are, though their
+deuteranopia. Kourai's canon colours are kept as they are, though the theme's
 nearest pair is 0.035 (under the 0.08 bar) and 0.014 under tritanopia (under the
-0.015 bar). The tests check only Professions and DiceBear against these bars. A colour never
+0.015 bar). The tests hold Professions and DiceBear to these bars, and
+of Kourai only Aletheia's green, to 0.07 and 0.015. A colour never
 carries a character alone: the name and face do (1.4.1).
 
 The tmux windows take the theme's colours too. The overlay writes the theme
@@ -1253,9 +1280,9 @@ Credits: the Professions glyphs are from [Lucide](https://lucide.dev)
 (ISC licence, Copyright (c) Lucide Icons and Contributors), except the
 Guide's compass, the Researcher's magnifier and the Timekeeper's clock,
 which Lucide derives from [Feather](https://feathericons.com) (MIT licence,
-Copyright (c) 2013-present Cole Bemis). The wall header's view switch draws
-Lucide's `users` and `waves` glyphs (ISC) from the same
-`lucide-static@1.55.0`. Both licences ship beside the faces
+Copyright (c) 2013-present Cole Bemis). The wall header draws
+Lucide's `users`, `waves`, `expand`, `book-open`, `ellipsis` and `gift` glyphs (ISC) from the same
+`lucide-static@1.55.0`, and GitHub's mark from [Simple Icons](https://simpleicons.org) (CC0 1.0), the one the cards have. Both licences ship beside the faces
 in `src/fleet/faces/professions/LICENSE-lucide.txt`. The DiceBear
 faces are [DiceBear](https://www.dicebear.com)'s Lorelei style, a remix of
 [Lorelei](https://www.dicebear.com/styles/lorelei/) by Lisa Wischofsky,
@@ -1325,8 +1352,10 @@ Never use `tailscale funnel` for this: Funnel puts the wall on the open
 internet. The server refuses any request Funnel forwards, and any request
 whose Host is not loopback or a `*.ts.net` name.
 
-On the phone the wall is one column of compact cards, the orchestrator's first
-and then needs-you, under a one-row header that stays at the top; on its side the cards stand in
+On the phone the wall is one column of cards, the orchestrator's first
+and then needs-you. It opens in Comfortable: each character's whole figure stands down the left of
+their card, every worker's at one size, the orchestrator's larger. His moves, in Chrome
+and in Safari. The cards sit under a one-row header that stays at the top; on its side the cards stand in
 two columns where they fit and the header scrolls away. It updates as the desktop's does, over one
 event stream.
 
@@ -1337,13 +1366,18 @@ fail or warn, open issues and PRs per repo with each one's change over a day, an
 it with its button, a tap outside, Escape or a pull down. A card's title is the heading of the
 last brief its session was given, else the session's name.
 
+The gear beside the tabs opens this phone's own **Settings**: Palette, Density (Comfortable or
+Compact), Character set and Animated characters, with the desktop's names and choices. The sheet is
+low, so each change shows on the cards above it. All but Density start as the PC's, and **Same as
+PC** gives any row back. The choices stay in that phone's browser; the page tells the PC nothing.
+
 Nothing on it acts on a session: every session action and the
 ledger stay on the desktop, though a wrap-up's answers and readiness count
-show. Touch has no hover, so a card that cuts text short shows **Full text**,
-which unfolds it in place and asks the server nothing. A card's play button
+show. Touch has no hover, so a Compact card that cuts text short shows **Full text**,
+which unfolds it in place and asks the server nothing; a Comfortable card on a phone has no such button, as a tap opens the whole session. A card's play button
 plays its latest spoken reply on the phone. A session with Remote Control on
-(`/remote-control` in its terminal) shows **Open in Claude**, and a tap on its
-card opens that session on claude.ai or in the Claude app. The link appears at
+(`/remote-control` in its terminal) shows **Open in Claude**, on its card and
+in the view a tap on the card opens, which opens that session on claude.ai or in the Claude app. The link appears at
 the session's next hook event after Remote Control connects, survives
 `/clear`, and goes when it disconnects or the session ends. When the stream
 drops, the wall says the cards may be out of date until it reconnects, and
@@ -1359,15 +1393,15 @@ stays dark when the phone is in light mode.
 [Watch the header and its two sheets for 13 seconds](assets/phone-header.mp4).
 
 <p align="center">
-  <img src="assets/phone-wall.png" alt="The phone wall at iPhone width: a one-row header with the counts (3 blocked, 1 error, 8 working) and a red button, CI 1 red +1, then rings for the Personal account's session and week, then the needs-you cards, each with its portrait, task, repo and branch, the ask, the last exchange and a play button" width="300">
+  <img src="assets/phone-wall.png" alt="The phone wall at iPhone width: a one-row header with the counts (3 blocked, 1 error, 8 working) and a red button, CI 1 red +1, then rings for the Personal account's session and week, then the orchestrator's card and a needs-you card in Comfortable, the orchestrator with his words over his picture, the other with its figure down the left side, each with its task, repo and branch and what it asks, then the tabs, Agents and Timeline, with a gear for this phone's Settings" width="300">
 </p>
 
 The server answers only GET and HEAD, serves only the wall's own files, its
 snapshot at `/fleet.json`, the stream at `/events`, the day at `/day.json`,
-What's new at `/whatsnew.json` and the reply clips of the cards it shows. It sends each session without its tmux pane, process or full
+What's new at `/whatsnew.json`, and the reply clips and the whole latest message (at `/message/<id>`) of the cards it shows. It sends each session without its tmux pane, process or full
 folder path, and each usage reading with only its label, times and session,
 week and spend windows, its account as `a1`, `a2`. Card previews (prompts
-and replies), the spoken replies, errors and the cost estimate are visible to any tailnet device your Tailscale ACLs
+and replies), each card's whole latest message (up to 8,000 characters), the spoken replies, errors and the cost estimate are visible to any tailnet device your Tailscale ACLs
 let reach this PC. The page's service worker keeps only the page and its
 files, never the fleet or a clip.
 
@@ -1377,7 +1411,7 @@ mark in `src-tauri/icons/`.
 ### The ledger
 
 <p align="center">
-  <img src="assets/ledger.png" alt="The Ledger docked beside the wall, with its text size, full screen and Close buttons: totals for today (tokens, input, output, cache, lines, commits, pull requests, active time), tokens by character as bars, and tokens by model with the list-price estimate" width="420">
+  <img src="assets/ledger.png" alt="The Ledger docked beside the wall, its title, one plain line and Close at the top: totals for today (tokens, input, output, cache, lines, commits, pull requests, active time), tokens by character as bars, and the start of tokens by model" width="420">
 </p>
 
 With the `env` block above, every Claude Code session sends its
@@ -1487,48 +1521,53 @@ Code redacts third-party plugin and skill names, and MCP servers you
 configured, so the drawer labels those "third-party" and "custom". The
 drawer is local and reads only today's file.
 
-The drawer is a side panel (`src/fleet/sidepanel.js`). It docks on the right
-at 1200 px and wider and is a dialog when the window is narrower. It can be
-shut to a **Ledger** tab or filled to the whole window, and it remembers its
-width, view and text size. A chip opens it docked on
-that card's session, a chip pressed while it is open turns it to that
-session, and Close or Esc gives focus back to the chip, while the **Ledger**
-button that shuts it keeps the focus. While it is open, new snapshots from
-the fleet make it read the ledger again, at most once every 5 seconds.
+A chip opens the drawer on that card's session, a chip pressed while it is
+open turns it to that session, and Close or Esc gives focus back to the chip,
+while the **Ledger** button that shuts it keeps the focus. While it is open,
+new snapshots from the fleet make it read the ledger again, at most once every
+5 seconds.
 
-- **Shut, docked or full.** At 1200 px wide and more the panel docks on the
-  right and the cards make room; narrower, it opens as a dialog over the
-  wall. Drag its left edge, or focus that edge and use the
-  arrow keys (Home and End for the narrowest and widest), to resize it.
-  Drag the edge right past half the narrowest width (160 px from the window's
-  edge) and the panel snaps shut; drag it left to within 350 px of the
-  window's left edge (half the 700 px it leaves the cards) and it fills the
-  window. Either snap shows while you hold the drag, and dragging back over
-  the line undoes it, as VS Code's panels and macOS split views do.
-- **The tab.** Shut, the panel leaves a small **Ledger** tab at the middle of
-  the right edge, in the wall's margin. Click it to open
-  the panel again at its last width. **Close**, Esc and the **Ledger** button
-  shut it to the tab as well. Below 1200 px there is no margin to spare, so a
-  shut panel shows no tab and the **Ledger** button opens it.
-- **Full screen.** The **Full screen** button in the panel's header (beside
-  Close) fills the window, keeping the text-size controls; Esc, the same
-  button, or a drag of the left edge back to the right returns it to docked.
-  Below 1200 px the button widens the dialog to the whole window, and Esc
-  steps back to the dialog.
-- **From the keyboard.** On the focused edge, Enter shuts the panel and moves
+### Side panels
+
+**Needs you** (in Amber Door), the **Ledger**, **Open work** and **What's new**
+open from the right edge in one shared drawer (`src/fleet/sidepanel.js` and
+`sidepanel.css`), so all of them behave alike:
+
+| | At 1200 px wide and more | Narrower |
+|---|---|---|
+| Opens | beside the page, which makes room | over the page, which is dimmed |
+| Shuts | **×**, Esc or its button in the bar | the same, or a click outside it |
+| Its width | drag the edge: one width for all | 600 px at most |
+| After a restart | as you left it | shut, the choice kept |
+
+- **One at a time.** Opening one shuts the other. None of them changes the
+  view behind it or moves the bar's buttons.
+- **The tab.** Shut in a wide window, Needs you and the Ledger leave a small
+  tab at the middle of the right edge, which opens them again. Open work and
+  What's new open from their icons alone.
+- **The edge.** Drag it, or focus it and use the arrow keys (Home and End for
+  the narrowest and widest); a double-click goes back to 480 px. Drag it right
+  past half the narrowest width (160 px from the window's edge) and the drawer
+  shuts; drag it left to within 350 px of the window's left edge (half the
+  700 px it leaves the cards) and it fills the window. Either snap shows while
+  you hold the drag, and dragging back over the line undoes it, as VS Code's
+  panels and macOS split views do.
+- **Full screen.** Point at the edge, or Tab to it, and a small button appears
+  that fills the window without a drag. Esc, the same button, or a drag of the
+  edge back to the right returns it to where it was.
+- **Esc beside the page.** It shuts a drawer the focus is in. Pressed in the page it
+  leaves the drawer open, except Needs you, which is also one of the wall's views.
+- **From the keyboard.** On the focused edge, Enter shuts the drawer and moves
   focus to its tab, where Enter or Space opens it again. Home at the
   narrowest width shuts it, End at the widest fills the window. In full,
   Enter docks it at its width, Home at the narrowest, and the Right arrow or
   Page Down at the widest.
-- **Remembered.** The width and whether the panel is shut, docked or full
-  are kept across restarts. A window under 1200 px starts with it shut (a
-  dialog at launch would hide the wall), without forgetting the choice.
-- **Text size.** **A−** and **A+** in the panel's header make its text
-  smaller or larger, from 75% to 200%, and the percentage between them resets
-  it to 100%. While the panel is open, Ctrl+= and Ctrl+- do the same, Ctrl+0
-  resets, and Ctrl with the mouse wheel over the panel steps it a notch at a
-  time. Only the panel's text changes, never the cards, and the size is
-  remembered.
+- **Text size.** One size for all of them, 75% to 200%: **Side panel text** in
+  [Settings](#settings), or Ctrl+= and Ctrl+- while one is open, Ctrl+0 for
+  100%, and Ctrl with the mouse wheel over it. The cards never change.
+
+On a phone-width window Needs you is a page of its own, with the tabs at the
+bottom.
 
 ### Needs you and Agents
 
@@ -1537,11 +1576,21 @@ on a question, then your own to-do file. **Agents** is what the fleet is
 doing: the session cards, with the queue file folded below them. In the
 header, **Needs you · N** (amber while N is above zero, neutral at zero) opens
 and shuts its room, or its drawer in Amber Door; beside it a view switch of
-two icons picks **Agents** (people) or **Today** (waves), the shown one
+two icons picks **Agents** (people) or **Timeline** (waves), the shown one
 filled, each named on hover and on keyboard focus. The tally already counts
 who is working, so the switch carries no number. Press **N** to open or shut
-Needs you, **A** for Agents, **Esc** to go back to Agents. On a phone-width
-window they become tabs at the bottom.
+Needs you, **A** for Agents, **T** for the Timeline; **Esc** shuts Needs you, back to
+the view it was opened from, then leaves the Timeline. There **A** moves the
+streams, so there the Agents button names **Esc**, or **T** while Esc has
+something nearer to shut. On a phone-width window they become tabs at the
+bottom.
+
+**Every shortcut.** Press **?** on the wall or in Settings for the whole list,
+the keys of the view you are in first. In a text field, Settings' search too,
+it types, and it rests while a menu, a dialog or a drawer over the page is open
+(Needs you excepted). **Esc**, **?** again or a press outside
+shuts it. A button names a key only while that key does what a click on it
+does; both read one list, `src/fleet/keys.js`. The phone wall has no such list.
 
 | Room | Shows | From |
 |---|---|---|
@@ -1554,14 +1603,19 @@ subtitle and its list all come from one reading of the file, so they always
 agree. The tally above the cards says **blocked** for sessions waiting on an
 answer.
 
-**Working the list.** **J** and **K** move, **O** or **Enter** opens the
-item's first link, **C** copies it, **E** marks it done, and **U** undoes the
+**Working the list.** **J** and **K** move, **O** opens the item's first link
+(so does **Enter**, but in Amber Door that shows or hides the details), **C**
+copies it, **E** marks it done, and **U** undoes the
 last Done while its toast shows. A blocked session's row has **Answer**,
 which brings up its terminal as the card's **Open terminal** does, and
-**Show card**. A due chip shows the date an item names (a date in its title,
-such as "Thu 11-26"), amber when due today. When nothing is due today and no
-session is blocked, a line names the next dated item. On a phone, swipe an
-item right to mark it done.
+**Show card**. A due chip shows an item's deadline, amber when due today: the
+date in its bold title, such as "Thu 11-26", or one after "due", "deadline",
+"by", "before" or "no later than", or before "due" or "deadline" in the same
+clause. A past one must stand closer to the word, so that history is not called
+late. An item with no bold title may open with its date. Any other date is
+history and gets no chip, nor does one in a link or code. When nothing is due
+today and no session is blocked, a line names the next dated item. On a phone,
+swipe an item right to mark it done.
 
 **Done writes the file.** The app removes the item's exact lines, nested
 steps included, and replaces the file atomically. It reads the file again
@@ -1579,13 +1633,13 @@ sessions and points to the app for the to-do file.
 |---|---|---|
 | **Two rooms** (default) | a full-page list, every row with its detail and links | lanes Blocked, Errors, Working, Finished, Idle |
 | **Inbox and Floor** | one line a row; the focused row opens to its detail | lanes Working, Needs you, Errors, Finished, Idle; a blocked card links to its row |
-| **Amber Door** | a docked right-edge panel (`sidepanel.js`), resizable from its inner edge, that pushes the wall on wide screens and overlays on narrow ones; each title in full, its due chip and Done on the title's first line (above it in a narrow panel), and a title that opens its row's detail and links in place | the wall as it is, reflowing into the space left |
+| **Amber Door** | a [side panel](#side-panels) that opens beside Agents or Timeline, stays as you switch between them, and docks from full screen when you pick a view; each title in full, its due chip and Done on the title's first line (above it in a narrow panel), and a title that opens its row's detail and links in place | the wall as it is, reflowing into the space left |
 
 When a session blocks or finishes while you are in Needs you, a toast names
-it, and **Enter** shows its card. The view never switches itself, except in
+it, and **Enter** shows its card; one that finishes with its card in sight gets none. The view never switches itself, except in
 Amber Door, which opens its panel on a newly blocked session once, and never
-while you are typing, a dialog is open, or Today's streams are showing now,
-where the amber pool rises with **Answer** instead.
+while you are typing, a dialog is open, you are dragging a panel's edge, or the Timeline's
+streams are showing now with no panel over them, where the amber pool rises with **Answer** instead.
 
 **Which files.** Pick other files under **Files** in Settings, or let a session own one: an orchestrator that
 keeps the queue runs
@@ -1607,9 +1661,10 @@ one, it is `needs-you.md` in the queue file's folder. A Needs you file that is
 the queue file itself is refused, naming the two commands that fix it.
 
 - **Live.** klepsydra watches each file's folder and re-reads it a quarter
-  second after a burst of writes ends, and every five seconds besides. A file
+  second after a burst of writes ends. Every five seconds it also looks at the
+  file's time and length, and reads it if they changed. A file
   inside WSL (`\\wsl.localhost\...`) sends Windows no change notices, so its
-  edits show on the five-second re-read.
+  edits show at the next of those looks.
 - **Text only.** Both files are parsed with a pinned copy of markdown-it and
   built into the page as text. Raw HTML shows as text, and only `https:`,
   `http:` and `mailto:` links are offered (to open or copy); any other link is
@@ -1618,13 +1673,13 @@ the queue file itself is refused, naming the two commands that fix it.
   over 256 KB, or one that is not UTF-8 text is not read, and the room says
   which. A path with no file yet is an empty list, not an error.
 
-### Today: the water clock
+### Timeline: the water clock
 
 <p align="center">
-  <img src="assets/today.png" alt="Today at 1920 px: the fleet's last 24 hours as rivers flowing left to right into now, one per agent, each with the agent's face at the left and its name above the water. The heavy test lock is a slim canal across the top, the orchestrator's river is under it and the headless runs are at the bottom. An amber pool over the rivers says who is asking you and for how long; small tags at the right edge mark an ask, an error or a long queue" width="900">
+  <img src="assets/today.png" alt="The Timeline at 1920 px: the fleet's last 24 hours as rivers flowing left to right into now, one per agent, each with the agent's face at the left and its name above the water. The heavy test lock is a slim canal across the top, the orchestrator's river is under it and the headless runs are at the bottom. An amber pool over the rivers says who is asking you and for how long; small tags at the right edge mark an ask, an error or a long queue" width="900">
 </p>
 
-**Today** (the waves in the view switch, or **T**) shows the fleet's last 24 hours as a
+The **Timeline** (the waves in the view switch, or **T**) shows the fleet's last 24 hours as a
 water clock: one river per agent, flowing left to right into now, with the
 heavy test lock as a sluice across the top. A river runs wider and faster
 with more turns, slows during a long tool call, lies still while idle, pools
@@ -1635,7 +1690,8 @@ logged": it cannot see a plain `flock`, so it never says free. While an
 older `fleet/heavy.sh`, which logs a run only once it ends, wrote in the last 24
 hours (a worktree not yet rebased), it says "1 or more in use" or "Unknown".
 Commits, PRs opened and merged, and red CI runs sit on the rivers; headless
-and delegated runs share one river at the bottom, which unfolds into lanes.
+and delegated runs share one river at the bottom, which unfolds into lanes. Point
+at a run, or click the river, for each run's name, engine and result.
 
 The streams take the window. Each one shows a face, a name above its water and, only when
 there is something to say, a small tag at the now edge: an ask, an API error, a queue over
@@ -1649,16 +1705,20 @@ portrait, how long it has waited and an **Answer** button that opens its termina
 
 **Details** opens the rest under the streams, and stays as you left it: time lost to the lock, to long
 tool calls and to waiting on you, what shipped, **Gone still** (the agents on the wall
-quiet for an hour or more), the button that unfolds the headless runs, and what each shape means. **More** holds Split,
-Ledger, Wrap up… and the [density](#density). *Compact* is faces and names. *Comfortable* has taller
+quiet for an hour or more), the button that unfolds the headless runs, and what each shape means. The bar's
+[size icons](#density) size the streams too. *Compact* is one line a stream: the face, the name, the task and
+how it is, or how it ended and when ("PR merged 2 h ago"). It is never stretched: 56 px for the orchestrator, 40 for a
+live stream and 24 for a finished one, so eight streams take a third of the height they have in Comfortable, and the
+room left stays at the foot. What the line has no room for (each ask, each long tool call, who handed over) is in the
+stream's card, under the pointer, on **Tab** or with a tap, and in the panel of a stream you pin. *Comfortable* has taller
 streams, with the task beside each live name and its state and time at the now edge. *Auto* is comfortable while every
 stream fits that way, and compact once they would scroll; past that the streams scroll under the hours and the lock.
-The bar leaves out a count of none, the idle count and a chip that is all well while Today shows.
+The bar leaves out a count of none, the idle count and a chip that is all well while the Timeline shows.
 
 On the [phone wall](#fleet-on-your-phone) the streams are the same, under the range and **Details**, in one page
 that scrolls. Every agent's row is at least 44 px tall, for a finger. On its side the phone shows an ask beside the range. Tap a stream for its sheet: the task, the state, how the
 day was spent and, tapped on the past, a button that replays that moment. The streams wear the
-[density](#density) saved in the app.
+Density chosen on that phone.
 
 **Ctrl** + wheel, a touchpad pinch or **W** / **S** zoom (a plain wheel
 scrolls the page), drag or **A** / **D** pan, a click pins a river,
@@ -1679,22 +1739,23 @@ character (#678).
 
 ### What's new
 
-After an update, a small **What's new** button with the faces of who made the
-changes appears in the wall's header. It opens nothing by itself. A click shows
+The gift in the bar is **What's new**. After an update it gets a small dot, and
+its tip says how many changes came in and who made them. It opens nothing by
+itself. A click opens the [side drawer](#side-panels) with
 one plain line per change since you last looked, newest first, each linking its
 pull request; dependency updates share one line, and the days before, up to 30, are folded
-below. Opening it counts as looking, so the button then goes until the next
-update. To hide the button for good, turn off **What's new** in Settings;
-**Past updates** there still opens the list. The phone wall shows the same list, behind a dot on its status button,
-and keeps its own note of what you have seen. [Watch it for 13 seconds](assets/whats-new.mp4).
+below. Opening it counts as looking, so the dot then goes until the next
+update. An update that lands while it is open joins the list. For no dot at all, turn off **What's new** in Settings;
+**Past updates** there goes back to the wall and opens the list. The phone wall shows the same list, behind a dot on its status button,
+and keeps its own note of what you have seen. [Watch it for 15 seconds](assets/whats-new.mp4).
 
 <p align="center">
-  <img src="assets/whats-new.png" alt="The What's new panel over the wall: Hephaestus beside the line '17 changes came in since you last looked', then one line per change, each with the face of the worker who made it on a river running down the left" width="800">
+  <img src="assets/whats-new.png" alt="The What's new drawer beside the wall: Hephaestus beside the title and the line '17 changes came in since you last looked', then one line per change, each with the face of the worker who made it on a river running down the left" width="800">
 </p>
 
 klepsydra has two parts, the app and the fleet scripts, and they are updated
 separately. A change is listed once every part it touches has it;
-until then the panel says how many wait for the next app build or
+until then the drawer says how many wait for the next app build or
 `fleet install`. [How it knows](docs/whats-new.md).
 
 ## How often it refreshes
@@ -1771,7 +1832,7 @@ or `startup_failure` is red, and a later green run clears it.
 Each new red run gets one unattended, read-only triage by techne ci-audit's
 report mode: the failing step, its cause and its file:line. The red is then
 routed once it has its cause or has waited 30 minutes. A live fleet agent on
-that PR's branch gets it in its inbox; otherwise Heph gets a line in
+that PR's branch (itself, else through a subagent that worked there) gets it in its inbox; otherwise Heph gets a line in
 `ci/alerts.jsonl`. A run still red 30 minutes later gets one line under "Needs
 you" in the file `FLEET_QUEUE` names. The watcher pushes, merges and re-runs
 nothing.
@@ -1785,10 +1846,9 @@ the desktop). The
 app reads the file capped, cuts a longer text at its last word before 300 characters
 (ending it in "…") and keeps a link
 only when it is a GitHub Actions run, so a local path never reaches the phone.
-Beside it, an **Open** line counts open issues and PRs across the active repos,
-the briefing's 📋 queue items and AJ's 📋 to-dos, each with its change over
-about 24 hours, from hourly samples kept 90 days in `backlog.jsonl`; it opens a
-table per repo (docs/ci-watch.md). On the phone all of this is in one sheet ([Fleet on your phone](#fleet-on-your-phone)).
+The same watcher counts what is left to clear: the bar's GitHub mark opens **Open work**, a [side panel](#side-panels) with every
+active repo's open issues and PRs, the biggest backlog first and a total under them, each number a link to that list
+on GitHub, with what was opened, closed and merged in the last 24 hours beside it (docs/ci-watch.md). On the phone all of this is in one sheet ([Fleet on your phone](#fleet-on-your-phone)).
 
 `make install-fleet` installs the watcher as the `fleet-ci-watch.service` user
 unit, and `fleet cutover` starts it. It logs one JSON line per decision to
@@ -1831,6 +1891,8 @@ localStorage's `klepsydra.debug` set to `1`.
 ## Fleet engine
 
 <!-- budget: 450 words -->
+[The Forge](https://ajbarea.github.io/techne/forge/) shows how the fleet works with the techne plugins, step by step.
+
 `fleet/` holds the scripts that run an orchestrated fleet of Claude Code
 sessions in the `fleet` tmux session: they start agents, resume them after a
 usage limit, and check the fleet's health. `make install-fleet` links each one
@@ -1846,26 +1908,30 @@ JSON line in `log/fleet.log`, in the app log's shape.
 |---|---|
 | `fleet doctor` | One line per check, one verdict per agent; exits non-zero on a failure. `--json FILE` writes a report, which the wall and phone show as a **Fleet** button. `--prune` drops finished agents' rows. |
 | `fleet log [N]` | The last N decisions (default 30). |
+| `fleet trace` | One timeline from every fleet log, for a session, agent, pull request or run; `--failures` lists what went wrong. |
 | `fleet prs [--json]` | The review queue per engine label: open PRs, median age, Opus review rounds. `--cap` is the free-engine PR cap (#618): agy's and Copilot's hooks deny a free engine's `gh pr create` and `fleet delegate --kind draft` refuses at 10 open agy and Copilot PRs. |
+| `fleet pr-wait N --repo OWNER/REPO` | Waits for a pull request's CI, a required check that is not listed yet included. One line; exit 0 ready, 1 a check failed (required or not), 3 cannot finish, 8 time limit. |
 | `fleet accounts [--json]` | Every allowance the fleet routes on: each config folder's account and room, agy, Copilot's AI credits and room (spent after a refused run until the 1st), and the API credit's spend per workspace cap. `accounts sync` makes the second folder behave like `~/.claude`. |
 | `fleet recover` | Relaunches every agent whose session is gone, and Heph: recovered, or fresh when none is on record. The wall's **Ignite the forge** runs it. |
 | `fleet pause NAME WHY` / `unpause NAME` | Sets an agent aside, or puts it back. |
 | `fleet brief NAME BODY-FILE` | Writes `task-NAME.src`: the text of BODY-FILE, then the shared rules. `--check` and `--refresh` keep old briefs current. |
-| `fleet send PANE TEXT` | Sends a message so it is submitted (`-` reads stdin). Prints `sent`, `queued`, `limited`, `not-pasted`, `mixed` or `held`. |
+| `fleet send PANE TEXT` | Sends a message so it is submitted (`-` reads stdin). Control and invisible characters are written out, so it arrives as text. Prints `sent`, `queued`, `limited`, `not-pasted`, `mixed` or `held`. |
 | `fleet done [NAME] "REPORT"` | Marks an agent finished; reports to the orchestrator. |
 | `fleet close NAME` | Closes a finished agent's pane at rest; never kills it. |
 | `fleet delegate TASK-FILE` | Hands read-only work to a locked agy or Copilot lane. See [docs/engines.md](docs/engines.md). |
 | `fleet headless NAME BRIEF` | Runs a job as `claude -p` on the API credit, capped. See [docs/headless.md](docs/headless.md). |
 | `fleet voices [MODE]` | Sets keryx to Settings' Voices mode now. |
+| `fleet tidy report` | Which worktrees and branches are finished, and which look finished but are kept, with the reason. Then which Windows build folders can go and how much room they take, and what in the briefing folder is done or has no end date. It moves nothing. `--save` keeps it, as a timer does each day. Each report names what a saved one called finished and a later one keeps. |
+| `fleet tidy held`, `fleet tidy undo ID...` | What cleanup moved to the holding folder, and the command that puts it back where it was. |
 | `fleet shots [--apply]` | Prunes the briefing's decided and old screenshots; a dry run without `--apply`. |
-| `fleet install` / `fleet cutover` | Install the scripts and units; move the eleven units (twelve with `wsl-mem-watch.service` when installed) onto the installed files. |
+| `fleet install` / `fleet cutover` | Install the scripts and units; move the twelve units (thirteen with `wsl-mem-watch.service` when installed) onto the installed files. |
 
 `fleet/launch.sh NAME BRIEF` starts an agent in a memory-capped scope, and
 `fleet/resume-at-reset.sh` is the resume service: it resumes a limited pane at
 its reset, moves workers between accounts, and starts an idle registered pane
 fresh after 55 minutes. Each command's flags, the timers (`fleet-doctor`,
 `fleet-sync-briefing`, `fleet-tmux-watch`, `fleet-keepalive`, `fleet-memfrag-log`,
-`fleet-accounts-sync`, `fleet-schedule`) and the log files are in
+`fleet-accounts-sync`, `fleet-schedule`, `fleet-tidy`) and the log files are in
 [docs/fleet.md](docs/fleet.md); it and `fleet --help` cover the commands this table
 leaves out.
 
@@ -1894,23 +1960,34 @@ make shellcheck                          # CI's shell lint, with -x
 make test-engine                         # agy and Copilot hook events mapped onto the fleet hook
 bash hooks/test_wrapup.sh                # wrap-up Stop hook and its reporter
 bash hooks/test_browser.sh               # Playwright MCP browser closer, against a fake /proc
+python3 -I fleet/test_plain_text.py      # what a pane is given for a message, byte for byte; no script pastes past the cleaning
+python3 -I fleet/test_worker_env.py      # which variables each start of a worker drops, and how a proxy is kept
 bash hooks/test_signin.sh                # signing in from Settings, against fake claude, agy, gh and copilot
 bash scripts/test_measure_memory.sh      # the release memory check
 bash scripts/test_build_windows.sh       # the Windows build's stage-name check
 python3 -I scripts/perf/test_fixture.py  # the perf harness's demo fleet
 python3 -I fleet/test_prune_shots.py     # fleet shots, against a fake gh
+python3 -I fleet/test_pr_wait.py         # fleet pr-wait, against a fake GitHub and clock; --mutate breaks each decision
+python3 -I fleet/test_briefing.py        # what fleet tidy report says of the briefing, against a fake gh; --mutate breaks each rule
+python3 -I fleet/test_stages.py          # which Windows build folders can go, against a small repo; --mutate breaks each rule
+python3 -I fleet/test_week.py            # the saved reports and doctor's line about them; --mutate breaks each rule
+python3 -I fleet/test_holding.py         # the holding folder and undo, killed at every step; --mutate breaks each guard
+bash scripts/ci-gate-finished.sh         # every kind of unfinished work, planted: cleanup keeps all of it (CI only: never beside real repos)
 python3 -I fleet/test_whatsnew.py        # What's new: the record of an install and the list, against a fake gh
 bash fleet/test_sync_mirror.sh          # the briefing Drive mirror refusals
 python3 -I fleet/test_ci_watch.py        # CI watch: which runs count, triage once, Dependabot, 304s
 node --test src/*.test.js                # ramp, countdown, reconciliation, fleet model, faces, guards, logger
 npm run lint                             # Biome: no console.log, info or debug; pages log through src/log.js
 uvx ruff check                           # the Python scripts, logging rules included
+make lint                                # those two, an event name on every log call, and techne's logging standard
 (cd src-tauri && cargo test -p klepsydra-fleet)   # fleet reader, OTLP receiver, phone wall server and ledger
 bash scripts/build-windows.sh --check    # clippy and every Rust test, on Windows
 bash scripts/visual-check.sh             # screenshots every state, the strip and wall included
 (cd src-tauri && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings)
-uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py    # the wall in Chromium (local only)
-uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py   # the phone wall server in Chromium (local only)
+uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py CASE # the wall in Chromium, one case; CI runs them all
+uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py   # the phone wall server in Chromium (CI runs it too)
+uv run -q --no-project --with playwright python -I scripts/test_rooms_browser.py   # Needs you and Agents in Chromium (CI runs it too)
+python3 -I scripts/test_browser_suite.py # how CI cuts those three suites into jobs
 uv run -q --no-project --with playwright python -I scripts/test_whatsnew_browser.py # What's new in both (local only)
 uv run -q --no-project --with playwright python -I scripts/test_accounts_browser.py # which accounts the meter shows (local only)
 uv run -q --no-project --with playwright python -I scripts/test_signin_browser.py  # signing in from Settings (local only)

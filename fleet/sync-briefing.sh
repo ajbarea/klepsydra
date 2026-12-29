@@ -59,10 +59,10 @@ gitleaks_reason() { # RAW_OUT RC
 }
 
 # Record a failing run: ERROR on start (count 1) and alert (count 3, unalerted),
-# INFO on runs between; alert orchestrator.pane once from the 3rd failure (only
+# INFO on a run between that fails for another reason or with another word from git; alert orchestrator.pane once from the 3rd failure (only
 # if the state write succeeded), retrying on subsequent failing runs if send fails.
 sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
-  local reason log_msg since count alerted got orch="" alert_msg wrote=0 tl
+  local reason log_msg since count alerted got level=INFO kv said="" orch="" alert_msg wrote=0 tl
   reason=$(briefing_clean "$1")
   [[ -n $reason ]] || reason="sync failed"
   log_msg=$2
@@ -81,15 +81,15 @@ sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
   if briefing_state_write "$since" "$count" "$alerted" "$reason" "$STATE_F"; then
     wrote=1
   else
-    flog ERROR "briefing sync: could not write state file" file="$STATE_F"
+    flog ERROR "briefing sync: could not write state file" event=fleet.briefing.state_not_written file="$STATE_F"
   fi
 
-  if (( count == 1 )); then
-    flog ERROR "$log_msg" "$@" streak="$count" reason="$reason"
-  elif (( count == 3 && alerted == 0 )); then
-    flog ERROR "briefing sync: failing $count times in a row since $(briefing_fmt_since "$since" "$now"): $reason" "$@" streak="$count" since="$since" reason="$reason"
-  else
-    flog INFO "$log_msg" "$@" streak="$count" since="$since" reason="$reason"
+  # The first of a streak is always logged; the same one again is only counted: sync_ok says how many.
+  (( count > 1 )) || { level=ERROR; flog_change_end briefing-sync; }
+  for kv in "$@"; do [[ $kv != said=* ]] || said=${kv#said=}; done
+  flog_change briefing-sync "$reason $log_msg $(same_cause <<<"$said")" "$level" "$log_msg" event=fleet.briefing.sync_failed "$@" streak="$count" since="$since" reason="$reason"
+  if (( count == 3 && alerted == 0 )); then
+    flog ERROR "briefing sync: failing $count times in a row since $(briefing_fmt_since "$since" "$now"): $reason" event=fleet.briefing.sync_failed "$@" streak="$count" since="$since" reason="$reason"
   fi
 
   if (( wrote && count >= 3 && alerted == 0 )); then
@@ -113,26 +113,41 @@ sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
     fi
     if [[ $got == sent || $got == queued ]]; then
       alerted=1
+      flog_change_end briefing-alert
       if ! briefing_state_write "$since" "$count" "$alerted" "$reason" "$STATE_F"; then
-        flog ERROR "briefing sync: could not write state file" file="$STATE_F"
+        flog ERROR "briefing sync: could not write state file" event=fleet.briefing.state_not_written file="$STATE_F"
       fi
-      flog INFO "briefing sync: alerted orchestrator" pane="$orch" result="$got" streak="$count"
+      flog INFO "briefing sync: alerted orchestrator" event=fleet.briefing.alerted pane="$orch" result="$got" streak="$count"
     else
-      flog INFO "briefing sync: alert not delivered; will retry next run" pane="${orch:-none}" result="${got:-none}" streak="$count"
+      flog_change briefing-alert "${got:-none}" INFO "briefing sync: alert not delivered; will retry next run" event=fleet.briefing.alert_not_delivered pane="${orch:-none}" result="${got:-none}" streak="$count"
     fi
   fi
 }
 
+# What git said without what differs from one try to the next: an address, an id, a time or a size.
+same_cause() {
+  sed -E 's/[0-9]{1,3}(\.[0-9]{1,3}){3}|[0-9A-Fa-f]*(:[0-9A-Fa-f]*){3,}|\b[0-9a-f]{7,64}\b|\b[0-9]+ ?(ms|s|(milli)?seconds|bytes)\b/_/g'
+}
+
+# What git gave as the cause: its last lines, as a hook may print more before them, without the
+# advice it ends each failure with.
+git_said() { # OUTPUT
+  grep -vE '^(hint:|Please make sure you have|and the repository exists|[[:space:]]*$)' <<<"$1" | tail -n 4
+}
+
 sync_ok() {
-  local dur
+  local dur MET_F
+  flog_change_end briefing-alert
   if briefing_state_read "$STATE_F"; then
     dur=$(( now - BSYNC_SINCE ))
     (( dur < 0 )) && dur=0
-    flog INFO "briefing sync: recovered after $BSYNC_COUNT $( (( BSYNC_COUNT == 1 )) && echo failure || echo failures ) ($(briefing_fmt_dur "$dur"))" \
+    flog INFO "briefing sync: recovered after $BSYNC_COUNT $( (( BSYNC_COUNT == 1 )) && echo failure || echo failures ) ($(briefing_fmt_dur "$dur"))" event=fleet.briefing.sync_recovered \
       failures="$BSYNC_COUNT" duration_s="$dur" reason="$BSYNC_REASON"
+    flog_met_file briefing-sync
+    [[ -z $FLOG_LINE ]] || flog_met_drop # that line closes it, with the streak's count
   fi
   if [[ -e $STATE_F || -L $STATE_F ]] && ! rm -f -- "$STATE_F" 2>/dev/null; then
-    flog ERROR "briefing sync: could not remove state file" file="$STATE_F"
+    flog ERROR "briefing sync: could not remove state file" event=fleet.briefing.state_not_removed file="$STATE_F"
   fi
 }
 # Google Drive mirror, for what the GitHub app cannot show on the phone. Off unless
@@ -151,38 +166,38 @@ trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
 mirror() {
   [[ -n $DRIVE ]] || return 0
   if [[ ! $DRIVE =~ ^[A-Za-z0-9_-][A-Za-z0-9_.-]*:[^/] || $DRIVE =~ [[:space:]] || $DRIVE =~ (^|[:/])\.\.?(/|$) ]]; then
-    flog ERROR "briefing mirror: FLEET_BRIEFING_DRIVE must be remote:folder (no root, no . or .., no spaces); not mirrored" remote="$DRIVE"
+    flog ERROR "briefing mirror: FLEET_BRIEFING_DRIVE must be remote:folder (no root, no . or .., no spaces); not mirrored" event=fleet.briefing.mirror_refused remote="$DRIVE"
     return 0
   fi
   local head last out rc n
   head=$(git rev-parse -q --verify HEAD) || return 0
   last=$(cat "$gd/fleet-drive-mirror.head" 2>/dev/null)
   [[ "$head $DRIVE" == "$last" ]] && return 0
-  command -v "$RCLONE" >/dev/null 2>&1 || { flog WARN "briefing mirror: rclone not installed" remote="$DRIVE"; return 0; }
-  grep -qxF "${DRIVE%%:*}:" < <("$RCLONE" listremotes 2>/dev/null) || { flog WARN "briefing mirror: no such rclone remote; run rclone config create" remote="$DRIVE"; return 0; }
+  command -v "$RCLONE" >/dev/null 2>&1 || { flog WARN "briefing mirror: rclone not installed" event=fleet.briefing.mirror_unavailable remote="$DRIVE"; return 0; }
+  grep -qxF "${DRIVE%%:*}:" < <("$RCLONE" listremotes 2>/dev/null) || { flog WARN "briefing mirror: no such rclone remote; run rclone config create" event=fleet.briefing.mirror_unavailable remote="$DRIVE"; return 0; }
   # A clone behind origin (another host pushed, or an edit on GitHub) would roll the folder
   # back to its older commit: only the commit origin holds goes.
   local up
-  up=$(git rev-parse -q --verify '@{u}' 2>/dev/null) || { flog WARN "briefing mirror: the branch tracks no upstream; not mirrored" commit="${head:0:7}"; return 0; }
+  up=$(git rev-parse -q --verify '@{u}' 2>/dev/null) || { flog WARN "briefing mirror: the branch tracks no upstream; not mirrored" event=fleet.briefing.mirror_skipped commit="${head:0:7}"; return 0; }
   # The branch's own remote, bounded (124 is the bound): the only network call on a pass with nothing to push.
   out=$(timeout -k 10 "$FETCH_TIMEOUT" git fetch -q 2>&1); rc=$?
   if (( rc != 0 )); then
-    flog WARN "briefing mirror: the fetch failed; retried next pass" remote="$DRIVE" rc="$rc" said="$(tail -2 <<<"$out")"
+    flog WARN "briefing mirror: the fetch failed; retried next pass" event=fleet.briefing.mirror_failed remote="$DRIVE" rc="$rc" said="$(git_said "$out")"
     return 0
   fi
   up=$(git rev-parse -q --verify '@{u}' 2>/dev/null)
   if [[ $up != "$head" ]]; then
-    flog INFO "briefing mirror: this clone is not at origin's commit; mirrored once it is" commit="${head:0:7}"
+    flog INFO "briefing mirror: this clone is not at origin's commit; mirrored once it is" event=fleet.briefing.mirror_skipped commit="${head:0:7}"
     return 0
   fi
-  snap=$(mktemp -d) || { flog WARN "briefing mirror: no temp folder; retried next pass"; return 0; }
+  snap=$(mktemp -d) || { flog WARN "briefing mirror: no temp folder; retried next pass" event=fleet.briefing.mirror_failed; return 0; }
   if ! (set -o pipefail; git archive --format=tar "$head" | tar -x -C "$snap"); then
-    flog WARN "briefing mirror: could not copy the commit; retried next pass" commit="${head:0:7}"
+    flog WARN "briefing mirror: could not copy the commit; retried next pass" event=fleet.briefing.mirror_failed commit="${head:0:7}"
     rm -rf -- "$snap"; snap=""; return 0
   fi
   n=$(find "$snap" -type f | wc -l)
   if (( n == 0 )); then
-    flog ERROR "briefing mirror: the commit has no files to mirror; refused, so the Drive folder is not emptied" commit="${head:0:7}"
+    flog ERROR "briefing mirror: the commit has no files to mirror; refused, so the Drive folder is not emptied" event=fleet.briefing.mirror_refused commit="${head:0:7}"
     rm -rf -- "$snap"; snap=""; return 0
   fi
   # --checksum: the copy's files are new on disk each time, so compare content, not times.
@@ -191,9 +206,9 @@ mirror() {
   out=$(grep -v 'shared Google Drive client_id' <<<"$out")
   if (( rc == 0 )); then
     printf '%s\n' "$head $DRIVE" >"$gd/fleet-drive-mirror.head"
-    flog INFO "briefing mirrored to Drive" remote="$DRIVE" commit="${head:0:7}" files="$n"
+    flog INFO "briefing mirrored to Drive" event=fleet.briefing.mirrored remote="$DRIVE" commit="${head:0:7}" files="$n"
   else
-    flog WARN "briefing mirror failed; retried next pass" remote="$DRIVE" rc="$rc" said="$(tail -2 <<<"$out")"
+    flog WARN "briefing mirror failed; retried next pass" event=fleet.briefing.mirror_failed remote="$DRIVE" rc="$rc" said="$(tail -2 <<<"$out")"
   fi
 }
 export GIT_TERMINAL_PROMPT=0
@@ -206,7 +221,7 @@ fi
 flock -w "$LOCK_WAIT" -E 75 9
 lock_rc=$?
 if (( lock_rc == 75 )); then
-  flog WARN "briefing sync: another sync or prune holds the lock"
+  flog WARN "briefing sync: another sync or prune holds the lock" event=fleet.briefing.sync_locked
   exit 0
 elif (( lock_rc != 0 )); then
   sync_fail "sync lock failed (exit $lock_rc)" "briefing sync: flock failed" lock="$gd/fleet-sync.lock" rc="$lock_rc"
@@ -239,7 +254,7 @@ if [[ -n $changed ]]; then
     # git leaves an ignored file out by itself, and git add exits 1 when a pathspec names one.
     git check-ignore -q -- "$big" && continue
     skip+=(":(exclude,literal)$big")
-    flog WARN "briefing sync: a file over 50 MB left out" under="$(briefing_top_path "$big")"
+    flog WARN "briefing sync: a file over 50 MB left out" event=fleet.briefing.file_left_out under="$(briefing_top_path "$big")"
   done < <(find "${paths[@]}" -type f -size +50M 2>/dev/null)
   git add -A -- "${paths[@]}" "${skip[@]}"
   git_rc=$?
@@ -276,7 +291,7 @@ fi
 out=$(timeout -k 10 "$PUSH_TIMEOUT" git push -q origin HEAD 2>&1)
 push_rc=$?
 if (( push_rc == 0 )); then
-  flog INFO "briefing synced" commit="$(git rev-parse --short HEAD)" pushed="$ahead"
+  flog INFO "briefing synced" event=fleet.briefing.synced commit="$(git rev-parse --short HEAD)" pushed="$ahead"
   sync_ok
   mirror
   exit 0
@@ -288,17 +303,18 @@ fi
 # Rejected (the remote moved, e.g. AJ ticked a box on the phone): rebase once and retry,
 # only on a clean tree (an autostash that conflicts reports success and leaves markers).
 if ! git diff --quiet || ! git diff --cached --quiet; then
-  sync_fail "push rejected; tree has edits" "briefing sync: push rejected and the tree has edits; rebasing next pass" said="$(tail -3 <<<"$out")"
+  sync_fail "push rejected; tree has edits" "briefing sync: push rejected and the tree has edits; rebasing next pass" said="$(git_said "$out")"
   exit 1
 fi
-timeout -k 10 "$PULL_TIMEOUT" git pull -q --rebase origin "$(git rev-parse --abbrev-ref HEAD)" >/dev/null 2>&1
+pulled=$(timeout -k 10 "$PULL_TIMEOUT" git pull -q --rebase origin "$(git rev-parse --abbrev-ref HEAD)" 2>&1)
 pull_rc=$?
+(( pull_rc == 0 )) || out=$pulled # the rebase is what failed, not the push before it
 push2_rc=0
 if (( pull_rc == 0 )) && [[ -z $(git ls-files -u) ]]; then
   out=$(timeout -k 10 "$PUSH_TIMEOUT" git push -q origin HEAD 2>&1)
   push2_rc=$?
   if (( push2_rc == 0 )); then
-    flog INFO "briefing synced after a rebase" commit="$(git rev-parse --short HEAD)"
+    flog INFO "briefing synced after a rebase" event=fleet.briefing.synced commit="$(git rev-parse --short HEAD)"
     sync_ok
     mirror
     exit 0
@@ -310,6 +326,6 @@ if (( pull_rc == 124 || pull_rc == 137 )); then
 elif (( push2_rc == 124 || push2_rc == 137 )); then
   sync_fail "push timed out after ${PUSH_TIMEOUT}s" "briefing sync: push timed out after rebase" timeout_s="$PUSH_TIMEOUT" ahead="$ahead"
 else
-  sync_fail "push failed; behind or diverged" "briefing sync: push failed; still behind or diverged" said="$(tail -3 <<<"$out")" ahead="$ahead"
+  sync_fail "push failed; behind or diverged" "briefing sync: push failed; still behind or diverged" said="$(git_said "$out")" ahead="$ahead"
 fi
 exit 1

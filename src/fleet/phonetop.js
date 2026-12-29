@@ -24,6 +24,8 @@ const PULL_CLOSES = 80; // px down before a pull on the sheet's head closes it
 /**
  * A bottom sheet: a modal dialog, so the page behind it is dimmed, inert and out of reach. It closes by
  * its button, Escape, a tap outside, or a pull down on its head, and `data-more` says more is below.
+ * @part Bottom sheet: a panel on the phone wall. Not: the desktop, which has the side drawer.
+ * @draws button
  */
 export function createSheet({ id, title }) {
   const close = button({ className: "sheet-close", ariaLabel: "Close", innerHTML: CLOSE });
@@ -168,6 +170,7 @@ export function createStatus({ lead, panels, news }) {
       backlog.querySelector("tbody").replaceChildren(
         ...rows.map((r) => {
           const name = make("th", { scope: "row", textContent: r.repo });
+          if (r.age) name.append(" ", make("span", { className: "by", textContent: r.age }));
           return make("tr", {}, name, cell(r.issues, r.issuesChange), cell(r.prs, r.prsChange));
         }),
       );

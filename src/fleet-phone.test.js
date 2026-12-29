@@ -94,6 +94,10 @@ test("a stream the browser closed for good (a 503 at the stream cap, a 502 while
   assert.equal(link.at(-1), true, "the wall hears the stream is back");
 });
 
+test("the phone's page has no handle between a session's picture and its words, however wide it is (#1171)", () => {
+  assert.match(read("src/fleet/viewsplit.js"), /room = served \|\| stacked\.matches \|\|[^?]*\? null/);
+});
+
 test("the served feed is wired: subscribe takes the event stream when served", () => {
   const src = read("src/fleet/feed.js");
   const sub = src.slice(src.indexOf("export function subscribe("), src.indexOf("\n}\n", src.indexOf("export function subscribe(")));
@@ -146,12 +150,13 @@ test("on the phone only the intended data-phone actions show", () => {
     if (m) return `${{ range: "range", view: "tab", show: "newcomer" }[m[1]]}:${m[2]}`;
     // A class two phone buttons share names neither: those go by id.
     const c = cls(b);
+    if (c === "look-open") return b.match(/aria-label="([^"]+)"/)[1];
     return c && !shared(c) ? c : b.match(/id="([^"]+)"/)[1];
   };
   assert.deepEqual(
     phone.map(label).sort(),
-    ["backlog-open", "ci-open", "close", "health-open", "legend-toggle", "look", "newcomer:", "newcomer:details", "play", "range:day", "range:recent", "range:rush", "tab:agents", "tab:day", "unfold", "whatsnew-open", "whatsnew-past"].concat(["agents-pill", "day-pill"]).sort(),
-    "only the portrait, close, reply, full-text, CI, backlog, fleet-health, what's-new and view controls (the header's view switch, Today's ranges, Details and first-visit line, the phone's tabs) act on the phone",
+    ["Settings", "Settings", "agents-pill", "ci-open", "close", "day-pill", "done-strip", "health-open", "legend-toggle", "look", "newcomer:", "newcomer:details", "play", "range:day", "range:recent", "range:rush", "tab:agents", "tab:day", "unfold", "view-play", "whatsnew-mark", "whatsnew-past"],
+    "only the portrait, close, the finished cards' line, reply, full-text, CI, fleet-health, what's-new, look and view controls (the header's view switch, Today's ranges, Details and first-visit line, the phone's tabs) act on the phone",
   );
   // Needs you's to-do file stays on the PC, and blocked sessions already lead the phone's
   // Agents wall: its pill and tab stay off the phone.
@@ -187,7 +192,8 @@ test("a card's Remote Control link is a plain new-tab link, set only on the phon
   const wall = read("src/fleet/wall.js");
   assert.match(wall, /remote\.hidden = !\(served && c\.remote\);/);
   assert.match(wall, /if \(served && c\.remote\) \{\s*remote\.href = c\.remote;/);
-  assert.match(wall, /if \(served && !e\.target\.closest\("a, button"\)\)/, "a tap on the card, not on its controls, opens the link");
+  assert.match(html, /<a class="view-remote" target="_blank" rel="noopener noreferrer" data-phone hidden>Open in Claude<\/a>/, "the session's view offers it too");
+  assert.match(wall, /const control = \(el\) => el\?\.closest\?\.\("a, button, \[role\]:not\(article, \[role=img\]\)"\);\s*if \(card && .*!control\(e\.target\) && .*\) showPortrait\(card\.dataset\.key\);/, "a tap on the card, not on its controls, opens its view");
 });
 
 test("the phone wall installs: manifest, Home Screen icon, and a shell-only service worker", () => {
@@ -210,8 +216,8 @@ test("the phone wall installs: manifest, Home Screen icon, and a shell-only serv
   assert.equal(`${touch.readUInt32BE(16)}x${touch.readUInt32BE(20)}`, "180x180");
   assert.equal(touch[25], 2, "opaque RGB: iOS fills a transparent icon with black");
   const sw = read("src/sw.js");
-  assert.match(sw, /const LIVE = new Set\(\["\/fleet\.json", "\/events"\]\);/);
-  assert.match(sw, /LIVE\.has\(url\.pathname\) \|\| url\.pathname\.startsWith\("\/audio\/"\) \|\| e\.request\.headers\.has\("range"\)\) return;/, "the fleet, its clips and any range (an idle loop's video) are never answered from the cache");
+  assert.match(sw, /const LIVE = new Set\(\["\/fleet\.json", "\/events", "\/day\.json"\]\);\nconst OWN = \/\^\\\/\(audio\|message\)\\\/\/;/);
+  assert.match(sw, /LIVE\.has\(url\.pathname\) \|\| OWN\.test\(url\.pathname\) \|\| e\.request\.headers\.has\("range"\)\) return;/, "the fleet, its clips and messages, and any range (an idle loop's video) are never answered from the cache");
   assert.match(read("src/fleet/wall.js"), /if \(served\) navigator\.serviceWorker\?\.register\("\/sw\.js"\)/);
 });
 

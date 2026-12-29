@@ -35,7 +35,11 @@ def copy_repo(dst: Path) -> None:
         text=True,
         check=True,
     ).stdout.split()
-    files += ["scripts/split_fleet_suite.py", "scripts/split-fleet-suite.sh"]
+    files += [
+        "scripts/split_fleet_suite.py",
+        "scripts/split-fleet-suite.sh",
+        "scripts/ci-gate-docs.sh",
+    ]
     for f in set(files):
         src = REPO / f
         if src.is_file() and src.suffix.lower() not in (
@@ -156,14 +160,22 @@ def main() -> None:
         )
         check("app art no fleet code names runs none", sel("assets/new-icon.png"), [])
         check("no change runs none", sel(), [])
+        readers = json.loads(run(repo, "--docs").stdout)
         check(
-            "the README, which the suite reads, runs every shard",
-            sel("README.md"),
+            "the shards that read documents are shards", set(readers) < set(every), True
+        )
+        for docs in (["README.md"], ["IMPL.md", "docs/fleet.md"], ["src/AGENTS.md"]):
+            check(
+                f"{docs} alone runs the shards that read documents", sel(*docs), readers
+            )
+        check(
+            "a document beside a file of the suite's runs every shard",
+            sel("README.md", "fleet/launch.sh"),
             every,
         )
         check(
-            "an IMPL.md, which the docs sweep reads, runs every shard",
-            sel("IMPL.md"),
+            "a document that fleet code reads is none of them",
+            sel("fleet/headless-rules.md"),
             every,
         )
         check(
@@ -279,8 +291,8 @@ def main() -> None:
         text = src.read_text()
         src.write_text(
             text.replace(
-                "printf 'the brief body\\n' >\"$work/brief.src\"",
-                "printf 'x\\n' >\"$work/brief.src\"",
+                "reading a Personal 10 5000; reading b RIT 10 4000",
+                "reading a Personal 11 5000; reading b RIT 10 4000",
             )
         )
         r = run(repo)

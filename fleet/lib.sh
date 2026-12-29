@@ -5,7 +5,8 @@
 FLEET_STATE=${FLEET_STATE:-$HOME/.local/state/fleet-orchestrator}
 FLEET_SOCK=${FLEET_SOCK:-klepsydra}
 FLEET_SESSION=${FLEET_SESSION:-fleet}
-KLEPSYDRA_DIR=${KLEPSYDRA_DIR:-/mnt/c/Users/ajbar/AppData/Local/dev.ajsoftworks.klepsydra}
+# FLEET_WINDOWS_HOME stands in for /mnt/c/Users/ajbar: the tests set it, the fleet never does (#1118).
+KLEPSYDRA_DIR=${KLEPSYDRA_DIR:-${FLEET_WINDOWS_HOME:-/mnt/c/Users/ajbar}/AppData/Local/dev.ajsoftworks.klepsydra}
 FLEET_LOG=${FLEET_LOG:-$FLEET_STATE/log/fleet.log}
 FLEET_LOG_MAX=${FLEET_LOG_MAX:-1048576} # bytes before the log is renamed and a new one starts
 FLEET_LOG_KEEP=4                        # renamed logs kept
@@ -76,10 +77,12 @@ FLEET_HOOK_DIR=${FLEET_HOOK_DIR:-$HOME/.claude}
 # The briefing repository (queue, needs-you, screenshots), resolved here only:
 # FLEET_BRIEFING when set, else the WSL clone, else ~/fleet-briefing (Debian),
 # else the WSL path. Exported, so the Python scripts and children read it.
-# BRIEFING_WSL_DEFAULT is the path the committed brief tail names.
+# BRIEFING_WSL_DEFAULT is the path the committed brief tail names, so it stays
+# fixed: briefing_paths looks for that text.
 BRIEFING_WSL_DEFAULT=/mnt/c/Users/ajbar/fleet-briefing
 if [[ -z ${FLEET_BRIEFING:-} ]]; then
-  FLEET_BRIEFING=${FLEET_WSL_BRIEFING:-$BRIEFING_WSL_DEFAULT}
+  FLEET_BRIEFING=${FLEET_WSL_BRIEFING:-${FLEET_WINDOWS_HOME:+$FLEET_WINDOWS_HOME/fleet-briefing}}
+  FLEET_BRIEFING=${FLEET_BRIEFING:-$BRIEFING_WSL_DEFAULT}
   [[ ! -d $FLEET_BRIEFING && -d $HOME/fleet-briefing ]] && FLEET_BRIEFING=$HOME/fleet-briefing
 fi
 export FLEET_BRIEFING
@@ -135,7 +138,7 @@ num_env() { # VAR DEFAULT MIN MAX
     return 0
   fi
   err "$1=$v refused: it takes a whole number from $3 to $4 (unset, it is $2)"
-  flog ERROR "a numeric setting refused" var="$1" value="$v" min="$3" max="$4" default="$2"
+  flog ERROR "a numeric setting refused" event=fleet.settings.number_refused var="$1" value="$v" min="$3" max="$4" default="$2"
   return 1
 }
 
@@ -196,9 +199,12 @@ fleet_version() {
 # carries this process's trace and span ids and, run from a Claude Code session, that session's
 # id as caller_session (the session a line is about stays session_id). A long text reaches jq
 # in a file: Linux takes no argument over 128 KiB, and 30,000 characters are at most 120,000 bytes.
+# It never fails; FLOG_LINE holds the line once the log has it, and is empty when the log does not.
+FLOG_LINE=""
 flog() {
   local level=$1 message=$2 kv now=$EPOCHREALTIME ts out chars=${#2}
   shift 2
+  FLOG_LINE=""
   local -a own=() keys
   for kv in "$@"; do own+=("${kv%%=*}" "${kv#*=}") chars=$((chars + ${#kv})); done
   [[ -n $FLEET_VERSION ]] || fleet_version || :
@@ -223,24 +229,168 @@ flog() {
   fi
   [[ -d ${FLEET_LOG%/*} ]] || mkdir -p -- "${FLEET_LOG%/*}" 2>/dev/null || :
   # A subshell, so a trap that logs too cannot wait for the lock its own shell holds.
-  (
+  if (
     flock 9
-    exec 8>>"$FLEET_LOG" || exit 0 # bash has said why; fd 8 may still be the caller's
-    printf '%s\n' "${out%%$'\n'*}" >&8
-    local size=0 old
+    exec 8>>"$FLEET_LOG" || exit 1 # bash has said why; fd 8 may still be the caller's
+    local lost=0 size=0 old
+    printf '%s\n' "${out%%$'\n'*}" >&8 || lost=1
     IFS=$'\t' read -r _ size </proc/self/fdinfo/8 # where that write ended, so the log's size
     if (( size > FLEET_LOG_MAX )); then
       mv -- "$FLEET_LOG" "${FLEET_LOG%.log}_$(date -u +%Y%m%dT%H%M%S.%NZ).log"
       : >>"$FLEET_LOG"
       while IFS= read -r old; do rm -f -- "${old:?}"; done < <(find "${FLEET_LOG%/*}" -maxdepth 1 -name "$(basename "${FLEET_LOG%.log}")_*.log" -printf '%T@ %p\n' | sort -rn | tail -n +$((FLEET_LOG_KEEP + 1)) | cut -d' ' -f2-)
     fi
-  ) 9>>"${FLEET_LOG%/*}/.lock" || : # bash has said why; a script under set -e goes on
+    exit "$lost"
+  ) 9>>"${FLEET_LOG%/*}/.lock"; then FLOG_LINE=${out%%$'\n'*}; fi # else bash has said why
   # After the log, which keeps the line when a closed pipe ends the script here.
   printf '%(%F %T)T %s\n' "${now%[.,]*}" "${out#*$'\n'}" >&2 || :
 }
 
+# For what is tried or read again and again (a send, a check that keeps failing), so that it is
+# logged when it changes and not each time. flog_change logs the first time KEY is met, and again
+# when WHY is another one or the last time is FLOG_SAME_S ago; between, it only counts, in a file
+# that outlives this process. What goes on is said again each FLOG_AGAIN_S, with the count so far,
+# as the log keeps its first line for some days only. flog_change_end closes KEY: one line with the count, if more than
+# one was met. Given a line of its own (LEVEL MESSAGE event=...), it logs that one instead, count
+# or not. An open KEY nobody met for FLOG_SAME_S is closed by flog_change_sweep (fleet doctor's
+# timer). WHY is compared as it stands: leave out what changes by itself, such as an age, and put in
+# who it is about when KEY's name for it can be used again (pane_who). When the file cannot be kept
+# or the clock stepped back, a line is logged too often, never lost: only what the log has got is
+# counted, and a count goes after its closing line is written. One process at a time changes a count;
+# one that waits 5 s for its turn, or has no flock, goes on without. The file holds the line as the log
+# does, its secrets masked, less its text: the words of a message are in the log, and in no other file.
+FLOG_SAME_S=3600
+FLOG_AGAIN_S=86400
+# What flog.jq may mask in a text (token_start, json_like): such a WHY is kept as its hash.
+FLOG_MASKED_RE='sk-ant-|gh[pousr]_|github_pat_|x(ox[a-z]|app|wfp)[.-]|A[KS]IA|[{[]'
+FLOG_TEXT_RE=',"text":"([^"\\]|\\.)*"'
+flog_met_file() { # KEY: sets MET_F
+  local name=${1//[^A-Za-z0-9._-]/_}
+  MET_F=$FLEET_STATE/repeats/${name:0:200}
+}
+flog_met() { # KEY: sets MET_F, its file, and MET (WHY TIMES FIRST LAST LINE); fails when none is open
+  flog_met_file "$1"
+  MET=()
+  [[ -f $MET_F ]] || return 1
+  mapfile -d '' -t MET 2>/dev/null <"$MET_F"
+  (( ${#MET[@]} == 5 )) && [[ ${MET[4]} == '{'*'}' && ${MET[1]} =~ ^[1-9][0-9]{0,8}$ && ${MET[2]} =~ ^[1-9][0-9]{0,11}$ && ${MET[3]} =~ ^[1-9][0-9]{0,11}$ ]]
+}
+flog_met_drop() { # MET_F goes, or is emptied where nothing can be removed: either way it is not open
+  { rm -f -- "${MET_F:?}" || : >"$MET_F"; } 2>/dev/null || :
+}
+flog_met_alone() { # COMMAND...: runs it while no other process changes a count
+  local fd MET_ALONE=1
+  if { exec {fd}>>"$FLEET_STATE/.repeats.lock"; } 2>/dev/null; then
+    flock -w 5 "$fd" 2>/dev/null || :
+    "$@"
+    exec {fd}>&-
+  else
+    "$@"
+  fi
+}
+flog_change() { # KEY WHY LEVEL MESSAGE event=NAME [KEY=VALUE...]
+  [[ -n ${MET_ALONE:-} ]] || { flog_met_alone flog_change "$@"; return; }
+  local key=$1 why=$2 now=${FLEET_NOW:-$EPOCHSECONDS} line met_first MET_F
+  local -a MET
+  shift 2
+  [[ ! $why =~ $FLOG_MASKED_RE ]] || why=$(sha256sum <<<"$why") || why="no hash $EPOCHREALTIME" # then each try is logged
+  if flog_met "$key"; then
+    if [[ ${MET[0]} == "$why" ]] && (( now >= MET[3] && now - MET[3] < FLOG_SAME_S )); then
+      MET[1]=$((MET[1] + 1)) line=""
+      if (( (now - MET[2]) / FLOG_AGAIN_S > (MET[3] - MET[2]) / FLOG_AGAIN_S )); then
+        TZ=UTC0 printf -v met_first '%(%Y-%m-%dT%H:%M:%SZ)T' "${MET[2]}"
+        flog "$@" times:="${MET[1]}" first="$met_first"
+        line=$FLOG_LINE
+        [[ -n $line ]] || now=${MET[3]} # the log lost it: the next try says it
+      fi
+      MET[3]=$now
+      { printf '%s\0' "${MET[@]}" >"$MET_F"; } 2>/dev/null && return
+      [[ -z $line ]] || return 0
+    else
+      flog_change_end "$key"
+    fi
+  fi
+  flog "$@"
+  [[ -n $FLOG_LINE ]] || return 0 # the next one is logged as the first
+  line=$FLOG_LINE
+  [[ ! $line =~ $FLOG_TEXT_RE ]] || line=${line/"${BASH_REMATCH[0]}"/}
+  [[ -d ${MET_F%/*} ]] || { mkdir -p -- "${MET_F%/*}" && chmod 700 -- "${MET_F%/*}"; } 2>/dev/null || :
+  { printf '%s\0' "$why" 1 "$now" "$now" "$line" >"$MET_F"; } 2>/dev/null || :
+}
+flog_change_end() { # KEY [LEVEL MESSAGE event=NAME [KEY=VALUE...]]
+  local MET_F met_first met_last
+  flog_met_file "$1"
+  [[ -e $MET_F ]] || return 0 # nothing to close, as for most checks of a doctor run: no turn is waited for
+  [[ -n ${MET_ALONE:-} ]] || { flog_met_alone flog_change_end "$@"; return; }
+  local -a MET met_rest=()
+  flog_met "$1" || { flog_met_drop; return 0; }
+  shift
+  (( $# || MET[1] > 1 )) || { flog_met_drop; return 0; }
+  TZ=UTC0 printf -v met_first '%(%Y-%m-%dT%H:%M:%SZ)T' "${MET[2]}"
+  TZ=UTC0 printf -v met_last '%(%Y-%m-%dT%H:%M:%SZ)T' "${MET[3]}"
+  if (( $# )); then
+    flog "$@" times:="${MET[1]}" first="$met_first" last="$met_last"
+  else
+    # The message, the event, then the line's own fields.
+    mapfile -d '' -t met_rest < <(jq -j '.message, "\u0000", .event, "\u0000", (del(.ts, .level, .target, .event, .message, .service,
+      .version, .run_id, .trace_id, .span_id, .parent_span_id, .caller_session, .parent_trace) | to_entries[]
+      | .key, (if .value | type == "string" then "=\(.value)" else ":=\(.value | tojson)" end), "\u0000")' <<<"${MET[4]}" 2>/dev/null)
+    flog INFO "${met_rest[0]:-a line}: ${MET[1]} times in all" event=fleet.log.repeats_ended repeated="${met_rest[1]:-}" times:="${MET[1]}" first="$met_first" last="$met_last" "${met_rest[@]:2}"
+  fi
+  # Only now: when the log did not take it, or this process is killed here, the next one that ends it says it.
+  [[ -z $FLOG_LINE ]] || flog_met_drop
+}
+flog_change_sweep() {
+  local f MET_F now=${FLEET_NOW:-$EPOCHSECONDS}
+  local -a MET
+  for f in "$FLEET_STATE/repeats/"*; do
+    [[ -f $f ]] || continue
+    if flog_met "${f##*/}" && (( now >= MET[3] && now - MET[3] < FLOG_SAME_S )); then continue; fi
+    flog_change_end "${f##*/}"
+  done
+}
+
 # Claude Code's screen as capture-pane shows it, with its escapes.
 screen() { t capture-pane -e -p -t "$1" 2>/dev/null; }
+
+# stdin as plain text, whatever a pane would read as a key or a command written out, into
+# PLAIN, and how many characters that changed into PLAIN_CHANGED (plain_text.py has the rules,
+# and why). Printable ASCII, tabs and line breaks need no Python, so the fleet's own /exit goes
+# in without one. Fails, with PLAIN empty, when the text could not be cleaned. WHOSE names the
+# text in the log: that failure is logged once for it, not at each try, and once more when it ends.
+plain_text() { # WHOSE, as KEY=VALUE < TEXT
+  local LC_ALL=C raw nul=1 got
+  PLAIN="" PLAIN_CHANGED=0
+  IFS= read -r -d '' raw || nul=0
+  if (( nul )); then :
+  elif [[ $raw != *[!$'\t\n'\ -~]* ]]; then PLAIN=$raw; return 0; fi
+  if got=$({ printf '%s' "$raw"; (( ! nul )) || { printf '\0'; cat; }; } | python3 -I "$FLEET_LIB_DIR/plain_text.py") &&
+    [[ ${got%%$'\n'*} =~ ^[0-9]+$ && $got == *x ]]; then
+    PLAIN_CHANGED=${got%%$'\n'*} got=${got#*$'\n'} PLAIN=${got%x}
+    flog_change_end "unclean-$1"
+    return 0
+  fi
+  flog_change "unclean-$1" "$1" ERROR "a message could not be cleaned, so it is not sent" event=fleet.message.clean_failed "$1" bytes:="${#raw}"
+  return 1
+}
+# plain_text's change, in the log: how many characters, never the text.
+plain_said() { # WHOSE
+  (( PLAIN_CHANGED == 0 )) ||
+    flog WARN "control or invisible characters in a message were written out or dropped" event=fleet.message.cleaned "$1" count:="$PLAIN_CHANGED"
+}
+# Paste stdin into PANE as one bracketed paste, cleaned (PLAIN then holds what went in). The one
+# place a fleet script pastes: test_plain_text.py refuses another. From tmux 3.7 on tmux escapes
+# control characters too (paste-buffer without -S), a second layer.
+pane_paste() { # PANE
+  plain_text "pane=$1" || return 1
+  plain_said "pane=$1"
+  # No pipe: under a caller's pipefail, a tmux that ends before printf does would fail a paste it took.
+  t load-buffer -b "fleet-$$" - < <(printf '%s' "$PLAIN") || return 1
+  # fleet schedule's send: from the paste on, a timeout may leave the text typed.
+  # A mark that cannot be written never stops the paste.
+  [[ -z ${FLEET_SEND_MARK:-} ]] || : 2>/dev/null >"$FLEET_SEND_MARK" || :
+  t paste-buffer -p -d -b "fleet-$$" -t "$1"
+}
 
 # Text with its escapes removed: SGR and other CSI, and OSC 8 links.
 plain() { sed -E $'s/\e\\][^\a\e]*(\a|\e\\\\)//g; s/\e\\[[0-9;?]*[A-Za-z]//g'; }
@@ -356,14 +506,14 @@ wait_runtime_dir() {
   while [[ $d == */ ]]; do d=${d%/}; done
   [[ -n $d ]] || return 0
   if [[ ! $wait =~ ^[0-9]{1,6}$ ]]; then
-    flog WARN "FLEET_RUNTIME_WAIT is not a whole number of seconds; waiting 180" value="$wait"
+    flog WARN "FLEET_RUNTIME_WAIT is not a whole number of seconds; waiting 180" event=fleet.settings.number_refused value="$wait"
     wait=180
   fi
   wait=$((10#$wait))
   [[ -d ${FLEET_SYSTEMD_BOOTED:-/run/systemd/system} ]] && bus=$d/systemd/private
   runtime_state "$d" "$bus"
   if [[ $RT_STATE == missing || $RT_STATE == nobus ]] && (( wait > 0 )); then
-    flog INFO "waiting for the runtime folder before launching" dir="$d" timeout_s="$wait" ${bus:+user_manager="$bus"}
+    flog INFO "waiting for the runtime folder before launching" event=fleet.runtime_dir.waiting dir="$d" timeout_s="$wait" ${bus:+user_manager="$bus"}
     if uptime_cs; then
       deadline=$(( UPTIME_CS + wait * 100 ))
       while [[ $RT_STATE == missing || $RT_STATE == nobus ]] && uptime_cs && (( UPTIME_CS < deadline )); do
@@ -382,9 +532,9 @@ wait_runtime_dir() {
   fi
   case $RT_STATE in
     ready) return 0 ;;
-    foreign) flog WARN "the runtime folder is not this user's own; launching anyway" dir="$d" ;;
-    nobus) flog WARN "the user manager did not start; launching anyway" dir="$d" timeout_s="$wait" ;;
-    *) flog WARN "the runtime folder did not appear; launching anyway" dir="$d" timeout_s="$wait" ;;
+    foreign) flog WARN "the runtime folder is not this user's own; launching anyway" event=fleet.runtime_dir.not_ready dir="$d" ;;
+    nobus) flog WARN "the user manager did not start; launching anyway" event=fleet.runtime_dir.not_ready dir="$d" timeout_s="$wait" ;;
+    *) flog WARN "the runtime folder did not appear; launching anyway" event=fleet.runtime_dir.not_ready dir="$d" timeout_s="$wait" ;;
   esac
   return 1
 }
@@ -698,7 +848,10 @@ limit_menu() {
 # it. If it holds more (AJ typed meanwhile), the script's own characters are
 # backed out, leaving his, and it fails. Waits up to 5 s as wait_for does.
 type_exactly() { # PANE TEXT
-  local p=$1 text=$2
+  local p=$1 text
+  # Keys, not a paste: a line break would be an Enter, and a tab a completion.
+  plain_text "pane=$p" < <(printf '%s' "$2") && text=${PLAIN//[$'\t\n']/ } || return 1
+  plain_said "pane=$p"
   # Compared without whitespace: a long line wraps in the box.
   TYPED_WANT=${text//[[:space:]]/}
   t send-keys -t "$p" -l "$text"
@@ -829,7 +982,7 @@ deliver_brief() { # PANE FILE
   if [[ -z $(input_text "$s") ]]; then
     for _ in 1 2 3; do
       wait_for "$p" "$(capped 10)" idle_empty || continue
-      t load-buffer -b "fleet-$$" "$file" && t paste-buffer -p -d -b "fleet-$$" -t "$p"
+      pane_paste "$p" <"$file" || continue
       # A paste not yet drawn gets at least 3 s before another, whatever the deadline.
       wait_for "$p" "$(capped 10 3)" holds_input && break
     done
@@ -845,7 +998,7 @@ deliver_brief() { # PANE FILE
     fi
     t send-keys -t "$p" Enter
     if ! wait_for "$p" "$(capped "${FLEET_START_WAIT:-10}")" sent_or_started; then
-      flog WARN "the brief is still in the prompt after Enter; pressing it again" pane="$p" try="$try" box="$(input_text "$(screen "$p")" | cut -c1-60)"
+      flog WARN "the brief is still in the prompt after Enter; pressing it again" event=fleet.brief.enter_again pane="$p" try="$try" box="$(input_text "$(screen "$p")" | cut -c1-60)"
       continue
     fi
     s=$(screen "$p")
@@ -865,7 +1018,9 @@ emptied() { busy "$1" || { has_input_box "$1" && [[ -z $(input_text "$1") ]]; };
 # expired login (sent_login) marks the pane's folder where it is known.
 await_turn() { # PANE FILE TP FROM
   local s
-  AT_TP=${3:-} AT_FROM=${4:-0} AT_ECHO=$(echo_of "${2:-}")
+  AT_TP=${3:-} AT_FROM=${4:-0} AT_ECHO=""
+  # The echo of what was pasted, which is not FILE's text where that had to be cleaned.
+  if [[ -f ${2:-} ]] && plain_text "pane=$1" <"$2"; then squash "$PLAIN"; AT_ECHO=$SQUASHED; fi
   if wait_for "$1" "$(capped "${FLEET_TURN_WAIT:-60}")" turn_or_answer; then
     s=$(screen "$1")
     if sent_login "$1" "$s" "$AT_ECHO" "$AT_TP" "$AT_FROM"; then echo login-expired
@@ -897,7 +1052,7 @@ sent_mark() { # PANE
 sent_answer_wait() {
   SENT_ANSWER_WAIT=${FLEET_SENT_ANSWER_WAIT:-1.5}
   [[ $SENT_ANSWER_WAIT =~ ^([0-9]{1,9}(\.[0-9]{0,6})?|\.[0-9]{1,6})$ ]] && return 0
-  flog WARN "FLEET_SENT_ANSWER_WAIT is not a plain number of seconds; waiting 1.5" value="$SENT_ANSWER_WAIT"
+  flog WARN "FLEET_SENT_ANSWER_WAIT is not a plain number of seconds; waiting 1.5" event=fleet.settings.number_refused value="$SENT_ANSWER_WAIT"
   SENT_ANSWER_WAIT=1.5
 }
 # Whether an expired login answered the prompt just sent to PANE, which showed
@@ -919,7 +1074,7 @@ sent_login() { # PANE SCREEN ECHO TP FROM
   login_answered "$s" "$3" "$4" "$5" || return 1
   if [[ $1 == "$(orchestrator)" ]]; then mark_login_expired "$(heph_config)"
   elif registered "$1"; then mark_login_expired "$(pane_config "$1")"
-  else flog WARN "an expired login answered a pane the fleet does not know; no folder marked" pane="$1"; fi
+  else flog WARN "an expired login answered a pane the fleet does not know; no folder marked" event=fleet.login.pane_unknown pane="$1"; fi
   return 0
 }
 # Wait up to WAIT s (FLEET_LIMIT_WAIT, 3, when not given) for the first answer
@@ -976,7 +1131,7 @@ sent_or_started() {
 # no turn runs, right before the paste; it is sent only when the box then
 # holds the message alone (its text, or a paste's placeholder), never with a
 # line AJ began meanwhile. Claude Code shows a paste over 800 characters, or
-# with more than two newlines, as "[Pasted text #N]" ("... +M lines]" when it
+# with more than two newlines, as "[Pasted text #N]" ("... +M lines]", "+1 line]", when it
 # has newlines). Prints sent, not-pasted, mixed (pasted beside a line AJ
 # began: left in the box unsent, since taking it back out by keystrokes could
 # take his characters with it), queued (with ANY: Claude Code's "Press up to edit
@@ -994,13 +1149,23 @@ inbox_deliver() { # PANE FILE [any]
   out=$(pane_locked "$1" deliver_now "$@")
   echo "${out:-not-pasted}"
 }
-# The box holds the message (WANT, without whitespace) alone: its text, or a
-# paste's placeholder. Both sides lose their whitespace the same way: a long line wraps.
-msg_in_box() { # SCREEN WANT
-  local box
+# The box holds the message TEXT alone: its text (both sides lose their whitespace, since a
+# long line wraps), or the placeholder a paste of it shows, with its own count of line breaks
+# (the last ones counted or not). Another count is a paste of AJ's own.
+msg_in_box() { # SCREEN TEXT
+  local box n bytes
   has_input_box "$1" || return 1
   box=$(input_text "$1")
-  [[ ${box//[[:space:]]/} == "$2" || $box =~ ^\[Pasted\ text\ \#[0-9]+(\ \+[0-9]+\ lines)?\]$ ]]
+  if [[ $box =~ ^\[Pasted\ text\ \#[0-9]+(\ \+([0-9]+)\ lines?)?\]$ ]]; then
+    n=${BASH_REMATCH[2]:-0}
+    # Bytes: at least the characters Claude Code counts. $(...) drops the last line breaks.
+    bytes=$(printf '%s' "$2" | wc -c)
+    if (( n > 0 || bytes > 800 )); then
+      (( n == $(printf '%s' "$2" | tr -cd '\n' | wc -c) )) && return
+      (( n == $(printf '%s' "$(printf '%s' "$2")" | tr -cd '\n' | wc -c) )) && return
+    fi
+  fi
+  [[ ${box//[[:space:]]/} == "${2//[[:space:]]/}" ]]
 }
 # Claude Code's note that it queued a message sent during a turn: among the
 # last lines of the screen, with the box empty or holding the note itself (a
@@ -1011,14 +1176,14 @@ queued_line() {
   box=$(input_text "$1")
   [[ -z $box || $box == *'Press up to edit queued messages'* ]]
 }
-# What PANE shows after the Enter on WANT: sent when GONE holds, or the pane has
+# What PANE shows after the Enter on TEXT: sent when GONE holds, or the pane has
 # closed after an /exit (the only message whose delivery ends the pane); queued
 # (with ANY) when Claude Code's queue line shows and the box no longer holds
-# WANT; else nothing.
-took_enter() { # PANE WANT GONE ANY
+# TEXT; else nothing.
+took_enter() { # PANE TEXT GONE ANY
   local s
   if [[ $(t display-message -p -t "$1" '#{pane_id}' 2>/dev/null) != "$1" ]]; then
-    [[ $2 == /exit ]] && { echo sent; return; }
+    [[ ${2//[[:space:]]/} == /exit ]] && { echo sent; return; }
     return 1
   fi
   s=$(screen "$1")
@@ -1027,7 +1192,7 @@ took_enter() { # PANE WANT GONE ANY
   return 1
 }
 deliver_now() { # PANE FILE [any]
-  local p=$1 file=$2 want text gone=sent_or_started s r
+  local p=$1 file=$2 text shown now gone=sent_or_started s r
   if [[ ${3:-} == any ]]; then
     # Read under the lock: a pane stopped at a limit is the resume service's.
     s=$(screen "$p")
@@ -1037,26 +1202,28 @@ deliver_now() { # PANE FILE [any]
   else
     idle_empty "$(screen "$p")" || { echo not-pasted; return; }
   fi
-  # fleet schedule's send: from the paste on, a timeout may leave the text typed.
-  # A mark that cannot be written never stops the paste.
-  t load-buffer -b "fleet-$$" "$file" && { [[ -z ${FLEET_SEND_MARK:-} ]] || : 2>/dev/null >"$FLEET_SEND_MARK" || :; } &&
-    t paste-buffer -p -d -b "fleet-$$" -t "$p"
+  pane_paste "$p" <"$file" || { echo not-pasted; return; }
+  text=$PLAIN # as it was pasted
   wait_for "$p" 5 holds_input || { echo not-pasted; return; }
-  text=$(<"$file")
-  want=${text//[[:space:]]/}
-  msg_in_box "$(screen "$p")" "$want" || { echo mixed; return; }
+  s=$(screen "$p")
+  msg_in_box "$s" "$text" || { echo mixed; return; }
+  shown=$(input_text "$s")
   for _ in 1 2 3; do
     t send-keys -t "$p" Enter
-    r=$(wait_took "$p" "${FLEET_START_WAIT:-10}" "$want" "$gone" "${3:-}") && { echo "$r"; return; }
+    r=$(wait_took "$p" "${FLEET_START_WAIT:-10}" "$text" "$gone" "${3:-}") && { echo "$r"; return; }
     # Enter again only on the message itself: a dialog may stand where the box
-    # was (an Enter would answer it), or AJ may have begun a line.
-    msg_in_box "$(screen "$p")" "$want" || break
+    # was (an Enter would answer it), or AJ may have begun a line or pasted
+    # (a placeholder with another number).
+    s=$(screen "$p")
+    msg_in_box "$s" "$text" || break
+    now=$(input_text "$s")
+    [[ ${now//[[:space:]]/} == "${shown//[[:space:]]/}" ]] || break
   done
   echo held
 }
 # took_enter, polled up to SECONDS.
-wait_took() { poll_until "$2" took_once "$1" "$3" "$4" "$5"; } # PANE SECONDS WANT GONE ANY
-took_once() { # PANE WANT GONE ANY: took_enter's answer, printed only once it has one
+wait_took() { poll_until "$2" took_once "$1" "$3" "$4" "$5"; } # PANE SECONDS TEXT GONE ANY
+took_once() { # PANE TEXT GONE ANY: took_enter's answer, printed only once it has one
   local r
   r=$(took_enter "$@") || return 1
   echo "$r"
@@ -1259,6 +1426,11 @@ AWK
 }
 # The briefing's queue file (not FLEET_QUEUE: ci_watch.py reads that name as needs-you.md).
 FLEET_QUEUE_MD=${FLEET_QUEUE_MD:-$FLEET_BRIEFING/queue.md}
+# awk's lane(LINE): a "## " heading's name in lower case, less a count or a remark in brackets
+# after it, as the board reads it (jobfile.rs lane, #1174): "## Next (3)" is next.
+QUEUE_LANE_AWK='function lane(h) {
+  sub(/^##[[:space:]]*/, "", h); sub(/[[:space:]]+$/, "", h); sub(/[[:space:]]*\([^(]*\)$/, "", h)
+  return tolower(h) }'
 # Put a line for an agent's undelivered report in the queue file, at the end of
 # its Running now section. RESULT says where the text stands: on mixed or held
 # it still sits in the orchestrator's box, so it is not sent again. The file is
@@ -1281,11 +1453,12 @@ queue_note_now() {
   line="- 📋 **$1 (fleet done, report not delivered: $2):** $rep ($line.) $(date '+%a %m-%d %H:%M')"
   tmp=$(mktemp "$FLEET_QUEUE_MD.XXXXXX") || return 1
   # Before the section's trailing blank lines.
-  QLINE=$line awk 'BEGIN { line = ENVIRON["QLINE"] }
+  QLINE=$line awk "$QUEUE_LANE_AWK"'
+    BEGIN { line = ENVIRON["QLINE"] }
     /^## / {
       if (run && !put) { print line; put = 1 }
       printf "%s", blank; blank = ""
-      run = ($0 ~ /^## Running now[[:space:]]*$/); print; next
+      run = (lane($0) == "running now"); print; next
     }
     run && /^[[:space:]]*$/ { blank = blank $0 "\n"; next }
     { printf "%s", blank; blank = ""; print }
@@ -1482,6 +1655,12 @@ finished_here() { # PANE
   awk -F'\t' -v p="$1" '$1 == p { f = 1 } END { exit !f }' "$fin" 2>/dev/null || return 1
   sid=$(live_session "$1") || return 1
   awk -F'\t' -v p="$1" -v s="$sid" '$1 == p && $4 == s { f = 1 } END { exit !f }' "$fin" 2>/dev/null
+}
+
+# Who is in PANE now, for a WHY: its process and its live session. A pane id alone says neither: tmux
+# counts from %0 again after a restart, and a new agent can take an old one's pane.
+pane_who() { # PANE
+  printf '%s %s' "$(t display-message -p -t "$1" '#{pane_pid}' 2>/dev/null)" "$(live_session "$1")"
 }
 
 # The live session id klepsydra's fleet file shows in pane PANE, or nothing.
@@ -1694,6 +1873,20 @@ fleet_slice_opts() { # orchestrator|worker
   local s=$FLEET_WORKER_SLICE
   [[ $1 == orchestrator ]] && s=$FLEET_SLICE
   printf -- '--slice=%s -p OOMPolicy=continue' "$s"
+}
+
+# Whether kernel RELEASE (this machine's by default) can kill an agent right after its
+# runaway job although the job ranks first (#471). Linux a72f73c4dd9b (in 6.19.9 and 7.0)
+# hides a process from the memory cap's OOM scan once it starts to exit, all its memory
+# still counted, so the kernel sees no kill under way and takes the next process; ff056011e9f7
+# (in 7.3.10 and 7.4) mends it. No rank or slice setting does. The 6.18 series never had it.
+# 7.4's first four release candidates have it. A distribution that mends its own older
+# kernel still counts as having the bug here.
+kernel_loses_oom_victims() { # [RELEASE]
+  local v rc
+  [[ ${1:-${FLEET_KERNEL:-$(uname -r)}} =~ ^([0-9]+)[.]([0-9]+)([.]([0-9]+))?(.*[^a-z]rc([0-9]+))? ]] || return 1
+  v=$((10#${BASH_REMATCH[1]} * 1000000 + 10#${BASH_REMATCH[2]} * 1000 + 10#${BASH_REMATCH[4]:-0})) rc=$((10#${BASH_REMATCH[6]:-99}))
+  (( (v >= 6019009 && v < 6020000) || (v >= 7000000 && v < 7003010) || (v == 7004000 && rc < 5) ))
 }
 
 # The words a fleet claude's command starts with: a shell that sets its
@@ -1953,7 +2146,7 @@ login_expired() { # DIR
   stamp_newer "$(cred_stamp "$1")" "$was" || return 0
   rm -f -- "$LOGIN_KEY"
   needs_you_line drop "$LOGIN_NY"
-  flog INFO "login renewed: the config folder's credentials are newer than when its login expired" dir="$(nodir "$1")"
+  flog INFO "login renewed: the config folder's credentials are newer than when its login expired" event=fleet.login.renewed dir="$(nodir "$1")"
   return 1
 }
 # Mark DIR's login expired, and tell AJ once per expiry: an ERROR line and a
@@ -1966,11 +2159,11 @@ mark_login_expired() { # DIR
   stamp=$(cred_stamp "$d")
   if ! { mkdir -p -- "$LOGIN_DIR" && printf '%s\n' "$stamp" >"$LOGIN_KEY.$$" && mv -f -- "$LOGIN_KEY.$$" "$LOGIN_KEY"; }; then
     rm -f -- "$LOGIN_KEY.$$"
-    flog ERROR "login expired, but its mark could not be written; routing may pick the folder again" dir="$d" mark="$LOGIN_KEY"
+    flog ERROR "login expired, but its mark could not be written; routing may pick the folder again" event=fleet.login.mark_not_written dir="$d" mark="$LOGIN_KEY"
     return 1
   fi
   cmd=$(login_cmd "$d")
-  flog ERROR "login expired: the fleet skips this config folder until it is signed in again" dir="$d" command="$cmd"
+  flog ERROR "login expired: the fleet skips this config folder until it is signed in again" event=fleet.login.expired dir="$d" command="$cmd"
   needs_you_line add "$LOGIN_NY" "- 🔴 **Claude login expired in $(tilde "$d")**: the fleet skips that account until you sign in again: \`$cmd\`"
 }
 
@@ -2155,6 +2348,43 @@ back_room() { # ID NOW
   reading_of "$1" >/dev/null || return 1
   read -r five seven <<<"$(headroom "$1" "$2")"
   (( five >= FLEET_BACK_ROOM_PCT && seven > FLEET_WEEK_RESERVE_PCT ))
+}
+
+# PATHS (a PATH) without what belongs to one session or goes stale (#1021): the folders of
+# Claude Code's plugins and guards, of temp folders, virtual environments and node_modules,
+# and repeats. nvm's Node becomes the newest installed of its major version that has the same
+# `claude` and `copilot` links: both are installed per Node. A Node since uninstalled becomes
+# the newest of its major version with `claude`, else the newest.
+services_path() { # PATHS
+  local d v best bare c out="" seen=: base=$HOME/.nvm/versions/node
+  local -a dirs
+  IFS=: read -r -a dirs <<<"$1"
+  for d in "${dirs[@]}"; do
+    [[ $d == /* ]] || continue
+    while [[ $d == */ ]]; do d=${d%/}; done
+    [[ -n $d ]] || continue
+    case $d/ in
+      "$HOME"/.claude/local/ | "$HOME"/.claude/bin/ | "$HOME"/.claude-tools/bin/) ;; # programs' own, not a session's
+      "$HOME"/.claude*/* | */.claude/worktrees/* | */.venv/* | */node_modules/.bin/) continue ;;
+      "$HOME"/*) ;;
+      /tmp/* | "${TMPDIR:-/tmp}"/*) continue ;;
+    esac
+    if [[ $d == "$base"/v*/bin ]]; then
+      v=${d#"$base"/v} best=$d bare=""
+      while IFS= read -r c; do
+        [[ -x $c/node ]] || continue
+        [[ ! -x $d/node && ! -e $c/claude ]] && { bare=$c; continue; }
+        [[ -e $d/claude && ! -e $c/claude ]] && continue
+        [[ -e $d/copilot && ! -e $c/copilot ]] && continue
+        best=$c
+      done < <(printf '%s\n' "$base/v${v%%.*}".*/bin | sort -V)
+      [[ $best == "$d" && -n $bare ]] && best=$bare
+      d=$best
+    fi
+    [[ $seen == *":$d:"* ]] && continue
+    seen+=$d: out+=:$d
+  done
+  printf '%s' "${out#:}"
 }
 
 # The config folder the orchestrator runs on: his live session's process's
@@ -2398,9 +2628,54 @@ config_env() { # DIR
 # settings' apiKeyHelper, then a profile named in ANTHROPIC_PROFILE, all above
 # the /login subscription (code.claude.com/docs/en/authentication, "Authentication
 # precedence"), so each of them must stay out of an interactive session's start.
-# The env(1) arguments that drop every such variable.
-# shellcheck disable=SC2034 # read by launch.sh
-NO_KEY_ENV='-u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_PROFILE '
+# --- outside api: identical in hooks/klepsydra-launch.sh and fleet/lib.sh ---
+# What an environment may hold that sends a session's requests elsewhere, or signs them with
+# another credential. A tmux server keeps the environment of whoever started it and gives it to
+# every later pane, so a variable meant for one command would reach sessions started days after.
+# Each start drops these. Claude Code reads the ones meant for it from its config folder's
+# settings.json, `env`, which its docs name as the one place that reaches every session.
+# By purpose, from Claude Code's own list: how a request is signed; which address, cloud or
+# account it goes to; and the way there (proxies, and the certificates that vouch for one).
+# research(2026-12): code.claude.com/docs/en/env-vars, /network-config, /authentication;
+# platform.claude.com/docs/en/manage-claude/wif-reference
+API_ENV=(ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_PROFILE ANTHROPIC_CONFIG_DIR ANTHROPIC_CUSTOM_HEADERS
+  ANTHROPIC_FEDERATION_RULE_ID ANTHROPIC_IDENTITY_TOKEN ANTHROPIC_IDENTITY_TOKEN_FILE ANTHROPIC_ORGANIZATION_ID
+  ANTHROPIC_SERVICE_ACCOUNT_ID ANTHROPIC_WORKSPACE_ID
+  CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_OAUTH_REFRESH_TOKEN CLAUDE_CODE_OAUTH_SCOPES
+  ANTHROPIC_AWS_API_KEY ANTHROPIC_FOUNDRY_API_KEY ANTHROPIC_FOUNDRY_AUTH_TOKEN AWS_BEARER_TOKEN_BEDROCK
+  ANTHROPIC_BASE_URL ANTHROPIC_AWS_BASE_URL ANTHROPIC_AWS_WORKSPACE_ID ANTHROPIC_BEDROCK_BASE_URL
+  ANTHROPIC_BEDROCK_MANTLE_BASE_URL ANTHROPIC_FOUNDRY_BASE_URL ANTHROPIC_FOUNDRY_RESOURCE
+  ANTHROPIC_GOOGLE_CLOUD_BASE_URL ANTHROPIC_GOOGLE_CLOUD_LOCATION ANTHROPIC_GOOGLE_CLOUD_PROJECT
+  ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID ANTHROPIC_VERTEX_BASE_URL ANTHROPIC_VERTEX_PROJECT_ID
+  CLAUDE_CODE_USE_ANTHROPIC_AWS CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD CLAUDE_CODE_USE_BEDROCK
+  CLAUDE_CODE_USE_FOUNDRY CLAUDE_CODE_USE_MANTLE CLAUDE_CODE_USE_VERTEX
+  CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH CLAUDE_CODE_SKIP_BEDROCK_AUTH
+  CLAUDE_CODE_SKIP_FOUNDRY_AUTH CLAUDE_CODE_SKIP_MANTLE_AUTH CLAUDE_CODE_SKIP_VERTEX_AUTH
+  CLAUDE_CODE_GOOGLE_CREDENTIAL_HOSTS CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST)
+NET_ENV=(HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy
+  CLAUDE_CODE_PROXY_RESOLVES_HOSTS CLAUDE_CODE_CERT_STORE NODE_EXTRA_CA_CERTS NODE_TLS_REJECT_UNAUTHORIZED
+  CLAUDE_CODE_CLIENT_CERT CLAUDE_CODE_CLIENT_KEY CLAUDE_CODE_CLIENT_KEY_PASSPHRASE)
+# shellcheck disable=SC2034 # lib.sh's is read by launch.sh and headless.sh
+printf -v NO_KEY_ENV -- '-u %s ' "${API_ENV[@]}" "${NET_ENV[@]}" # as env(1) takes them
+# What agy and Copilot put above the login they keep, and the host or provider they then ask
+# (COPILOT_PROVIDER_* goes with these, by its prefix). A Claude session keeps them: its git and gh
+# may need a token. research(2026-12): `copilot help environment`; agy's help names none, so
+# Google's two usual names are here to be safe.
+ENGINE_ENV=(COPILOT_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN COPILOT_GH_HOST GH_HOST GEMINI_API_KEY GOOGLE_API_KEY)
+# This shell's environment as an engine gets it. agy and Copilot read no settings.json, so the proxy
+# and certificate variables that DIR's (~/.claude) sets are kept for them too, and one file says it
+# for every engine. Exported, never on a command line, which anyone on the PC can read: a proxy's
+# address may hold a password.
+engine_env() { # DIR
+  local v
+  local -a net_kept=()
+  while IFS= read -r v; do [[ -z $v ]] || net_kept+=("$v"); done < <(jq -r '(.env // {}) | to_entries[]
+    | select((.key | IN($ARGS.positional[])) and (.value | tostring | test("\n") | not)) | "\(.key)=\(.value)"' \
+    "$1/settings.json" --args "${NET_ENV[@]}" 2>/dev/null)
+  unset -v "${API_ENV[@]}" "${NET_ENV[@]}" "${ENGINE_ENV[@]}" "${!COPILOT_PROVIDER@}"
+  (( ! ${#net_kept[@]} )) || export "${net_kept[@]}"
+}
+# --- end outside api ---
 # The config folder headless jobs run on: its settings.json holds an apiKeyHelper
 # that prints the ant profile's short-lived access token.
 FLEET_HEADLESS_CONFIG=$(nodir "${FLEET_HEADLESS_CONFIG:-$HOME/.claude-api}")
@@ -2549,12 +2824,12 @@ retire() { # PANE [INTERRUPT]
   fi
   local rc=0
   if ! leave_modes "$1"; then
-    flog WARN "could not type /exit: the pane stays in a tmux mode; the pane is left running" pane="$1"
+    flog WARN "could not type /exit: the pane stays in a tmux mode; the pane is left running" event=fleet.pane.exit_not_typed pane="$1"
     return 76
   fi
   pane_locked "$1" type_enter "$1" "/exit" || rc=$?
   if (( rc == 75 )); then
-    flog WARN "could not type /exit: another script holds the pane's typing lock; the pane is left running" pane="$1"
+    flog WARN "could not type /exit: another script holds the pane's typing lock; the pane is left running" event=fleet.pane.exit_not_typed pane="$1"
     return 75
   elif (( rc )); then
     # What the screen showed around the box (never the box's own text), so the
@@ -2564,7 +2839,7 @@ retire() { # PANE [INTERRUPT]
     screen_parse "$seen"
     nonblank_tail 6 "$ABOVE"
     above=$(printf '%s\n' "${NEAR[@]}")
-    flog ERROR "could not type /exit" pane="$1" \
+    flog ERROR "could not type /exit" event=fleet.pane.exit_not_typed pane="$1" \
       box="$SCR_BOX" input_chars="${#SCR_INPUT}" above="$above" below="$BELOW"
     return 1
   fi
@@ -2574,7 +2849,7 @@ retire() { # PANE [INTERRUPT]
     if (( !stopped )) && exit_dialog "$(screen "$1")"; then
       t send-keys -t "$1" Enter
       stopped=1
-      flog INFO "retire: answered Exit and stop tasks" pane="$1" after_s="$((i - 1))"
+      flog INFO "retire: answered Exit and stop tasks" event=fleet.pane.exit_answered pane="$1" after_s="$((i - 1))"
     fi
     sleep 1
   done
@@ -2655,7 +2930,7 @@ retire_into() { # OLD NEW [kill CARRIED STAMP]
   if [[ ${3:-} == kill ]] && (( rc == 1 )); then
     # Checked and killed under the pane's typing lock, so no script types in between.
     if pane_locked "$1" kill_old "$1" "${4:-}" "${5:-}"; then
-      flog WARN "the old pane would not take /exit; killed, its work is in the fresh session" pane="$1" new_pane="$2"
+      flog WARN "the old pane would not take /exit; killed, its work is in the fresh session" event=fleet.pane.killed pane="$1" new_pane="$2"
       return 0
     fi
     pane_listed "$1" || return 0
@@ -2690,7 +2965,7 @@ kill_pane_reaped() { # PANE
     sleep 0.5
   done
   for pid in $pids; do kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null; done
-  flog WARN "the killed pane's processes outlived it; sent SIGKILL" pane="$1" pids="$pids"
+  flog WARN "the killed pane's processes outlived it; sent SIGKILL" event=fleet.pane.processes_killed pane="$1" pids="$pids"
   return 0
 }
 
@@ -2750,37 +3025,39 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
   flock -s 7
   sid=$(reg_field "$p" 4) cfg=$(reg_field "$p" 6)
   if ! pane_runs "$p" "$sid"; then
-    flog WARN "fresh session refused: the pane no longer runs its registered session" pane="$p" name="$name" session_id="$sid"
+    flog WARN "fresh session refused: the pane no longer runs its registered session" event=fleet.fresh.refused pane="$p" name="$name" session_id="$sid"
     return 2
   fi
   txt="$FLEET_STATE/fresh-$name-$(date +%Y%m%d-%H%M).src"
   {
-    fresh_preamble "$why"
-    printf '\n\n'
-    [[ -n ${FRESH_HINT:-} ]] && printf 'Resume hint: %s\n\n' "$FRESH_HINT"
-    [[ -n $carried ]] && printf 'AJ typed this to the previous agent while it waited at the limit; act on it:\n%s\n\n' "$carried"
-    cat "$brief"
-  } >"$txt"
+    fresh_preamble "$why" && printf '\n\n' &&
+      { [[ -z ${FRESH_HINT:-} ]] || printf 'Resume hint: %s\n\n' "$FRESH_HINT"; } &&
+      { [[ -z $carried ]] || printf 'AJ typed this to the previous agent while it waited at the limit; act on it:\n%s\n\n' "$carried"; } &&
+      cat "$brief"
+  } >"$txt" || {
+    flog ERROR "fresh session not started: its brief could not be written whole; the old pane is kept" event=fleet.fresh.not_started pane="$p" name="$name" brief="$txt"
+    return 3
+  }
   mkdir -p -- "$FLEET_STATE/log"
   out=$(FLEET_ACCOUNT=$account FLEET_REPLACES=$p bash "$LAUNCH" "$name" "$txt" 2>>"$FLEET_STATE/log/launch.err" | head -1)
   new=$(grep -o 'pane=%[0-9]*' <<<"$out" | cut -d= -f2) got=$(grep -o 'brief=[A-Za-z-]*' <<<"$out" | cut -d= -f2)
   [[ -n $new && -n ${MOVE_NEW:-} ]] && printf '%s\n' "$new" >"$MOVE_NEW"
   # Over the worker cap: nothing started, and the old pane waits its turn.
   if [[ $out == "CAP: "* ]]; then
-    flog INFO "fresh session waits for a slot under the worker cap; the old pane is kept" pane="$p" name="$name" said="${out#CAP: }"
+    flog INFO "fresh session waits for a slot under the worker cap; the old pane is kept" event=fleet.fresh.waiting pane="$p" name="$name" said="${out#CAP: }"
     err "${out#CAP: }"
     return 6
   fi
   # No pane (an expired login among the reasons: launch.sh closed its pane and
   # marked the folder, so the next pick skips it).
   if [[ -z $new ]]; then
-    flog ERROR "fresh session not started; the old pane is kept" pane="$p" name="$name" brief="${got:-none}"
+    flog ERROR "fresh session not started; the old pane is kept" event=fleet.fresh.not_started pane="$p" name="$name" brief="${got:-none}"
     return 3
   fi
   # The brief must have started a turn: not delivered, or (on a move to an
   # account said to have room) stopped by a limit, the old pane stays.
   if [[ $got == NOT-DELIVERED || ( -n $account && $got != started ) ]]; then
-    flog ERROR "fresh session's brief did not start; the old pane stays and the new one goes" pane="$p" new_pane="$new" name="$name" brief="$got"
+    flog ERROR "fresh session's brief did not start; the old pane stays and the new one goes" event=fleet.fresh.not_started pane="$p" new_pane="$new" name="$name" brief="$got"
     rollback_fresh "$new" "$p" "$sid" "$cfg" "$name"
     [[ $got == blocked-by-limit ]] && return 5
     return 3
@@ -2789,7 +3066,7 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
   local now_s
   now_s=$(screen "$p")
   if ! pane_runs "$p" "$sid" || busy "$now_s" || ! has_input_box "$now_s" || [[ $(input_text "$now_s") != "$box" || $(prompt_stamp "$p") != "$stamp" ]]; then
-    flog ERROR "the old pane changed while its fresh session launched; the old one stays and the new one goes" pane="$p" new_pane="$new" name="$name"
+    flog ERROR "the old pane changed while its fresh session launched; the old one stays and the new one goes" event=fleet.fresh.not_started pane="$p" new_pane="$new" name="$name"
     rollback_fresh "$new" "$p" "$sid" "$cfg" "$name"
     return 4
   fi
@@ -2800,9 +3077,9 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
     local nsid
     nsid=$(grep -o 'session=[^ ]*' <<<"$out" | head -1 | cut -d= -f2)
     if with_registry repoint_row "$p" "$sid" "$new" "$nsid"; then
-      flog WARN "the launch left its row unregistered; the fresh session's row now names it" pane="$p" new_pane="$new" name="$name" session="$nsid"
+      flog WARN "the launch left its row unregistered; the fresh session's row now names it" event=fleet.fresh.row_repaired pane="$p" new_pane="$new" name="$name" session="$nsid"
     else
-      flog ERROR "the fresh session's row could not be registered; the old pane stays and the new one goes" pane="$p" new_pane="$new" name="$name"
+      flog ERROR "the fresh session's row could not be registered; the old pane stays and the new one goes" event=fleet.fresh.not_started pane="$p" new_pane="$new" name="$name"
       retire "$new" interrupt
       return 3
     fi
@@ -2814,7 +3091,7 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
     wait_for "$p" 5 idle_empty || true
   fi
   retire_into "$p" "$new" kill "$carried" "$stamp" ||
-    flog WARN "the old pane is left running beside its fresh session" pane="$p" new_pane="$new" name="$name"
+    flog WARN "the old pane is left running beside its fresh session" event=fleet.fresh.old_pane_left pane="$p" new_pane="$new" name="$name"
   printf '%s' "$new"
 }
 
@@ -2850,7 +3127,7 @@ rollback_fresh() { # NEW PANE SID CFG NAME
   if with_registry set_pane "$@"; then
     retire "$1" interrupt
   else
-    flog ERROR "the row could not be put back on the old pane; both panes stay running" pane="$2" new_pane="$1" name="$5"
+    flog ERROR "the row could not be put back on the old pane; both panes stay running" event=fleet.registry.row_not_restored pane="$2" new_pane="$1" name="$5"
   fi
 }
 
@@ -3007,20 +3284,20 @@ forget_resumed() { # SID NAME
   # Only a file that reads: an empty or broken one says nothing of the session.
   jq -e 'type == "object"' "$f" >/dev/null 2>&1 || return 0
   if session_alive "$1"; then
-    unpaused "$1" && { with_registry drop_unpaused "$1" && flog INFO "unpause dropped: the session runs again" session="$1" name="$2"; }
+    unpaused "$1" && { with_registry drop_unpaused "$1" && flog INFO "unpause dropped: the session runs again" event=fleet.registry.unpause_dropped session="$1" name="$2"; }
     local live_pane
     live_pane=$(fleet_pane_of "$1") || live_pane=""
     if [[ $live_pane =~ ^%[0-9]+$ ]] && awk -F'\t' -v s="$1" '$1 == "-" && $4 == s { f = 1 } END { exit !f }' "$REGISTRY" 2>/dev/null &&
       with_registry restore_pane "$1" "$live_pane"; then
-      flog INFO "a finished agent's session runs again; its row takes its pane back" session="$1" name="$2" pane="$live_pane"
+      flog INFO "a finished agent's session runs again; its row takes its pane back" event=fleet.registry.row_restored session="$1" name="$2" pane="$live_pane"
     fi
   elif session_finished "$1"; then
     return 0
   else
     why="the session's file names no final end"
   fi
-  n=$(with_registry forget_finished "$1") || { flog WARN "a recorded finish could not be dropped" session="$1" name="$2"; return 0; }
-  (( n > 0 )) && flog INFO "recorded finish dropped: $why" session="$1" name="$2" lines="$n"
+  n=$(with_registry forget_finished "$1") || { flog WARN "a recorded finish could not be dropped" event=fleet.registry.finish_not_dropped session="$1" name="$2"; return 0; }
+  (( n > 0 )) && flog INFO "recorded finish dropped: $why" event=fleet.registry.finish_dropped session="$1" name="$2" lines="$n"
   return 0
 }
 
@@ -3139,9 +3416,9 @@ needs_you_line() { # add MARK TEXT | drop MARK
   cw="$(dirname "${BASH_SOURCE[0]}")/ci_watch.py"
   case $1 in
     add) FLEET_QUEUE=$f python3 -I "$cw" needs-you add --alert "$2" "$3" 2>/dev/null ||
-      { flog WARN "needs-you line not written" path="$f" mark="$2"; return 1; } ;;
+      { flog WARN "needs-you line not written" event=fleet.needs_you.not_written path="$f" mark="$2"; return 1; } ;;
     drop) FLEET_QUEUE=$f python3 -I "$cw" needs-you drop "$2" 2>/dev/null ||
-      { flog WARN "needs-you line not dropped" path="$f" mark="$2"; return 1; } ;;
+      { flog WARN "needs-you line not dropped" event=fleet.needs_you.not_dropped path="$f" mark="$2"; return 1; } ;;
     *) return 2 ;;
   esac
 }
@@ -3168,8 +3445,8 @@ heph_note() { # WHY SID HEPH DOING [FRESH: no session to replace]
   local asks lead="; you replace it"
   asks=$(heph_asks "$2" "$3")
   [[ -n ${5:-} ]] && lead=""
-  printf 'Fresh start: the orchestrator (Heph) %s%s. Read %s first, then the "Running now" lines in %s/queue.md; %s Put anything below that changes the plan into HEPH.md now.\n\n' "$1" "$lead" "$3" "$FLEET_BRIEFING" "$4"
-  printf "AJ's messages to the last orchestrator after HEPH.md was last written:\n%s\n" "${asks:-- (none)}"
+  printf 'Fresh start: the orchestrator (Heph) %s%s. Read %s first, then the "Running now" lines in %s/queue.md; %s Put anything below that changes the plan into HEPH.md now.\n\n' "$1" "$lead" "$3" "$FLEET_BRIEFING" "$4" &&
+    printf "AJ's messages to the last orchestrator after HEPH.md was last written:\n%s\n" "${asks:-- (none)}"
 }
 
 # Tokens one request may carry (a session's whole context, re-sent with each
@@ -3394,6 +3671,17 @@ state_line() { # now sid old new
 }
 # --- end day log ---
 
+# Replace a session's file with TEXT, whole and for its owner alone, as the hook's write_atomic does:
+# it holds what the session said.
+put_session() { # FILE TEXT
+  local tmp=$1.$$.tmp
+  if (umask 077 && printf '%s\n' "$2" >"$tmp") 2>/dev/null; then
+    mv -f -- "$tmp" "$1" 2>/dev/null || rm -f -- "$tmp"
+  else
+    rm -f -- "$tmp"
+  fi
+}
+
 # keepalive's and the worker cap's.
 # The Claude Code that PANE runs on the fleet's tmux server: the pane's own
 # process (launch.sh's exec chain leaves claude there), or the only child of a
@@ -3484,17 +3772,15 @@ orch_crons_import() { # SID NEW [FILE]: FILE (orchestrator.crons by default) is 
     unread=1
     aside=$cf.unread-$(date +%Y%m%d-%H%M%S)
     if mv -- "$cf" "$aside" 2>/dev/null; then
-      printf 'The last face'"'"'s session crons record did not read, so none of its crons joined fleet schedule (klepsydra#444). It is kept in %s: read it and add each with fleet schedule add, or tell AJ.\n' "$aside" >"$pf"
-      tell=1
+      printf 'The last face'"'"'s session crons record did not read, so none of its crons joined fleet schedule (klepsydra#444). It is kept in %s: read it and add each with fleet schedule add, or tell AJ.\n' "$aside" >"$pf" && tell=1
     else
       aside=""
     fi
   else
     while IFS= read -r -d '' fid && IFS= read -r -d '' sched && IFS= read -r -d '' rec && IFS= read -r -d '' prompt; do
-      printf '%s\n' "$prompt" >"$pf"
-      once=()
+      once=() err="its prompt could not be written whole"
       [[ $rec == false ]] && once=(--once)
-      if err=$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/schedule.py" add "$fid" --cron="$sched" "${once[@]}" --prompt-file "$pf" 2>&1 >/dev/null); then
+      if printf '%s\n' "$prompt" >"$pf" && err=$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/schedule.py" add "$fid" --cron="$sched" "${once[@]}" --prompt-file "$pf" 2>&1 >/dev/null); then
         n=$((n + 1))
       else
         nrefused=$((nrefused + 1))
@@ -3506,8 +3792,7 @@ orch_crons_import() { # SID NEW [FILE]: FILE (orchestrator.crons by default) is 
     rm -f -- "$cf"
     if [[ -n $refused ]]; then
       printf '%s' "$refused" >"$FLEET_STATE/orchestrator.crons.refused"
-      printf 'fleet schedule could not take these session crons from the last face (klepsydra#444), each with its reason; add each with fleet schedule add (a schedule it reads: numbers, *, ranges, lists, steps), or tell AJ:\n%s' "$refused" >"$pf"
-      tell=1
+      printf 'fleet schedule could not take these session crons from the last face (klepsydra#444), each with its reason; add each with fleet schedule add (a schedule it reads: numbers, *, ranges, lists, steps), or tell AJ:\n%s' "$refused" >"$pf" && tell=1
     fi
   fi
   # One message to the new face, whichever path wrote it.

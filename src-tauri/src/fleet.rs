@@ -50,6 +50,52 @@ pub struct QueueFeed(pub Hub<Webview>);
 #[derive(Default)]
 pub struct NeedsFeed(pub Hub<Webview>);
 
+/// The board's view (jobs.rs) and who follows it, managed as app state. It
+/// holds the queue file's text, so it is the app's own windows' alone: no phone
+/// route reads it.
+#[derive(Default)]
+pub struct JobsFeed {
+    hub: Hub<Webview>,
+    board: std::sync::Mutex<klepsydra_fleet::jobs::Board>,
+}
+
+impl JobsFeed {
+    /// Change the board and send its view when that is a new one. The lock is
+    /// held while sending, so two threads' views go out in order.
+    fn change(&self, f: impl FnOnce(&mut klepsydra_fleet::jobs::Board) -> Option<Value>) {
+        let Ok(mut board) = self.board.lock() else {
+            return;
+        };
+        if let Some(view) = f(&mut board) {
+            self.hub.publish(view);
+        }
+    }
+}
+
+/// A window follows the queue file's jobs from now on, starting with the latest.
+#[tauri::command]
+pub fn jobs_subscribe(
+    window: tauri::WebviewWindow,
+    feed: tauri::State<'_, JobsFeed>,
+    on_message: Channel<Value>,
+) {
+    feed.hub.subscribe(window.label(), Webview(on_message));
+}
+
+/// Keep the board's record in the data folder `dir`, and give it each change of
+/// what the CI watch reads. The queue file comes from [`start_queue`].
+pub fn start_jobs(app: &AppHandle, dir: Option<PathBuf>) {
+    use klepsydra_fleet::{ci, jobs};
+    app.state::<JobsFeed>().change(|board| {
+        *board = jobs::Board::new(dir.clone());
+        None
+    });
+    let follower = ci::Follower::of(ci::FILE, jobs::github);
+    follow_report(app, dir, follower, |app, reading| {
+        app.state::<JobsFeed>().change(|b| b.github(reading));
+    });
+}
+
 /// Who follows the CI watch's view (`ci.json`), managed as app state.
 #[derive(Default)]
 pub struct CiFeed(pub Hub<Webview>);
@@ -62,6 +108,21 @@ pub fn ci_subscribe(
     on_message: Channel<Value>,
 ) {
     feed.0.subscribe(window.label(), Webview(on_message));
+}
+
+/// Open `repo`'s open `list` ("issues" or "pulls") on GitHub, one the Open work
+/// drawer shows, in the default browser.
+#[tauri::command]
+pub async fn open_work_list(app: AppHandle, repo: String, list: String) -> Result<(), String> {
+    let url = app
+        .state::<CiFeed>()
+        .0
+        .with_latest(|v| klepsydra_fleet::ci::open_list(v, &repo, &list))
+        .flatten()
+        .ok_or("That repository's list is not in Open work.")?;
+    tauri::async_runtime::spawn_blocking(move || crate::launch::open_link(&url))
+        .await
+        .map_err(|e| format!("Could not open the link: {e}"))?
 }
 
 /// Follow a report file in the data folder for as long as the app runs,
@@ -384,7 +445,15 @@ fn follow_list(app: &AppHandle, list: queue::List) {
                 queue::List::Needs => needs_source(&app),
             };
             follower.keep(by, voice);
-            if let Some(view) = follower.step(&path, wait) {
+            let view = follower.step(&path, wait);
+            if list == queue::List::Queue {
+                let (view, at) = (view.clone(), follower.written_at());
+                app.state::<JobsFeed>().change(|b| match view {
+                    Some(view) => b.queue(view, at, unix_now()),
+                    None => b.written(at),
+                });
+            }
+            if let Some(view) = view {
                 if let Ok(v) = serde_json::to_value(view) {
                     match list {
                         queue::List::Queue => app.state::<QueueFeed>().0.publish(v),
@@ -417,6 +486,36 @@ pub async fn reply_clip(app: AppHandle, id: String) -> Result<tauri::ipc::Respon
     klepsydra_fleet::reply::read(&dir, &id)
         .map(tauri::ipc::Response::new)
         .ok_or_else(|| "No reply to play.".into())
+}
+
+/// The whole of session `id`'s latest message, for its view; None when its
+/// card already shows all of it. Off the main thread, as `reply_clip` is.
+#[tauri::command]
+pub async fn session_message(app: AppHandle, id: String) -> Result<Option<String>, String> {
+    let dir = crate::klepsydra_dir(&app).ok_or("klepsydra has no data folder.")?;
+    Ok(klepsydra_fleet::reply::message(&dir, &id))
+}
+
+/// A piece of session `id`'s conversation for its view (#1172): what is new
+/// since offset `after`, else what came before `before`, else the newest; None
+/// for a session with no file to read. The PC's own window only: the phone
+/// server has no such route. The file may sit across the distro's share, so
+/// the read has a thread of its own.
+#[tauri::command]
+pub async fn session_chat(
+    app: AppHandle,
+    id: String,
+    before: Option<u64>,
+    after: Option<u64>,
+) -> Result<Option<klepsydra_fleet::chat::Page>, String> {
+    let dir = crate::klepsydra_dir(&app).ok_or("klepsydra has no data folder.")?;
+    let read = move || {
+        klepsydra_fleet::chat::piece(&dir, &id, crate::launch::opened_at, before, after).transpose()
+    };
+    tauri::async_runtime::spawn_blocking(read)
+        .await
+        .map_err(|e| format!("The conversation was not read: {e}"))?
+        .map_err(|e| format!("The conversation was not read: {e:?}"))
 }
 
 /// The ledger the receiver writes, managed as app state once it is open.
@@ -655,6 +754,13 @@ fn show_wall(app: &AppHandle, focus: &str, page: Option<Page>) -> Result<(), Str
         .title("klepsydra fleet")
         .inner_size(1280.0, 800.0)
         .min_inner_size(420.0, 320.0);
+    // The page's one bar is the title bar (caption.rs). The name stays on the taskbar and in Alt+Tab.
+    #[cfg(windows)]
+    let made = made.decorations(false).on_page_load(|wall, load| {
+        if load.event() == tauri::webview::PageLoadEvent::Started {
+            crate::caption::page_starts(&wall);
+        }
+    });
     let dir = crate::klepsydra_dir(app);
     let wall = klepsydra_fleet::start::make_wall(dir.as_deref(), |script| match script {
         Some(s) => made.initialization_script(s).build(),
@@ -669,9 +775,17 @@ fn show_wall(app: &AppHandle, focus: &str, page: Option<Page>) -> Result<(), Str
             hide(&handle);
         }
         // Minimized and restored, by hand, by the taskbar or by Split.
-        tauri::WindowEvent::Resized(size) => refresh(&handle, (size.width, size.height)),
+        tauri::WindowEvent::Resized(size) => {
+            #[cfg(windows)]
+            crate::caption::resized();
+            refresh(&handle, (size.width, size.height));
+        }
+        #[cfg(windows)]
+        tauri::WindowEvent::ScaleFactorChanged { .. } => crate::caption::resized(),
         _ => {}
     });
+    #[cfg(windows)]
+    crate::caption::attach(&wall);
     // Buried under other windows, it rests its loops (the page keeps painting).
     #[cfg(windows)]
     if let Ok(hwnd) = wall.hwnd() {
@@ -759,10 +873,12 @@ pub fn show_page(window: &tauri::WebviewWindow, shown: bool) {
     let _ = (window, shown);
 }
 
-/// The wall's card density choices, as prefs.json keeps them under
-/// `wall_density`; the first is the default (wall `density.js` DENSITIES).
+/// The density choices, as prefs.json keeps them under `wall_density` for the
+/// cards and `streams_density` for the streams; the first is the default (wall
+/// `density.js` DENSITIES).
 const DENSITIES: [&str; 3] = ["auto", "comfortable", "compact"];
 pub const DENSITY_KEY: &str = "wall_density";
+pub const STREAMS_KEY: &str = "streams_density";
 /// The Needs you layouts (wall `rooms.js` LAYOUTS) under `needs_layout`:
 /// two rooms, inbox and floor, amber door; the first is the default.
 const LAYOUTS: [&str; 3] = ["B", "D", "E"];
@@ -799,6 +915,16 @@ fn density_of(prefs: Option<&serde_json::Map<String, Value>>) -> &'static str {
     choice_of(prefs, DENSITY_KEY, &DENSITIES)
 }
 
+/// The streams' saved density. None saved yet: the cards', which both views
+/// shared before each had its own (#1122).
+fn streams_of(prefs: Option<&serde_json::Map<String, Value>>) -> &'static str {
+    if prefs.is_some_and(|p| p.contains_key(STREAMS_KEY)) {
+        choice_of(prefs, STREAMS_KEY, &DENSITIES)
+    } else {
+        density_of(prefs)
+    }
+}
+
 /// The value to save for `density`, or an error naming the choices.
 fn density_value(density: &str) -> Result<Value, String> {
     choice_value("density", density, &DENSITIES)
@@ -815,14 +941,43 @@ pub fn get_wall_density(app: AppHandle) -> String {
     saved_density(&app).to_owned()
 }
 
-/// Save the density chosen on the wall, and have the phones wear it.
+const DENSITY_NOT_KEPT: &str = "prefs.json could not be saved, so the density is not kept.";
+
+/// Save the cards' `density` in the prefs at `path`. The streams keep theirs:
+/// one they still read from the cards' is saved as their own first, and the
+/// cards' only once that is kept.
+fn save_cards_density(path: &std::path::Path, density: Value) -> bool {
+    let streams = streams_of(crate::read_prefs_at(path).as_ref());
+    crate::change_pref_at(path, STREAMS_KEY, |own| {
+        own.cloned().unwrap_or_else(|| Value::from(streams))
+    }) && crate::write_pref_at(path, DENSITY_KEY, density)
+}
+
+/// Save the density chosen for the cards, and have the phones wear it.
 #[tauri::command]
 pub fn set_wall_density(app: AppHandle, density: String) -> Result<(), String> {
-    if !crate::write_pref(&app, DENSITY_KEY, density_value(&density)?) {
-        return Err("prefs.json could not be saved, so the density is not kept.".to_string());
+    let density = density_value(&density)?;
+    if !crate::prefs_path(&app).is_some_and(|path| save_cards_density(&path, density)) {
+        return Err(DENSITY_NOT_KEPT.to_string());
     }
     crate::phone::set_density(&app, saved_density(&app));
     Ok(())
+}
+
+/// The streams' saved density, for the page.
+#[tauri::command]
+pub fn get_streams_density(app: AppHandle) -> String {
+    streams_of(crate::read_prefs(&app).as_ref()).to_owned()
+}
+
+/// Save the streams' density. A phone has one size for both views, its own.
+#[tauri::command]
+pub fn set_streams_density(app: AppHandle, density: String) -> Result<(), String> {
+    if crate::write_pref(&app, STREAMS_KEY, density_value(&density)?) {
+        Ok(())
+    } else {
+        Err(DENSITY_NOT_KEPT.to_string())
+    }
 }
 
 /// prefs.json's key for the characters' idle loops: false stands every one
@@ -836,9 +991,13 @@ fn motion_of(prefs: Option<&serde_json::Map<String, Value>>) -> bool {
 }
 
 /// Whether the wall's characters move, as saved.
+pub fn saved_motion(app: &AppHandle) -> bool {
+    motion_of(crate::read_prefs(app).as_ref())
+}
+
 #[tauri::command]
 pub fn get_character_motion(app: AppHandle) -> bool {
-    motion_of(crate::read_prefs(&app).as_ref())
+    saved_motion(&app)
 }
 
 /// Save whether the wall's characters move.
@@ -847,36 +1006,34 @@ pub fn set_character_motion(app: AppHandle, on: bool) -> Result<(), String> {
     if !crate::write_pref(&app, MOTION_KEY, Value::from(on)) {
         return Err("prefs.json could not be saved, so the choice is not kept.".to_string());
     }
+    crate::phone::set_motion(&app, on);
     Ok(())
 }
 
-/// The side panels (`sidepanel.js`) whose docked width is kept in `prefs.json`.
-const PANEL_WIDTH_MIN: u32 = 320;
-const PANEL_WIDTH_MAX: u32 = 900;
+/// The one docked width of the wall's side drawers (`sidepanel.js`) in `prefs.json`,
+/// and the keys each kept its own under before they shared it (#1072).
+pub const DRAWER_KEY: &str = "drawer_width";
+const OLD_DRAWER_KEYS: [&str; 3] = ["ledger_width", "needs_width", "work_width"];
+const DRAWER_WIDTH: std::ops::RangeInclusive<u32> = 320..=900;
 
-fn panel_width_key(panel: &str) -> Result<&'static str, String> {
-    match panel {
-        "ledger" => Ok("ledger_width"),
-        "needs" => Ok("needs_width"),
-        _ => Err(format!("unknown panel {panel:?}; one of ledger, needs")),
-    }
+/// The saved width, else the largest of the old ones (as `sidepanel.js` `carried`), if valid.
+fn drawer_width_of(prefs: Option<&serde_json::Map<String, Value>>) -> Option<u32> {
+    let prefs = prefs?;
+    let width = |key: &str| {
+        let w = u32::try_from(prefs.get(key)?.as_u64()?).ok()?;
+        DRAWER_WIDTH.contains(&w).then_some(w)
+    };
+    width(DRAWER_KEY).or_else(|| OLD_DRAWER_KEYS.iter().filter_map(|k| width(k)).max())
 }
 
-fn panel_width_of(prefs: Option<&serde_json::Map<String, Value>>, panel: &str) -> Option<u32> {
-    let key = panel_width_key(panel).ok()?;
-    let n = prefs?.get(key)?.as_u64()?;
-    let w = u32::try_from(n).ok()?;
-    (PANEL_WIDTH_MIN..=PANEL_WIDTH_MAX)
-        .contains(&w)
-        .then_some(w)
-}
-
-fn panel_width_value(width: u32) -> Result<Value, String> {
-    if (PANEL_WIDTH_MIN..=PANEL_WIDTH_MAX).contains(&width) {
+fn drawer_width_value(width: u32) -> Result<Value, String> {
+    if DRAWER_WIDTH.contains(&width) {
         Ok(Value::from(width))
     } else {
         Err(format!(
-            "panel width {width} out of range ({PANEL_WIDTH_MIN}..={PANEL_WIDTH_MAX})"
+            "drawer width {width} out of range ({}..={})",
+            DRAWER_WIDTH.start(),
+            DRAWER_WIDTH.end()
         ))
     }
 }
@@ -896,18 +1053,16 @@ pub fn set_needs_layout(app: AppHandle, layout: String) -> Result<(), String> {
     Ok(())
 }
 
-/// The saved docked width of side panel `panel` (`"ledger"` or `"needs"`), if valid.
+/// The saved docked width of the wall's side drawers, if there is one.
 #[tauri::command]
-pub fn get_panel_width(app: AppHandle, panel: String) -> Option<u32> {
-    panel_width_of(crate::read_prefs(&app).as_ref(), &panel)
+pub fn get_drawer_width(app: AppHandle) -> Option<u32> {
+    drawer_width_of(crate::read_prefs(&app).as_ref())
 }
 
-/// Save the docked width of side panel `panel` (`"ledger"` or `"needs"`) in `prefs.json`.
+/// Save the docked width of the wall's side drawers.
 #[tauri::command]
-pub fn set_panel_width(app: AppHandle, panel: String, width: u32) -> Result<(), String> {
-    let key = panel_width_key(&panel)?;
-    let val = panel_width_value(width)?;
-    if !crate::write_pref(&app, key, val) {
+pub fn set_drawer_width(app: AppHandle, width: u32) -> Result<(), String> {
+    if !crate::write_pref(&app, DRAWER_KEY, drawer_width_value(width)?) {
         return Err("prefs.json could not be saved, so the panel width is not kept.".to_string());
     }
     Ok(())
@@ -1181,6 +1336,27 @@ mod tests {
     }
 
     #[test]
+    fn the_streams_wear_the_cards_density_until_they_have_their_own() {
+        let of = |v| streams_of(Some(&prefs(v)));
+        assert_eq!(streams_of(None), "auto", "prefs.json unreadable");
+        assert_eq!(of(serde_json::json!({})), "auto");
+        assert_eq!(
+            of(serde_json::json!({ "wall_density": "compact" })),
+            "compact"
+        );
+        for own in DENSITIES {
+            let p = serde_json::json!({ "wall_density": "compact", "streams_density": own });
+            assert_eq!(of(p), own);
+        }
+        let bad = serde_json::json!({ "wall_density": "compact", "streams_density": "dense" });
+        assert_eq!(
+            of(bad),
+            "auto",
+            "an unknown value is Auto, as the cards' is"
+        );
+    }
+
+    #[test]
     fn the_needs_layout_defaults_to_b_and_reads_back() {
         assert_eq!(choice_of(None, LAYOUT_KEY, &LAYOUTS), "B");
         for bad in [serde_json::json!("b"), serde_json::json!("A"), Value::Null] {
@@ -1220,22 +1396,21 @@ mod tests {
     }
 
     #[test]
-    fn panel_widths_validate_panel_and_bounds_and_read_back() {
-        assert_eq!(panel_width_of(None, "needs"), None);
-        assert_eq!(panel_width_of(None, "unknown"), None);
-        assert!(panel_width_key("other").is_err());
-        assert!(panel_width_value(319).is_err());
-        assert!(panel_width_value(901).is_err());
-        for (panel, key, w) in [
-            ("ledger", "ledger_width", 480),
-            ("needs", "needs_width", 520),
-        ] {
-            let p = prefs(serde_json::json!({ key: panel_width_value(w).unwrap() }));
-            assert_eq!(panel_width_of(Some(&p), panel), Some(w));
+    fn the_drawers_share_one_width_and_carry_over_the_largest_old_one() {
+        assert_eq!(drawer_width_of(None), None);
+        assert!(drawer_width_value(319).is_err());
+        assert!(drawer_width_value(901).is_err());
+        let of = |v| drawer_width_of(Some(&prefs(v)));
+        assert_eq!(of(serde_json::json!({})), None);
+        for key in OLD_DRAWER_KEYS {
+            assert_eq!(of(serde_json::json!({ key: 520 })), Some(520), "{key}");
         }
-        let bad = prefs(serde_json::json!({ "needs_width": 100, "ledger_width": "480" }));
-        assert_eq!(panel_width_of(Some(&bad), "needs"), None);
-        assert_eq!(panel_width_of(Some(&bad), "ledger"), None);
+        let old =
+            serde_json::json!({ "needs_width": 520, "ledger_width": 640, "work_width": 4000 });
+        assert_eq!(of(old), Some(640), "the largest that is a width");
+        let own = serde_json::json!({ DRAWER_KEY: drawer_width_value(400).unwrap(), "ledger_width": 640 });
+        assert_eq!(of(own), Some(400), "its own once it is saved");
+        assert_eq!(of(serde_json::json!({ DRAWER_KEY: "480" })), None);
     }
 
     struct TempDir(PathBuf);
@@ -1254,6 +1429,33 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn a_new_cards_density_leaves_the_streams_theirs() {
+        let dir = TempDir::new("density");
+        let path = dir.0.join("prefs.json");
+        let save = |d: &str| save_cards_density(&path, density_value(d).unwrap());
+        let both = || {
+            let p = crate::read_prefs_at(&path);
+            (density_of(p.as_ref()), streams_of(p.as_ref()))
+        };
+        // As the app before #1122 left it: one size for both.
+        std::fs::write(&path, r#"{ "zoom": 2, "wall_density": "compact" }"#).unwrap();
+        assert_eq!(both(), ("compact", "compact"));
+        assert!(save("comfortable"));
+        assert_eq!(both(), ("comfortable", "compact"));
+        assert!(save("auto"));
+        assert_eq!(both(), ("auto", "compact"), "their own is not written over");
+        assert_eq!(crate::read_prefs_at(&path).unwrap()["zoom"], 2);
+
+        std::fs::remove_file(&path).unwrap();
+        assert!(save("compact"), "no file yet");
+        assert_eq!(both(), ("compact", "auto"));
+
+        std::fs::write(&path, "{ not json").unwrap();
+        assert!(!save("compact"), "one that cannot be read says so");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
     }
 
     #[test]

@@ -24,7 +24,7 @@ they cannot change the root-owned files, except as root through WSL
 | send | on the fleet's tmux server (`tmux -L klepsydra`, its socket, or a bare `tmux`, which reaches it from an agent's pane), any command but a read or a window of one's own; `send-keys`, `paste-buffer`, `run-shell`, `#()`, `respawn-*`, `kill-*` and window-killing `-k` on any server not one's own; killing Claude Code or the tmux server (pkill, kill, killall, or a pid list nothing narrows; a `ps` or `grep` beside kills whose numbers are all typed out does not count, unless its own words name a kill) | `fleet send PANE TEXT`, `fleet close NAME`; a smoke test uses its own server, `tmux -L NAME` |
 | protected | a write to the main checkout (anything outside `.claude/worktrees/`: it only follows main) or to an installed copy (the state folder's links, `~/.local/bin/fleet`, `~/.claude/klepsydra-*`), or a destructive command on a folder holding them; a fleet install from anywhere but the main checkout; in the main checkout, any git or gh command beyond reading, fetching, branches, worktrees and `git pull --ff-only origin main` (or without the names, while `main` there follows `origin/main` and the command pushes nothing); `curl` there unless it only prints; git's own config files, and git changes to what every worktree shares | a worktree and a PR; `git pull --ff-only origin main` in the main checkout, then `fleet install` |
 | needs-you | a line added to `needs-you.md` (by any writer, link or option such as `of=`) that offers AJ a choice the fleet can settle; an Edit is judged by the whole lines it leaves; `needs-you add` with `--alert` or a mark the guard cannot read | settle it: search, decide, do the reversible step, record it in queue.md |
-| poll | a loop, in Bash or a Monitor script, that waits on a pull request by running `gh pr view` or `gh pr checks` again and again: one empty or failed read can end it as if the PR had merged (#919) | `gh event listen --resource PR_URL --event com.github.pull_request.state.changed.v1 --timeout 30m`, or `gh pr checks N --watch`, then one read |
+| poll | a loop, in Bash or a Monitor script, that waits on a pull request by running `gh pr view` or `gh pr checks` again and again: one empty or failed read can end it as if the PR had merged (#919) | `gh event listen --resource PR_URL --event com.github.pull_request.state.changed.v1 --timeout 30m`, or `fleet pr-wait N --repo OWNER/REPO` for its CI ([fleet.md](fleet.md)) |
 | heavy | a whole test suite outside the [heavy pool](heavy.md): `pytest`, `cargo test` or `playwright test` that names no test, a make target that runs one, or `pytest` with 3 or more workers (#940); and `timeout N fleet heavy COMMAND` shorter than that command's longest run and usual wait (#953). A command it cannot be sure of passes | `fleet heavy COMMAND`, or the one test file you need; `FLEET_HEAVY_TIMEOUT=SECONDS fleet heavy COMMAND`, which counts only the run |
 | malformed | a hook input it cannot read; a shell or interpreter reading commands from a pipe or `<(..)` (`printf .. \| sh`); sed's `e` command or `s///e` flag, a sed script from stdin, built from an expansion or one sed would refuse, and a word bash builds that may be a sed option | retry once, then tell Heph. A shell's commands go in a file in a worktree: `bash FILE`; a sed that only prints runs as `sed --sandbox ..`; an edit goes through the Edit tool, or its built words after `--` |
 
@@ -94,7 +94,8 @@ substitution, and a `$[...]` holding more than plain arithmetic, are refused:
 name the files, or use `$((...))`.
 A write in a folder known only at run time
 is refused with the absolute path to use. Each refusal names the cwd it assumed
-and the path it resolved, and is logged as `fleet.guard.refused` in `fleet.log`.
+and the path it resolved, and is logged as `fleet.guard.refused` in `fleet.log`. The line's `version` is
+`0+` and the first 12 digits of the SHA-256 of the guard's three files, so it says which copy refused.
 The line holds the id the refusal shows, the check that refused and the call's
 `tool_use_id`, under which the session's transcript has the call whole (#941).
 `fleet guard misfire ID 'why'` marks a refusal wrong (`--suggestion`: right, but the
@@ -102,6 +103,13 @@ way it named fails; `--right` takes a mark back) and keeps the call, secrets red
 as a case for the guard's tests. `fleet guard misfires` judges the marked ones again with
 this checkout's guard, `log` lists the last refusals, and `stats` gives refusals per 100
 guarded calls. Marking changes no verdict: the call stays refused.
+
+Two harmless shapes stay refused (#1140). Beside a shell, any quoted text counts as code (`bash t.sh | grep -o 'a.*b'`),
+because a variable, a file or a descriptor can carry it to that shell. In a script, a relative name counts as a file in the
+folder the call stands in, even when the script joins it to another folder. Instead, give the shell a call of its own, but only
+when the text is not what it runs, and write a script's file as one absolute path in one string. Rules that let both shapes pass
+were tried and broken in review (#1145); `test_guard.py` keeps every way that broke them.
+
 In another language's code (`python3 -c`, `node -e`, a heredoc an interpreter
 reads), the commands a process start runs are read as commands, and
 code that does more than read is checked against the protected paths its
@@ -112,7 +120,8 @@ the same PR each round is refused; a `for`, `select` or `while read` only when i
 sleeps. The read counts in a function, a subshell, `bash -c`, `eval`, `ssh` or `tmux`,
 or behind `timeout` or `xargs`. These pass: a PR that comes from the loop's list, a
 count or a line it reads; a read right before `break`; rounds that wait for `gh event
-listen`, unless the loop's condition reads the PR; `gh pr checks --watch` itself; and
+listen`, unless the loop's condition reads the PR; `fleet pr-wait` and `gh pr checks
+--watch`, which wait by themselves; and
 quoted text. Some harmless loops are refused, since they look the same, such as a retry
 of a failed read, or a PR set in an `if` or `case` arm or picked by a command. Not
 covered: script files, other languages, a function that calls itself, a program named by

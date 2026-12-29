@@ -20,6 +20,7 @@
 .served #main > .limits .route-badge { display: none; } /* where work goes next is the sheet's */
 #usage-open { position: absolute; inset: var(--space-2) 0 0; display: flex; align-items: center; justify-content: flex-end; min-height: 44px; padding: 0 calc(var(--wall-pad-right) - 4px) 0 0; background: none; border: 0; border-radius: 10px; color: var(--text-dim); -webkit-tap-highlight-color: transparent; }
 #usage-open[hidden] { display: none; }
+.side-docked #usage-open { right: 12px; } /* clear of the drawer's edge (sidepanel.css) */
 #usage-open:hover:not([aria-disabled="true"]) { background: none; }
 #usage-open:active:not([aria-disabled="true"]) { background: color-mix(in oklab, var(--text) 8%, transparent); } /* after :hover, which a press matches too */
 #usage-open:focus-visible { outline: 2px solid var(--card-focus); outline-offset: -2px; }
@@ -70,7 +71,7 @@ html:has(.sheet[open]) { overflow: hidden; }
 .sheet #backlog .backlog-table thead th:not(:first-child) { text-align: right; }
 .sheet #backlog .backlog-table tbody th { color: var(--text); font-weight: 500; }
 .sheet .backlog-table .by { color: var(--text-dim); font-size: 13px; }
-.sheet #whatsnew-open { display: flex; min-height: 44px; margin-top: var(--space-6); padding: 0 var(--space-6) 0 var(--space-3); border-top: 1px solid var(--button-line); font-size: 14px; }
-.sheet #whatsnew-open[hidden] { display: none; }
+.sheet #whatsnew-mark { display: flex; min-height: 44px; margin-top: var(--space-6); padding: 0 var(--space-6) 0 var(--space-3); border-top: 1px solid var(--button-line); font-size: 14px; }
+.sheet #whatsnew-mark[hidden] { display: none; }
 .sheet .limits { padding: 0; }
 .sheet .limit-rows { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--space-5) var(--space-6); }

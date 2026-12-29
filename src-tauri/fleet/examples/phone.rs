@@ -8,7 +8,7 @@
 //! `KLEPSYDRA_DIR` set, reply clips come from its `replies/`, the usage
 //! gauges from its `accounts/`, the character theme, palette and density from its `prefs.json`,
 //! the CI watch from its `ci.json`, fleet health from its `fleet-health.json`, what's new from its `whatsnew.json` and
-//! `installed.json` (as an app that holds main as of `KLEPSYDRA_BUILT_AT`) and Today from its `day.json` (the app's
+//! `installed.json` (as an app that holds main as of `KLEPSYDRA_BUILT_AT`) and the Timeline from its `day.json` (the app's
 //! day view, served as is), read again each time they change, as the app
 //! reads them.
 
@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use klepsydra_fleet::phone::{asset_type, Assets, Clips, Server, Usage};
+use klepsydra_fleet::phone::{asset_type, Assets, Clips, Messages, Server, Usage};
 use klepsydra_fleet::watch::unix_now;
 use klepsydra_fleet::{palette, theme};
 use serde_json::Value;
@@ -85,6 +85,10 @@ fn main() {
         Some(dir) => Arc::new(move |id: &str| klepsydra_fleet::reply::read(&dir, id)),
         None => Arc::new(|_| None),
     };
+    let messages: Messages = match dir.clone() {
+        Some(dir) => Arc::new(move |id: &str| klepsydra_fleet::reply::message(&dir, id)),
+        None => Arc::new(|_| None),
+    };
     let prefs = dir.as_ref().map(|d| d.join("prefs.json"));
     let day = dir.as_ref().map(|d| d.join("day.json"));
     let ci_dir = dir.clone();
@@ -120,10 +124,10 @@ fn main() {
         read
     });
     let addr = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
-    let server = match Server::spawn(addr, assets, clips, usage) {
+    let server = match Server::spawn(addr, assets, clips, messages, usage) {
         Ok(s) => s,
         Err(e) => {
-            log::error!("no phone wall on {addr}: {e}");
+            log::error!(event = "klepsydra.phone.not_started"; "no phone wall on {addr}: {e}");
             return;
         }
     };
@@ -145,6 +149,8 @@ fn main() {
                 server.set_palette(Value::from(palette::of(saved)));
                 let density = saved.and_then(|p| p.get("wall_density")?.as_str());
                 server.set_density(density.unwrap_or("auto"));
+                let motion = saved.and_then(|p| p.get("character_motion")?.as_bool());
+                server.set_motion(motion.unwrap_or(true));
             }
         }
         if let Some(day) = &day {

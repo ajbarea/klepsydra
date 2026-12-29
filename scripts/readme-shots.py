@@ -25,6 +25,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 
 import oxipng
 from PIL import Image
@@ -97,10 +98,9 @@ def wall(browser, port, width, height, query, density=None):
     page.route("**/fleet-demo.json", json_route(json.dumps(fleet)))
     page.goto(f"http://127.0.0.1:{port}/src/wall.html?{query}")
     page.wait_for_function("document.getElementById('wall').children.length > 0")
-    # The app shows + New session and Wrap up… in the bar; a browser hides them.
+    # The app shows + New session in the bar; a browser hides it.
     page.evaluate(
         "document.getElementById('new-session').hidden = false;"
-        " document.getElementById('wrapup-open').hidden = false;"
         " dispatchEvent(new Event('resize'))"
     )
     if density:
@@ -139,9 +139,11 @@ def arrival(browser, port, width, height, n):
     before = {**snapshot, "sessions": [s for s in every if s["face"] != "am_michael"]}
     page = browser.new_page(viewport={"width": width, "height": height}, color_scheme=SCHEME)
     page.add_init_script(suite.TAURI_STUB % json.dumps(before))
+    page.add_init_script("window.__layout = 'B';")  # two rooms: no Needs you panel opens beside the cards
     page.goto(f"http://127.0.0.1:{port}/src/wall.html")
     page.wait_for_function("document.getElementById('wall').children.length > 0")
     suite.pick(page, "comfortable")
+    page.evaluate("document.activeElement.blur()")
     page.wait_for_timeout(SETTLE_MS)
     page.evaluate("(s) => window.__channel.onmessage(s)", {**snapshot, "sessions": every})
     page.wait_for_timeout(ARRIVAL_SHOT_MS)
@@ -181,12 +183,22 @@ def bar(browser, port, width, height, query, fleet):
 
 
 def today(browser, port):
-    """Today, the water clock: the demo day (scripts/fixtures/day-demo.json)
+    """The Timeline, the water clock: the demo day (scripts/fixtures/day-demo.json)
     behind eight sessions, at 1920."""
     page = wall(browser, port, 1920, 1000, "demo=8", "comfortable")
     page.keyboard.press("t")
     page.wait_for_function("document.querySelectorAll('#water-clock .src').length > 3")
     page.click("#wc-newcomer [data-show='']")  # the first visit's line, once answered
+    page.wait_for_timeout(SETTLE_MS)
+    shot = page.screenshot()
+    page.close()
+    return shot
+
+
+def settings(browser, port):
+    """The Settings page at 1920, its commands answered by the wall suite's stub."""
+    page = suite.open_settings(types.SimpleNamespace(browser=browser, port=port), scheme=SCHEME)
+    page.evaluate("document.activeElement.blur()")
     page.wait_for_timeout(SETTLE_MS)
     shot = page.screenshot()
     page.close()
@@ -213,6 +225,7 @@ def phone_wall(browser):
             page.goto(f"http://{addr}/")
             for ready in ("document.getElementById('wall').children.length > 0",
                           "document.querySelectorAll('.limits .limit-rows > li').length > 0",
+                          "!document.getElementById('usage-open').hidden",  # both accounts are read
                           "document.getElementById('status-open').textContent"):
                 if not phone.wait_until(page, ready, 15):
                     raise SystemExit(f"the phone wall never showed: {ready}")
@@ -247,8 +260,8 @@ def main():
         # Three accounts and no sessions: the keeper at rest.
         save(bar(browser, port, 1000, 200, "", json.dumps({"sessions": []})), "two-accounts")
 
-        # The wall maximised at 1920: eight cards, Comfortable, as Hephaestus arrives.
-        page = arrival(browser, port, 1920, 1000, 8)
+        # The wall maximised at 1920: nine cards, Comfortable, as Hephaestus arrives.
+        page = arrival(browser, port, 1920, 1000, 9)
         save(page.screenshot(clip=page.evaluate(CARDS)), "wall-comfortable")
         page.close()
 
@@ -270,20 +283,8 @@ def main():
         save(page.locator("#ledger").screenshot(), "ledger")
         page.close()
 
-        # The Needs you room: blocked sessions, then the to-do file's sections.
-        page = wall(browser, port, 1920, 1000, "demo=8", "comfortable")
-        page.keyboard.press("n")
-        page.wait_for_selector("#needs-room .ny-row")
-        page.wait_for_timeout(SETTLE_MS)
-        save(page.locator("#needs-room").screenshot(), "needs-you")
-        page.close()
-
         save(today(browser, port), "today")
-
-        # A wrap-up under way: each card says where its session stands.
-        page = wall(browser, port, 1920, 1000, "demo=8&wrapup", "comfortable")
-        save(page.screenshot(clip=page.evaluate(CARDS)), "wrap-up")
-        page.close()
+        save(settings(browser, port), "settings")
 
         phone_wall(browser)
         browser.close()

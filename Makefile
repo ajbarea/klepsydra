@@ -1,10 +1,10 @@
-.PHONY: pre-push install-hooks install-fleet test-fleet fleet-ask test-launch test-delegate test-engine test-headless test-accounts test-review-cap test-push-guard test-keepalive test-cap test-guard test-heavy-lock test-slice test-forks shellcheck shell-files test-shellcheck
+.PHONY: pre-push install-hooks install-fleet test-fleet fleet-ask test-launch test-delegate test-engine test-headless test-accounts test-review-cap test-push-guard test-keepalive test-cap test-guard test-heavy-lock test-slice test-forks lint shellcheck shell-files test-shellcheck
 
 # The push gate (#739): the fast tier of the CI checks this change reaches (ci-gate.toml), then
 # a stamp on the tree; git's pre-push hook (fleet ci-gate install) refuses a branch push without
 # one. It takes one heavy slot, so gates of several sessions wait for the pool instead of
-# all running at once; CI's required checks run the rest (#906). FULL=1 runs every check as CI does
-# (about two hours): its heavy ones take a slot themselves unless FLEET_HEAVY_HELD=1 says the
+# all running at once; CI's required checks run the rest (#906). FULL=1 runs every check as CI does,
+# but for what may run only there (about two hours): its heavy ones take a slot themselves unless FLEET_HEAVY_HELD=1 says the
 # caller holds one.
 pre-push:
 	$(if $(filter-out 0,$(FULL)),python3 -I fleet/ci_gate.py run --full,$(HEAVY) python3 -I fleet/ci_gate.py run)
@@ -30,7 +30,7 @@ HEAVY = $(if $(filter 1,$(FLEET_HEAVY_HELD)),,FLEET_HEAVY_HELD=1 bash fleet/heav
 # the room left without dataflow analysis, rather than be killed (#503), and takes
 # its heavy slots itself (#841), so the recipe has no $(HEAVY).
 SHELLCHECK ?= bash scripts/shellcheck.sh
-SHELL_FILES = hooks/*.sh statusline/*.sh scripts/*.sh scripts/idle/*.sh fleet/*.sh fleet/guard/*.sh fleet/root/*.sh fleet/root/wsl-defrag fleet/fleet
+SHELL_FILES = hooks/*.sh statusline/*.sh scripts/*.sh scripts/idle/*.sh fleet/*.sh fleet/tests/*.sh fleet/guard/*.sh fleet/root/*.sh fleet/root/wsl-defrag fleet/fleet
 
 # make test-fleet FLEET_SHARD=<area> runs one shard of it, as CI runs a pull request (#547);
 # a FLEET_SHARD exported in the shell is ignored. The shards a change reaches:
@@ -97,15 +97,24 @@ test-heavy-lock:
 test-forks:
 	@for t in fleet/test_forks_*.sh; do echo "== $$t"; bash "$$t" || exit 1; done
 
-# The memory slices and OOM ranks (#353); its live part needs a user manager and
-# skips without one (CI), and reads WSL's free memory, so it takes the lock.
+# The memory slices and OOM ranks (#353); its live part needs a user manager, skips
+# without one, and reads WSL's free memory, so it takes the lock.
 test-slice:
 	$(HEAVY) bash fleet/test_slice.sh
+
+# CI's lints that take no heavy slot, each as CI runs it; `make shellcheck` is the other one.
+# The last two hold the log lines to techne's logging standard: every call names its event, and
+# techne's own logcheck.py finds nothing (it is fetched at a pinned commit).
+lint:
+	npm run lint
+	uvx ruff@0.17.3 check
+	python3 -I scripts/check_log_events.py
+	bash scripts/logcheck.sh
 
 shellcheck:
 	$(SHELLCHECK) -x $(SHELL_FILES)
 
-# The files above, one a line (scripts/ci-gate-shellcheck.sh picks the changed ones).
+# The files above, one a line (scripts/ci-gate-shellcheck.sh picks the changed ones and what sources them).
 shell-files:
 	@printf '%s\n' $(SHELL_FILES)
 

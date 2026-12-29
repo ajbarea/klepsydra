@@ -18,10 +18,15 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "tests"))
+import isolate  # noqa: E402
+
+isolate.here("CI_GATE_SRC", "CI_GATE_MUTATING")  # its git and gh runs start from this environment
 GATE = Path(os.environ.get("CI_GATE_SRC", HERE / "ci_gate.py")).resolve()
 ZERO = "0" * 40
 MANIFEST_NAME = "ci-gate.toml"
 
+SCHEMA = json.loads((HERE.parent / "src-tauri/fleet/tests/fixtures/log/log_schema.json").read_text(encoding="utf-8"))
 STUB_GH = r'''#!/usr/bin/env python3
 import json, os, sys, time
 d = os.environ["STUB_DIR"]
@@ -540,6 +545,97 @@ class Gate(unittest.TestCase):
         r = self.gate("hook", "origin", "u", inp=f"HEAD {'b' * 40} refs/heads/x {ZERO}\n", check=False)
         self.assertEqual(r.returncode, 1)
         self.assertIn("did not read the same", r.stderr)
+
+    def logged(self, name=None):
+        """The fleet log's lines (those of one event), each held to the log schema."""
+        f = self.tmp / "fleet.log"
+        rows = [json.loads(x) for x in f.read_text(encoding="utf-8").splitlines()] if f.exists() else []
+        for r in rows:
+            for k in SCHEMA["required"]:
+                self.assertIn(k, r)
+            for k, rule in SCHEMA["properties"].items():
+                if k in r and "pattern" in rule:
+                    self.assertRegex(r[k], rule["pattern"])
+            self.assertEqual((r["service"], bool(r["version"]), bool(r["run_id"]), bool(r["event"])), ("fleet", True, True, True), r)
+        return [r for r in rows if name in (None, r["event"])]
+
+    def test_the_hook_is_logged_when_it_is_written_not_each_time(self):
+        self.assertEqual(len(self.logged("fleet.ci_gate.hook_installed")), 1)  # setUp's
+        before = len(self.logged())
+        self.gate("install", str(self.repo))
+        self.gate("ensure", str(self.repo))
+        self.assertEqual(len(self.logged()), before)
+        for changed in (".git/hooks/pre-push", ".git/ci-gate/pre-push"):
+            f = self.repo / changed
+            f.write_text(f.read_text() + "# an older gate's\n")
+            self.gate("ensure", str(self.repo))
+            before += 3  # its start and stop with it
+            self.assertEqual(len(self.logged()), before, changed)
+        self.assertEqual(self.logged("fleet.ci_gate.hook_installed")[-1]["repo"], str(self.repo.resolve()))
+
+    def test_a_refused_push_is_logged_with_its_reason_and_no_secret(self):
+        self.commit()
+        self.assertNotEqual(self.push().returncode, 0)
+        (r,) = self.logged("fleet.ci_gate.push_refused")
+        self.assertEqual((r["level"], r["target"], r["branch"]), ("WARN", "fleet::ci-gate", "feat"))
+        self.assertIn("make pre-push has not run on the tree of", r["why"])
+        token = "ghp" + "_EXAMPLE1EXAMPLE1EXAMPLE1EXAMPLE1abcd"  # made up, in two parts for the scanners
+        self.gate("hook", "origin", "u", inp=f"{token}\n", check=False)
+        r = self.logged("fleet.ci_gate.push_refused")[-1]
+        self.assertIn("does not read as git's pre-push format", r["why"])
+        self.assertIn("[masked]", r["why"])
+        self.assertNotIn("EXAMPLE1", (self.tmp / "fleet.log").read_text())
+
+    def test_a_run_is_logged_with_its_outcome_and_the_run_it_belongs_to(self):
+        self.env |= {"FLEET_RUN_ID": "0123456789ab", "TRACEPARENT": f"00-{'a' * 32}-{'b' * 16}-01"}
+        self.commit()
+        self.gate("run")
+        (r,) = self.logged("fleet.ci_gate.passed")
+        self.assertEqual((r["outcome"], r["run_id"], r["trace_id"]), ("success", "0123456789ab", "a" * 32))
+        self.assertGreater(r["duration_ms"], 0)
+        self.commit("src/state", "bad\n")
+        del self.env["TRACEPARENT"]  # a run id with no caller is a stale shell's, not this run's
+        self.gate("run", check=False)
+        (r,) = self.logged("fleet.ci_gate.failed")
+        self.assertEqual((r["outcome"], r["failed"]), ("failure", "unit"))
+        self.assertTrue(Path(r["logs"][0]).is_file(), r)  # where the check said why
+        self.assertNotEqual(r["run_id"], "0123456789ab")
+        self.write("new.txt", "x\n")
+        self.gate("run", check=False)
+        self.assertEqual(self.logged("fleet.ci_gate.not_run")[-1]["files"], ["new.txt"])
+
+    def test_a_gate_that_crashes_logs_where(self):
+        self.env["PATH"] = str(self.tmp / "bin")  # no git
+        r = sh("/usr/bin/python3" if Path("/usr/bin/python3").exists() else sys.executable, "-I", str(GATE), "run", cwd=self.repo, env=self.env, check=False)
+        self.assertIn("Traceback", r.stderr)
+        (r,) = self.logged("exception")
+        self.assertEqual((r["level"], r["exception.type"]), ("CRITICAL", "FileNotFoundError"))
+        self.assertIn("in toplevel", r["exception.stacktrace"])
+
+    def test_a_log_that_cannot_be_written_holds_no_push(self):
+        (self.tmp / "fleet.log").unlink()
+        (self.tmp / "fleet.log").mkdir()
+        self.commit()
+        self.gate("run")
+        p = self.push()
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_a_logger_that_cannot_start_holds_no_push(self):
+        gate = self.tmp / "gate"  # the gate without the logger beside it
+        gate.mkdir()
+        shutil.copy(GATE, gate / "ci_gate.py")
+        self.commit()
+        r = sh(sys.executable, "-I", str(gate / "ci_gate.py"), "run", cwd=self.repo, env=self.env, check=False)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ci-gate: not in the fleet log (fleet.ci_gate.passed): ModuleNotFoundError", r.stderr)
+
+    def test_a_full_log_is_left_to_flog_to_rotate(self):
+        f = self.tmp / "fleet.log"
+        f.write_text("x" * (2 << 20) + "\n")
+        self.commit()
+        self.gate("run")
+        self.assertFalse(list(self.tmp.glob("fleet.log.*")))
+        self.assertIn('"fleet.ci_gate.passed"', f.read_text())
 
     def test_install_reports_an_unwritable_hooks_folder(self):
         hooks = self.repo / ".git/hooks"
@@ -1113,6 +1209,20 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.push("HEAD:other").returncode, 0)
         self.assertNotIn("WARNING", self.gate("run").stdout)
 
+    def test_a_check_for_ci_alone_runs_in_no_tier(self):
+        self.tiered(("ci-alone", """run = 'echo ran >> "$HOME/alone.out"'\nfast = false\nfull = false"""))
+        for tier in ((), ("--full",)):
+            out = self.gate("run", *tier).stdout
+            self.assertIn("not run here, CI's required checks run them: ci-alone", out)
+            self.assertFalse((self.tmp / "home/alone.out").exists())
+
+    def test_a_check_sees_none_of_gits_own_variables(self):
+        """`git rebase --exec` and aliases set GIT_DIR: a suite's own `git init` would hit this repo."""
+        self.tiered(("env", """run = 'echo "[$GIT_DIR$GIT_INDEX_FILE]" > "$HOME/seen"'"""))
+        self.env |= {"GIT_DIR": self.git("rev-parse", "--absolute-git-dir").strip(), "GIT_INDEX_FILE": self.git("rev-parse", "--path-format=absolute", "--git-path", "index").strip()}
+        self.gate("run", "--full")
+        self.assertEqual((self.tmp / "home/seen").read_text(), "[]\n")
+
     def test_a_failure_voids_an_older_pass(self):
         self.tiered(("heavy-one", """run = '[ ! -e "$HOME/red" ]'\nfast = false"""))
         self.gate("run", "--full")
@@ -1222,6 +1332,11 @@ class Gate(unittest.TestCase):
             r = self.gate("run", check=False)
             self.assertEqual(r.returncode, 1, bad)
             self.assertIn("fast is false (left to CI) or the command", r.stderr, bad)
+        for bad in ("full = false", "fast = false\nfull = true", "fast = 'true'\nfull = false"):
+            self.write("ci-gate.toml", MANIFEST + bad + "\n")
+            r = self.gate("run", check=False)
+            self.assertEqual(r.returncode, 1, bad)
+            self.assertIn("full is only ever false (left to CI in both tiers)", r.stderr, bad)
 
     def test_make_pre_push_picks_the_tier(self):
         for args, want in (([], "run"), (["FULL=1"], "run --full"), (["FULL=yes"], "run --full"), (["FULL=0"], "run"), (["FULL="], "run")):
@@ -1388,36 +1503,130 @@ class Harness(unittest.TestCase):
                 p = subprocess.run(["bash", "-c", step["run"]], env={**os.environ, **env, var: result}, capture_output=True)
                 self.assertEqual(p.returncode, rc, f"{job} {result}")
 
-    def test_the_shell_lint_of_the_fast_tier_reads_the_changed_files(self):
-        """The changed files make shellcheck reads, and only those; none is a pass."""
+    def test_a_change_of_documents_alone_skips_only_the_jobs_that_never_see_them(self):
+        """Such a pull request skips the jobs that take the documents out of their checkout, no other;
+        the gate then wants each of them skipped, and in every other run none (#547)."""
+        import yaml
+
         root = HERE.parent
+        jobs = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())["jobs"]
+        steps = {job: [s.get("run", s.get("uses", "")) for s in v.get("steps", [])] for job, v in jobs.items()}
+        blind = {job for job, runs in steps.items() if "bash scripts/ci-gate-docs.sh --hide" in runs}
+        self.assertGreater(len(blind), 1)
+        self.assertEqual({job for job, v in jobs.items() if "outputs.docs" in str(v.get("if", ""))}, blind)
+        for job in blind:
+            self.assertEqual((jobs[job]["needs"], jobs[job]["if"]), ("shards", "${{ needs.shards.outputs.docs != 'true' }}"))
+            hidden = steps[job].index("bash scripts/ci-gate-docs.sh --hide")
+            self.assertTrue(all(r.startswith(("git config", "actions/checkout@")) for r in steps[job][:hidden]), f"{job} hides them too late")
+        step = jobs["gate"]["steps"][0]
+        self.assertEqual(step["env"]["DOCS"], "${{ needs.shards.outputs.docs }}")
+        var = {v.split(".")[1]: k for k, v in step["env"].items() if ".result" in v}
+        self.assertLessEqual(blind, set(var))
+
+        def gate(docs, **results):
+            env = {k: "success" for k in var.values()} | {"FLEET": "skipped", "IS_PR": "true", "FULL": "false", "DOCS": docs}
+            return subprocess.run(["bash", "-c", step["run"]], env={**os.environ, **env, **results}, capture_output=True).returncode
+
+        skipped = {var[job]: "skipped" for job in blind}
+        self.assertEqual((gate("true", **skipped), gate("false"), gate("")), (0, 0, 0))
+        for docs in ("false", ""):
+            self.assertEqual(gate(docs, **skipped), 1, "skipped with code changed")
+        for name in var.values():
+            for result in {"success", "failure", "cancelled", "skipped"} - {skipped.get(name, "skipped" if name == "FLEET" else "success")}:
+                self.assertEqual(gate("true", **{**skipped, name: result}), 1, f"documents alone, {name} {result}")
+
+    def test_the_documents_are_named_exactly(self):
+        """--plan says true only when every changed file is a document; --hide touches no one's own checkout."""
+        script = HERE.parent / "scripts/ci-gate-docs.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            changed = Path(tmp) / "changed"
+            for files, want in (
+                (["README.md"], "true"),
+                (["docs/a/b.png", "IMPL.md", "src/AGENTS.md", ".claude/skill-context.md"], "true"),
+                (["docs/fleet.md", "fleet/lib.sh"], "false"),
+                (["fleet/lib.sh", "docs/fleet.md"], "false"),
+                (["fleet/headless-rules.md"], "false"),
+                (["docsx/a"], "false"),
+                (["src/README.md"], "false"),
+                ([], "false"),
+            ):
+                changed.write_text("".join(f"{f}\n" for f in files))
+                p = subprocess.run(["bash", str(script), "--plan"], capture_output=True, text=True, env={**os.environ, "CI_GATE_CHANGED_FILE": str(changed)})
+                self.assertEqual((p.returncode, p.stdout.strip()), (0, want), files)
+            for unread in (Path(tmp) / "gone", Path(tmp)):  # no such file, and a folder
+                p = subprocess.run(["bash", str(script), "--plan"], capture_output=True, text=True, env={**os.environ, "CI_GATE_CHANGED_FILE": str(unread)})
+                self.assertEqual((p.returncode, p.stdout), (2, ""))
+            # In a checkout like CI's, the documents go and all else stays.
+            r = Path(tmp) / "repo"
+            for f in ("README.md", "docs/a.md", "AGENTS.md", "src/AGENTS.md", "src/README.md", "src/a.js", "fleet/headless-rules.md", "scripts/ci-gate-docs.sh"):
+                (r / f).parent.mkdir(parents=True, exist_ok=True)
+                (r / f).write_text(script.read_text() if f.endswith(".sh") else "x\n")
+            git = ["git", "-C", str(r), "-c", "user.name=t", "-c", "user.email=t@t"]
+            for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "x"]):
+                subprocess.run([*git, *args], check=True, capture_output=True)
+            for ci, rc in (("", 2), ("true", 0)):
+                p = subprocess.run(["bash", str(r / "scripts/ci-gate-docs.sh"), "--hide"], capture_output=True, text=True, env={**os.environ, "GITHUB_ACTIONS": ci})
+                self.assertEqual(p.returncode, rc, p.stderr)
+                self.assertEqual((r / "README.md").exists(), rc == 2)
+            left = sorted(str(p.relative_to(r)) for p in r.rglob("*") if p.is_file() and ".git/" not in str(p.relative_to(r)))
+            self.assertEqual(left, ["fleet/headless-rules.md", "scripts/ci-gate-docs.sh", "src/README.md", "src/a.js"])
+
+    def test_the_shell_lint_of_the_fast_tier_reads_the_changed_files(self):
+        """The changed files make shellcheck reads and the ones that source them, and only those;
+        none is a pass. A finding in either half of them fails."""
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
             checker = t / "checker"
-            checker.write_text('#!/bin/sh\necho "checked: $*"\n')
+            checker.write_text('#!/bin/sh\necho "checked: $*"\ncase "$*" in *"$BAD"*) exit 3 ;; esac\n')
             checker.chmod(0o755)
-            env = {k: v for k, v in os.environ.items() if k not in ("CI", "GITHUB_ACTIONS")}
-            env |= {"SHELLCHECK_BIN": str(checker), "CI_GATE_CHANGED_FILE": str(t / "changed")}
+            r = t / "repo"
+            for f, text in {
+                "a.sh": "echo a\n",
+                "b.sh": '# shellcheck source=fleet/a.sh\n. "$here/a.sh"\n',
+                "ab.sh": '# shellcheck source=fleet/b.sh\n. "$here/b.sh"\n',
+                "d.sh": "if true; then\n  source fleet/a.sh\nfi\n",
+                "e.sh": "# fleet/a.sh and fleet/gone.sh are named here, not sourced\n",
+                "f.sh": '. "$here/gone.sh" # shellcheck source=fleet/gone.sh\n',
+                "empty.sh": "",
+                "aa.sh": "# shellcheck source=fleet/a.sh.old\n. fleet/xa.sh\n",
+            }.items():
+                (r / "fleet").mkdir(parents=True, exist_ok=True)
+                (r / "fleet" / f).write_text(text)
+            (r / "scripts").mkdir()
+            for f in ("ci-gate-shellcheck.sh", "ci-gate-changed.sh", "shellcheck.sh"):
+                shutil.copy(HERE.parent / "scripts" / f, r / "scripts")
+            (r / "Makefile").write_text("shell-files:\n\t@printf '%s\\n' $(wildcard fleet/*.sh) $(EXTRA)\n")
+            env = {**os.environ, "SHELLCHECK_BIN": str(checker), "CI_GATE_CHANGED_FILE": str(t / "changed")}
+            env |= {"CI": "true", "GITHUB_ACTIONS": "true", "FLEET_SHELLCHECK_ALL": "1"}  # none of them asks for dataflow here
 
-            def lint(*changed):
+            def lint(*changed, bad="none", rc=0, extra=""):
                 (t / "changed").write_text("".join(f + "\n" for f in changed))
-                return sh("bash", "scripts/ci-gate-shellcheck.sh", cwd=root, env=env).stdout
+                p = sh("bash", "scripts/ci-gate-shellcheck.sh", cwd=r, env={**env, "BAD": bad, "EXTRA": extra}, check=False)
+                self.assertEqual(p.returncode, rc, p.stdout + p.stderr)
+                self.assertEqual(p.stdout.count("checked:"), p.stdout.count("--extended-analysis=false"), p.stdout)
+                runs = [line.split(" -- ")[1].split() for line in p.stdout.split("\n") if line.startswith("checked:")]
+                return sorted(f[6:-3] for run in runs for f in run)
 
-            out = lint("README.md", "fleet/lib.sh", "fleet/gone.sh", "fleet/guard/test_all.sh", "x/fleet/fleet")
-            linted = [f for line in out.split("\n") if line.startswith("checked:") for f in line.split(" -- ")[1].split()]
-            self.assertEqual(sorted(linted), ["fleet/guard/test_all.sh", "fleet/lib.sh"])
-            for none in ((), ("README.md", "fleet/guard/test_guard.py")):
-                self.assertNotIn("checked", lint(*none))
+            self.assertEqual(lint("README.md", "fleet/a.sh", "x/fleet/e.sh"), ["a", "ab", "b", "d"])
+            self.assertEqual(lint("fleet/ab.sh"), ["ab"])
+            lint("fleet/ab.sh", bad="fleet/ab.sh", rc=3)
+            self.assertEqual(lint("fleet/empty.sh"), ["empty"])
+            lint("fleet/a.sh", extra="fleet/unread.sh", rc=2)
+            self.assertEqual(lint("fleet/gone.sh"), ["f"])
+            for none in ((), ("README.md", "fleet/test_a.py")):
+                self.assertEqual(lint(*none), [])
+            for bad in ("a", "ab", "b", "d"):
+                lint("fleet/a.sh", bad=f"fleet/{bad}.sh", rc=3)
 
     def test_a_rerun_by_hand_lists_the_changed_files_itself(self):
         """The rerun command a failed check prints runs with no list from the gate: each script
         that reads one takes the worktree's own changes, uncommitted ones too. A list that
         cannot be made or read fails, never passes as "nothing changed"."""
         root = HERE.parent
-        scripts = {"ci-gate-shellcheck.sh": (), "ci-gate-guard.sh": ("--fast",), "ci-gate-shards.sh": ()}
+        scripts = {"ci-gate-shellcheck.sh": (), "ci-gate-guard.sh": ("--fast",), "ci-gate-shards.sh": (), "ci-gate-browser.sh": ()}
         for f in (root / "scripts").glob("ci-gate-*.sh"):
             if "$CI_GATE_CHANGED_FILE" in f.read_text() and f.name != "ci-gate-changed.sh":
-                self.assertIn(f.name, scripts)
+                self.assertIn(f.name, {*scripts, "ci-gate-docs.sh"})  # CI alone runs that one, with a list
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
             env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "TMPDIR": tmp}
@@ -1432,22 +1641,30 @@ class Harness(unittest.TestCase):
             (r / "fleet/guard/test_guard.py").write_text("print('REACHED')\n")
             (r / "fleet/guard/test_agent_card.py").write_text("")
             (r / "fleet/lib.sh").write_text("a\n")
+            (r / "fleet/voices.sh").write_text("a\n")  # the browser suites read this one, not lib.sh
             (r / "scripts/shellcheck.sh").write_text('echo "REACHED $*"\n')
             (r / "scripts/split-fleet-suite.sh").write_text("grep -qx fleet/lib.sh && echo '[\"x\"]' || echo '[]'\n")
             (r / "Makefile").write_text("shell-files:\n\t@echo fleet/lib.sh\ntest-fleet:\n\t@echo REACHED\n")
             (r / "ci-gate.toml").write_text('base = "main"\n')
+            (t / "bin").mkdir()
+            (t / "bin/uv").write_text("#!/bin/sh\necho REACHED\n")
+            (t / "bin/uv").chmod(0o755)
+            env["PATH"] = f"{t / 'bin'}:{env['PATH']}"
             for a in (["init", "-qb", "main"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]):
                 sh("git", *a, cwd=r, env=env)
             for name, args in scripts.items():
                 run = ["bash", f"scripts/{name}", *args]
-                (r / "fleet/lib.sh").write_text("a\n")
+                for f in ("lib.sh", "voices.sh"):
+                    (r / "fleet" / f).write_text("a\n")
                 p = sh(*run, cwd=r, env=env)
                 self.assertNotIn("REACHED", p.stdout, name)
-                (r / "fleet/lib.sh").write_text("changed, not committed\n")
+                for f in ("lib.sh", "voices.sh"):
+                    (r / "fleet" / f).write_text("changed, not committed\n")
                 p = sh(*run, cwd=r, env=env)
                 self.assertIn("REACHED", p.stdout, name)
-                p = sh(*run, cwd=r, env={**env, "CI_GATE_CHANGED_FILE": str(t / "gone")}, check=False)
-                self.assertEqual((p.returncode, "REACHED" in p.stdout), (2, False), name)
+                for unread in (t / "gone", t):  # no such file, and a folder
+                    p = sh(*run, cwd=r, env={**env, "CI_GATE_CHANGED_FILE": str(unread)}, check=False)
+                    self.assertEqual((p.returncode, "REACHED" in p.stdout), (2, False), name)
                 p = sh(*run, cwd=r, env={**env, "GIT_DIR": str(t / "no-repo")}, check=False)
                 self.assertNotEqual(p.returncode, 0, name)
             self.assertEqual(list(t.glob("tmp.*")), [])
@@ -1740,9 +1957,12 @@ MUTANTS = [
     ("no warning after a red full run", "    if red:\n", "    if False:\n"),
     ("a warning for every red", ' and r["id"] in lesser]', "]"),
     ("no warning for a cheaper command", ' or r["rerun"] != c["run"]}', "}"),
-    ("make's variables passed on", '"ENV", *MAKE_ENV)', '"ENV")'),
+    ("make's variables passed on", '"ENV", *MAKE_ENV, *of_git)', '"ENV", *of_git)'),
     ("fast at once", "    jobs = 1 if full else JOBS", "    jobs = 1"),
     ("full in turn", "    jobs = 1 if full else JOBS", "    jobs = JOBS"),
+    ("CI alone runs here", '    if check.get("full") is False:', "    if False:"),
+    ("git's variables passed on", "*MAKE_ENV, *of_git)", "*MAKE_ENV)"),
+    ("full typo", '        if "full" in c and (', '        if False and ('),
     ("fast typo", '        if "fast" in c and c["fast"] is not False and', '        if False and'),
     ("requires", "    if missing:\n        msg", "    if False:\n        msg"),
     ("keep repo hook", "and not is_ours(target):\n        # Never moved", "and False:\n        # Never moved"),
@@ -1752,7 +1972,7 @@ MUTANTS = [
     ("doctor gone gate", "    if not gate or not Path(gate).is_file():", "    if not gate:"),
     ("doctor whole file", "    if text != hook_text(gate):", "    if False:"),
     ("SIGPIPE at its default", "trap '' PIPE; exec", "exec"),
-    ("env strip", 'if k not in ("BASH_ENV", "ENV", *MAKE_ENV)}', "if k not in MAKE_ENV}"),
+    ("env strip", 'if k not in ("BASH_ENV", "ENV", *MAKE_ENV, *of_git)}', "if k not in (*MAKE_ENV, *of_git)}"),
     ("changed list", 'changed_file.write_text("".join(f + "\\n" for f in changed)',
      'changed_file.write_text("".join(f + "\\n" for f in changed if (top / f).exists())'),
     ("key deletions", '"\\n".join(files), "\\n".join(gone)):', '"\\n".join(files)):'),
@@ -1806,6 +2026,8 @@ def run_suite(text):
     d = Path(tempfile.mkdtemp(prefix="ci-gate-mut."))
     try:
         (d / "ci_gate.py").write_text(text, encoding="utf-8")
+        for beside in ("applog.py", "fleet_version.py"):
+            shutil.copy(HERE / beside, d)
         return subprocess.run([sys.executable, "-I", __file__, "--failfast"], env={**os.environ, "CI_GATE_SRC": str(d / "ci_gate.py"),
                               "CI_GATE_MUTATING": "1"}, capture_output=True, text=True, timeout=900)
     finally:

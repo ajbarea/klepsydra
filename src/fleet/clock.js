@@ -4,9 +4,12 @@
 // Streams mockup (docs/mockups/2026-12-01-water-clock/streams); fed a fleet
 // day by day.js. One rAF loop, only while the clock shows, the page is
 // visible and motion is allowed; reduced motion gets one still frame.
-import { OVERLAYS } from "./dom.js";
+import { focusLost, OVERLAYS } from "./dom.js";
+import { keyFor, keyRow, typingIn } from "./keys.js";
+import { setTip } from "./tips.js";
 import { resting } from "./rest.js";
-import { axisSize, CANAL, edgeTag, GAP_H, gateSize, mostOf, SIZES, shareRoom, streamsDensity } from "./calm.js";
+import { axisLabels, axisSize, busyTimes, CANAL, edgeTag, emptyParts, endWord, GAP_H, gateSize, LEAST_WORDS, lineSeat, mostOf, SIZES, shareRoom, streamsDensity } from "./calm.js";
+import { HARNESS_NAME } from "./chips.js";
 import { fold, goneStill, jobSpend, lockAt, lockWords, needsYou, runsEdge, shipped, spanLabel, spendTotal } from "./day.js";
 import { wheelIntent, zoomFactor } from "./gesture.js";
 import { holderAt, orchestratorDay } from "./orch.js";
@@ -26,12 +29,14 @@ const MARK = {
  * the day as it stood at epoch second `t` (null: now). `log` is createLog's.
  *
  * It is calm (#1016): the streams take the window, `controls` holds the range
- * and Details, and `density()` says the wall's saved density, which sizes the
+ * and Details, `onDensity` hears that the streams changed size, and `density()` says the streams' saved density, which sizes the
  * rows (calm.js). In the app `controls` sits in the page's bar and the rows
  * share the window. The phone wall has it over the streams, scrolls the page
  * where they need more, and says on a tap what a pointer's card does.
+ * `keyTaken(e)` says a key press belongs to a panel open beside the clock, and
+ * `onEscape` hears that what Escape does here changed (`escapeHeld`).
  */
-export function createClock({ root, log, controls, onAnswer = null, onReplay = () => {}, density = () => "auto" }) {
+export function createClock({ root, log, controls, onAnswer = null, onReplay = () => {}, density = () => "auto", onDensity = () => {}, keyTaken = () => false, onEscape = () => {} }) {
 let replaying = false;
 let started = false;
 
@@ -56,7 +61,7 @@ const isLight = () => document.documentElement.dataset.scheme === "light";
 let light = isLight();
 const tone = (accent) => (light ? accentLight(accent) : accent);
 const reduceMQ = matchMedia("(prefers-reduced-motion: reduce)");
-// The phone wall draws Today's controls TOUCH px tall under this query (wall.css has the
+// The phone wall draws the Timeline's controls TOUCH px tall under this query (wall.css has the
 // same one): the rows make room for them exactly where they are drawn that tall.
 const touchMQ = matchMedia("(max-width: 600px), (pointer: coarse)");
 const TOUCH = 44;
@@ -260,6 +265,7 @@ function build(d) {
   S.rivers.sort((a, b) => tier(a) - tier(b) || b.segs[b.segs.length - 1].start - a.segs[a.segs.length - 1].start);
   // Pinned above every tier: one orchestrator at a time, so one row (none on a day without one).
   const orch = orchRiver(orchs, end);
+  for (const r of S.rivers) r.busy = busyTimes(r.segs, r.ship);
   if (orch) {
     for (const m of orch.members) byId.set(m.id, orch);
     S.rivers.unshift(orch);
@@ -310,11 +316,12 @@ function build(d) {
   for (const [, dd] of pts) { c += dd; maxN = Math.max(maxN, c); }
   const famCount = { api: 0, agy: 0, copilot: 0 };
   runs.forEach((r) => famCount[r.fam]++);
+  const runShips = runs.flatMap((r) => r.ship).sort((a, b) => a.at - b.at);
   S.headless = {
     key: "h", kind: "headless", name: "Headless runs", runs, lanes, maxN, famCount,
     // Unread, the API jobs are unknown, never none (klepsydra#894).
     jobsRead: d.jobsRead !== false, apiUsd: spendTotal(runs.map((r) => r.job)),
-    accent: HEADLESS_ACC, ship: runs.flatMap((r) => r.ship).sort((a, b) => a.at - b.at),
+    accent: HEADLESS_ACC, ship: runShips, busy: busyTimes(runs.flatMap((r) => r.segs), runShips),
   };
 
   // the heavy lock
@@ -360,6 +367,7 @@ const stage = $("#wc-stage"), plot = $("#wc-plot"), glc = $("#wc-gl"), ovc = $("
 const scroller = $("#wc-scroll"), band = $("#wc-band");
 let L = {};
 const NAME_W = 110; // px a row's name keeps from its own tag
+const FOLD_W = 100; // px "Fold runs" takes at the start of the headless row
 const LEAST_BAND = 80; // px of streams that show under the pinned rows, however low the window
 /** Where `row` is drawn now: band rows move with the band's scroll. */
 function vy(row) { return row.pin ? row.y : row.y - S.scroll; }
@@ -406,23 +414,35 @@ const queuedNow = () => lockAt(S.gate, S.win.end).queued;
 function layout(trimmed = false, trim = 0) {
   const W = frameIn();
   glide = null;
+  squeeze(1);
   const others = S.rivers.filter((r) => !r.orch), ended = others.filter((r) => stateNow(r) === "ended").length;
   const least = leastRow();
+  const wore = S.density;
   S.density = streamsDensity(density(), S.density, calmRoom(), { orch: S.rivers.some((r) => r.orch), open: others.length - ended, ended, queued: queuedNow() }, least);
   root.dataset.density = S.density;
+  if (S.density !== wore) {
+    onDensity();
+    if (S.pinned) detail(); // it says what the rows of this size do not, and its height comes out of their room
+  }
   const size = SIZES[S.density];
   // The strip along a row's top, for its name; the water has the rest.
   const strip = size.strip;
-  const labelW = 56, plotW = Math.max(120, W - labelW);
+  // Compact is one line a stream: the names in a column beside the faces. A finger's rows are tall enough for both
+  // lines and a phone has no width for a column, so there the words keep to the strip.
+  const lines = S.density === "compact" && !least;
+  root.classList.toggle("is-lines", lines);
+  const labelW = lines ? size.names : 56, plotW = Math.max(120, W - labelW);
   const rows = [];
   const add = (r) => { rows.push(r); return r; };
   /** A row of `kind`'s size, which may shrink to its least and grow to its most. */
   const sized = (kind, r) => {
     const h = Math.max(size[kind][0], least);
-    return add({ ...r, strip, h, min: Math.max(size[kind][1], least), max: mostOf(kind, h) });
+    // One line high, a row has all its height for water: seatLines gives a live one its strip while its water leaves no room beside it.
+    return add({ ...r, strip: lines && kind !== "orchestrator" ? 0 : strip, h, min: Math.max(size[kind][1], least), max: mostOf(kind, h, S.density) });
   };
   add({ kind: "axis", h: axisSize(least), pin: true });
-  add({ kind: "gate", ref: S.gate, key: "g", h: gateSize(strip, queuedNow(), least), strip, mode: 2, pin: true });
+  const gateStrip = lines && S.gate.known ? 0 : strip; // it has words only for a gap in the record
+  add({ kind: "gate", ref: S.gate, key: "g", h: gateSize(gateStrip, queuedNow(), least), strip: gateStrip, mode: 2, pin: true });
   const orch = S.rivers.find((r) => r.orch);
   if (orch) sized("orchestrator", { kind: "river", ref: orch, key: orch.key, mode: 0, pin: true });
   add({ kind: "gap", h: GAP_H, pin: true });
@@ -430,12 +450,16 @@ function layout(trimmed = false, trim = 0) {
   for (const r of S.rivers) if (!r.orch) sized(stateNow(r) === "ended" ? "still" : "river", { kind: "river", ref: r, key: r.key, mode: 0 });
   if (S.expanded) {
     add({ kind: "gap", h: 6 });
-    // A lane has no label: each kind's first one leaves a strip for its name.
-    for (const l of S.headless.lanes) add({ kind: "lane", ref: l, key: l.key, strip: l.first ? strip : 0, h: 15 + (l.first ? strip : 0), mode: 3 });
+    // A lane has no label: each kind's first one leaves a strip for its name, where the names have no column.
+    for (const l of S.headless.lanes) {
+      const over = l.first && !lines ? strip : 0;
+      add({ kind: "lane", ref: l, key: l.key, strip: over, h: 15 + over, mode: 3 });
+    }
   }
   sized("headless", { kind: "headless", ref: S.headless, key: "h", mode: 1 });
   add({ kind: "gap", h: GAP_H });
-  const room = roomFor() - trim;
+  const none = $("#wc-no-rivers"), words = none.offsetHeight; // a day with no stream says so under its rows
+  const room = roomFor() - trim - words;
   shareRoom(rows, room);
   let y = 0;
   for (const r of rows) { r.y = y; y += r.h; }
@@ -445,31 +469,35 @@ function layout(trimmed = false, trim = 0) {
   const pinH = rows.filter((r) => r.pin).reduce((a, r) => a + r.h, 0);
   // What shows: all of it, as the phone's page scrolls; in the app the window's share, over which the band scrolls.
   const VH = served ? y : Math.min(y, Math.max(room, pinH + LEAST_BAND));
-  L = { W, labelW, plotW, H: y, VH, pinH, rows, texRows: tex, base: size.base };
+  // Compact never stretches: the room it leaves stays at the foot, on the streams' own ground, and a card may stand in it.
+  // So does a day with no stream at either size, for a card over its words; a phone has a sheet for that, and more of the page to come.
+  const free = words ? !served : S.density === "compact";
+  const foot = words + (free ? Math.max(VH, room) : VH);
+  L = { W, labelW, plotW, H: y, foot, pinH, rows, texRows: tex, base: size.base, strip, lines, none: words ? none : null };
   S.rows = rows;
 
-  stage.style.height = VH + "px";
+  stage.style.height = foot + "px";
   const dpr = Math.min(2, devicePixelRatio || 1);
   L.dpr = dpr;
   for (const c of [unc, glc, ovc]) {
-    c.style.left = labelW + "px"; c.style.width = plotW + "px"; c.style.height = VH + "px";
-    c.width = Math.round(plotW * dpr); c.height = Math.round(VH * dpr);
+    c.style.left = labelW + "px"; c.style.width = plotW + "px";
+    c.width = Math.round(plotW * dpr);
   }
-  plot.style.left = labelW + "px"; plot.style.width = plotW + "px"; plot.style.height = VH + "px";
-  $("#wc-cross").style.height = VH + "px";
-  scroller.style.top = pinH + "px"; scroller.style.height = (VH - pinH) + "px";
+  plot.style.left = labelW + "px"; plot.style.width = plotW + "px";
+  scroller.style.top = pinH + "px";
+  reach(VH);
   scroller.classList.toggle("is-scrolling", y > VH);
   band.style.height = (y - pinH) + "px";
   // Anything the measure missed (a sibling under the clock) shows as page scroll: take it
   // from the rows once.
   if (!served && !trimmed) {
     const over = document.scrollingElement.scrollHeight - innerHeight;
-    if (over > 0 && VH > pinH + LEAST_BAND) { layout(true, over); return; }
+    if (over > 0 && foot > pinH + LEAST_BAND) { layout(true, over); return; }
   }
   S.scroll = scroller.scrollTop;
   if (perf) window.__clockRunLabels = () => S.headless.runs.map(runLabel);
   if (perf) window.__clockAskTags = new Map();
-  if (perf) window.__clockLayout = { pinH, VH, H: y, labelW, plotW, strip, density: S.density, rows: rows.map((r) => ({ kind: r.kind, key: r.key, y: r.y, h: r.h })), xs: () => xOf(S.win.start) };
+  if (perf) window.__clockLayout = { pinH, VH, H: y, foot, labelW, plotW, density: S.density, rows: rows.map((r) => ({ kind: r.kind, key: r.key, y: r.y, h: r.h, get strip() { return r.strip; } })), xs: () => xOf(S.win.start) };
   buildSide();
   fitWords();
   if (served) roomUnder(); // a phone turned with its sheet open has another sheet
@@ -480,11 +508,31 @@ function layout(trimmed = false, trim = 0) {
 // density or a session's end is seen to move the same streams: one short move
 // (Heer and Robertson 2007), none under reduced motion or a resize.
 const GLIDE_MS = 420;
-let glide = null; // { from, moves } while rows are on their way
+let drawn = 1; // how much wider than its own width the plot is drawn now
+let glide = null; // { from, moves, wide, tall, rest, floor } while rows are on their way
+/** Where the rows end now: the plot's lines end there, and an empty day's words follow. */
+function endAt(y) {
+  L.floor = y;
+  if (L.none) L.none.style.top = y + "px";
+}
+/** The plot `h` px tall: its canvases, the band that scrolls in it, and its lines. */
+function reach(h) {
+  L.VH = h;
+  endAt(h);
+  for (const c of [unc, glc, ovc]) { c.style.height = h + "px"; c.height = Math.round(h * L.dpr); }
+  plot.style.height = $("#wc-cross").style.height = h + "px";
+  scroller.style.height = (h - L.pinH) + "px";
+}
+/** The plot drawn `k` times as wide, from now's end: a change of the names' column is a move of it, not a jump. */
+function squeeze(k) {
+  drawn = k;
+  for (const c of [unc, glc, ovc]) c.style.scale = k === 1 ? "" : `${k} 1`;
+}
 /** Make `change` (which lays the rows out again), each row gliding from where it was. */
 function glideTo(change) {
-  const still = !L.rows || reduceMQ.matches || resting() || root.hidden;
+  const still = !L.rows || reduceMQ.matches || idle() || root.hidden;
   const top = stage.getBoundingClientRect().top;
+  const plotWas = L.plotW * drawn, stood = drawn === 1 ? L.labelW : null, tallWas = L.VH, floorWas = L.floor;
   const was = still ? null : new Map(L.rows.filter((r) => r.key).map((r) => [r.key, { y: vy(r), h: r.h }]));
   change();
   if (glide) for (const m of glide.moves) { m.row.y = m.y1; m.row.h = m.h1; } // a glide inside this one: from the first place, to the last
@@ -498,8 +546,12 @@ function glideTo(change) {
     const y0 = w.y + up + (row.pin ? 0 : S.scroll);
     if (Math.abs(y0 - row.y) > 1 || Math.abs(w.h - row.h) > 1) moves.push({ row, y0, h0: w.h, y1: row.y, h1: row.h });
   }
-  if (!moves.length) return;
-  glide = { from: performance.now(), moves };
+  const wide = stood === L.labelW ? 1 : plotWas / L.plotW;
+  if (!moves.length && wide === 1) return;
+  // Rows on their way up to a lower plot are cut at its foot: it keeps its height, as far as the ground goes, till they are there.
+  const rest = L.VH, tall = Math.max(rest, Math.min(tallWas, L.foot));
+  if (tall > rest) reach(tall);
+  glide = { from: performance.now(), moves, wide, tall, rest, floor: Math.min(floorWas, L.VH) };
   glideStep(glide.from);
 }
 /** The rows' places at `ts` (the page's clock, ms): one step of the glide, over in time however slow the frames. */
@@ -509,10 +561,13 @@ function glideStep(ts) {
     m.row.y = m.y0 + (m.y1 - m.y0) * e;
     m.row.h = m.h0 + (m.h1 - m.h0) * e;
   }
+  if (glide.wide !== 1) squeeze(glide.wide + (1 - glide.wide) * e);
+  endAt(glide.floor + (glide.rest - glide.floor) * e);
   for (const put of seats) put();
   followCard();
   S.dirtyOv = true;
   if (k < 1) return;
+  if (glide.tall > glide.rest) reach(glide.rest);
   glide = null;
   rehover(); // another stream may have come to rest under a still pointer
 }
@@ -588,7 +643,7 @@ function keepFocus(rebuild) {
   const key = held?.dataset.focus, next = held?.dataset.focusNext;
   rebuild();
   if (key) queueMicrotask(() => {
-    if (root.contains(document.activeElement)) return;
+    if (!focusLost()) return; // still here, or handed on meanwhile, as to a new block's row in Needs you
     const find = (k) => k && root.querySelector(`[data-focus="${CSS.escape(k)}"]`);
     // Last, the timeline: a pinned river may have aged out with its Unpin.
     (find(key) || find(next) || find("plot"))?.focus({ preventScroll: true });
@@ -625,9 +680,8 @@ function fillSide() {
       s.setAttribute("aria-label", `Heavy test lock: ${word}, ${detail}`);
       s.dataset.focus = "src:g";
       wireCard(s, row);
-      row.words = t;
       // The water shows the queue; only a gap in the record speaks.
-      if (!S.gate.known) tag(row, { word, tone: "unknown" }, detail);
+      speak(row, s, t, "", S.gate.known ? null : { word, tone: "unknown", detail });
     } else if (row.kind === "river" || row.kind === "headless") {
       const r = row.ref;
       const s = viewButton("src");
@@ -662,15 +716,13 @@ function fillSide() {
         sideEls.push(more);
         if (!legendOpen) seat(() => { more.style.top = `${row.y - L.pinH}px`; });
       }
-      const task = row.kind === "headless" ? "" : calmTask(r);
-      if (task) t.append(el("span", "sub", task));
       s.append(t);
-      s.setAttribute("aria-label", rowWords(row));
+      const says = saysOf(row);
+      s.setAttribute("aria-label", rowWords(row, says));
       s.addEventListener("click", () => pin(S.pinned === r.key ? null : r.key));
       place(s, row);
       wireCard(s, row);
-      tagFor(row);
-      row.words = t;
+      speak(row, s, t, row.kind === "headless" ? "" : calmTask(r), says);
     } else if (row.kind === "lane" && row.ref.first) {
       const s = el("div", "src is-lane", { api: `API jobs (${row.ref.count})`, agy: `agy runs (${row.ref.count})`, copilot: `Copilot runs (${row.ref.count})` }[row.ref.fam]);
       place(s, row);
@@ -692,32 +744,78 @@ function place(e, row) {
   else band.append(e);
   sideEls.push(e);
 }
-/** The quiet words beside a row's name: the orchestrator's role, and with room for it what a live session is on. */
+/** What a stream's session is on now. */
+const taskOf = (r) => (r.orch ? r.members.find((m) => m.id === r.current)?.title : r.title);
+/** The quiet words beside a row's name: the orchestrator's role, and what its session is on; Comfortable leaves that out for a finished one. */
 function calmTask(r) {
   const shown = (x) => (x.orch ? x.holder : x.name);
-  const twin = S.rivers.some((x) => x !== r && shown(x) === shown(r)); // two streams of one name need their work to tell them apart
-  const task = twin || (S.density === "comfortable" && LIVE.has(stateNow(r))) ? (r.orch ? r.members.find((m) => m.id === r.current)?.title : r.title) : null;
+  const twin = () => S.rivers.some((x) => x !== r && shown(x) === shown(r)); // two streams of one name need their work to tell them apart
+  const task = S.density === "compact" || LIVE.has(stateNow(r)) || twin() ? taskOf(r) : null;
   return [r.orch ? "orchestrator" : null, task].filter(Boolean).join(", ");
 }
-/** A row in words, for a reader who cannot see the water: who, on what, in what state and for how long. */
-function rowWords(row) {
+/** A row in words, for a reader who cannot see the water: who, on what, in what state and for how long. Compact writes `says` on the row itself, so its name holds the very words (WCAG 2.5.3). */
+function rowWords(row, says) {
   const r = row.ref;
   if (row.kind === "headless") {
     const edge = runsEdge(runsLive());
-    return [r.name, `${r.runs.length} today`, edge && `running: ${edge.strong}, ${edge.detail}`, r.jobsRead ? null : "API jobs not read"].filter(Boolean).join(", ");
+    return [r.name, `${r.runs.length} today`, edge && `running${S.density === "compact" ? "" : ":"} ${edge.strong}, ${edge.detail}`, r.jobsRead ? null : "API jobs not read"].filter(Boolean).join(", ");
   }
   const { state, since } = nowState(r);
-  return [r.orch ? `${r.holder}, orchestrator` : r.name, r.orch ? null : r.title, `${WORD[state].toLowerCase()} ${ageWords(state, S.win.end - since)}`].filter(Boolean).join(", ");
+  const age = `${WORD[state].toLowerCase()} ${ageWords(state, S.win.end - since)}`;
+  if (S.density !== "compact") return [r.orch ? `${r.holder}, orchestrator` : r.name, r.orch ? null : r.title, age].filter(Boolean).join(", ");
+  return [r.orch ? r.holder : r.name, calmTask(r), `${says.word} ${says.detail}`, state === "ended" && says.word !== WORD.ended ? age : null].filter(Boolean).join(", ");
 }
 const ageWords = (state, age) => (state === "ended" || state === "done" ? `${dur(age)} ago` : `for ${dur(age)}`);
-const runsLive = () => S.headless.runs.filter((r) => r.span[1] >= S.win.end - 1 && LIVE.has(r.lastState));
-/** A small tag at the now edge, in the row's name strip: `t` is calm.js's word and tone, `detail` its time or count. */
-function tag(row, t, detail) {
-  const e = el("div", `edge is-${t.tone}`);
+const runsLive = () => S.headless.runs.filter(laneLive);
+/** What a row says of its state, as { word, tone, detail }, or null: a live stream's own, how a finished one ended in Compact, a gap in the record. */
+function saysOf(row) {
+  if (row.kind === "headless") {
+    if (!S.headless.jobsRead) return { word: "API jobs", tone: "unknown", detail: "not read" };
+    const edge = S.expanded ? null : runsEdge(runsLive()); // unfolded, each run has its own words
+    return edge && { word: "Running", tone: "quiet", detail: `${edge.strong}, ${edge.detail}` };
+  }
+  const { state, since } = nowState(row.ref), age = S.win.end - since;
+  const live = edgeTag(state, age);
+  if (live) return { ...live, detail: dur(age) };
+  return S.density === "compact" ? endOf(row.ref) : null;
+}
+/** How a stream that is over ended, or that it reported done, and how long ago. */
+function endOf(r) {
+  const { state, since } = nowState(r), it = r.members.find((m) => m.id === r.current); // a river holds the sessions before this one too
+  const segs = it?.segments ?? r.segs, ship = it?.events.filter((e) => SHIPPED.has(e.kind)) ?? r.ship;
+  const end = state === "ended" ? endWord(segs.findLast((s) => s.state !== "ended")?.state, ship, worked({ segs })) : { word: WORD[state], tone: "done" };
+  return { ...end, detail: `${dur(S.win.end - (end.at ?? since))} ago` };
+}
+/** `t`, a row's word on its state, drawn: its icon, its word and its time or count. */
+function saysEl(t) {
+  const e = el("span", `says is-${t.tone}`);
   const icon = { needs: ICON.needs, error: ICON.error, queued: ICON.dam, unknown: ICON.dam }[t.tone];
   if (icon) e.insertAdjacentHTML("afterbegin", icon);
-  const w = el("span", "w", t.word), d = el("span", "d", detail);
-  e.append(w, d);
+  e.append(el("span", "w", t.word), el("span", "d", t.detail));
+  return e;
+}
+/** Write `row`'s words beside its name `t`, on its face's button `s`: Comfortable has what it says at the now edge, Compact right after the task, on the row's one line. */
+function speak(row, s, t, task, says) {
+  const words = task ? [el("span", "sub", task)] : [];
+  if (says && S.density === "compact") words.push(saysEl(says));
+  if (L.lines) {
+    if (!words.length) return;
+    const e = el("span", "line");
+    e.append(...words);
+    s.append(e);
+    row.line = { e, box: s, task: e.querySelector(".sub"), says: e.querySelector(".says") };
+    return;
+  }
+  t.append(...words);
+  row.words = t;
+  if (!says) return;
+  if (S.density === "compact") row.says = { e: words.at(-1) };
+  else tag(row, says);
+}
+/** A small tag at the now edge, in the row's name strip. */
+function tag(row, t) {
+  const e = saysEl(t), [w, d] = [".w", ".d"].map((c) => e.querySelector(c));
+  e.classList.add("edge");
   place(e, row);
   row.tagW = row.tagFull = e.offsetWidth + 14;
   row.tagWord = row.tagFull - (d.offsetLeft + d.offsetWidth - w.offsetLeft - w.offsetWidth);
@@ -741,6 +839,12 @@ const nowEdge = () => clamp(xOf(S.win.end), 0, L.plotW);
 const tagSpan = (row) => (row.tagW ? row.tagW + tagInset(row) : 0);
 /** The rows' words end before their tags and before the now line, however little of the window the streams have. */
 function fitWords() {
+  if (L.lines) { seatLines(); return; }
+  for (const { says } of L.rows) {
+    if (!says || says.full) continue;
+    const [w, d] = [".w", ".d"].map((c) => says.e.querySelector(c).getBoundingClientRect()), box = says.e.getBoundingClientRect();
+    Object.assign(says, { full: box.width, word: box.width - (d.right - w.right), name: says.e.parentElement.querySelector(".nm").scrollWidth });
+  }
   const moved = L.rows.filter((row) => {
     if (row.tag) seatTag(row);
     if (!row.words) return false;
@@ -748,23 +852,58 @@ function fitWords() {
     if (room === row.room) return false;
     row.room = room;
     row.words.style.setProperty("--room", `${room}px`);
+    if (row.says) { // on the name's own line: its word alone where the whole of it would not fit after the name, then nothing
+      const { e, full, word, name } = row.says, left = room - Math.min(name, room * .6) - 8;
+      e.classList.toggle("is-short", left < full);
+      e.hidden = left < word;
+    }
     return true;
   });
   // What a row's marks keep clear of: its name on the left, its tag on the right. Read after every write, so a drag lays the page out once a frame.
   for (const row of moved) row.nameW = row.words.offsetLeft + row.words.offsetWidth - L.labelW + 6;
 }
-/** What a row says at the now edge, if anything (calm.js). */
-function tagFor(row) {
-  const roomy = S.density === "comfortable";
-  if (row.kind === "headless") {
-    const edge = roomy && !S.expanded ? runsEdge(runsLive()) : null; // unfolded, each run has its own words
-    if (!S.headless.jobsRead) tag(row, { word: "API jobs", tone: "unknown" }, "not read");
-    else if (edge) tag(row, { word: "Running", tone: "quiet" }, `${edge.strong}, ${edge.detail}`);
-    return;
+/** Compact's words where the view stands now (calm.js `lineSeat`): in an empty part of the row, or in a strip over its water where none holds them (a finished stream's only if its task would go). */
+function seatLines() {
+  const lined = L.rows.filter((row) => row.line);
+  // Each line's whole width, read once and before any write, so the page is laid out once.
+  for (const { line } of lined) {
+    if (line.wide) continue;
+    line.wide = Math.ceil(line.e.getBoundingClientRect().width) + 1;
+    line.state = Math.ceil(line.says?.getBoundingClientRect().width ?? 0) + 1;
   }
-  const { state, since } = nowState(row.ref), age = S.win.end - since;
-  const t = edgeTag(state, age, roomy);
-  if (t) tag(row, t, dur(age));
+  const from = Math.max(0, xOf(S.win.start)) + 8, to = nowEdge() - 10;
+  for (const row of lined) {
+    const { e, box, task, wide, state } = row.line;
+    const start = row.kind === "headless" && S.expanded ? from + FOLD_W : from;
+    let parts = emptyParts((row.ref.busy ?? []).map(([a, b]) => [xOf(a), xOf(b)]), start, to);
+    let spot = lineSeat(parts, wide, state);
+    if (!row.pin) {
+      const live = row.kind === "river" && stateNow(row.ref) !== "ended";
+      const beside = live ? parts.some(([a, b]) => b - a >= Math.min(wide, LEAST_WORDS)) : spot && (spot.task || !task);
+      row.strip = beside ? 0 : L.strip;
+    }
+    if (row.strip) {
+      parts = emptyParts([], start, to);
+      spot = lineSeat(parts, wide, state);
+    }
+    row.span = spot && [spot.x, spot.x + spot.wide];
+    row.nameW = row.strip && spot ? row.span[1] + 6 : 0;
+    const at = `${spot?.x} ${spot?.wide} ${spot?.task} ${row.strip}`;
+    if (at === row.line.at) continue;
+    row.line.at = at;
+    box.classList.toggle("is-stripped", row.strip > 0);
+    e.hidden = !spot;
+    if (!spot) continue;
+    if (task) task.hidden = !spot.task;
+    e.style.translate = `${spot.x}px 0`;
+    e.style.maxWidth = spot.wide < wide ? `${spot.wide}px` : ""; // whole, it needs none, and the page no second layout
+  }
+}
+/** No dry bed under a row's words: a line through them would read as struck out. */
+function clearLine(row, { st, hw }) {
+  if (row.strip || !row.span) return;
+  const [a, b] = row.span;
+  for (let c = Math.max(0, Math.floor(a - 8)); c < Math.min(st.length, b + 8); c++) if (st[c] === ST.ended) st[c] = hw[c] = 0;
 }
 function nowState(r) {
   const last = r.segs[r.segs.length - 1];
@@ -862,6 +1001,7 @@ function eventDist(events, cols) {
 }
 
 function buildTextures() {
+  fitWords(); // every move of the view comes through here, and the water keeps clear of the words
   const cols = Math.max(1, Math.round(L.plotW)), rowsN = L.texRows;
   dataBuf = new Uint8Array(cols * rowsN * 4);
   mixBuf = new Uint8Array(cols * rowsN * 4);
@@ -876,6 +1016,7 @@ function buildTextures() {
       const s = sampleSegs(S.view.t1 - S.view.t0 > FOLD_SPAN_S ? r.folded : r.segs, cols, r.act);
       const ed = eventDist(r.ship.filter((e) => e.kind !== "commit"), cols);
       calmStub(s, r.segs);
+      clearLine(row, s);
       rowHW.set(row.key, s);
       for (let c = 0; c < cols; c++) put(T, c, s.st[c] | (r.coarse && (s.st[c] === ST.working || s.st[c] === ST.idle) ? 16 : 0), Math.round(clamp(s.hw[c], 0, 1) * 255), Math.round(ed[c]), Math.round(s.sp[c] * 255));
       // The orchestrator's row wears each holder's accent where it held the role.
@@ -933,6 +1074,7 @@ function buildTextures() {
         smooth(ch, st, Math.ceil(r / 2)); smooth(ch, st, Math.ceil(r / 2));
         for (let c = 0; c < cols; c++) cnt[c * K + k] = ch[c];
       }
+      clearLine(row, { st, hw });
       rowHW.set(row.key, { st, hw });
       for (let c = 0; c < cols; c++) {
         let n = 0; for (let k = 0; k < K; k++) n += cnt[c * K + k];
@@ -1360,7 +1502,6 @@ function tzOffset(t) {
 }
 function drawOverlay() {
   const ctx = ov, W = L.plotW;
-  fitWords();
   ctx.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
   ctx.clearRect(0, 0, W, L.VH);
   const { t0, t1 } = S.view, span = t1 - t0;
@@ -1369,9 +1510,9 @@ function drawOverlay() {
   const xs = xOf(S.win.start);
   if (xs > 0) {
     ctx.save();
-    ctx.fillStyle = see(inks.sunk, .7); ctx.fillRect(0, axis.h, xs, L.VH - axis.h);
+    ctx.fillStyle = see(inks.sunk, .7); ctx.fillRect(0, axis.h, xs, L.floor - axis.h);
     // The hatch's diagonals run a plot height to the right: kept inside the strip they shade.
-    ctx.beginPath(); ctx.rect(0, axis.h, xs, L.VH - axis.h); ctx.clip();
+    ctx.beginPath(); ctx.rect(0, axis.h, xs, L.floor - axis.h); ctx.clip();
     ctx.strokeStyle = see(inks.faint, .22); ctx.lineWidth = 1;
     for (let x = -L.VH; x < xs; x += 9) { ctx.beginPath(); ctx.moveTo(x, L.VH); ctx.lineTo(x + L.VH, axis.h); ctx.stroke(); }
     ctx.restore();
@@ -1388,19 +1529,18 @@ function drawOverlay() {
   ctx.font = `600 12px ${FONT}`;
   const nowW = ctx.measureText(nowLabel).width + 14, nowX = clamp(nx - nowW / 2, 2, W - nowW - 2);
   ctx.font = `500 12px ${FONT}`;
-  let lastDay = null;
+  const ticks = [];
   for (; tk <= t1; tk += step) {
     const x = Math.round(xOf(tk)) + .5;
-    const local = (tk + off) % 86400;
-    const midnight = local === 0;
-    ctx.strokeStyle = midnight ? see(inks.gold, .35) : see(inks.text, .07);
-    ctx.beginPath(); ctx.moveTo(x, axis.h - 6); ctx.lineTo(x, L.VH); ctx.stroke();
-    ctx.fillStyle = midnight ? inks.gold : inks.quiet;
-    const lbl = midnight ? fmtDay.format(new Date(tk * 1000)) : hm(tk);
-    const half = ctx.measureText(lbl).width / 2 + 4;
-    if (x > 24 && x + half < W && !(nowShows && x + half > nowX && x - half < nowX + nowW)) ctx.fillText(lbl, x, 21);
-    lastDay = midnight ? tk : lastDay;
+    const midnight = (tk + off) % 86400 === 0;
+    ticks.push({ x, midnight, time: hm(tk), day: fmtDay.format(new Date(tk * 1000)) });
+    ctx.strokeStyle = see(inks.text, midnight ? .2 : .07);
+    ctx.beginPath(); ctx.moveTo(x, axis.h - 6); ctx.lineTo(x, L.floor); ctx.stroke();
   }
+  // Midnight in the plain bright ink: the accent along the hours is now's alone.
+  const labels = axisLabels(ticks, W, nowShows ? { left: nowX, right: nowX + nowW } : null, (t) => ctx.measureText(t).width);
+  for (const l of labels) { ctx.fillStyle = l.midnight ? inks.text : inks.quiet; ctx.fillText(l.text, l.x, 21); }
+  if (perf) window.__clockAxis = { labels, now: nowShows ? [nowX, nowX + nowW] : null, ticks: ticks.length };
   ctx.strokeStyle = inks.line; ctx.beginPath(); ctx.moveTo(0, axis.h - .5); ctx.lineTo(W, axis.h - .5); ctx.stroke();
 
   for (const row of L.rows) {
@@ -1422,7 +1562,7 @@ function drawOverlay() {
   if (nowShows) {
     const x = Math.min(W - 1, Math.round(nx)) + .5;
     ctx.strokeStyle = inks.gold; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(x, axis.h - 2); ctx.lineTo(x, L.VH); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x, axis.h - 2); ctx.lineTo(x, L.floor); ctx.stroke();
     ctx.lineWidth = 1;
     ctx.font = `600 12px ${FONT}`;
     ctx.fillStyle = inks.gold; roundRect(ctx, nowX, 5, nowW, 21, 4); ctx.fill();
@@ -1525,9 +1665,11 @@ function drawDam(ctx, x, cy, half) {
 }
 /**
  * What a stretch shipped, on its water. `lid(x)` is the highest a mark may stand at `x`: over a row's name or
- * tag a flag stands lower, on the water, and never above its own row.
+ * tag a flag stands lower, on the water, and never above its own row, nor a diamond below its `foot`: in the `tall` px
+ * of water that a finished row's strip leaves it is a smaller one.
  */
-function drawShip(ctx, ship, cy, half, minGap, lid, foot) {
+function drawShip(ctx, ship, cy, half, minGap, lid, foot, tall) {
+  const gem = Math.min(6, tall / 2);
   const last = {};
   for (const e of ship) {
     const x = xOf(e.at);
@@ -1545,9 +1687,9 @@ function drawShip(ctx, ship, cy, half, minGap, lid, foot) {
       ctx.beginPath(); ctx.moveTo(x, cy); ctx.lineTo(x, y0 - 12); ctx.stroke();
       ctx.fillStyle = inks.gold; ctx.beginPath(); ctx.moveTo(x, y0 - 12); ctx.lineTo(x + 9, y0 - 9); ctx.lineTo(x, y0 - 6); ctx.fill();
     } else if (k === "pr_merge") {
-      const y0 = Math.max(cy - half - 8, lid(x) + 7);
+      const y0 = Math.min(Math.max(cy - half - 8, lid(x) + gem + 1), foot - gem);
       ctx.fillStyle = inks.gold; ctx.strokeStyle = inks.sunk; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(x, y0 - 6); ctx.lineTo(x + 5, y0); ctx.lineTo(x, y0 + 6); ctx.lineTo(x - 5, y0); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x, y0 - gem); ctx.lineTo(x + gem - 1, y0); ctx.lineTo(x, y0 + gem); ctx.lineTo(x - gem + 1, y0); ctx.closePath(); ctx.fill(); ctx.stroke();
     } else if (k === "ci_red") {
       const y0 = Math.min(cy + half + 8, foot - 5);
       ctx.strokeStyle = inks.red; ctx.lineWidth = 2.2; ctx.lineCap = "round";
@@ -1563,8 +1705,11 @@ function hwAt(key, x) {
   const c = clamp(Math.round(x), 0, s.hw.length - 1);
   return s.hw[c];
 }
+const NOTE_H = 36; // px of water that leave a tool's name room under it
 /** The highest a mark may stand at `x` in a row: under its name and its tag, else at the row's own top. */
 const lidOf = (row) => (x) => (x < (row.nameW ?? 0) || x > L.plotW - tagSpan(row) ? waterY(row) : row.y);
+/** How long an ask waited; for one older than the day's window, how long before it is not known. */
+const askLength = (s) => `${s.start <= S.win.start ? "over " : ""}${dur(s.end - s.start)}`;
 function drawRiver(ctx, row, r) {
   const cy = midY(row), H2 = waterH(row) / 2, W = L.plotW;
   const pinned = S.pinned === r.key, dim = litKey() && !pinned;
@@ -1577,7 +1722,9 @@ function drawRiver(ctx, row, r) {
     for (const rr of [4, 8]) { ctx.globalAlpha = (dim ? .45 : 1) * (rr === 4 ? .9 : .4); ctx.beginPath(); ctx.arc(sx, cy, rr, 0, 7); ctx.stroke(); }
     ctx.globalAlpha = dim ? .45 : 1; ctx.lineWidth = 1;
     ctx.setLineDash([2, 5]); ctx.strokeStyle = see(inks.faint, .25);
-    ctx.beginPath(); ctx.moveTo(0, cy + .5); ctx.lineTo(sx - 10, cy + .5); ctx.stroke(); ctx.setLineDash([]);
+    const from = !row.strip && row.span?.[0] < sx ? row.span[1] + 8 : 0; // after its words
+    if (from < sx - 10) { ctx.beginPath(); ctx.moveTo(from, cy + .5); ctx.lineTo(sx - 10, cy + .5); ctx.stroke(); }
+    ctx.setLineDash([]);
   }
   // dams at the end of each lock wait, with a thread up to the gate it backed up against
   for (const s of r.segs) {
@@ -1595,27 +1742,27 @@ function drawRiver(ctx, row, r) {
   }
   // tool notes when zoomed in enough to read them
   ctx.font = `500 11px ${FONT}`;
-  for (const s of r.segs) {
+  const noted = S.density !== "compact" || waterH(row) >= NOTE_H; // lower than that its foot is not clear of the water, and the card says it
+  if (noted) for (const s of r.segs) {
     if (s.state !== "tool_wait" || !s.note) continue;
     const xa = xOf(s.start), xb = xOf(s.end);
     if (xb - xa < 44 || xb < 0 || xa > W) continue;
     ctx.fillStyle = inks.dim; ctx.fillText(s.note, Math.max(2, xa + 3), row.y + row.h - 5);
   }
   const minGap = (S.view.t1 - S.view.t0) > 6 * 3600 ? 8 : 4;
-  drawShip(ctx, r.ship, cy, Math.max(4, hwAt(row.key, xOf(r.ship[0]?.at ?? 0)) * H2), minGap, lidOf(row), row.y + row.h);
+  drawShip(ctx, r.ship, cy, Math.max(4, hwAt(row.key, xOf(r.ship[0]?.at ?? 0)) * H2), minGap, lidOf(row), row.y + row.h, waterH(row));
   const tagLimit = Math.min(nowEdge(), W - tagSpan(row));
   const textY = row.y + L.base; // in the row's strip, on its name's own line
   // asks: tag each pool that waited on AJ
   ctx.font = `600 11.5px ${FONT}`; ctx.textAlign = "left";
   let lastTag = -1e9;
   const tags = [];
-  for (const s of r.segs) {
-    if (s.state !== "waiting_you") continue;
+  if (row.strip) for (const s of r.segs) { // with no strip its pool shows it, and its card says when and how long
+    if (s.state !== "waiting_you" || (S.density === "compact" && s === r.segs.at(-1))) continue; // the open one is on the line
     const xa = xOf(s.start), xb = xOf(s.end);
     if (xb < 0 || xa > W) continue;
     if (s.end - s.start < 240 && (S.view.t1 - S.view.t0) > 3 * 3600) continue;
-    // An ask older than the day's window: how long before it is not known.
-    const txt = `asked you, ${s.start <= S.win.start ? "over " : ""}${dur(s.end - s.start)}`;
+    const txt = `asked you, ${askLength(s)}`;
     const tw = ctx.measureText(txt).width;
     let x = clamp(xa, 2, W - tw - 4);
     // Beside the row's name, not under it, while that is still over the ask.
@@ -1676,20 +1823,33 @@ const JOB_END = { success: "done", stalled: "stalled", "credit-exhausted": "cred
 function apiCount(h) {
   return h.jobsRead ? `${h.famCount.api} API jobs` : "API jobs unknown";
 }
+/** Whether `run` ever worked: one there since before the window did so before it. */
+const worked = (run) => run.segs.some((s) => s.state === "working") || run.segs[0]?.start <= S.win.start;
+/** An agy or Copilot job is one turn: that over, it is done, as its card says, though the hook says its process ended only a minute later. */
+const turnOver = (run) => run.fam !== "api" && run.lastState === "idle" && worked(run);
+/** Whether `run`'s own lane says it runs now. */
+const laneLive = (run) => run.span[1] >= S.win.end - 1 && LIVE.has(run.lastState) && !turnOver(run);
+/** Whether `run` still runs: a job does until its end line, though its hook lane may idle between runs. */
+const runLive = (run) => laneLive(run) || run.job?.state === "running";
+/** How a run ended, or that it still runs; null when its log does not say. */
+function runResult(run) {
+  const j = run.job, live = runLive(run);
+  let end = live ? (run.lastState === "error" ? "error" : "running") : ENDED[run.endState];
+  // Its process went while it worked or waited (stopped at its time limit, a crash, done with work still out), or it never worked. The log cannot say which.
+  if (!j && !live && run.lastState === "ended" && (!end || (end === "done" && !worked(run)))) end = "ended";
+  if (j && !live) end = j.state === "unknown" ? "end unknown" : JOB_END[j.result] ?? (j.result ? j.result.replaceAll("_", " ") : null);
+  return end ?? null;
+}
+/** What ran it: "Antigravity", "Copilot", or "API job" for a Claude job on the API's credit. */
+const runEngine = (run) => (run.fam === "api" ? "API job" : HARNESS_NAME[run.fam]);
 /** A run's lane label: its job's name, then how it ended (or that it still runs), then its spend. */
 function runLabel(run) {
-  const j = run.job;
-  // A job runs until its end line, though its hook lane may idle between runs.
-  const live = (run.span[1] >= S.win.end - 1 && LIVE.has(run.lastState)) || j?.state === "running";
-  let end = live ? (run.lastState === "error" ? "error" : "running") : ENDED[run.endState];
-  if (j && !live) end = j.state === "unknown" ? "end unknown" : JOB_END[j.result] ?? (j.result ? j.result.replaceAll("_", " ") : null);
-  const spend = jobSpend(j, live);
-  return [run.title, end, spend].filter(Boolean).join(" \u00b7 ");
+  return [run.title, runResult(run), jobSpend(run.job, runLive(run))].filter(Boolean).join(" \u00b7 ");
 }
 function drawHeadless(ctx, row) {
   const H = S.headless, cy = midY(row), W = L.plotW;
   ctx.globalAlpha = litKey() && litKey() !== "h" ? .45 : 1;
-  drawShip(ctx, H.ship, cy, Math.max(6, waterH(row) * .3), (S.view.t1 - S.view.t0) > 6 * 3600 ? 6 : 3, lidOf(row), row.y + row.h);
+  drawShip(ctx, H.ship, cy, Math.max(6, waterH(row) * .3), (S.view.t1 - S.view.t0) > 6 * 3600 ? 6 : 3, lidOf(row), row.y + row.h, waterH(row));
   // threads from the queued share of the river up to the gate, one per release
   if (!S.expanded && S.pinned === "h") {
     ctx.strokeStyle = see(inks.gold, .10);
@@ -1744,14 +1904,14 @@ function fillHeader() {
     box.append(say);
     if (!replaying && onAnswer && a.jump?.enabled) {
       const btn = el("button", "answer", "Answer"); btn.type = "button"; btn.dataset.focus = "pool";
-      btn.title = `Open ${a.name}'s terminal`;
+      setTip(btn, `Open ${a.name}'s terminal`);
       const note = el("span", "answer-note");
       note.setAttribute("role", "status");
       btn.addEventListener("click", () => onAnswer(a.id, btn, note));
       box.append(btn, note);
     } else {
       const btn = viewButton("answer is-quiet", "Show"); btn.dataset.focus = "pool";
-      btn.title = a.rowKey === "h" ? "Pin the headless river" : `Pin ${a.name}'s river`;
+      setTip(btn, a.rowKey === "h" ? "Pin the headless river" : `Pin ${a.name}'s river`);
       btn.disabled = !a.rowKey;
       btn.addEventListener("click", () => a.rowKey && pin(a.rowKey));
       box.append(btn);
@@ -1844,6 +2004,7 @@ function pin(key, tapped = null) {
   S.pinned = key;
   S.tapped = key ? tapped : null;
   for (const b of root.querySelectorAll(".src[data-key]")) b.setAttribute("aria-pressed", String(b.dataset.key === key));
+  onEscape();
   // In the app the detail's height comes out of the rows; the phone wall's is a sheet over them.
   if (served) { detail(); roomUnder(); clearSheet(); } else glideTo(() => { detail(); layout(); });
   S.dirtyOv = true; kick();
@@ -1868,7 +2029,7 @@ function fillDetail() {
   box.style.setProperty("--acc", r.accent ? bothTones(r.accent) : "var(--band-gold)");
   if (r.portrait) { const i = el("img"); i.src = r.portrait; i.alt = ""; box.append(i); } else box.append(el("span"));
   const mid = el("div");
-  const x = viewButton("x", "✕"); x.title = "Unpin"; x.setAttribute("aria-label", served ? "Close" : "Unpin"); x.dataset.focus = "unpin";
+  const x = viewButton("x", "✕"); x.setAttribute("aria-label", served ? "Close" : "Unpin"); setTip(x, served ? "Close" : "Unpin"); x.dataset.focus = "unpin";
   x.dataset.focusNext = "src:" + S.pinned;
   x.addEventListener("click", () => pin(null));
   if (served) {
@@ -1893,12 +2054,19 @@ function fillDetail() {
   if (!served && r.kind !== "headless") {
     const { state, since } = nowState(r);
     mid.append(el("div", "nowline", `${WORD[state]} ${ageWords(state, S.win.end - since)}`));
+    if (S.density === "compact") addUnsaid(mid, r);
+  }
+  if (r.kind === "headless" && r.runs.length) {
+    const ul = el("ul", "runs"), last = r.runs.toReversed(); // the latest to start first
+    for (const u of last.slice(0, 6)) ul.append(el("li", null, `${u.title}, ${runEngine(u)}${runResult(u) ? `: ${runResult(u)}` : ""}`));
+    if (last.length > 6) ul.append(el("li", null, `and ${last.length - 6} more`));
+    mid.append(ul);
   }
   const bar = el("div", "spent");
   const keys = el("div", "keys");
   for (const k of ["working", "tool_wait", "lock_wait", "waiting_you", "error", "idle", "done"]) {
     if (!tot[k]) continue;
-    const i = el("i"); i.style.width = (tot[k] / liveT * 100) + "%"; i.style.background = STATE_COLOR[k]; i.title = `${WORD[k]}: ${dur(tot[k])}`;
+    const i = el("i"); i.style.width = (tot[k] / liveT * 100) + "%"; i.style.background = STATE_COLOR[k]; setTip(i, `${WORD[k]}: ${dur(tot[k])}`, { named: true }); // the words under the bar say it too
     bar.append(i);
     const kv = el("span"); kv.append(el("b", null, dur(tot[k])), document.createTextNode(" " + WORD[k].toLowerCase())); keys.append(kv);
   }
@@ -1940,10 +2108,10 @@ let card = null; // { key, x, by } while one is open; x is where it was hung, in
 let shutKey = null; // the row whose card Escape shut under the pointer: it stays shut until the pointer is elsewhere
 let shutFocus = null; // the same for the row the keyboard is on: until the focus moves
 const CARD_REACH = 130; // px along the row before the card follows
-const LABEL_X = -12; // hung from the faces, a card starts under the name
+const LABEL_X = -12; // hung from the faces, a card starts at the plot's edge: under the name, or in Compact under the row's words
 function openCard(row, t, x, by) {
   if (row?.key !== shutKey) shutKey = null;
-  // From its face, a pinned stream opens none: all of it and more stands under the rows.
+  // From its face, a pinned stream opens none: all of it and more stands under the rows (fillDetail).
   const none = !row?.key || (!shutKey && !tell(row, t));
   if (none && by === "pointer") { leaveCard(); return; }
   if (none || shutKey || (by !== "pointer" && S.pinned === row.key)) { tip.hidden = true; hang(null); return; }
@@ -1956,10 +2124,12 @@ function placeCard(row) {
   tip.hidden = !row.pin && (top + row.h <= L.pinH || top >= L.VH);
   if (tip.hidden) return;
   const tw = tip.offsetWidth, th = tip.offsetHeight;
-  let lx = L.labelW + card.x + 18; if (lx + tw > L.W - 8) lx = L.labelW + card.x - tw - 18;
+  let lx = L.labelW + card.x + 18;
+  // With no room on that side it opens to the other; one hung from the faces only moves over, or it would lie on them.
+  if (lx + tw > L.W - 8) lx = card.x === LABEL_X ? L.W - 8 - tw : L.labelW + card.x - tw - 18;
   const under = top + row.h;
   tip.style.left = Math.max(4, lx) + "px";
-  tip.style.top = (under + th <= L.VH ? under : Math.max(0, top - th)) + "px";
+  tip.style.top = (under + th <= L.foot ? under : Math.max(0, top - th)) + "px";
 }
 /** The open card goes with its row as the row glides or scrolls. */
 function followCard() {
@@ -1984,7 +2154,9 @@ function leaveCard() {
 function hang(next) {
   const flood = (c) => c?.key === "g";
   const turns = flood(card) !== flood(next);
+  const first = !card !== !next;
   card = next;
+  if (first) onEscape();
   if (turns) { S.dirtyOv = true; kick(); }
 }
 /** The card of whatever stream is under a still pointer now, unless the keyboard opened the one that shows: whether it did. */
@@ -2002,6 +2174,7 @@ function refreshCard() {
 }
 /** Open `row`'s card from its face, `s`. */
 function wireCard(s, row) {
+  s.dataset.ownCard = ""; // which says what its line cuts, so no tooltip over it (tips.js)
   s.addEventListener("pointerenter", (e) => { if (e.pointerType !== "touch") openCard(row, S.win.end, LABEL_X, "label"); });
   s.addEventListener("pointerleave", (e) => { if (!tip.contains(e.relatedTarget) && !plot.contains(e.relatedTarget)) leaveCard(); });
   s.addEventListener("focus", () => { if (!rebuilding && s.matches(":focus-visible")) { shutKey = shutFocus = null; openCard(row, S.win.end, LABEL_X, "focus"); } });
@@ -2025,7 +2198,7 @@ function tell(row, t, box = tip) {
   if (row?.kind === "river") {
     const r = row.ref, s = segAt(r.segs, Math.min(t, now - 1e-3));
     const { state, since, seg } = nowState(r);
-    const task = r.orch ? r.members.find((m) => m.id === r.current)?.title : r.title;
+    const task = taskOf(r);
     box.append(el("h4", null, r.orch ? r.holder : r.name));
     if (r.orch) box.append(el("div", null, "The orchestrator"));
     if (task) box.append(el("div", "on", task));
@@ -2033,6 +2206,7 @@ function tell(row, t, box = tip) {
     if (s === seg) {
       if (s.note && state !== "ended") box.append(el("div", null, s.note));
       addEvents(box, r.events, t);
+      if (S.density === "compact") addUnsaid(box, r);
       return true;
     }
     box.append(el("div", "then", `At ${hm(t)}`));
@@ -2058,8 +2232,9 @@ function tell(row, t, box = tip) {
     box.append(el("h4", null, run.title || run.name));
     const s = segAt(run.segs, t);
     if (s) { box.append(el("div", "st", WORD[s.state])); box.append(el("div", null, `${hm(s.start)} to ${hm(s.end)}, ${dur(s.end - s.start)}`)); }
-    box.append(el("div", null, `${run.name}, ${run.repo || "no repo"}; ran ${hm(run.span[0])} to ${hm(run.span[1])}`));
-    const live = run.span[1] >= now - 1 && LIVE.has(run.lastState);
+    box.append(el("div", null, `${runEngine(run)}, ${run.repo || "no repo"}; ran ${hm(run.span[0])} to ${hm(run.span[1])}`));
+    const live = runLive(run), result = runResult(run);
+    if (result && !live) box.append(el("div", null, `Result: ${result}`));
     if (run.job) box.append(el("div", null, `Spend: ${jobSpend(run.job, live) ?? "unknown"}`));
     addEvents(box, run.events, t);
     return true;
@@ -2072,7 +2247,7 @@ function tell(row, t, box = tip) {
     const parts = Object.entries(by).map(([k, v]) => `${v} ${WORD[k].toLowerCase()}`);
     if (parts.length) box.append(el("div", "st", parts.join(", ")));
     const ul = el("ul");
-    for (const [u, s] of live.slice(0, 7)) ul.append(el("li", null, `${u.title}: ${WORD[s.state].toLowerCase()}`));
+    for (const [u, s] of live.slice(0, 7)) ul.append(el("li", null, `${u.title}, ${runEngine(u)}: ${WORD[s.state].toLowerCase()}`));
     if (live.length > 7) ul.append(el("li", null, `and ${live.length - 7} more`));
     box.append(ul);
     const fc = S.headless.famCount;
@@ -2095,11 +2270,29 @@ function tell(row, t, box = tip) {
     } else box.append(el("div", "st", g.known ? "No run logged" : "No run logged yet: one shows once it ends"));
     box.append(el("div", null, queued ? `${queued} queued${g.known ? "" : " or running"}` : "Nobody queued"));
     if (g.peakAt) box.append(el("div", null, `Busiest at ${hm(g.peakAt)}: ${g.maxD} queued`));
-    box.append(el("div", null, "Heavy runs share a few slots. Each line in the flood is one run queued."));
+    box.append(el("div", null, "Tests and builds share a few slots. The gold bands down the page show when runs waited for one: the stronger the gold, the more runs waited. In the lock's own row, each line is one run waiting."));
     box.append(el("div", null, "Runs by agy and Copilot show without a name; a plain flock is not logged."));
     return true;
   }
   return false;
+}
+/** What a compact row shows but does not write, for the card of the stream as it stands now, so the keyboard and a finger reach it too: how it ended, each ask, each long tool call, who handed over; the latest first. */
+function addUnsaid(box, r) {
+  const { state, seg } = nowState(r), end = state === "ended" ? endOf(r) : null;
+  if (end && end.word !== WORD.ended) box.append(el("div", `st ${{ error: "err", red: "err", done: "done" }[end.tone] ?? ""}`, `${end.word} ${end.detail}`));
+  const past = (kind) => r.segs.filter((s) => s.state === kind && s !== seg).toReversed();
+  for (const [title, lines, most] of [
+    ["Asked you", past("waiting_you").map((s) => `${hm(s.start)}, ${askLength(s)}`), 6],
+    ["Handed over", (r.handovers ?? []).toReversed().map((h) => `${hm(h.at)}, ${h.from} to ${h.to}`), 3],
+    ["Long tool calls", past("tool_wait").filter((s) => s.note).map((s) => `${hm(s.start)}, ${s.note}, ${dur(s.end - s.start)}`), 4],
+  ]) {
+    if (!lines.length) continue;
+    box.append(el("div", "then", title));
+    const ul = el("ul");
+    for (const line of lines.slice(0, most)) ul.append(el("li", null, line));
+    if (lines.length > most) ul.append(el("li", null, `and ${lines.length - most} more`));
+    box.append(ul);
+  }
 }
 const stateClass = (state) => ({ waiting_you: "needs", error: "err", done: "done" })[state] ?? "";
 function addEvents(box, events, t) {
@@ -2243,33 +2436,37 @@ plot.addEventListener("pointerleave", (e) => {
   hover(null);
 });
 
-const held = new Set();
-const typing = (e) => e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]");
+const MOVES = new Set(["zoom-in", "zoom-out", "earlier", "later"]);
+const held = new Set(); // those whose key is down
+plot.setAttribute("aria-label", `Timeline. ${keyFor("zoom-in")} and ${keyFor("zoom-out")} zoom, as do Ctrl with the wheel and a pinch; ${keyFor("earlier")} and ${keyFor("later")} pan, drag to pan, click a river to pin it, Escape unpins, ${keyFor("whole-day")} shows the whole day.`);
 // Capture, so W A S D pan and zoom here before the wall reads A as its Agents key.
 document.addEventListener("keydown", (e) => {
   // The same open overlays the rooms' keys yield to.
-  if (root.hidden || e.metaKey || e.ctrlKey || e.altKey || typing(e) || document.querySelector(OVERLAYS)) return;
-  const k = e.key.toLowerCase();
-  if ("wasd".includes(k) && k.length === 1) { held.add(k); kick(); e.preventDefault(); }
-  else if (k === "escape" && card) { shutKey = card.key; shutFocus = focusedRow(); hang(null); tip.hidden = true; e.preventDefault(); }
-  else if (k === "escape" && S.pinned) { pin(null); e.preventDefault(); }
-  else if (k === "0" || k === "home") { range("day"); e.preventDefault(); }
+  if (root.hidden || e.metaKey || e.ctrlKey || e.altKey || typingIn(e.target) || keyTaken(e) || document.querySelector(OVERLAYS)) return;
+  const act = keyRow(e, "clock", "day")?.act;
+  if (MOVES.has(act)) { held.add(act); kick(); e.preventDefault(); }
+  else if (e.key === "Escape" && card) { shutKey = card.key; shutFocus = focusedRow(); hang(null); tip.hidden = true; e.preventDefault(); }
+  else if (e.key === "Escape" && S.pinned) { pin(null); e.preventDefault(); }
+  // On a radio group or a slider, Home is its first choice.
+  else if (act === "whole-day" && !(e.key === "Home" && e.target.closest?.("[role=radiogroup], input"))) { range("day"); e.preventDefault(); }
 }, true);
-document.addEventListener("keyup", (e) => held.delete(e.key.toLowerCase()));
+document.addEventListener("keyup", (e) => held.delete(keyRow({ key: e.key }, "clock", "day")?.act));
 addEventListener("blur", () => held.clear());
 function keys(dt) {
   if (!held.size) return;
   const x = S.hover ? S.hover.x : L.plotW / 2;
-  if (held.has("w")) zoomAt(Math.exp(-2.4 * dt), x);
-  if (held.has("s")) zoomAt(Math.exp(2.4 * dt), x);
+  if (held.has("zoom-in")) zoomAt(Math.exp(-2.4 * dt), x);
+  if (held.has("zoom-out")) zoomAt(Math.exp(2.4 * dt), x);
   const span = S.view.t1 - S.view.t0;
-  if (held.has("a")) setView(S.view.t0 - span * 1.1 * dt, S.view.t1 - span * 1.1 * dt);
-  if (held.has("d")) setView(S.view.t0 + span * 1.1 * dt, S.view.t1 + span * 1.1 * dt);
+  if (held.has("earlier")) setView(S.view.t0 - span * 1.1 * dt, S.view.t1 - span * 1.1 * dt);
+  if (held.has("later")) setView(S.view.t0 + span * 1.1 * dt, S.view.t1 + span * 1.1 * dt);
 }
 
 // ---------------------------------------------------------------- the one loop
 let raf = 0, lastT = 0, clock = 7.3;
-function kick() { if (!raf && !resting() && !root.hidden && S.win) raf = requestAnimationFrame(frame); }
+let covered = false; // a panel fills the window: nothing here can be seen
+const idle = () => covered || resting();
+function kick() { if (!raf && !idle() && !root.hidden && S.win) raf = requestAnimationFrame(frame); }
 const perf = new URLSearchParams(location.search).has("perf") ? (window.__frames = []) : null;
 // The frame probe: frame intervals and work per frame over the first PROBE_FRAMES after each opening.
 const PROBE_FRAMES = 600;
@@ -2285,8 +2482,8 @@ function frame(ts) {
   const flowing = moving && !S.dirtyTex && !S.dirtyOv && !glide && !held.size;
   if (!flowing || ts - drewAt >= FLOW_MS - 4) draw(ts, moving);
   // A kick() during this frame (a held key moves the view) already asked for
-  // the next one: never a second loop, and none once Today or the page hides.
-  if ((moving || held.size) && !root.hidden && !resting()) {
+  // the next one: never a second loop, and none once the Timeline or the page hides.
+  if ((moving || held.size) && !root.hidden && !idle()) {
     if (!raf) raf = requestAnimationFrame(frame);
   } else lastT = 0;
 }
@@ -2305,27 +2502,29 @@ function draw(ts, moving) {
   if (perf) { const js = performance.now() - t0; if (gl) gl.finish(); perf.push([js, performance.now() - t0]); }
   if (probe) sample(ts, performance.now() - tw);
 }
-const rest = () => { if (resting()) { cancelAnimationFrame(raf); raf = 0; lastT = 0; } else kick(); };
+const rest = () => { if (idle()) { cancelAnimationFrame(raf); raf = 0; lastT = 0; } else kick(); };
 document.addEventListener("visibilitychange", rest);
 document.addEventListener("restchange", rest);
 reduceMQ.addEventListener("change", kick);
-// Today's controls are taller under touchMQ: a pointer or width change across it lays the rows out again.
+// The Timeline's controls are taller under touchMQ: a pointer or width change across it lays the rows out again.
 touchMQ.addEventListener("change", () => { if (S.win && !root.hidden) { layout(); kick(); } });
 let rz = 0, wide = innerWidth;
-const relayout = () => { if (!S.win || root.hidden) return; cancelAnimationFrame(rz); rz = requestAnimationFrame((ts) => {
+function refit(ts) {
+  if (!S.win || root.hidden) return;
   layout();
   if (served && wide !== innerWidth) clearSheet(); // a turned phone, not the browser's bar sliding away
   wide = innerWidth;
   if (!resting()) draw(ts, !reduceMQ.matches); // in this same frame: a canvas just resized is empty, and would blink while the window is dragged
   kick();
-}); };
-addEventListener("resize", relayout);
-// A panel docked beside the streams (Ledger, Needs you) narrows them with no resize of the window.
-let sawW = 0;
+}
+addEventListener("resize", () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(refit); });
+// A panel docked beside the streams (Ledger, Needs you) narrows them with no resize of the window. An observer runs
+// just before the paint, so they fit in the very frame the panel moves. It watches a line of no height: the streams'
+// own height, which a refit changes, would call it again.
+const ruler = root.appendChild(el("div"));
 new ResizeObserver(([e]) => {
-  const w = Math.round(e.contentRect.width);
-  if (w && w !== sawW) { sawW = w; relayout(); }
-}).observe(root);
+  if (e.contentRect.width && Math.abs(e.contentRect.width - L.W) >= 1) refit(document.timeline.currentTime);
+}).observe(ruler);
 
 
 /** Draw `fd` (day.js fleetDay, or at() for a replay), keeping the viewer's zoom, pin and fold. */
@@ -2359,6 +2558,14 @@ function redraw(fd, prev) {
       if (served) roomUnder(); else layout();
     }
   }
+}
+
+/** A panel covers the whole clock, or no longer does: its loop rests, then goes on from a fresh frame. */
+function cover(on) {
+  if (covered === on) return;
+  covered = on;
+  if (!on) S.dirtyOv = true;
+  rest();
 }
 
 /** Open the clock: lay it out for the space it has now, and time its first frames. */
@@ -2395,5 +2602,5 @@ function resize() {
   kick();
 }
 
-return { update, show, hide, repaint, resize, get shown() { return !root.hidden; }, get density() { return S.density; } };
+return { update, show, hide, cover, repaint, resize, get shown() { return !root.hidden; }, get density() { return S.density; }, get escapeHeld() { return Boolean(card || S.pinned); } };
 }

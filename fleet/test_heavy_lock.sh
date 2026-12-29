@@ -8,25 +8,32 @@ set -uo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-export TMUX_TMPDIR="$work/tmux" # every -L socket the suites make lands here
-# A suite killed by KILL never removes its own mktemp folder: it lands here.
+# shellcheck source=fleet/tests/isolate.sh
+. "$root/fleet/tests/isolate.sh" && isolate "$work" RUN_S || exit 2 # never this machine's own fleet
+# A suite makes its folder here, its tmux sockets inside; one killed by KILL never removes it.
 export TMPDIR="$work/t"
 # The wall's app folder: a private one, with no history folder until a case makes it.
 export KLEPSYDRA_DIR="$work/kd"
 unset CLAUDE_CODE_SESSION_ID # set per case
-mkdir -p "$TMUX_TMPDIR" "$TMPDIR"
-sockdir="$TMUX_TMPDIR/tmux-$(id -u)"
+mkdir -p "$TMPDIR"
 lock="$work/heavy.lock"
 RUN_S=${RUN_S:-6}
-servers() { # the live tmux servers under $sockdir, one socket name per line
+servers() { # the process numbers of the tmux servers the suites under $TMPDIR have running
+  # Not by socket: a suite's cleanup removes its sockets, whether or not the servers went.
+  local p name
+  for p in /proc/[0-9]*; do
+    { read -r name <"$p/comm"; } 2>/dev/null && [[ $name == "tmux: server" ]] || continue
+    grep -qzF "TMUX_TMPDIR=${TMPDIR:?}/" "$p/environ" 2>/dev/null && echo "${p##*/}"
+  done
+}
+stop_servers() { # by socket, so it can only be a suite's own
   local s
-  for s in "$sockdir"/*; do
-    [[ -S $s ]] && tmux -S "$s" has-session 2>/dev/null && echo "${s##*/}"
+  for s in "${TMPDIR:?}"/*/tmux/tmux-*/*; do
+    [[ -S $s ]] && tmux -S "$s" kill-server 2>/dev/null
   done
 }
 cleanup() {
-  local s
-  for s in "$sockdir"/*; do [[ -S $s ]] && tmux -S "$s" kill-server 2>/dev/null; done
+  stop_servers
   rm -rf -- "${work:?}"
 }
 trap cleanup EXIT
@@ -47,22 +54,23 @@ for suite in fleet/test_fleet.sh hooks/test_launch.sh; do
   # A server must be up mid-run, or the stop below proves nothing.
   flock "$lock" timeout -s TERM "$RUN_S" bash "$root/$suite" >/dev/null 2>&1 &
   job=$!
-  up=no
+  up=""
   for _ in $(seq 1 $((RUN_S * 10 - 10))); do
-    [[ -n $(servers) ]] && { up=yes; break; }
+    up=$(servers)
+    [[ -n $up ]] && break
     sleep 0.1
   done
-  check "a tmux server runs while the suite does" "$up" "yes"
+  check "a tmux server runs while the suite does" "$([[ -n $up ]] && echo yes || echo no)" "yes"
   wait "$job"
   sleep 0.5 # the trap's kill-server
-  check "stopped by TERM: its tmux servers are gone" "$(servers | tr '\n' ' ')" ""
+  check "stopped by TERM: its tmux servers are gone" "$(servers)" ""
   check "and the lock is free" "$(flock -n "$lock" true && echo free || echo held)" "free"
 
   flock "$lock" timeout -s KILL "$RUN_S" bash "$root/$suite" >/dev/null 2>&1
-  left=$(servers | tr '\n' ' ')
+  left=$(servers)
   check "stopped by KILL: a server outlives it (no trap can run)" "$([[ -n $left ]] && echo yes || echo no)" "yes"
   check "yet the lock is free" "$(flock -n "$lock" true && echo free || echo held)" "free"
-  for s in $left; do tmux -S "$sockdir/$s" kill-server 2>/dev/null; done
+  stop_servers
 done
 
 echo "fleet/heavy.sh (#291 reviews 4 and 5), one slot"
@@ -193,13 +201,40 @@ cpid=$(<"$work/k3.pid")
 kill -KILL "$hp" 2>/dev/null; wait "$hp" 2>/dev/null
 check "SIGKILL on heavy.sh: a command ignoring TERM is killed after the grace" "$(pid_gone "$cpid") $(held)" "gone free"
 
+# In a terminal (a free engine's pane), timeout's group is a background one there: a command that
+# sets the terminal's modes was stopped (state T) and kept its slot until the limit (#1232).
+in_tty() { # COMMAND LINE: heavy.sh COMMAND LINE in a terminal of its own, and its exit status
+  timeout 20 script -qec "env FLEET_HEAVY_TIMEOUT=4 FLEET_HEAVY_KILL_S=1 FLEET_HEAVY_LOCK='$hl' '$root/fleet/heavy.sh' $1" /dev/null </dev/null 2>/dev/null | tr -d '\r' | grep -x ran
+  echo "exit ${PIPESTATUS[0]}"
+}
+check "#1232: in a terminal, a command that sets the terminal's modes runs to its end" "$(in_tty "bash -c 'stty -echo <&1 && echo ran'")" $'ran\nexit 0'
+check "#1232: in a terminal, an interactive shell runs to its end" "$(in_tty "bash --norc -ic 'echo ran'")" $'ran\nexit 0'
+check "#1232: a terminal's keys are not the command's: its input is no terminal" "$(in_tty "bash -c '[[ ! -t 0 && -t 1 ]] && echo ran'")" $'ran\nexit 0'
+check "#1232: in a terminal, a pager waits for no key" "$(in_tty "env LESS= git -C '$root' -p log -1 --format=tformat:ran")" $'ran\nexit 0'
+check "#1232: job control on in heavy.sh: still the command's own exit status, after it ends" \
+  "$(env SHELLOPTS=monitor FLEET_HEAVY_LOCK="$hl" "$root/fleet/heavy.sh" bash -c 'sleep 0.5; exit 37' 2>/dev/null; echo $?)" "37"
+freed() { for _ in $(seq 100); do [[ $(held) == free ]] && break; sleep 0.05; done; held; } # (heavy.sh logs the run, then lets go)
+started() { for _ in $(seq 100); do pgrep -fx "$1" >/dev/null && { echo started; return; }; sleep 0.05; done; echo never; }
+mkfifo "$work/keys"
+for how in "Ctrl-C typed" "the terminal closed"; do
+  env --default-signal=INT script -qec "env FLEET_HEAVY_LOCK='$hl' '$root/fleet/heavy.sh' sleep 31.6" /dev/null <"$work/keys" >/dev/null 2>&1 &
+  sj=$!
+  exec {keys}>"$work/keys"
+  check "#1232: in a terminal, the command runs, holding the lock" "$(started 'sleep 31.6') $(held)" "started held"
+  if [[ $how == Ctrl* ]]; then printf '\003' >&"$keys"; else kill -KILL "$sj" 2>/dev/null; fi
+  check "#1232: $how: the command is gone and the lock is free" "$(gone 'sleep 31.6') $(freed)" "gone free"
+  exec {keys}>&-
+  wait "$sj" 2>/dev/null
+done
+
 echo "fleet/heavy.sh: the pool (#423)"
 unset FLEET_HEAVY_SLOTS FLEET_HEAVY_MEMINFO FLEET_HEAVY_CGROUP
 # A pool on private files: a fake meminfo, cgroup tree and PSI, so admission
 # reads what each case writes, never this machine's memory.
 pl="$work/pool/heavy.lock" plog="$work/pool/runs.tsv" cgr="$work/cg"
 mkdir -p "$work/pool" "$cgr" "$work/psi"
-mi() { printf 'MemTotal: %s kB\nMemAvailable: %s kB\n' $(($1 << 10)) $(($2 << 10)) >"$work/mi"; } # TOTAL_MIB AVAIL_MIB
+# TOTAL_MIB AVAIL_MIB, whole or not at all: a waiter that reads it half written sees another room (#1059).
+mi() { printf 'MemTotal: %s kB\nMemAvailable: %s kB\n' $(($1 << 10)) $(($2 << 10)) >"$work/mi.new" && mv -f -- "$work/mi.new" "$work/mi"; }
 psi() { printf 'some avg10=%s avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n' "$2" >"$work/psi/$1"; } # memory|cpu AVG10
 mi 16384 12000; psi memory 0.00; psi cpu 0.00
 pv() { # heavy.sh on the private pool, 8 CPUs, no cgroup over it; a case that hangs fails at PT s (40)
@@ -292,25 +327,27 @@ wait "$p3"
 
 # A long wait for memory is said again: once the room moved 256 MiB (after a tenth of
 # FLEET_HEAVY_SAY_S) or after FLEET_HEAVY_SAY_S, never every poll.
-said_while() { # SAY_S AVAIL_MIB...: the waiter's memory lines, with that MemAvailable for 2 s each in turn
-  local h w a s=$1
-  shift
+said_while() { # SAY_S EACH_S AVAIL_MIB...: the waiter's memory lines, with that MemAvailable for EACH_S each in turn
+  local h w a s=$1 each=$2
+  shift 2
   rm -f -- "$work/say.up"
   mi 16384 "$1"
   # shellcheck disable=SC2016 # expanded by the command's shell
-  FLEET_HEAVY_DEFAULT_MIB=1 pv bash -c 'touch "$1"; sleep "$2"' _ "$work/say.up" $(( $# * 2 )) 2>/dev/null &
+  FLEET_HEAVY_DEFAULT_MIB=1 pv bash -c 'touch "$1"; sleep "$2"' _ "$work/say.up" $(( $# * each )) 2>/dev/null &
   h=$!
   up "$work/say.up"
   FLEET_HEAVY_SAY_S=$s FLEET_HEAVY_MIN_MIB=9000 pv true 2>"$work/say.err" &
   w=$!
-  for a; do mi 16384 "$a"; sleep 2; done
+  for a; do mi 16384 "$a"; sleep "$each"; done
   wait "$h" "$w"
   grep -c 'waiting.*: memory: ' "$work/say.err"
 }
+# A slow PC must not reach the 30 s, which say it again too, and each level lasts past
+# their tenth, before which no move is said.
 check "a wait for memory is said again when its room moved, not when it moved a little" \
-  "$(said_while 10 8000 8000 8600 8650) $(grep -c 'still waiting: memory: this run needs ~9000 MiB, room 696[0-9] MiB (6962 MiB at' "$work/say.err")" "2 1"
-check "and unmoved, once when its time has not come" "$(said_while 300 8000 8100 8000)" "1"
-n=$(said_while 2 8000 8000 8000)
+  "$(said_while 30 6 8000 8600 8650) $(grep -c 'still waiting: memory: this run needs ~9000 MiB, room 696[0-9] MiB (6962 MiB at' "$work/say.err")" "2 1"
+check "and unmoved, once when its time has not come" "$(said_while 300 2 8000 8100 8000)" "1"
+n=$(said_while 2 2 8000 8000 8000)
 check "and unmoved, again after its time, not every poll" "$(( n >= 2 && n <= 4 ))" "1"
 mi 16384 12000
 
@@ -493,6 +530,86 @@ sleep 1.2 # past its first poll
 open_slots=$(for l in /proc/"$second"/fd/*; do readlink "$l"; done 2>/dev/null | grep -c "^$pl\(\.[0-9]*\)\?$")
 check "a waiter second in line holds no slot file open" "${second:+found} $open_slots" "found 0"
 wait "$q0" "$q1" "$q2"
+
+# Agents take turns (#1065): A holds the one slot and has two more in line before B's first.
+agA=aaaaaaaa-3e4f-4a5b-8c6d-7e8f9a0b1c2d agB=bbbbbbbb-3e4f-4a5b-8c6d-7e8f9a0b1c2d
+turn() { # AGENT NAME SECONDS [SLOTS]: a run that writes its name as it starts, in the background; what it says in turn.NAME
+  # shellcheck disable=SC2016 # expanded by the run's shell
+  CLAUDE_CODE_SESSION_ID=$1 FLEET_HEAVY_SLOTS=${4:-1} pv bash -c 'echo "$1" >>"$2"; sleep "$3"' _ "$2" "$work/turns" "$3" 2>"$work/turn.$2" &
+}
+waiting() { # N: until N tickets are in line
+  local i
+  for i in $(seq 100); do (( $(find "$pl.d" -name 'w.*' -size +0 | wc -l) >= $1 )) && return 0; sleep 0.05; done
+}
+started() { local i; for i in $(seq 200); do grep -qx "$1" "$work/turns" && return 0; sleep 0.05; done; } # NAME
+: >"$work/turns"; rm -f -- "$pl.d/turns"
+mkdir -p "$work/kd/history"
+turn "$agA" a1 6; started a1
+turn "$agA" a2 0.2; waiting 1; turn "$agA" a3 0.2
+for _ in $(seq 100); do grep -q 'in line' "$work/turn.a3" 2>/dev/null && break; sleep 0.05; done
+turn "$agB" b1 0.2; waiting 3; turn "$agB" b2 0.2; wait
+check "the other agent goes before the first one's second run, and then they alternate" "$(tr '\n' ' ' <"$work/turns")" "a1 b1 a2 b2 a3 "
+check "a waiter says who goes first, and why" \
+  "$(grep -c "in line behind 1 (first: pid [0-9]*, this agent's own, queued before)" "$work/turn.a3") $(grep -c 'in line' "$work/turn.b1")" "1 0"
+check "the wall's history keeps when it waited its turn, behind how many, and why" \
+  "$(cat "$work"/kd/history/*.jsonl | jq -r --arg s "$agA" 'select(.e == "took" and .sid == $s and .line) | .line[0] | "\(.[0] > 1e9) \(.[1]) \(.[2])"' | tail -n 1)" "true 1 this agent's own, queued before"
+rm -rf -- "$work/kd/history"
+: >"$work/turns"
+turn "$agA" a1 3 2; started a1; turn "$agA" a2 3 2; started a2
+check "an agent alone in the pool gets both slots" "$(tr '\n' ' ' <"$work/turns")$(jobs -pr | wc -l)" "a1 a2 2"
+wait
+# A run in the pool counts, whichever agent started last: B's finished run is newer than A's, which still runs.
+: >"$work/turns"
+turn "$agA" a1 9 2; started a1; turn "$agB" b1 5 2; started b1
+turn "$agA" a2 0.2 2; waiting 1; turn "$agB" b2 1 2; wait
+check "an agent with a run in the pool waits for one with none, though that one had a later turn" "$(tr '\n' ' ' <"$work/turns")" "a1 b1 b2 a2 "
+# The count is of the turns before it: A's run ends before its second, and B's agent has its turn between.
+: >"$work/turns"; rm -f -- "$pl.d/turns"
+turn "$agA" a1 5; started a1
+for n in 1 2 3; do turn "$agB" "b$n" 0.2; waiting "$n"; done
+turn "$agA" a2 0.2; waiting 4; turn "$agA" a3 0.2; wait
+check "a waiter counts the turns before it, not every ticket of an agent that has fewer runs" \
+  "$(tr '\n' ' ' <"$work/turns")$(grep -ho 'in line behind [0-9]*' "$work/turn.b2" "$work/turn.b3" "$work/turn.a2" "$work/turn.a3" | tr -dc '0-9\n' | tr '\n' ' ')" "a1 b1 a2 b2 a3 b3 1 2 1 3 "
+check "and of the runs that ended only each agent's last stays on record" "$(grep -c ' 0 0 ' "$pl.d/turns")" "2"
+# A's big run keeps the free slot until it fits; an agent that never had a turn does not pass it.
+: >"$work/turns"
+turn "$agB" b1 6 2; started b1; FLEET_HEAVY_MIN_MIB=9800 turn "$agA" big 0.2 2; waiting 1
+for _ in $(seq 100); do grep -q ' 1 ' "$pl.d"/w.* && break; sleep 0.05; done
+turn cccccccc-3e4f-4a5b-8c6d-7e8f9a0b1c2d c1 0.2 2; wait
+check "a run that holds a slot until it fits keeps its turn" "$(tr '\n' ' ' <"$work/turns")$(grep -c 'behind 1 (first: pid [0-9]*, it keeps a slot until it fits)' "$work/turn.c1")" "b1 big c1 1"
+# A ticket of the version before (no agent in it) keeps arrival order for all while it waits.
+: >"$work/turns"; sleep 60 & old_w=$!
+turn "$agA" a1 5; started a1
+printf '%s %s repo: old\n' $((EPOCHSECONDS + 100)) "$(readlink /proc/self/ns/pid | tr -dc 0-9)" >"$pl.d/w.9000000000000000.$old_w"
+turn "$agA" a2 0.2; waiting 2; turn "$agB" b1 0.2; waiting 3; started a2; started b1
+rm -f -- "$pl.d/w.9000000000000000.$old_w"; kill "$old_w"; wait
+check "beside a ticket of the version before, all go by arrival" "$(tr '\n' ' ' <"$work/turns")" "a1 a2 b1 "
+# A has had a turn and waits; an agent never seen comes after it. Junk lines and a time still to come count for nothing.
+agC=cccccccc-3e4f-4a5b-8c6d-7e8f9a0b1c2d
+: >"$work/turns"; turn "$agA" a0 0.1; wait
+turn "$agC" c0 4; started c0
+printf 'x\n%s 1 2\n%s 9999999999999999 0 0 1\n- 12 0 0\n' "$agA" "$agA" >>"$pl.d/turns"
+turn "$agA" a1 0.2; waiting 1; turn "$agB" b1 0.2; wait
+check "an agent never seen before does not pass one that has waited longer" "$(tr '\n' ' ' <"$work/turns")" "a0 c0 a1 b1 "
+# A run whose heavy.sh is not seen alive from here (another pid namespace, or killed) counts while its slot is held.
+gone() { # NAME: C holds slot 1; A, with such a run in slot 2, queues before B
+  local runs=() # named: in a $( ), bash 5.3's bare wait can loop without end on a job of the shell outside
+  : >"$work/turns"; turn "$agC" c0 4; runs+=($!); started c0
+  printf '999999999 1 0 0 0 x\n' >"$pl.d/run.2"
+  printf '%s 1000000000000001 999999999 2 %s\n' "$agA" "$1" >>"$pl.d/turns"
+  turn "$agA" a1 0.2; runs+=($!); waiting 1; turn "$agB" b1 0.2; runs+=($!); wait "${runs[@]}"
+  tr '\n' ' ' <"$work/turns"
+}
+myns=$(readlink /proc/self/ns/pid | tr -dc 0-9)
+check "a killed run whose slot is free counts for nothing, in this pid namespace and another" "$(gone "$myns")$(gone 7)" "c0 a1 b1 c0 a1 b1 "
+flock "$pl.2" sleep 60 & held=$!
+check "and counts in both while its slot is held" "$(gone "$myns")$(gone 7)" "c0 b1 a1 c0 b1 a1 "
+pkill -P "$held"; wait "$held"; rm -f -- "$pl.d/run.2"
+printf 'x\n%s 1 2\n- 12 0 0\n' "$agA" >"$pl.d/turns"
+check "a broken turns file holds no one up, and is put right" "$(pv echo ok 2>&1) $(grep -c '^- [0-9]\{16\} [0-9]* [0-9]* [0-9]*$' "$pl.d/turns")" "ok 2"
+rm -f -- "$pl.d/turns"; mkdir "$pl.d/turns"
+check "a folder in its place stops no run and gathers no files" "$(pv echo ok 2>&1) $(find "$pl.d" -name 'turns.*' | wc -l)" "ok 0"
+rmdir "$pl.d/turns"
 
 # A waiter that died (SIGKILL: no trap ran) keeps no place in the line, even
 # when its pid now belongs to another live process: its heartbeat went stale.
@@ -821,7 +938,7 @@ wait "$hl1" "$hl2" 2>/dev/null
 check "a waiter stopped in line closes its queued line with a left one" \
   "$(jq -r 'select(.sid == "1b0e1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d") | "\(.e) \(.rc // "")"' "$hf" | tr '\n' ' ')" "queued  left 143 "
 check "a run that did not wait writes no queued line, with no session outside Claude Code" \
-  "$(jq -r 'select(.target | test("touch")) | "\(.e) \(.sid) \(.waited_for)"' "$hf" | tr '\n' ' ')" "ran   "
+  "$(jq -r 'select(.target // "" | test("touch")) | "\(.e) \(.sid) \(.waited_for)"' "$hf" | tr '\n' ' ')" "ran   "
 # The process that wrote the took line is long gone when the run ends: its pid
 # may be another's, so nothing is sent to it.
 printf '#!/bin/bash\nexec bash -x "%s" "$@"\n' "$root/fleet/heavy.sh" >"$work/traced" && chmod +x "$work/traced"

@@ -18,6 +18,10 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "tests"))
+import isolate  # noqa: E402
+
+isolate.here("HANDOFF_PY")  # before anything reads a default: never this machine's own fleet
 SRC = Path(os.environ.get("HANDOFF_PY", HERE / "handoff.py"))
 spec = importlib.util.spec_from_file_location("handoff", SRC)
 handoff = importlib.util.module_from_spec(spec)

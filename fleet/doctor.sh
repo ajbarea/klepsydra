@@ -39,9 +39,11 @@
 # nor a Claude session outside the fleet's tmux, which fleet close refuses).
 # The briefing sync: its failing streak in sync-briefing.state (ok when clear,
 # warn on 1-2 failures or an unreadable/non-regular state path, FAIL from 3).
+# The cleanup's daily report: what is finished, the room Windows build folders take, and a
+# warning when none came for 36 hours or a part of it could not be looked at.
 # AJ's needs-you.md: a line that reads as a choice the fleet can settle is a warning.
 # With `--json FILE` (the fleet-doctor timer) it also writes the checks to FILE
-# for the wall, and logs a check only when its status changed since FILE's run.
+# for the wall. A finding is logged when it is new or its detail changes, not at each run, by hand or by timer.
 # `--prune` instead removes finished agents' rows from panes.tsv, with a
 # backup beside it, and runs no checks.
 set -u
@@ -90,6 +92,20 @@ if [[ -n $json && -f $json ]]; then
   done < <(jq -r '.checks[]? | [.check, .status, (.detail // "")] | @tsv' "$json" 2>/dev/null)
 fi
 results=()
+declare -A reported=() still=()
+
+# steady TEXT: TEXT without the numbers that move by themselves (an age, a size, a time of day, a count of
+# runs), in STEADY. Every other number stays: a pane, a pull request or an exit code tells one trouble from another.
+MOVING_RE='(^|[^A-Za-z0-9%#_./:-])(([0-9]{2}-[0-9]{2} )?[0-9]{1,2}:[0-9]{2}( [AP]M)?|[0-9]+/[0-9]+|([0-9]+ of ~?|[0-9]+ h )?[0-9]+(\.[0-9]+)? ?(s|min|h|days?|[MG]i?B|runs?|in line|waited))($|[^A-Za-z0-9/:-])'
+steady() {
+  local rest=$1
+  STEADY=""
+  while [[ $rest =~ $MOVING_RE ]]; do
+    STEADY+=${rest%%"${BASH_REMATCH[0]}"*}${BASH_REMATCH[1]}
+    rest=${BASH_REMATCH[8]}${rest#*"${BASH_REMATCH[0]}"}
+  done
+  STEADY+=$rest
+}
 
 
 report() { # ok|warn|FAIL CHECK DETAIL [KEY=VALUE...]: the values are logged with it
@@ -99,19 +115,26 @@ report() { # ok|warn|FAIL CHECK DETAIL [KEY=VALUE...]: the values are logged wit
   printf '%-4s %s: %s\n' "$1" "$check" "$detail"
   results+=("$1"$'\t'"${check//[$'\t\n']/ }"$'\t'"${detail//[$'\t\n']/ }")
   [[ $1 == FAIL ]] && failed=1
-  # Unchanged since the last run is not logged again; a quit that turns into a miss is a change.
-  local key=${check//[$'\t\n']/ } quit=""
-  [[ $detail == "klepsydra is not running"* ]] && quit=1
-  [[ -n $json && ${was[$key]-} == "$1" && ${was_quit[$key]-} == "$quit" ]] && return
+  # The same trouble as at the last run, the timer's or one by hand, is not logged again; another
+  # detail is. A check with several findings in one run has one count for each.
+  local n=$(( ${reported["$check"]:-0} + 1 ))
+  reported["$check"]=$n
+  local key="doctor-$check-$n" why MET_F STEADY
+  steady "$detail"
+  why="$1 $STEADY"
+  flog_met_file "$key"
+  still["${MET_F##*/}"]=1
   case $1 in
-    FAIL) flog ERROR "doctor: $check" detail="$detail" "${vals[@]}" ;;
-    warn) flog WARN "doctor: $check" detail="$detail" "${vals[@]}" ;;
+    FAIL) flog_change "$key" "$why" ERROR "doctor: $check" event=fleet.doctor.check_failed check="$check" detail="$detail" "${vals[@]}" ;;
+    warn) flog_change "$key" "$why" WARN "doctor: $check" event=fleet.doctor.check_warned check="$check" detail="$detail" "${vals[@]}" ;;
     # An ok detail can be a Remote Control link, which opens a session: not logged.
     # A check AJ switched off (its values hold switched=off) did not recover.
     ok)
-      local how=recovered v
-      for v in "${vals[@]}"; do [[ $v == switched=off ]] && how="switched off"; done
-      [[ -n ${was[${check//[$'\t\n']/ }]-} ]] && flog INFO "doctor: $check $how" "${vals[@]}"
+      if [[ " ${vals[*]} " == *" switched=off "* ]]; then
+        flog_change_end "$key" INFO "doctor: $check switched off" event=fleet.doctor.check_switched_off check="$check" "${vals[@]}"
+      else
+        flog_change_end "$key" INFO "doctor: $check recovered" event=fleet.doctor.check_recovered check="$check" "${vals[@]}"
+      fi
       ;;
   esac
 }
@@ -168,7 +191,7 @@ if (( prune )); then
     exit 0
   fi
   if ! out=$(with_registry prune_now "${rows[@]%%$'\t'*}"); then
-    flog ERROR "doctor: prune failed" registry="$REGISTRY"
+    flog ERROR "doctor: prune failed" event=fleet.doctor.prune_failed registry="$REGISTRY"
     echo "could not prune $REGISTRY" >&2
     exit 1
   fi
@@ -179,10 +202,10 @@ if (( prune )); then
     where=" (${key%%/*})"; [[ ${key%%/*} == - ]] && where=""
     if printf '%s\n' "${done_keys[@]:1}" | grep -qxF -- "-/${key#*/}"; then
       echo "pruned: ${r#*$'\t'}$where"
-      flog INFO "doctor: pruned a finished agent's row" pane="${key%%/*}" session="${key#*/}" name="${r#*$'\t'}"
+      flog INFO "doctor: pruned a finished agent's row" event=fleet.doctor.row_pruned pane="${key%%/*}" session="${key#*/}" name="${r#*$'\t'}"
     else
       echo "kept: ${r#*$'\t'}$where: it runs again"
-      flog INFO "doctor: a row to prune runs again; kept" pane="${key%%/*}" session="${key#*/}" name="${r#*$'\t'}"
+      flog INFO "doctor: a row to prune runs again; kept" event=fleet.doctor.row_kept pane="${key%%/*}" session="${key#*/}" name="${r#*$'\t'}"
     fi
   done
   [[ $bak == none ]] || echo "backup: $(tilde "$bak")"
@@ -215,6 +238,13 @@ report "${ka_st:-FAIL}" "keepalive" "${ka_d:-fleet keepalive --doctor gave no an
 # The orchestrator's schedule: its timer, and a job held past 15 min.
 IFS=$'\t' read -r sc_st sc_d < <(python3 -I "$here/schedule.py" --doctor 2>/dev/null)
 report "${sc_st:-FAIL}" "schedule" "${sc_d:-fleet schedule --doctor gave no answer}"
+
+# The cleanup's daily report (fleet tidy report --save): how much is finished, how much room the
+# Windows build folders take, and whether it still runs. No timer and no report: no line.
+if [[ -e $FLEET_UNIT_DIR/fleet-tidy.timer || -d $FLEET_STATE/tidy ]]; then
+  IFS=$'\t' read -r ti_st ti_d < <(FLEET_STATE=$FLEET_STATE timeout 20 python3 -I "$here/week.py" 2>/dev/null)
+  report "${ti_st:-warn}" "cleanup report" "${ti_d:-the saved reports in $FLEET_STATE/tidy could not be read}"
+fi
 
 # The briefing sync: its failing streak, if any, from sync-briefing.state.
 briefing_sync_check() {
@@ -364,7 +394,7 @@ for p in $orch $panes; do
   # the check below would pass. A shell in front gets a second look (a starting
   # command shows one for a moment). A worker's verdict is the agents check's.
   if why=$(pane_dead_why "$p") && { [[ $why != *prompt* ]] || { sleep "${FLEET_DEAD_RECHECK_S:-1}"; why=$(pane_dead_why "$p"); }; }; then
-    flog WARN "doctor: pane open with its agent dead" pane="$p" who="$who" reason="$why"
+    flog WARN "doctor: pane open with its agent dead" event=fleet.doctor.agent_dead pane="$p" who="$who" reason="$why"
     dead[$p]=$why
     [[ $p == "$orch" ]] && report FAIL "remote control $p ($who)" "the pane is open but its agent is dead: $why"
     continue
@@ -429,7 +459,7 @@ phone() { # CHECK BASE
       return
     fi
     # A miss the FAIL above does not cover: logged each time, to show how often.
-    flog WARN "doctor: $1 answered only on the second try" url="$2/fleet.json" curl="$CURL"
+    flog WARN "doctor: $1 answered only on the second try" event=fleet.doctor.second_try url="$2/fleet.json" curl="$CURL"
   fi
   [[ -n $phone_body ]] || phone_body=$body
   report ok "$1" "answers at $2"
@@ -545,12 +575,16 @@ for p in $orch $panes; do
     pref=${FLEET_ACCOUNTS%% *} c=$(pane_config "$p") who=$(reg_field "$p" 2)
   fi
   pref_id=$(account_of "$pref") || continue
-  [[ $c != "$pref" && $(account_id_of "$c") != "$pref_id" ]] && back_room "$pref_id" "$now" && away+="$p ($who, prefers $(account_label "$pref_id")) "
+  [[ $c != "$pref" && $(account_id_of "$c") != "$pref_id" ]] || continue
+  back_room "$pref_id" "$now" || continue
+  # Its account may run no more workers just now: it stays where it is, as asked.
+  [[ $p == "$orch" ]] || cap_check "$pref" "$who" "$p" || continue
+  away+="$p ($who, prefers $(account_label "$pref_id")) "
 done
 if [[ -n $away ]]; then
   report warn "preferred accounts" "on another account while their own has room: ${away% } (each moves back at its next finished turn)"
 else
-  report ok "preferred accounts" "every pane on its role's preferred account, or that one is short of room"
+  report ok "preferred accounts" "every pane on its role's preferred account, or that one is short of room or runs all the workers it may"
 fi
 
 # Each live card's face and its terminal's voice: keryx speaks in the face (docs/faces.md).
@@ -630,14 +664,14 @@ while IFS= read -r row; do
   # as recover's repair does, so the successor's own end decides.
   if [[ $state == running ]] && ! session_alive "$sid" && succ=$(row_successor "$p" "$sid") && [[ -n $succ ]]; then
     if set_session "$p" "$sid" "$succ"; then
-      flog INFO "registry repaired" pane="$p" name="$name" session="$succ" by=doctor
+      flog INFO "registry repaired" event=fleet.registry.repaired pane="$p" name="$name" session="$succ" by=doctor
     fi
   fi
   case $state in
     finished)
       done_+="$name "
       # Recorded on first sight, so the finish outlives the session's file.
-      with_registry record_finished "$row" || flog WARN "doctor: could not record a finished row" name="$name"
+      with_registry record_finished "$row" || flog WARN "doctor: could not record a finished row" event=fleet.registry.finish_not_recorded name="$name"
       ;;
     gone) gone+="$name${dead[$p]:+ (pane $p open, ${dead[$p]})} " ;;
   esac
@@ -1043,6 +1077,11 @@ else
   report ok "memory cap" "$FLEET_SLICE $fleet_cap MiB, $FLEET_WORKER_SLICE $worker_cap MiB$of_heph" \
     fleet_mb="$fleet_cap" workers_mb="$worker_cap" peak_mb="${heph_peak:-}"
 fi
+# The caps and ranks hold only on a kernel that waits for a killed job's memory (#471): WSL
+# brings a new kernel with an update, so the day it brings one that does not, this says so.
+kernel=${FLEET_KERNEL:-$(uname -r)}
+kernel_loses_oom_victims "$kernel" &&
+  report warn "kernel" "$kernel can kill an agent right after a command of its own that filled the fleet's memory; update to Linux 7.3.10, 7.4 or later, which have the fix (on WSL: wsl --update, once it offers one)" kernel="$kernel"
 # A worker counts the heavy pool's slots from its slice's cap and the orchestrator
 # from its scope's: with fewer, the workers' runs queue beside an empty slot (#1013).
 if [[ -n $worker_cap && $hcg =~ /fleet-${FLEET_ORCH_NAME}-[0-9]+[.]scope$ ]]; then
@@ -1050,6 +1089,21 @@ if [[ -n $worker_cap && $hcg =~ /fleet-${FLEET_ORCH_NAME}-[0-9]+[.]scope$ ]]; th
   ws=$(slots_of "${hcg%/*}/$FLEET_WORKER_SLICE") os=$(slots_of "$hcg")
   [[ -n $ws && -n $os && ${ws%% *} != "${os%% *}" ]] &&
     report warn "heavy slots" "a worker counts $ws, the orchestrator $os: the MemoryMax of $FLEET_WORKER_SLICE and of the orchestrator's scope should hold the same number of slots" workers="$ws" orchestrator="$os"
+fi
+# A service keeps the PATH its install wrote: one with an older Node, or the folders of a
+# session or a plugin since updated, runs old programs (#1021).
+stale="" units=0
+for f in "$FLEET_UNIT_DIR"/fleet-*.service; do
+  [[ -f $f ]] || continue
+  unit_path=$(sed -nE 's/^Environment="PATH=([^"]*)".*/\1/p' "$f" | head -1)
+  [[ -n $unit_path ]] || continue
+  units=$((units + 1))
+  [[ $(services_path "$unit_path") == "$unit_path" ]] || stale+="$(basename "$f" .service) "
+done
+if [[ -n $stale ]]; then
+  report warn "service paths" "an older Node, or folders of one session, in the PATH of: ${stale% } (fleet install writes it again)" services="${stale% }"
+elif (( units )); then
+  report ok "service paths" "$units services on the newest Node, with no folder of one session"
 fi
 # A hook or cast copy older than the checkout gives every session old behaviour.
 root=${here%/fleet} differ="" missing=""
@@ -1233,7 +1287,7 @@ lock_check() {
   grep -q '^# --- lock dir' "$src" 2>/dev/null || src=$root/hooks/klepsydra-fleet.sh
   # shellcheck disable=SC2016 # the inner shell expands its own variables
   live=$(bash -c 'eval "$(sed -n "/^# --- lock dir/,/^# --- end lock dir ---\$/p" "$1")"
-    if lock_dir; then printf "%s" "$LOCK_DIR"; else printf "%s" "$LOCK_WHY"; exit 1; fi' _ "$src" 2>/dev/null </dev/null)
+    if lock_dir; then printf "%s" "$LOCK_DIR"; else printf "%s" "$LOCK_WHY"; exit 1; fi' _ "$src" 2>/dev/null </dev/null) # logcheck: ignore[stderr-for-errors] # $live takes it for the report's line
   rc=$?
   [[ -n ${KLEPSYDRA_DIR:-} && -f $trace && ! -L $trace ]] && { read -r t why <"$trace"; } 2>/dev/null
   local proc_stat=$proc_root/stat
@@ -1419,6 +1473,20 @@ else
   gate_bad=$(grep -vc '^ci-gate hook:' <<<"$gate_out")
   report warn "ci gate hook" "$(tail -n 1 <<<"$gate_out"): $(head -n 3 <<<"$gate_out" | tr '\n' ' ')(run fleet ci-gate ensure, or fleet ci-gate doctor for the full list)" count="$gate_bad"
 fi
+# A trouble this run did not find is over: some checks say nothing when all is well, and one that found
+# two may find one. Closed now, so that one that returns within the hour is logged again.
+for f in "$FLEET_STATE/repeats/doctor-"*; do
+  f=${f##*/}
+  if [[ -n ${still["$f"]-} ]] || ! flog_met "$f"; then continue; fi
+  c=""
+  [[ ${MET[4]} =~ \"check\":\"([^\"\\]+)\" ]] && c=${BASH_REMATCH[1]}
+  if [[ -n $c && -z ${reported["$c"]-} ]]; then
+    flog_change_end "$f" INFO "doctor: $c no longer reported" event=fleet.doctor.check_cleared check="$c"
+  else
+    flog_change_end "$f"
+  fi
+done
+flog_change_sweep
 if [[ -n $json ]]; then
   tmp=$json.tmp.$$
   if printf '%s\n' "${results[@]}" | jq -R -s --argjson at "$now" --argjson failed "$failed" \
@@ -1426,9 +1494,9 @@ if [[ -n $json ]]; then
     mv -f -- "$tmp" "$json"
   else
     rm -f -- "${tmp:?}"
-    flog ERROR "doctor: could not write its report" path="$json"
+    flog ERROR "doctor: could not write its report" event=fleet.doctor.report_not_written path="$json"
   fi
 else
-  flog INFO "doctor ran" failed="$failed"
+  flog INFO "doctor ran" event=fleet.doctor.ran failed="$failed"
 fi
 exit "$failed"

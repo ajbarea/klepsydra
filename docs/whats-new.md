@@ -1,7 +1,7 @@
 # What's new: how the wall knows
 
 <!-- budget: 450 words -->
-The **What's new** panel lists the pull requests that reached this PC since you
+The **What's new** drawer lists the pull requests that reached this PC since you
 last looked. klepsydra has two parts that are updated apart, so each says
 for itself which commit of `main` it holds.
 
@@ -11,7 +11,7 @@ for itself which commit of `main` it holds.
 | App | `scripts/build-windows.sh` or `scripts/build-linux.sh` | The build itself: the commit and its time are compiled in |
 
 A failed install and a dry run record nothing. An app built without the stamp
-says so in the panel, and its own changes are left out rather than guessed.
+says so in the drawer, and its own changes are left out rather than guessed.
 
 ## The list
 
@@ -32,10 +32,12 @@ the list and asks GitHub nothing.
 A change is **in** once every part it touches is at or past its commit. It is
 **new** while it is past what you had seen of any of those parts. So running only
 `fleet install`, or only an app build, never lists something you do not have
-yet: it is counted in the line at the foot of the panel instead.
+yet: it is counted in a line of the drawer instead.
 
-Opening the panel stores what each part held at that moment, in `prefs.json`
-(`"whatsnew_seen"`). The button's switch is `"whatsnew_mark"`, on to begin with.
+Opening the drawer stores what each part held at that moment, in `prefs.json`
+(`"whatsnew_seen"`); closing it stores what came in while it was open. A drawer
+that opens with the app counts only once you close it.
+The dot's switch is `"whatsnew_mark"`, on to begin with.
 
 ## The phone
 

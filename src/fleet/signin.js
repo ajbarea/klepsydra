@@ -5,6 +5,7 @@
 // never logged.
 
 import { NOTE_MS, press, say, setOff, syncChildren } from "./dom.js";
+import { setTip } from "./tips.js";
 
 const DAY_S = 86_400;
 /**
@@ -286,7 +287,7 @@ export function createSignin({ doc = document, act, copy = (text) => navigator.c
   };
   const holds = (b) => {
     const key = (e) => e.key === " " || e.key === "Enter";
-    b.title = "Hold to show, let go to hide";
+    setTip(b, "Hold to show, let go to hide");
     b.addEventListener("pointerdown", (e) => {
       if (e.button !== 0 || !e.isPrimary) return;
       reveal(b, { pointer: e.pointerId });

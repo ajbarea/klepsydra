@@ -101,15 +101,15 @@ test("a different announcement soon after a repeated one is the one left", () =>
   }
 });
 
-test("a note's full text is its title, so a cut-off note can still be read", () => {
+test("a note clears itself, and has no browser tooltip: tips.js says one that is cut (#1127)", () => {
   mock.timers.enable({ apis: ["setTimeout"] });
   try {
-    const note = { textContent: "", title: "" };
+    const note = { textContent: "" };
     const long = "Error: no tmux window named Hephaestus in the fleet session, so nothing was selected";
     say(note, long);
-    assert.equal(note.title, long);
+    assert.deepEqual({ ...note }, { textContent: long });
     mock.timers.tick(NOTE_MS);
-    assert.deepEqual([note.textContent, note.title], ["", ""], "cleared together");
+    assert.equal(note.textContent, "");
   } finally {
     mock.timers.reset();
   }
@@ -119,6 +119,7 @@ function toastDoc() {
   const listeners = new Map();
   const makeEl = (tag) => {
     const elListeners = new Map();
+    const focus = () => { doc.activeElement = el; };
     const classes = new Set();
     const el = {
       tagName: tag.toUpperCase(),
@@ -126,6 +127,7 @@ function toastDoc() {
       attrs: {},
       textContent: "",
       parent: null,
+      focus,
       classList: {
         add: (...cs) => cs.forEach((c) => classes.add(c)),
         contains: (c) => classes.has(c),
@@ -159,16 +161,16 @@ test("createToast stacks newest on top up to MAX_TOASTS, marks errors as alert, 
   try {
     const { doc, root } = toastDoc();
     const toast = createToast(root, doc);
-    toast.show("First");
-    toast.show("Second", { error: true });
-    toast.show("Third");
+    toast.show("First", { key: "a" });
+    toast.show("Second", { key: "b", error: true });
+    toast.show("Third", { key: "c" });
     assert.equal(root.children.length, MAX_TOASTS);
     assert.deepEqual(root.children.map((c) => c.children[0].textContent), ["Third", "Second", "First"]);
     assert.equal(root.children[1].getAttribute("role"), "alert");
     assert.equal(root.children[0].getAttribute("role"), null);
 
     // 4th drops the oldest ("First")
-    toast.show("Fourth");
+    toast.show("Fourth", { key: "d" });
     assert.equal(root.children.length, MAX_TOASTS);
     assert.deepEqual(root.children.map((c) => c.children[0].textContent), ["Fourth", "Third", "Second"]);
 
@@ -183,8 +185,8 @@ test("createToast stacks newest on top up to MAX_TOASTS, marks errors as alert, 
     assert.equal(root.children.length, 0);
 
     // Close button and Escape dismiss
-    const a = toast.show("One");
-    const b = toast.show("Two");
+    const a = toast.show("One", { key: "a" });
+    const b = toast.show("Two", { key: "b" });
     assert.equal(toast.count(), 2);
     a.el.children.at(-1).fire("click"); // close button on "One"
     assert.equal(toast.count(), 1);
@@ -209,7 +211,85 @@ test("toast.sink replaces a pending message from press() and marks rejected erro
   assert.equal(root.children[0].children[0].textContent, "Done");
 
   await press(b, sink, async () => { throw new Error("boom"); });
-  assert.equal(toast.count(), 2);
+  assert.equal(toast.count(), 1, "in the older one's place");
   assert.equal(root.children[0].getAttribute("role"), "alert");
   assert.equal(root.children[0].children[0].textContent, "Error: boom");
+
+  await press(b, sink, async () => null);
+  assert.equal(root.children.length, 0, "a call that worked and has nothing to say takes the old failure away");
+});
+
+test("#1177: one source shows one message, its newest; another source's stays", () => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  try {
+    const { doc, root } = toastDoc();
+    const toast = createToast(root, doc);
+    const shown = () => root.children.map((c) => c.children[0].textContent);
+    const split = toast.sink("split");
+    for (const said of ["on", "off", "on again"]) split.say(said);
+    assert.deepEqual(shown(), ["on again"], "never three from one button");
+    toast.show("Done: tea", { key: "done", action: "Undo" });
+    toast.show("Copied the link.");
+    toast.show("This item has no link to copy.");
+    assert.deepEqual(shown(), ["This item has no link to copy.", "Done: tea", "on again"], "no name given is one source too, and an Undo is no other message's to take");
+    let over = 0;
+    toast.show("Done: rice", { key: "done", onExpire: () => over++ });
+    toast.show("Done: salt", { key: "done" });
+    assert.equal(over, 1, "the older one's end is told");
+    split.say("");
+    assert.deepEqual(shown(), ["Done: salt", "This item has no link to copy."]);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("#1177: a full stack drops a session's news first, then the oldest that is no offer to undo", () => {
+  const { doc, root } = toastDoc();
+  const toast = createToast(root, doc);
+  const said = () => root.children.map((c) => c.children[0].textContent);
+  let expired = 0;
+  toast.show("Done", { key: "done", action: "Undo", ms: 0, onExpire: () => { expired += 1; } });
+  for (const n of [1, 2, 3, 4]) toast.show(`${n} finished`, { key: n, action: "Show card", jump: String(n), ms: 0 });
+  assert.deepEqual(said(), ["4 finished", "3 finished", "Done"]);
+  toast.show("Failed", { key: "f", ms: 0 });
+  toast.show("Reset", { key: "r", action: "Undo", ms: 0 });
+  assert.deepEqual(said(), ["Reset", "Failed", "Done"]);
+  toast.show("Sent", { key: "s", ms: 0 });
+  assert.deepEqual([said(), expired], [["Sent", "Reset", "Done"], 0]);
+  toast.show("Cleared", { key: "c", action: "Undo", ms: 0 });
+  toast.show("Moved", { key: "m", action: "Undo", ms: 0 });
+  assert.deepEqual([said(), expired], [["Moved", "Cleared", "Reset"], 1], "offers alone: the oldest goes");
+});
+
+test("#1177: a failure never goes while a finish stands", () => {
+  const { doc, root } = toastDoc();
+  const toast = createToast(root, doc);
+  const said = () => root.children.map((c) => c.children[0].textContent);
+  const finish = (n) => toast.show(`${n} finished`, { key: `session:${n}`, action: "Show card", jump: n, ms: 0 });
+  toast.show("Done", { key: "done", action: "Undo", ms: 0 });
+  toast.show("Not done", { key: "write", ms: 0 });
+  finish("A");
+  finish("B");
+  assert.deepEqual(said(), ["B finished", "Not done", "Done"]);
+  toast.show("Not opened", { key: "open", ms: 0 });
+  assert.deepEqual(said(), ["Not opened", "Not done", "Done"]);
+  assert.equal(finish("C"), null, "no room but a failure's or an Undo's");
+  assert.deepEqual(said(), ["Not opened", "Not done", "Done"]);
+});
+
+test("#1177: a message that takes the place of one in use keeps the focus and waits as it did", () => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  try {
+    const { doc, root } = toastDoc();
+    const toast = createToast(root, doc);
+    doc.activeElement = toast.show("One", { key: "a" }).el.children.at(-1);
+    const two = toast.show("Two", { key: "a" });
+    assert.equal(doc.activeElement, two.el.children.at(-1), "on the new one's Dismiss, not lost to the page");
+    mock.timers.tick(60_000);
+    assert.equal(toast.count(), 1);
+    toast.show("Elsewhere", { key: "b" });
+    assert.equal(doc.activeElement, two.el.children.at(-1), "another source's message takes no focus");
+  } finally {
+    mock.timers.reset();
+  }
 });

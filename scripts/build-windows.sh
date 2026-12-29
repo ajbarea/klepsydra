@@ -44,8 +44,13 @@ check_stage() { # NAME DIR [REPO]
 # line naming a gitdir that is gone. A clone, a live, moved or hand-edited
 # worktree, a submodule, a .git link or anything unclear refuses.
 is_checkout() { # DIR [REPO]
+  [[ -e $1/.git || -L $1/.git ]] || return 1
+  git_is_live "$@"
+}
+
+# The same, for a DIR in which a .git was seen (fleet/stages.py looks for itself).
+git_is_live() { # DIR [REPO]
   local dir=$1 text named p gd common back other asked=()
-  [[ -e $dir/.git || -L $dir/.git ]] || return 1
   [[ -f $dir/.git && ! -L $dir/.git ]] || return 0
   command -v git >/dev/null || return 0
   # The repository being built: a worktree of it at DIR is live whatever its .git says.
@@ -280,6 +285,9 @@ rsync -a --delete \
   --exclude 'src-tauri/target/' --exclude 'node_modules/' --exclude '.git' \
   --exclude 'src/dev-fixture.json' --exclude 'src/dev-fleet.json' --exclude '.claude/' \
   "$repo"/ "$stage"/
+# The branch it was copied from, for `fleet tidy report`; empty for a bare commit.
+env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR \
+  git -C "$repo" symbolic-ref -q --short HEAD >"$stage/.klepsydra-stage" 2>/dev/null || true
 
 # WSL builds its Windows PATH at startup, so tools installed since then are
 # missing from any powershell.exe we spawn. Put them back explicitly.

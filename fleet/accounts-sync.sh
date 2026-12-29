@@ -193,12 +193,12 @@ for DST in "${dsts[@]}"; do
       fi
     fi
   fi
-  (( check )) || flog INFO "second config folder synced" folder="$DST" from="$SRC"
+  (( check )) || flog INFO "second config folder synced" event=fleet.accounts.synced folder="$DST" from="$SRC"
 done
 
 (( check )) && exit "$drift"
 if (( drift )); then
-  flog ERROR "second config folder sync failed" folders="${dsts[*]}"
+  flog ERROR "second config folder sync failed" event=fleet.accounts.sync_failed folders="${dsts[*]}"
   exit 1
 fi
 echo "synced ${dsts[*]} from $SRC"

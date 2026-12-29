@@ -8,6 +8,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 hook="$here/klepsydra-fleet.sh"
 fixtures="$here/fixtures"
 work=$(mktemp -d)
+real_home=$HOME
+# shellcheck source=fleet/tests/isolate.sh
+. "$here/../fleet/tests/isolate.sh" && isolate "$work" KERYX_SRC || exit 2 # never this machine's own fleet
 trap 'rm -rf "$work"' EXIT
 
 # Every test runs with a tmux that only logs its calls, so no run can touch a real server.
@@ -150,7 +153,7 @@ g -C "$repos/klepsydra" remote set-url origin https://github.com/ajbarea/klepsyd
 
 # keryx names the same repos; when its source is here, ask it directly. A
 # KERYX_SRC that names no source fails, so CI cannot skip the parity.
-keryx_src=${KERYX_SRC:-$HOME/ajsoftworks/keryx/src}
+keryx_src=${KERYX_SRC:-$real_home/ajsoftworks/keryx/src}
 if [[ -f "$keryx_src/keryx/hook.py" ]]; then
   for p in klepsydra klepsydra/src/deep klepsydra/.claude/worktrees/fleet ideas/vendor/subsrc subsrc loose/notes crlf; do
     got=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from keryx.hook import source_name; print(source_name(sys.argv[2]))' \
@@ -237,8 +240,9 @@ wearing() { # ID FACE [jq object to add]
     state_at: $now, written_at: $now} + (if $f == "" then {} else {face: $f} end) + $more' >"$dir/fleet/$1.json"
 }
 
-out=$(fire session-start.json); rc=$?
+out=$(umask 022; fire session-start.json); rc=$?
 check "start: exit 0" "$rc" "0"
+check "#968: a session's file, which holds what was said, is its owner's alone" "$(stat -c %a "$file")" "600"
 check "start: prints nothing" "$out" ""
 check "start: not started" "$(field '[.v, .state, .reason, .state_at, .started_at]')" "[1,\"new\",null,$now,$now]"
 check "start: launch dir" "$(field .launch_dir)" "\"$wt\""
@@ -477,6 +481,58 @@ fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
 check "changed PostToolUse rewrites file with new said and updated at" \
   "$(field '[.said.text, .said.at, .written_at]')" '["Narration updated",1792353084,1792353084]'
 
+# A message past the card's cut is kept nearly whole beside it, for the session view (#968).
+long_msg=$(printf 'm%.0s' {1..8100})
+jq -cn --arg t "$long_msg" '{type:"assistant",message:{role:"assistant",content:[{type:"text",text:$t}]}}' >>"$unchanged_transcript"
+now=1792353085
+fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
+check "a long message: cut on the card, kept to 8000 characters beside it" \
+  "$(field '[(.said.text | length), (.said.whole | length), .said.at]')" '[300,8000,1792353085]'
+now=1792353086
+fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
+check "the same long message again rewrites nothing" "$(field '[.said.at, (.said.whole | length)]')" '[1792353085,8000]'
+cat >>"$unchanged_transcript" <<'EOF'
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Narration updated"}]}}
+EOF
+now=1792353084
+fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
+check "a short message after it leaves no long one behind" "$(field '[.said.text, .said.whole]')" '["Narration updated",null]'''
+fire stop.json ".last_assistant_message = \"${long_msg:0:300}\""
+check "a message exactly as long as the card's cut is kept beside it too, so the view knows it is whole" "$(field '[(.reply.text | length), .reply.whole == .reply.text]')" '[300,true]'
+fire stop.json ".last_assistant_message = \"${long_msg:0:299}\""
+check "one character shorter is not" "$(field '[(.reply.text | length), .reply.whole]')" '[299,null]'
+# Any user may read a command line: no words of a session's file, nor of the event, are ever in one.
+mkdir -p "$work/jq-args"
+printf '#!/bin/bash\nprintf "%%s\\n" "$@" >>"%s/jq-args.log"\nexec "%s" "$@"\n' "$work" "$(command -v jq)" >"$work/jq-args/jq"
+chmod +x "$work/jq-args/jq"
+fire stop.json '.last_assistant_message = "said in private"'
+jq -cn '{type:"assistant",message:{role:"assistant",content:[{type:"text",text:"said in private, on the way"}]}}' >"$work/private.jsonl"
+for event in user-prompt pre-tool-question post-tool-bash stop; do
+  now=$((now + 1))
+  fire "$event.json" ".transcript_path = \"$work/private.jsonl\" | if .hook_event_name == \"Stop\" then .last_assistant_message = \"said in private too\" else . end" PATH="$work/jq-args:$PATH"
+  [[ $event == post-tool-bash ]] && private_said=$(field .said.text)
+done
+check "#968: what was said never shows on a command line" \
+  "$private_said $(field .reply.text) $(($(grep -c -- --rawfile "$work/jq-args.log") >= 4)) $(grep -c 'said in private' "$work/jq-args.log")" \
+  '"said in private, on the way" "said in private too" 1 0'
+# A reply keeps its own whole text, through the narration and the prompt that come after it.
+now=1792353084
+fire stop.json ".last_assistant_message = \"$long_msg\""
+fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
+check "a long reply is kept whole, and a short narration after it leaves it be" \
+  "$(field '[(.reply.text | length), (.reply.whole | length), .said.whole]')" '[300,8000,null]'
+fire user-prompt.json
+check "a new prompt drops the narration and keeps the reply's whole text" "$(field '[.said, (.reply.whole | length)]')" '[null,8000]'
+# Both at their longest, in characters JSON writes as six: the file still reaches jq whole.
+esc_msg=$(printf '\\u0001%.0s' {1..8100})
+fire stop.json ".last_assistant_message = \"$esc_msg\""
+fire post-tool-bash.json "del(.transcript_path) | .last_assistant_message = \"$esc_msg\""
+now=1792353085
+fire stop.json '.last_assistant_message = "Short again"'
+check "a session file with both at their longest is still read and written" "$(field '[.reply.text, .reply.whole, (.said.whole | length)]')" '["Short again",null,8000]'
+now=1792353084
+fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
+
 now=1792353086
 empty_transcript="$work/empty-transcript.jsonl"
 cat >"$empty_transcript" <<'EOF'
@@ -631,6 +687,107 @@ wfire post-tool-edit.json ".tool_input.file_path = \"$repos/klepsydra/x.rs\""
 check "a main checkout's git dir" "$(wfield .where.git)" "\"$repos/klepsydra/.git\""
 rm -f "$wfile"
 
+echo "a helper's place is not its session's (#1178)"
+# Claude Code names the subagent a tool call ran in by agent_id (hooks reference, common input fields).
+as_helper='.agent_id = "agent-1178" | .agent_type = "general-purpose"'
+place='.where | [.repo, .worktree, .branch, .by]'
+now=1792353210 wfire session-start.json . "$repos/klepsydra"
+now=1792353211 wfire post-tool-edit.json "$as_helper | .tool_input.file_path = \"$repos/klepsydra/.claude/worktrees/fleet/x.rs\"" "$repos/klepsydra"
+check "a helper that edits first leaves the card in the folder the session started in" "$(wfield "$place")" '["klepsydra",null,"main","cwd"]'
+check "and its branch names no session" "$(wfield .name)" "null"
+check "where it worked is kept apart" "$(wfield .helper_places)" '[{"repo":"klepsydra","branch":"feat/fleet-visualizer","at":1792353211}]'
+now=1792353212 wfire post-tool-bash.json "$as_helper" "$repos/ideas"
+check "a helper's folder moves nothing" "$(wfield "$place")" '["klepsydra",null,"main","cwd"]'
+now=1792353213 wfire post-tool-edit.json ".agent_type = \"reviewer\" | .tool_input.file_path = \"$repos/ideas/x.md\"" "$repos/klepsydra"
+check "the session's own edit does, one started with --agent too" "$(wfield "$place")" '["ideas",null,"main","edit"]'
+now=1792353214 wfire post-tool-edit.json "$as_helper | .tool_input.file_path = \"$repos/subsrc/x.md\"" "$repos/klepsydra"
+check "a helper's later edit does not" "$(wfield "$place")" '["ideas",null,"main","edit"]'
+check "nor is its project one the session touched" "$(wfield '[.touched[].repo]')" '["klepsydra"]'
+now=1792353215 wfire post-tool-notebook.json "$as_helper | .tool_input.notebook_path = \"$repos/subsrc/x.ipynb\"" "$repos/klepsydra"
+check "each place of its helpers is kept once, the newest first" "$(wfield '[.helper_places[] | [.repo, .at]]')" '[["subsrc",1792353214],["klepsydra",1792353211]]'
+now=1792353216 wfire post-tool-edit.json "$as_helper | .tool_input.file_path = \"/tmp/x.md\"" "$repos/klepsydra"
+check "a helper's file outside any repo is no place" "$(wfield '.helper_places | length')" "2"
+now=1792353216 wfire post-tool-edit.json "$as_helper | .tool_input.file_path = \"$repos/klepsydra/x.md\"" "$repos/klepsydra"
+check "another branch of one repo is another place" "$(wfield '[.helper_places[] | [.repo, .branch]] | .[0]')" '["klepsydra","main"]'
+GIT_COMMITTER_DATE="@1792353216 +0000" g -C "$repos/klepsydra/.claude/worktrees/fleet" commit -q --allow-empty -m shipped
+committed='.tool_input.command = "git commit -m shipped" | .duration_ms = 2000'
+now=1792353216 wfire post-tool-bash.json ". | $committed" "$repos/klepsydra/.claude/worktrees/fleet"
+check "the session's own commit is no helper's place" "$(wfield '.helper_places | length')" "3"
+jq -c 'del(.helper_places)' "$wfile" >"$wfile.t" && mv "$wfile.t" "$wfile"
+now=1792353216 wfire post-tool-bash.json "$as_helper | $committed" "$repos/klepsydra/.claude/worktrees/fleet"
+check "a helper that writes only through Bash is found by its commit" "$(wfield '[.where.repo, (.helper_places[] | .repo, .branch)]')" '["ideas","klepsydra","feat/fleet-visualizer"]'
+mkdir -p "$repos/ideas/docs"
+g -C "$repos/ideas" checkout -q -b feat/by-helper
+now=1792353217 wfire post-tool-bash.json "$as_helper" "$repos/ideas/docs"
+check "a branch a helper checks out in the session's own checkout is the session's too" "$(wfield '.where | [.repo, .branch, .by, .at]')" '["ideas","feat/by-helper","edit",1792353217]'
+now=1792353218 wfire post-tool-bash.json "$as_helper" "$repos/ideas/docs"
+check "and its next event there is no new place" "$(wfield .where.at)" "1792353217"
+g -C "$repos/ideas" checkout -q main
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13; do
+  mkdir -p "$repos/h$i/.git"
+  now=$((1792353220 + i)) wfire post-tool-edit.json "$as_helper | .tool_input.file_path = \"$repos/h$i/f\"" "$repos/klepsydra"
+done
+check "twelve places are kept" "$(wfield '[(.helper_places | length), .helper_places[0].repo, .helper_places[-1].repo]')" '[12,"h13","h2"]'
+
+rm -f "$wfile"
+now=1792353240 wfire subagent-start.json . "$repos/klepsydra/.claude/worktrees/fleet"
+check "a record that a helper's event begins says no place, folder or name" "$(wfield '[.where, .launch_dir, .name]')" "[null,null,null]"
+now=1792353241 wfire post-tool-bash.json . "$repos/klepsydra/.claude/worktrees/fleet"
+check "the session's next event gives them" "$(wfield '[.where.branch, .launch_dir, .name]')" \
+  "[\"feat/fleet-visualizer\",\"$repos/klepsydra/.claude/worktrees/fleet\",\"feat/fleet-visualizer\"]"
+
+g -C "$repos/ideas" worktree add -q -b feat/own-gone "$repos/ideas-own"
+now=1792353242 wfire post-tool-edit.json ".tool_input.file_path = \"$repos/ideas-own/f\"" "$repos/klepsydra"
+g -C "$repos/ideas" worktree remove --force "$repos/ideas-own" && g -C "$repos/ideas" branch -q -D feat/own-gone
+now=1792353243 wfire post-tool-bash.json "$as_helper" "$repos/subsrc"
+check "a helper does not take the place of a removed worktree" "$(wfield "$place")" '["ideas","ideas-own","feat/own-gone","edit"]'
+now=1792353244 wfire post-tool-bash.json . "$repos/klepsydra"
+check "the session does" "$(wfield "$place")" '["klepsydra",null,"main","cwd"]'
+now=1792353245 wfire post-tool-edit.json "$as_helper | .tool_input.file_path = \"$repos/ideas-own/f\"" "$repos/klepsydra"
+check "a helper whose folder is gone moves nothing" "$(wfield "$place")" '["klepsydra",null,"main","cwd"]'
+
+# A record of the hook before #1178: it holds a helper's place and is named by its branch.
+older() { # by name
+  wearing "$W" af_nova "$(jq -nc --arg by "$1" --arg name "$2" --arg git "$repos/klepsydra/.git/worktrees/fleet" '{name: (if $name == "" then null else $name end), touched: [],
+    where: {repo: "klepsydra", worktree: "fleet", branch: "feat/fleet-visualizer", by: $by, at: 1792353250, git: $git}}')"
+}
+for by in edit cwd; do
+  older "$by" feat/fleet-visualizer
+  now=1792353251 wfire post-tool-bash.json "$as_helper" "$repos/subsrc"
+  check "an older record ($by): a helper's event changes neither place nor name" "$(wfield '[.where.branch, .name]')" '["feat/fleet-visualizer","feat/fleet-visualizer"]'
+  now=1792353252 wfire post-tool-bash.json . "$repos/loose/notes"
+  check "an older record ($by): the session's next event puts both right" "$(wfield '[.where.repo, .where.branch, .where.by, .name]')" '["notes",null,"cwd",null]'
+  check "an older record ($by): the branch it gives up still finds the session" "$(wfield .helper_places)" '[{"repo":"klepsydra","branch":"feat/fleet-visualizer","at":1792353252}]'
+done
+older edit ""
+now=1792353252 wfire post-tool-bash.json . "$repos/klepsydra/.claude/worktrees/fleet"
+check "an older record with no name is still written, its place now the session's" "$(wfield "$place")" '["klepsydra","fleet","feat/fleet-visualizer","cwd"]'
+now=1792353253 wfire post-tool-bash.json . "$repos/loose/notes"
+check "so the card follows the session's folder" "$(wfield "$place")" '["notes",null,null,"cwd"]'
+check "and the folder it was first heard from in stays" "$(wfield .launch_dir)" "\"$repos/klepsydra/.claude/worktrees/fleet\""
+rm -f "$wfile"
+now=1792353253 wfire session-start.json '.session_title = "own-title" | .cwd = ""'
+now=1792353254 wfire post-tool-bash.json .
+check "a session's first place takes no name away" "$(wfield '[.where.repo, .name]')" '["notes","own-title"]'
+older edit ""
+now=1792353252 wfire post-tool-edit.json ".tool_input.file_path = \"$repos/klepsydra/.claude/worktrees/fleet/x.rs\""
+now=1792353253 wfire post-tool-bash.json .
+check "an older record's place the session edits in itself is its own from then on" "$(wfield "$place")" '["klepsydra","fleet","feat/fleet-visualizer","edit"]'
+check "a place that proves to be its own is no helper's" "$(wfield .helper_places)" "null"
+jq -c '.helper_places = "none"' "$wfile" >"$wfile.t" && mv "$wfile.t" "$wfile"
+now=1792353254 wfire post-tool-edit.json "$as_helper | .tool_input.file_path = \"$repos/subsrc/x.md\""
+check "a list that does not read is started over, the event kept" "$(wfield '[.helper_places[].repo]')" '["subsrc"]'
+older edit "Fix agy cards"
+now=1792353253 wfire post-tool-bash.json .
+check "a name in words is no branch, and stays" "$(wfield '[.where.repo, .name]')" '["notes","Fix agy cards"]'
+now=1792353254 wfire user-prompt.json '.session_title = "own-title"'
+now=1792353255 wfire post-tool-bash.json .
+check "a one-word name given since then stays" "$(wfield .name)" '"own-title"'
+older edit own-title
+now=1792353256 wfire post-tool-bash.json '.cwd = ""'
+check "an event that names no folder leaves an older record as it is" "$(wfield '[.where.branch, .name]')" '["feat/fleet-visualizer","own-title"]'
+rm -f "$wfile"
+
 echo "lifecycle"
 now=1792353300
 fire session-end.json
@@ -735,11 +892,77 @@ check "agy engine title names it" "$(field .name)" '"custom-agy"'
 rm -f "$file"
 fire session-start.json '.engine = "agy"'
 check "agy worktree fallback names it" "$(field .name)" '"feat/fleet-visualizer"'
+at=$(field '[.where.repo, .where.worktree]')
+rm -f "$file"
+fire session-start.json '.engine = "agy" | .delegated = true | .session_title = "Review it"'
+check "#1185: a delegated job has the repo it was sent to and no branch of it" "$(field '[.name, .where.repo, .where.worktree, .where.branch]')" "$(jq -c '["Review it"] + . + [null]' <<<"$at")"
+fire session-start.json '.engine = "agy" | .delegated = true | .hook_event_name = "UserPromptSubmit" | .prompt = "go"'
+check "#1185: nor at a later event" "$(field .where.branch)" null
 
 rm -f "$file"
 fire session-start.json ".engine = \"agy\" | .cwd = \"$repos/klepsydra\""
 now=1792353520 fire user-prompt.json ".engine = \"agy\" | .cwd = \"$repos/klepsydra\" | .prompt = \"Read your brief at $work/briefs/brief.md\""
 check "agy brief first line fallback names it" "$(field .name)" '"Fix agy cards"'
+
+# agy says PreInvocation before every call of the model (#1191). Two jobs side by side, ten minutes through the
+# engine hook as agy calls it: each keeps the time its turn began, so their order never changes, and no gap between two
+# writes comes near the 90 s after which view.rs calls a session silent.
+twins=(a1910000-0000-4000-8000-000000000001 a1910000-0000-4000-8000-000000000002) t0=1792353600
+said() { # ENGINE SESSION EVENT NOW PROMPT_JSON [EXTRA JSON]
+  printf '{"conversationId":"%s","workspacePaths":["%s"],"lastUserInput":%s%s}' "$2" "$repos/klepsydra" "$5" "${6:-}" |
+    env KLEPSYDRA_DIR="$dir" KLEPSYDRA_NOW="$4" KLEPSYDRA_PROC="$work/proc" KLEPSYDRA_PID=600 XDG_RUNTIME_DIR="$work/no-runtime" \
+      KLEPSYDRA_CAST="$work/test-cast.json" TMUX= TMUX_PANE= WSL_DISTRO_NAME= CLAUDE_CONFIG_DIR="$work/nocfg" \
+      FLEET_STATE="$work/fleet-state" KLEPSYDRA_AGENT= KLEPSYDRA_ASK_WATCH=0 bash "$here/klepsydra-engine.sh" "$1" "$3" >/dev/null 2>&1
+}
+agy_says() { said agy "$1" "$2" "$3" "${4:-\"Read TASK.md\"}" "${5:-}"; } # SESSION EVENT NOW [PROMPT_JSON] [EXTRA JSON]
+twin() { jq -c "$2" "$dir/fleet/${twins[$1]}.json"; } # 0|1 JQ
+for i in 0 1; do agy_says "${twins[i]}" SessionStart $((t0 + i)); agy_says "${twins[i]}" PreInvocation $((t0 + 2 + i)); done
+moved="" quiet="" want="[\"working\",$((t0 + 2)),$((t0 + 2)),$((t0 + 2))] [\"working\",$((t0 + 3)),$((t0 + 3)),$((t0 + 3))]"
+call=',"toolCall":{"name":"run_command","args":{"CommandLine":"ls"}},"lastAssistantMessage":"Looking."'
+for ((at = 55; at <= 600; at += 55)); do
+  for i in 0 1; do
+    agy_says "${twins[i]}" PreToolUse $((t0 + at + 3 * i)) "" "$call"
+    agy_says "${twins[i]}" PostToolUse $((t0 + at + 3 * i + 1)) "" "$call"
+    agy_says "${twins[i]}" PreInvocation $((t0 + at + 3 * i + 2))
+    [[ $(twin "$i" .written_at) == $((t0 + at + 3 * i + 2)) ]] || quiet+="$at/$i "
+  done
+  got="$(twin 0 '[.state, .state_at, .turn_at, .prompt.at]') $(twin 1 '[.state, .state_at, .turn_at, .prompt.at]')"
+  [[ $got == "$want" ]] || moved+="$at: $got; "
+done
+check "#1191: two agy jobs keep the time their turn began, whatever they report" "[$moved]" "[]"
+check "#1191: each call of the model is a sign of life at once, and leaves what was said" "[$quiet] $(twin 1 .said.text)" '[] "Looking."'
+# The service marks a turn whose command still runs (resume-at-reset.sh agy_state); a call of the model says it is over.
+jq -c '.reason = "background" | .shells_live = 1' "$dir/fleet/${twins[1]}.json" >"$work/twin.t" && mv -f "$work/twin.t" "$dir/fleet/${twins[1]}.json"
+agy_says "${twins[1]}" PreInvocation $((t0 + 700))
+check "#1191: a command that ran on in the turn moves no time either" "$(twin 1 '[.state, .reason, .state_at, .turn_at, .said.text]')" "[\"working\",null,$((t0 + 3)),$((t0 + 3)),\"Looking.\"]"
+agy_says "${twins[1]}" PreInvocation $((t0 + 705)) '""'
+check "#1191: a call that says no prompt is none" "$(twin 1 .turn_at)" "$((t0 + 3))"
+agy_says "${twins[0]}" Stop $((t0 + 710)) "" ',"fullyIdle":true'
+check "#1191: the turn ends" "$(twin 0 '[.state, .state_at]')" "[\"done\",$((t0 + 710))]"
+agy_says "${twins[0]}" PreInvocation $((t0 + 720))
+check "#1191: after its turn ended the same words are a new one" "$(twin 0 '[.state, .state_at, .turn_at]')" "[\"working\",$((t0 + 720)),$((t0 + 720))]"
+long="\"$(printf 'word %.0s' $(seq 400))\""
+agy_says "${twins[1]}" PreInvocation $((t0 + 730)) "$long"
+check "#1191: other words in a turn that was broken off are a new one" "$(twin 1 '[.prompt.text[:9], .state_at, .turn_at]')" "[\"word word\",$((t0 + 730)),$((t0 + 730))]"
+agy_says "${twins[1]}" PreInvocation $((t0 + 740)) "$long"
+check "#1191: a prompt longer than the card keeps is the same one again" "$(twin 1 .turn_at)" "$((t0 + 730))"
+# A Stop with a command still alive frees the prompt then, though the service may have marked the turn before.
+at=$((t0 + 800))
+for was in null '"background"'; do
+  jq -c --argjson w "$was" '.state = "working" | .reason = $w' "$dir/fleet/${twins[1]}.json" >"$work/twin.t" && mv -f "$work/twin.t" "$dir/fleet/${twins[1]}.json"
+  agy_says "${twins[1]}" Stop "$at" "$long" ',"fullyIdle":false,"backgroundTasks":[{"id":"s1","type":"shell","status":"running","command":"sleep 600"}]'
+  check "#1191: a turn that ends with a command still alive ends then, marked before as $was" "$(twin 1 '[.state, .reason, .state_at]')" "[\"working\",\"background\",$at]"
+  at=$((at + 100))
+done
+rm -f -- "${dir:?}/fleet/${twins[0]:?}.json" "${dir:?}/fleet/${twins[1]:?}.json"
+agy_says "${twins[0]}" PreToolUse "$t0" "" "$call"; agy_says "${twins[0]}" PreInvocation $((t0 + 5))
+check "#1191: a card first seen in the middle of a turn takes the first call as its prompt" "$(twin 0 '[.prompt.text, .turn_at]')" "[\"Read TASK.md\",$((t0 + 5))]"
+rm -f -- "${dir:?}/fleet/${twins[0]:?}.json"
+agy_says "${twins[0]}" PreToolUse "$t0" '""' "$call"; agy_says "${twins[0]}" PreInvocation $((t0 + 5)) '""'
+check "#1191: and with no prompt told, the turn begins at that call" "$(twin 0 .turn_at)" "$((t0 + 5))"
+said copilot "${twins[1]}" userPromptSubmitted "$t0" '"go on"'; said copilot "${twins[1]}" userPromptSubmitted $((t0 + 50)) '"go on"'
+check "#1191: Copilot says a prompt once, so the same words are a new one" "$(twin 1 '[.engine, .turn_at]')" "[\"copilot\",$((t0 + 50))]"
+rm -f -- "${dir:?}/fleet/${twins[0]:?}.json" "${dir:?}/fleet/${twins[1]:?}.json"
 
 # agy's tasks are its child shells. The tree as agy 1.5.17 draws it:
 # MCP servers as npm and uv, never a shell; each tool call as
@@ -3118,10 +3341,10 @@ echo "day log: prune and bounds (#656)"
 pd2="$work/hprune/dev.ajsoftworks.klepsydra"
 mkdir -p "$pd2/history" "$pd2/fleet"
 pn=1792400000
-for d in 0 1 2 3 5; do
+for d in 0 1 90 91 95; do
   for w in hook- ''; do : >"$pd2/history/$w$(hday $((pn - d * 86400))).jsonl"; done
 done
-: >"$pd2/history/hook-$(hday $((pn - 4 * 86400))).jsonl.full"
+: >"$pd2/history/hook-$(hday $((pn - 94 * 86400))).jsonl.full"
 : >"$pd2/history/notes.txt"
 : >"$pd2/history/Hook-1999-01-01.jsonl"
 head -c $((HISTORY_MAX_BYTES + 1)) /dev/zero >"$pd2/history/$(hday $pn).jsonl"
@@ -3131,9 +3354,9 @@ prune_fleet "$pd2" "$pn"
 check "a full mark that is a dangling link is never written through" "$([[ -e $work/dangling-full ]] && echo written || echo untouched)" "untouched"
 rm -f -- "$pd2/history/hook-$(hday $((pn - 86400))).jsonl.full"
 : >"$pd2/history/hook-$(hday $((pn - 86400))).jsonl"
-check "the prune keeps today and two days before it, for every writer, and only names it knows" \
+check "the prune keeps today and 90 days before it, for every writer, and only names it knows" \
   "$(cd "$pd2/history" && export LC_ALL=C && printf '%s ' *)" \
-  "$(hday $((pn - 2 * 86400))).jsonl $(hday $((pn - 86400))).jsonl $(hday $pn).jsonl $(hday $pn).jsonl.full Hook-1999-01-01.jsonl hook-$(hday $((pn - 2 * 86400))).jsonl hook-$(hday $((pn - 86400))).jsonl hook-$(hday $pn).jsonl notes.txt "
+  "$(hday $((pn - 90 * 86400))).jsonl $(hday $((pn - 86400))).jsonl $(hday $pn).jsonl $(hday $pn).jsonl.full Hook-1999-01-01.jsonl hook-$(hday $((pn - 90 * 86400))).jsonl hook-$(hday $((pn - 86400))).jsonl hook-$(hday $pn).jsonl notes.txt "
 : >"$pd2/history/hook-$(hday $pn).jsonl.full"
 history_append "$pd2" "$pn" $'{"x":1}\n'
 check "a file marked full takes no more lines" "$(wc -c <"$pd2/history/hook-$(hday $pn).jsonl")" "0"

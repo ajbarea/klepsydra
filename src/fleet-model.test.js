@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import {
   STATUS, shortAge, longAge, statusParts, voiceName, identity, accessibleName,
   statuses, startedNeeding, orderChanged, shouldSlide, transitionName, announcements, updatedText, badgeSvg, stripItems, card,
-  askText, askParts, plainText, tally, crewOf, crewText, crewRing, crewRings, crewMarks, RINGS, RING_MAX, alsoChip, ALSO_NAMED, pillWhen,
+  askText, askParts, plainText, KEPT_CHARS, tally, crewOf, crewText, crewRing, crewRings, crewMarks, RINGS, RING_MAX, alsoChip, ALSO_NAMED, pillWhen,
   BAND, accountsDiffer, arrivals, arrivalLine, ARRIVALS_KEPT,
   branchPage,
   githubPage,
@@ -214,6 +214,7 @@ test("identity: a character with an idle loop brings its files, and stands as it
   assert.deepEqual(identity(session(), cast).loop, {
     webm: "fleet/faces/kourai/hephaestus-idle.webm",
     webm1x: "fleet/faces/kourai/hephaestus-idle-1x.webm",
+    hevc: "fleet/faces/kourai/hephaestus-idle.mp4",
     poster: "fleet/faces/kourai/hephaestus-idle.webp",
     full: {
       webm: "fleet/faces/kourai/hephaestus-idle-full.webm",
@@ -439,7 +440,7 @@ test("the Open terminal button: fill only for needs-you, a marker for a characte
   };
   assert.deepEqual(style({ status: "working" }), ["accent", { color: "#DA8C20", width: 4 }]);
   assert.deepEqual(style({ status: "done" })[0], "accent");
-  assert.deepEqual(style({ status: "working", face: "af_nova" }), ["accent", { color: "#0072B2", width: 6 }], "a dim accent is wider");
+  assert.deepEqual(style({ status: "working", face: "af_nova" }), ["accent", { color: "#8CE56B", width: 4 }], "each character's own colour");
   assert.deepEqual(style({ status: "needs_you" }), ["needs", null], "no marker on the filled button");
   assert.deepEqual(style({ status: "needs_you", quiet_since: NOW - 1000 })[0], "needs", "needs you? is filled too");
   assert.deepEqual(style({ status: "working", face: "bm_lewis" }), ["plain", null], "a medallion has no marker");
@@ -668,6 +669,9 @@ test("a card carries pill, ask, tone, dim, place and its voice as a tooltip", ()
   assert.equal(quiet.dim, true);
   assert.equal(quiet.ask, null);
   assert.equal(quiet.task, "No session name yet");
+  // A delegated job (#1185): its name on the card, as text, and no terminal to open for it.
+  const job = card(session({ name: "Papers <b>on</b> safety", engine: "agy", tmux: null }), CAST, NOW);
+  assert.deepEqual([job.task, job.jump], ["Papers <b>on</b> safety", { enabled: false, why: "no terminal is known for it" }]);
   const idle = card(session({ status: "working", status_at: ago(900), quiet_since: ago(720) }), CAST, NOW);
   assert.deepEqual(idle.pill, { label: "working?", age: "no activity for 12m", when: "12m quiet" });
 });
@@ -767,6 +771,45 @@ test("plainText: text that merely looks like markup survives", () => {
   for (const s of ["snake_case_name", "a*b", "2 * 3", "2*3*4", "src/fleet/model.js", "a - b", "keep \u2705 and \ud83d\udccb"]) {
     assert.equal(plainText(s), s);
   }
+});
+
+test("plainText: a table keeps its words, not its marks (#1062)", () => {
+  // The message seen on the phone wall, cut at the hook's length.
+  assert.equal(
+    plainText("All nine lock holds are now proven three ways:\n\n| | Result |\n|---|---|\n| main, slowed | fails all 9 |\n| branch | pas"),
+    "All nine lock holds are now proven three ways: Result; main, slowed: fails all 9; branch: pas",
+  );
+  assert.equal(plainText("| Case | Before | After |\r\n|:--|--:|:-:|\r\n| **Wall** | 24 | 25 |\r\n| a\\|b | - |  |"), "Case: Before, After; Wall: 24, 25; a|b: -", "a table alone");
+  assert.equal(plainText("Name | Size\n--- | ---\na | 1\nb | 2\n\nDone."), "Name: Size; a: 1; b: 2. Done.", "no outer pipes, and prose after it");
+  assert.equal(plainText("| A | B |\n|-|-|\n| 1 | 2 |\n\n| C | D |\n|-|-|\n| 3 | 4 |"), "A: B; 1: 2. C: D; 3: 4", "two tables");
+  assert.equal(plainText("| A | B |\n|---|---|\n| 1 | **All passed.** |\n\nNext."), "A: B; 1: All passed. Next.", "a row that ends its own sentence");
+  assert.equal(plainText("| A | B |\n|---|---|\n| 1 | _All passed._ |\n\nNext."), "A: B; 1: All passed. Next.");
+  assert.equal(plainText("| | |\n|---|---|\n| | |\n\nNext."), "Next.", "an empty table says nothing");
+  assert.equal(plainText("| A | B |\n|---|---|\n| 1 | 2 |\n```a|b\nx\n```"), "A: B; 1: 2. x", "a code block right under a table");
+  // Cut at the hook's length, anywhere in or before the rule.
+  const cut = (end) => { const tail = `\n| Lane | Open |${end}`; return `${"x".repeat(KEPT_CHARS - tail.length)}${tail}`; };
+  for (const end of ["", "\n", "\n|", "\n|:", "\n|--", "\n|:--|", "\n|:--|:", "\n|---|---|"]) assert.match(plainText(cut(end)), /^x+ Lane: Open$/, `cut after ${JSON.stringify(end)}`);
+  assert.equal(plainText("Counts:\n| Lane | Open |"), "Counts: | Lane | Open |", "a whole message with no rule has no table");
+});
+
+test("plainText: a pipe that is no table stays", () => {
+  for (const s of ["cat a | grep b", "a | b | c", "either | or", "x || y", "| alone", "flags: --a | --b", "a | b\u2014c"]) assert.equal(plainText(s), s);
+  assert.equal(plainText("either | or\nnext line"), "either | or next line");
+  assert.equal(plainText("cat log\n  | grep x | wc -l"), "cat log | grep x | wc -l");
+  assert.equal(plainText("make build\n|| exit 1"), "make build || exit 1");
+  assert.equal(plainText("a | b\n---\nc"), "a | b c", "a rule needs a pipe of its own");
+  assert.equal(plainText("run `ls | wc -l`\n```\n| a | b |\n|---|---|\n```\nend"), "run ls | wc -l | a | b | |---|---| end", "a code block is kept as it is");
+});
+
+test("plainText: a marker whose other half was cut off goes", () => {
+  assert.match(readFileSync(new URL("../hooks/klepsydra-fleet.sh", import.meta.url), "utf8"), new RegExp(`^PROMPT_CHARS=${KEPT_CHARS}$`, "m"), "the hook's own length");
+  const cut = (s) => plainText(`${"x".repeat(KEPT_CHARS - s.length)}${s}`).replace(/^x+/, "");
+  for (const shell of ["\ncat a | grep b", "\n|| exit 1 || true"]) assert.equal(cut(shell), shell.replace("\n", " "), "no table to guess at");
+  const emoji = `${"\u2705".repeat(8)}${"\ud83d\ude80".repeat(150)}\n| a | b |`;
+  assert.ok(emoji.length > KEPT_CHARS && plainText(emoji).endsWith("| a | b |"), "the hook counts characters, not UTF-16 halves");
+  assert.equal(cut(" Merged. **What is left for yo"), " Merged. What is left for yo");
+  for (const kept of [" 2**3", " f(**kwargs)", " a ** b", " open **/*.ts then"]) assert.equal(cut(kept), kept);
+  for (const s of ["2**3", "a ** b", "open **/*.ts", "f(*args, **kwargs)"]) assert.equal(plainText(s), s, "a whole message lost nothing");
 });
 
 test("plainText: null and empty", () => {
@@ -878,6 +921,19 @@ test("the compact card folds the also-in list into a +N chip that names every re
   assert.deepEqual(card(session({ touched: many.slice(0, ALSO_NAMED) }), CAST, NOW).alsoPast, []);
   assert.equal(full.alsoChip.text, "+6");
   assert.equal(card(session({ touched: many.slice(0, ALSO_NAMED) }), CAST, NOW).alsoRest, null, "no chip while every repo is named");
+});
+
+test("a card says which repos only its subagents worked in (#1178)", () => {
+  const at = (repos) => repos.map((repo) => ({ repo, at: 1 }));
+  const c = card(session({ touched: at(["ideas"]), helper_places: at(["talks", "klepsydra", "ideas", "talks", "papers"]) }), CAST, NOW);
+  assert.equal(c.place.repo, "klepsydra", "its own place stays");
+  assert.deepEqual(c.also, ["also in ideas", "helpers in talks", "helpers in papers"], "each once, its own repos as its own");
+  assert.deepEqual(c.alsoChip, { text: "+3", label: "Also in ideas. Helpers in talks and papers" });
+  const many = card(session({ touched: at(["a", "b", "c"]), helper_places: at(["d", "e", "f"]) }), CAST, NOW);
+  assert.deepEqual([many.also.at(-1), many.alsoRest, many.alsoPast], ["helpers in d", { text: "+2", label: "Helpers in e and f" }, ["helpers in e", "helpers in f"]]);
+  const more = card(session({ touched: at(["a", "b", "c", "d", "e"]), helper_places: at(["f", "g"]) }), CAST, NOW);
+  assert.deepEqual(more.alsoRest, { text: "+3", label: "Also in e. Helpers in f and g" });
+  for (const helper_places of [undefined, null, []]) assert.deepEqual(card(session({ touched: [], helper_places }), CAST, NOW).also, []);
 });
 
 test("the compact pill's time takes in updated, which has no line of its own there", () => {

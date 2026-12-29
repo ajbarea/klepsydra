@@ -8,7 +8,10 @@ turn, in a copy, and fails when its test stays green.
 """
 
 import concurrent.futures
+import contextlib
+import gzip
 import hashlib
+import http.server
 import json
 import marshal
 import os
@@ -18,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -49,6 +53,68 @@ def tree(root):
         s = p.lstat()
         out[str(p.relative_to(root))] = (oct(s.st_mode), p.read_bytes() if p.is_file() and not p.is_symlink() else None)
     return out
+
+
+@contextlib.contextmanager
+def answering(status, body=b""):
+    """The address of a web server that gives every request this answer."""
+    class Answer(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            with contextlib.suppress(OSError):  # curl may leave first
+                self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Answer) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+
+
+@contextlib.contextmanager
+def git_server(repo, served):
+    """The address of a git web server for REPO that answers SERVED posts, then gives 503 to each."""
+    left = iter(range(served))
+
+    class Git(http.server.BaseHTTPRequestHandler):
+        def pack(self, kind, *args, data=b""):
+            env = {**ENV, "HOME": str(repo), "GIT_PROTOCOL": self.headers.get("Git-Protocol", "")}
+            out = subprocess.run(["git", "upload-pack", "--stateless-rpc", *args, str(repo)], input=data, capture_output=True, env=env).stdout
+            self.send_response(200)
+            self.send_header("Content-Type", f"application/x-git-upload-pack-{kind}")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def do_GET(self):
+            self.pack("advertisement", "--http-backend-info-refs")
+
+        def do_POST(self):
+            data = self.rfile.read(int(self.headers["Content-Length"]))
+            if next(left, None) is None:
+                self.send_error(503)
+            else:
+                self.pack("result", data=gzip.decompress(data) if self.headers.get("Content-Encoding") == "gzip" else data)
+
+        def log_message(self, *_):
+            pass
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Git) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}/x"
+        finally:
+            server.shutdown()
+
+
+# The download's real command, but for plain http and without its waits between tries.
+PLAIN_CURL = '/usr/bin/curl() { local a=("${@/#=https/=http}"); a=("${a[@]/#4/0}"); command curl "${a[@]}"; }'
 
 
 class Scratch(unittest.TestCase):
@@ -386,6 +452,17 @@ main "$@"
         self.assertEqual((r.returncode, self.did, tree(self.root)), (1, [], before))
         self.assertIn("could not download wsl-defrag. Nothing was changed. The same paste can be run again.", r.stderr)
 
+    def test_a_failed_download_names_its_url_and_status(self):
+        with answering(503) as at:
+            url = f"{at}/x"
+            r = self.bash(f"""
+source "$1"
+{PLAIN_CURL}
+fetch "$2" "$3"
+""", HERE / "bootstrap.sh", url, self.tmp / "got")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(f"curl: HTTP 503 from {url}\n", r.stderr)
+
     def test_links_owners_and_open_modes_are_refused(self):
         places = ("usr/local", "usr/local/sbin", "etc/systemd/system", "usr/local/sbin/wsl-defrag",
                   "usr/local/sbin/fleet-guard-update", "etc/systemd/system/wsl-defrag.service", "etc/systemd/system/wsl-defrag.timer")
@@ -553,6 +630,160 @@ class CiOnly(unittest.TestCase):
         self.assertIn("ci.yml/root-helpers/The paste, as root", [s for e in m["skip"] for s in e["ci"]])
         for c in m["check"]:
             self.assertNotIn("ci-root", json.dumps(c), "a check runs on a person's machine")
+
+
+class CiFiles(Scratch):
+    """ci-served.sh: what ci-root.sh's checkout cases get in place of a download."""
+
+    def test_only_the_tested_commit_is_there(self):
+        sha, raw = "a" * 40, "https://raw.githubusercontent.com/ajbarea/klepsydra"
+        there = self.tmp / f"files/{sha}/fleet/root"
+        there.mkdir(parents=True)
+        (there / "f").write_text("the commit's\n")
+        env = {**ENV, "SERVED": str(self.tmp), "BASH_ENV": str(HERE / "ci-served.sh")}
+        fetch = f'source {shlex.quote(str(HERE / "bootstrap.sh"))}; fetch "$1" "$2"'
+        paste = 'curl -q -fsSL --proto =https -o "$2" "$1"'
+        for url, ok in ((f"{raw}/{sha}/fleet/root/f", True), (f"{raw}/{sha}/fleet/root/g", False), (f"{raw}/{'b' * 40}/fleet/root/f", False),
+                        (f"{raw}x/{sha}/fleet/root/f", False), (f"http{raw[5:]}/{sha}/fleet/root/f", False)):
+            for code in (fetch, paste):
+                with self.subTest(url=url, code=code):
+                    got = self.tmp / "got"
+                    got.unlink(missing_ok=True)
+                    r = subprocess.run(["/bin/bash", "--noprofile", "--norc", "-c", code, "test", url, str(got)], env=env, capture_output=True, text=True)
+                    self.assertEqual((r.returncode == 0, got.exists()), (ok, ok), r.stderr)
+
+
+class CiWords(Scratch):
+    """ci-lib.sh: what ci-root.sh says of a failed install, from what the real commands print."""
+
+    URL = "https://raw.example/bootstrap.sh"
+
+    def lost(self, text):
+        """(file, address, status) that GitHub did not serve; None when it failed for another reason."""
+        (self.tmp / "out").write_text(text)
+        r = self.bash('set -euo pipefail; source "$1"; lost "$2" "$3" || exit 9; echo "$FILE|$FROM|$STATUS"', HERE / "ci-lib.sh", self.tmp / "out", self.URL)
+        self.assertIn(r.returncode, (0, 9), r.stderr)
+        return tuple(r.stdout.strip().split("|")) if r.returncode == 0 else None
+
+    def said(self, text):
+        (self.tmp / "out").write_text(text)
+        r = self.bash('set -euo pipefail; source "$1"; said "$2"', HERE / "ci-lib.sh", self.tmp / "out")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def bootstrap(self, at):
+        """What bootstrap.sh prints when its files come from AT."""
+        r = self.bash(f'source "$1"; PREFIX=$2 OWNER=$EUID RAW=$3; {PLAIN_CURL}; main {"a" * 40}', HERE / "bootstrap.sh", self.root, at)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        return r.stdout + r.stderr
+
+    def test_the_installers_own_download(self):
+        for status in (503, 404):
+            with self.subTest(status=status), answering(status) as at:
+                out, url = self.bootstrap(at), f"{at}/{'a' * 40}/fleet/root/wsl-defrag"
+                self.assertEqual(self.lost(out), ("wsl-defrag", url, str(status)))
+                said = self.said(out)
+                self.assertIn(f"curl: HTTP {status} from {url}", said)
+                self.assertIn("FAILED: could not download wsl-defrag. Nothing was changed.", said)
+                self.assertEqual(said.count("\n"), 1)
+        self.assertEqual(self.lost(self.bootstrap(at))[2], "000")  # nothing listens there any more
+
+    def test_a_file_that_came_is_no_outage(self):
+        with answering(200, b"x" * 1_000_001) as at:
+            out = self.bootstrap(at)
+        self.assertIn("could not download wsl-defrag", self.said(out))
+        self.assertIsNone(self.lost(out))
+        with answering(200, b"x") as at:
+            out = self.bootstrap(at)
+        self.assertIsNone(self.lost(out))
+        self.assertEqual(self.said(out), "FAILED: wsl-defrag is not the file this paste names. Nothing was changed. The same paste can be run again.\n")
+
+    def test_the_pastes_own_download(self):
+        with answering(503) as at:
+            r = self.bash('curl -q -fsSL -o "$1" "$2"', self.tmp / "b", at)
+        self.assertEqual(self.lost(r.stderr), ("bootstrap.sh", self.URL, "503"))
+        r = self.bash('curl -q -fsSL -o "$1" "$2"', self.tmp / "b", at)
+        self.assertEqual(self.lost(r.stderr), ("bootstrap.sh", self.URL, "000"))
+        with answering(200, b"xx") as at:
+            r = self.bash('curl -q -fsSL --max-filesize 1 -o "$1" "$2"', self.tmp / "b", at)
+        self.assertIn("curl: (63)", r.stderr)
+        self.assertIsNone(self.lost(r.stderr))
+        # It came in the end, and then its hash was wrong.
+        self.assertIsNone(self.lost("curl: (22) The requested URL returned error: 503\n/tmp/t/b: FAILED\nsha256sum: WARNING: 1 computed checksum did NOT match\n"))
+
+    def test_the_guards_download(self):
+        github = "https://github.com/ajbarea/klepsydra"
+        up = Update("test_words")
+        up.setUp()
+        self.addCleanup(up.doCleanups)
+        with answering(503) as at:
+            r = up.run_it(REPO=f"{at}/x", ALLOW="http")
+            self.assertEqual(self.lost(r.stdout + r.stderr + "FAILED: the memory timer is in, the guard update is not. Each file in place is whole.\n"),
+                             ("main's commits", github, "503"), r.stderr)
+            r = subprocess.run(["git", "-C", str(up.up), "fetch", "-q", f"{at}/x", "main"], env={**ENV, "HOME": str(self.tmp)}, capture_output=True, text=True)
+            self.assertEqual(self.lost(r.stderr), ("main's commits", github, "503"), r.stderr)
+        r = up.run_it(REPO="ext::sleep 30", ALLOW="ext", TIMEOUT=1)
+        self.assertEqual(self.lost(r.stderr), ("main's commits", github, "000"), r.stderr)
+        (up.up / "fleet/guard/fleet_guard.py").write_text("")
+        up.commit("empty")
+        r = up.run_it()
+        self.assertIsNone(self.lost(r.stderr), r.stderr)
+        self.assertIn("FAILED: fleet/guard/fleet_guard.py is missing or empty on main", self.said(r.stderr))
+
+    def test_git_gets_one_answer_and_not_the_next(self):
+        """GitHub answers git at first and gives 503 to a later request: tried again, with no status known."""
+        up = Update("test_words")
+        up.setUp()
+        self.addCleanup(up.doCleanups)
+        for served, words in ((0, "expected flush after ref listing"), (1, "expected 'packfile'")):
+            with self.subTest(words=words):
+                with git_server(up.up, served) as at:
+                    r = up.run_it(REPO=at, ALLOW="http")
+                self.assertIn(f"FAILED: git fetch failed: fatal: {words}", r.stderr)
+                self.assertEqual(self.lost(r.stderr), ("main's commits", "https://github.com/ajbarea/klepsydra", "000"))
+                with git_server(up.up, served) as at:
+                    r = self.bash('export HOME=$1; git init -q "$1/empty"; git -C "$1/empty" fetch -q --depth 1 "$2" main', self.tmp, at)
+                self.assertIn(f"\nfatal: {words}", r.stderr)
+                self.assertEqual(self.lost(r.stderr), ("main's commits", "https://github.com/ajbarea/klepsydra", "000"))
+
+    def test_the_tries(self):
+        def curl(status):
+            return f"curl: (22) The requested URL returned error: {status}"
+
+        flush, other = "fatal: expected flush after ref listing", "FAILED: others may write /etc"
+        for said, code, waits, words in (
+            (["ok"], 0, [], ""),
+            ([curl(503), "ok"], 0, [60], ""),
+            ([curl(404), curl(404), "ok"], 0, [60, 120], ""),
+            ([curl(503), curl(502), curl(503)], 3, [60, 120],
+             "GitHub did not serve bootstrap.sh: HTTP 503 from https://raw.example/bootstrap.sh, at the last of 3 tries (HTTP 503 502 503). Run this job again"),
+            ([curl(404)] * 3, 1, [60, 120], "at the last of 3 tries (HTTP 404 404 404). It said: curl: (22)"),
+            ([curl(503), curl(404), curl(503)], 1, [60, 120], "(HTTP 503 404 503). It said: curl: (22)"),
+            ([flush] * 3, 1, [60, 120], "GitHub did not serve main's commits: HTTP 000 (no answer)"),
+            ([other], 1, [], f"the paste of {self.URL} failed (exit 7): {other}"),
+            ([curl(503), other], 1, [60], f"the paste of {self.URL} failed (exit 7): {other}"),
+        ):
+            with self.subTest(said=said):
+                r = self.bash("""
+set -euo pipefail
+source "$1"; log=$2 url=$3; shift 3
+sleep() { echo "slept $1"; }
+try() { echo "${says[n]}" >"$log"; n=$((n + 1)); [[ ${says[n - 1]} == ok ]] || return 7; }
+says=("$@") n=0 rc=0 WHAT=""
+tries "$url" try || rc=$?
+echo "made $n"
+echo "$WHAT" >&2
+exit "$rc"
+""", HERE / "ci-lib.sh", self.tmp / "log", self.URL, *said)
+                self.assertEqual((r.returncode, [int(x[6:]) for x in r.stdout.splitlines() if x.startswith("slept ")]), (code, waits), r.stderr)
+                self.assertIn(f"made {len(said)}\n", r.stdout)
+                self.assertIn(words, r.stderr)
+
+    def test_only_githubs_own_fault_is_let_through(self):
+        for statuses, down in (("503 502 500", True), ("503", True), ("", False), ("503 000 503", False), ("404", False), ("503 503 404", False),
+                               ("429 503", False), ("000", False)):
+            with self.subTest(statuses=statuses):
+                self.assertEqual(self.bash('source "$1"; shift; github_down "$@"', HERE / "ci-lib.sh", *statuses.split()).returncode == 0, down)
 
 
 # Runs the real updater in a process of its own, with the constants the tests change.
@@ -941,6 +1172,15 @@ MUTANTS = (
     ("ci-root.sh", "${GITHUB_ACTIONS:-} != true || ", "", "CiOnly.test_it_refuses_a_persons_machine"),
     ("ci-root.sh", " || ${RUNNER_ENVIRONMENT:-} != github-hosted", "", "CiOnly.test_it_refuses_a_persons_machine"),
     ("ci-root.sh", " || grep -qi microsoft /proc/version", "", "CiOnly.test_it_refuses_a_persons_machine"),
+    ("ci-served.sh", "${url#https://raw.githubusercontent.com/ajbarea/klepsydra/}", "${url#*/ajbarea/klepsydra/}", "CiFiles.test_only_the_tested_commit_is_there"),
+    ("ci-lib.sh", "5[0-9][0-9] ]]", "[45][0-9][0-9] ]]", "CiWords.test_only_githubs_own_fault_is_let_through"),
+    ("ci-lib.sh", "  (($#)) || return 1\n", "", "CiWords.test_only_githubs_own_fault_is_let_through"),
+    ("ci-lib.sh", "  [[ $STATUS == 000 || $STATUS == [45]* ]]\n", "", "CiWords.test_a_file_that_came_is_no_outage"),
+    ("ci-lib.sh", "lines='^(FAILED|curl): '", ":", "CiWords.test_the_installers_own_download"),
+    ("ci-lib.sh", "|expected (flush after ref listing|'packfile')", "", "CiWords.test_git_gets_one_answer_and_not_the_next"),
+    ("ci-lib.sh", '  github_down "${statuses[@]}" || {', "  true || {", "CiWords.test_the_tries"),
+    ("ci-lib.sh", "for wait in 60 120 0; do", "for wait in 60 0; do", "CiWords.test_the_tries"),
+    ("ci-lib.sh", '    lost "$log" "$url" || {', '    lost "$log" "$url" || true || {', "CiWords.test_the_tries"),
     # The checkout, not main: what a session wrote there would be installed.
     ("fleet-guard-update", "        check_guard(files)\n", "        files = {n: open(f'{os.environ_cwd}/fleet/guard/{n}', 'rb').read() for n in files}\n        check_guard(files)\n", "Update.test_nothing_fetched_or_near_is_run"),
     ("fleet-guard-update", 'compile(data, name, "exec", dont_inherit=True)', 'exec(compile(data, name, "exec", dont_inherit=True), {"__name__": "x"})', "Update.test_nothing_fetched_or_near_is_run"),

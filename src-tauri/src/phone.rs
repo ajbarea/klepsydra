@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use klepsydra_fleet::phone::{exact_assets, Assets, Clips, Server, Usage, ADDR};
+use klepsydra_fleet::phone::{exact_assets, Assets, Clips, Messages, Server, Usage, ADDR};
 use tauri::{AppHandle, Manager};
 
 /// prefs.json's key for the box.
@@ -116,7 +116,10 @@ fn start_or_stop(app: &AppHandle, on: bool) -> Result<(), String> {
             .map(|a| a.bytes)
     });
     let dir = crate::klepsydra_dir(app);
+    let of_message = dir.clone();
     let clips: Clips = Arc::new(move |id: &str| klepsydra_fleet::reply::read(dir.as_deref()?, id));
+    let messages: Messages =
+        Arc::new(move |id: &str| klepsydra_fleet::reply::message(of_message.as_deref()?, id));
     let dirs = crate::usage_dirs(app);
     let of = app.clone();
     let usage: Usage = Arc::new(move || {
@@ -124,11 +127,12 @@ fn start_or_stop(app: &AppHandle, on: bool) -> Result<(), String> {
         klepsydra_fleet::hidden::mark(&mut readings, &crate::accounts::now(&of));
         readings
     });
-    match Server::spawn(ADDR, assets, clips, Some(usage)) {
+    match Server::spawn(ADDR, assets, clips, messages, Some(usage)) {
         Ok(server) => {
             server.set_theme(crate::theme::saved(app));
             server.set_palette(crate::palette::saved(app));
             server.set_density(crate::fleet::saved_density(app));
+            server.set_motion(crate::fleet::saved_motion(app));
             app.state::<crate::fleet::Fleet>()
                 .with_latest(|v| server.publish(v));
             app.state::<crate::fleet::CiFeed>()
@@ -217,11 +221,20 @@ pub fn set_palette(app: &AppHandle, id: serde_json::Value) {
     }
 }
 
-/// Have a running server's phones wear the wall's density `choice` in Today.
+/// Tell a running server's phones the wall's density `choice`.
 pub fn set_density(app: &AppHandle, choice: &str) {
     if let Ok(slot) = app.state::<Phone>().0.lock() {
         if let Some(server) = slot.as_ref() {
             server.set_density(choice);
+        }
+    }
+}
+
+/// Tell a running server's phones whether the characters move.
+pub fn set_motion(app: &AppHandle, on: bool) {
+    if let Ok(slot) = app.state::<Phone>().0.lock() {
+        if let Some(server) = slot.as_ref() {
+            server.set_motion(on);
         }
     }
 }

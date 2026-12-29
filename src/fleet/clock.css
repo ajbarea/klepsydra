@@ -71,12 +71,10 @@
   overflow: hidden;
 }
 :root[data-scheme="light"] #water-clock { color-scheme: light; }
-body[data-view="day"] :is(#wall, #empty, .limits, #queue-file) { display: none !important; }
+body[data-view="day"] :is(#wall, #done-strip, #empty, .limits, #queue-file) { display: none !important; }
 #water-clock:focus { outline: none; }
 #water-clock button { font: inherit; color: inherit; }
 #water-clock :focus-visible { outline: 2px solid var(--ivory); outline-offset: 2px; }
-/* The Ledger's and Needs you's tabs stand on the right edge: the streams, and their now line, end before them. */
-body:is(.ledger-tabbed, .needs-tabbed) #water-clock { padding-right: calc(var(--edge-tab) + var(--space-2)); }
 
 /* Over the streams, only while it has something to say: the pool of whoever waits on you, or a replay. */
 #water-clock .top { display: none; }
@@ -131,7 +129,7 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock { padding-right: calc(var(--
 
 /* The streams */
 #water-clock #wc-stage { position: relative; overflow: hidden; user-select: none; -webkit-user-select: none; }
-#water-clock :is(#wc-un, #wc-gl, #wc-ov) { position: absolute; top: 0; display: block; }
+#water-clock :is(#wc-un, #wc-gl, #wc-ov) { position: absolute; top: 0; display: block; transform-origin: 100% 0; }
 #water-clock :is(#wc-un, #wc-ov) { pointer-events: none; }
 #water-clock #wc-plot { position: absolute; top: 0; cursor: grab; touch-action: pan-y; }
 #water-clock #wc-plot.is-dragging { cursor: grabbing; }
@@ -139,7 +137,7 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock { padding-right: calc(var(--
 #water-clock .band-scroll { position: absolute; left: 0; right: 0; overflow: hidden; scrollbar-width: thin; scrollbar-color: var(--button-line) transparent; }
 #water-clock .band-scroll.is-scrolling { overflow-y: auto; overscroll-behavior: contain; }
 #water-clock .band { position: relative; }
-#water-clock .no-rivers:not([hidden]) { padding: 28px 24px 0 62px; color: var(--text-dim); }
+#water-clock .no-rivers:not([hidden]) { position: absolute; left: 0; right: 0; user-select: text; -webkit-user-select: text; padding: 28px 24px 0 62px; color: var(--text-dim); }
 
 /* A row's face, and its name on the row's own strip: never on the water, and haloed in the wall's colour where a grid
    line, a flood or a flag passes behind it. */
@@ -169,7 +167,7 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock { padding-right: calc(var(--
 #water-clock .src .nm { font: 600 11.5px/14px var(--font); letter-spacing: .01em; color: var(--text); overflow: hidden; text-overflow: ellipsis; flex: none; max-width: min(calc(var(--room, 54vw) * .6), 380px); }
 #water-clock .src:is(.is-gate, [data-key="h"]) .nm { font-weight: 500; color: var(--text-dim); }
 #water-clock .src .sub { font-size: 11.5px; line-height: 14px; color: var(--text-dim); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-#water-clock :is(.src .nm, .src .sub, .edge) {
+#water-clock :is(.src .nm, .src .sub, .says) {
   text-shadow: 0 0 2px var(--wall-bg), 0 0 2px var(--wall-bg), 0 0 4px var(--wall-bg), 0 0 6px var(--wall-bg);
 }
 #water-clock[data-density="comfortable"] .src .txt { top: 2px; line-height: 17px; }
@@ -177,20 +175,35 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock { padding-right: calc(var(--
 #water-clock[data-density="comfortable"] .src .sub { font-size: 12.5px; line-height: 17px; }
 #water-clock .src.is-lane { left: 62px; align-items: flex-start; cursor: default; font-size: 11px; line-height: 15px; color: var(--text-dim); }
 
-/* What a row says at the now edge: a small tag in the same strip. An ask is filled; a live stream's own state is only words. */
-#water-clock .edge {
-  position: absolute; right: 8px; height: auto !important; margin-top: 1px;
-  display: flex; align-items: center; gap: 5px; pointer-events: none; white-space: nowrap;
-  font: 600 11.5px/14px var(--font); color: var(--text);
-}
-#water-clock .edge svg { width: 12px; height: 12px; flex: none; }
-#water-clock .edge .d { font-weight: 500; color: var(--text-dim); }
-#water-clock .edge.is-short .d { display: none; }
-#water-clock .edge.is-quiet { font-weight: 500; color: var(--text-dim); }
-#water-clock .edge.is-error .w { color: var(--text-error); }
-#water-clock .edge.is-needs { padding: 0 7px 0 3px; border-radius: 8px; background: var(--badge-needs, #e69f00); color: #000; text-shadow: none; }
-#water-clock .edge.is-needs .d { color: inherit; }
+/* What a row says of its state: an ask is filled, a live stream's own state is only words. */
+#water-clock .says { display: flex; align-items: baseline; gap: 5px; flex: none; white-space: nowrap; font-weight: 600; color: var(--text); }
+#water-clock .says svg { width: 12px; height: 12px; flex: none; align-self: center; }
+#water-clock .says .d { font-weight: 500; color: var(--text-dim); }
+#water-clock .says.is-short .d { display: none; }
+#water-clock .says.is-quiet { font-weight: 500; color: var(--text-dim); }
+#water-clock .says.is-done .w { color: var(--done-text); }
+#water-clock .says:is(.is-error, .is-red) .w { color: var(--text-error); }
+#water-clock .says.is-needs { padding: 0 7px 0 3px; border-radius: 8px; background: var(--badge-needs, #e69f00); color: #000; text-shadow: none; }
+#water-clock .says.is-needs .d { color: inherit; }
+/* Comfortable has it at the now edge, a small tag in the row's strip. */
+#water-clock .edge { position: absolute; right: 8px; height: auto !important; margin-top: 1px; pointer-events: none; font-variant-numeric: normal; }
 #water-clock[data-density="comfortable"] .edge { margin-top: 2px; font-size: 12.5px; line-height: 17px; }
+
+/* Compact, one line a stream (#1187): the face, the name on the row's middle in a column of its own, then the task and
+   how it is or ended in an empty part of the row, or over its water where none holds them. */
+#water-clock[data-density="compact"] .src :is(.txt, .nm, .sub, .says) { font-size: 12.5px; line-height: 16px; }
+#water-clock.is-lines .src { justify-content: flex-start; gap: 8px; padding-left: 6px; }
+#water-clock.is-lines .src :is(.face, .glyph) { --size: clamp(18px, calc(var(--rh, 24px) * .5 + 6px), 34px); margin-inline: calc((34px - var(--size)) / 2); }
+#water-clock.is-lines .src.is-gate .glyph svg { width: 18px; height: 18px; }
+#water-clock.is-lines .src:not(.is-orch) .face { box-shadow: 0 0 0 1px var(--wall-bg), 0 0 0 2.5px var(--acc, var(--card-line)); }
+#water-clock.is-lines .src:not(.is-orch):is(:hover, [aria-pressed="true"]) .face { box-shadow: 0 0 0 1px var(--wall-bg), 0 0 0 3.5px var(--acc, var(--card-line)); }
+#water-clock.is-lines .src:focus-visible :is(.face, .glyph) { outline-offset: 3px; }
+#water-clock.is-lines .src .txt { position: static; }
+#water-clock.is-lines .src .nm { max-width: 102px; }
+#water-clock .src .line { position: absolute; left: 100%; top: 0; bottom: 0; width: max-content; display: flex; align-items: center; gap: 10px; white-space: nowrap; pointer-events: none; }
+#water-clock .src.is-stripped .line { top: 1px; bottom: auto; }
+#water-clock.is-lines .src.is-lane { left: 48px; padding-left: 0; font-size: 11px; line-height: 15px; }
+#water-clock.is-lines .band .more { left: 160px; }
 
 /* The card opens on hover and on focus, and the pointer can move onto it (WCAG 1.4.13). */
 #water-clock .cross {
@@ -204,7 +217,7 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock { padding-right: calc(var(--
 }
 #water-clock .tip {
   position: absolute; z-index: 5; cursor: default;
-  min-width: 200px; max-width: 320px; padding: 10px 12px;
+  width: max-content; min-width: 200px; max-width: 320px; padding: 10px 12px; /* its own width, wherever it last stood */
   background: color-mix(in oklab, var(--card-bg) 94%, transparent);
   border: 1px solid var(--button-line); border-radius: 8px;
   box-shadow: var(--lift);
@@ -240,6 +253,9 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock { padding-right: calc(var(--
 #water-clock .detail img { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; object-position: 50% 22%; box-shadow: 0 0 0 3px var(--acc); }
 #water-clock .detail h2 { font: 600 20px/1.2 var(--title); color: var(--ivory); }
 #water-clock .detail .meta { color: var(--text-faint); font-size: 12.5px; }
+/* The day's latest runs: side by side where there is room, so the panel stays low. */
+#water-clock .detail .runs { columns: 340px; column-gap: 22px; max-width: 1140px; font-size: 13px; }
+#water-clock .detail .runs li { break-inside: avoid; overflow-wrap: anywhere; }
 #water-clock .detail .spent { display: flex; height: 14px; margin: 10px 0 6px; border-radius: 3px; overflow: hidden; background: var(--card-bg); max-width: 760px; }
 #water-clock .detail .spent i { display: block; height: 100%; }
 #water-clock .detail .keys { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 12.5px; color: var(--text-quiet); }
@@ -292,18 +308,15 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock { padding-right: calc(var(--
 @media not (pointer: coarse) { #water-clock .legend .is-touch { display: none; } }
 
 /* The one quiet bar over them. A count of none and a chip that says all is well step aside here, and
-   come back as soon as they have something to say; the bar's tools are under More. */
-.more-open { display: none; }
+   come back as soon as they have something to say. */
 .day-ctl[hidden] { display: none; }
 .streams-calm .bar { --wall-pad: var(--space-5); flex-wrap: wrap; gap: 8px 14px; padding-block: 10px 6px; }
 .streams-calm .bar .lead { gap: 6px 14px; flex: 0 1 auto; }
 .streams-calm .bar .tally { gap: 4px 14px; }
 .streams-calm .bar .tally b { font-size: 20px; }
 .streams-calm .bar .tally :is(.t-idle, .is-zero:not(.t-working)) { display: none; }
-.streams-calm .bar :is(#ci-open, #backlog-open, #health-open)[data-tone="ok"]:not(:focus-visible) { display: none; }
-.streams-calm .bar .tools { display: none; }
+.streams-calm .bar :is(#ci-open, #health-open)[data-tone="ok"]:not(:focus-visible) { display: none; }
 .streams-calm .bar .bar-right, .streams-calm .bar .bar-right:has(#new-session:not([hidden])) { display: flex; align-self: center; align-items: center; gap: 10px; }
-.streams-calm .bar .more-open { display: inline-block; }
 /* New session is one of the bar's tools here, not its loudest one. */
 .streams-calm .bar :is(#new-session, #new-kind) { min-height: 28px; background: none; color: var(--text-dim); font-weight: 500; font-size: 13px; border: 1px solid var(--button-line); }
 .streams-calm .bar :is(#new-session, #new-kind):hover { background: var(--button-hover); color: var(--text); }
@@ -311,27 +324,36 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock { padding-right: calc(var(--
 .streams-calm .bar #new-kind { padding: 0 6px; border-left: 0; }
 .day-ctl { display: flex; align-items: center; gap: 2px; }
 .day-ctl .ranges { display: flex; gap: 2px; }
-.streams-calm .bar :is(.day-ctl button, .more-open) {
+.streams-calm .bar .day-ctl button {
   min-height: 28px; padding: 0 9px; border: 0; border-radius: 7px;
   background: none; color: var(--text-dim); font-weight: 500; font-size: 13px;
 }
-.streams-calm .bar :is(.day-ctl button, .more-open):hover { background: var(--button-hover); color: var(--text); }
-.streams-calm .bar :is(.day-ctl button[aria-pressed="true"], .day-ctl button[aria-expanded="true"], .more-open[aria-expanded="true"]) { background: var(--button-bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--button-line); }
+.streams-calm .bar .day-ctl button:hover { background: var(--button-hover); color: var(--text); }
+.streams-calm .bar .day-ctl button:is([aria-pressed="true"], [aria-expanded="true"]) { background: var(--button-bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--button-line); }
 @media (forced-colors: active) {
-  .streams-calm .bar :is(.day-ctl button[aria-pressed="true"], .day-ctl button[aria-expanded="true"], .more-open[aria-expanded="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
+  .streams-calm .bar .day-ctl button:is([aria-pressed="true"], [aria-expanded="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
 }
+/* Under 1400 px the bar closes up, and under 1280 the pill's key goes (its tooltip has it), so Open work's icon costs no second row. */
+@media (width < 1400px) {
+  .streams-calm .bar { column-gap: 8px; }
+  .streams-calm .bar :is(.lead, .rooms-nav) { column-gap: 10px; }
+}
+@media (width < 1280px) { .streams-calm .bar .room-pill kbd { display: none; } }
 /* Beside the terminal the new-session button keeps its engine's logo and account; its name stays for a screen reader. */
 @media (width < 1080px) {
   .streams-calm .bar #new-session:has(.ico:not(:empty))::before { content: "+" / ""; font-weight: 600; }
   .streams-calm .bar #new-session:has(.ico:not(:empty)) .new-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 @media (width < 800px) {
-  .streams-calm .bar :is(.day-ctl button, .more-open) { padding: 0 6px; }
+  .streams-calm .bar .day-ctl button { padding: 0 6px; }
   .streams-calm .bar .bar-right, .streams-calm .bar .bar-right:has(#new-session:not([hidden])) { gap: 5px; }
-  .streams-calm .bar .room-pill kbd { display: none; }
-  .streams-calm .bar { column-gap: 8px; }
-  .streams-calm .bar :is(.lead, .rooms-nav) { column-gap: 10px; }
   .streams-calm .bar #new-session { padding: 0 6px; gap: 5px; }
+}
+@media (width <= 480px) {
+  .streams-calm .bar .day-ctl button { padding: 0 4px; }
+  .streams-calm .bar .bar-right, .streams-calm .bar .bar-right:has(#new-session:not([hidden])), .streams-calm .bar .bar-icons { column-gap: 0; }
+  .streams-calm .bar #new-session { padding: 0 4px; }
+  .streams-calm .bar #new-kind { padding: 0 3px; }
 }
 
 /* More: a checkmark column, so a chosen density and a split show without colour. */
@@ -364,7 +386,8 @@ body:is(.ledger-tabbed, .needs-tabbed) #water-clock { padding-right: calc(var(--
   .served #water-clock.is-speaking > .top { grid-area: 1 / 2; justify-self: start; max-width: 100%; padding-block: 0; }
   .served #water-clock .pool { padding-block: 0; }
 }
-/* The sheet: what a pointer's card says, and how the stream's day was spent. */
+/* The sheet: what a pointer's card says, and how the stream's day was spent. Beside a docked drawer it stands in the room left. */
+.served .side-docked #water-clock .detail { right: var(--dock-w); --clear: max(0px, (100vw - var(--dock-w) - 720px) / 2); }
 .served #water-clock .detail {
   position: fixed; z-index: 4; inset: auto 0 0; margin: 0 auto; max-width: 720px;
   max-height: 60vh; max-height: 60dvh; overflow-y: auto; overscroll-behavior: contain;

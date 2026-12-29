@@ -31,6 +31,8 @@ test can wait for it.
              exit dialog's key hints in lower case, as 2.1.341's changelog says
              (their 2.1.352 text is not captured)
   limit_delay  seconds a "limit" submit spins before its synthetic error record and banner
+  limit_when  a file: a "limit" submit spins until it exists (30 s at most), whatever
+             limit_delay says, so a test sets the order by an event, not by a time
   login_delay  seconds a "login" submit spins before its error record and banner
   busy_delay seconds before a submitted turn's spinner shows
   thinking   a "busy" turn writes no assistant record (still thinking: no answer yet)
@@ -65,6 +67,7 @@ test can wait for it.
              (2.1.316, captured 2026-11-18): Enter exits, Esc cancels it
   log_typed  log each run of typed keys (TYPED <text>), so a test can tell
              text was typed even when it was erased before any Enter
+  log_raw    log every byte the pane is given, in hex (RAW <hex>), before it is read as keys
   echo_delay  seconds the input box takes to show text typed into it (a pane
              slow to redraw); the keys themselves take effect at once. Only
              typed keys are delayed: text set from state shows at once
@@ -322,7 +325,8 @@ class Pane:
         elif then == "limit":
             # As Claude Code does: the prompt record, a spinner while the API refuses, then a
             # synthetic assistant record (isApiErrorMessage) and the banner.
-            delay = float(self.state.get("limit_delay", 0))
+            held = self.state.get("limit_when")
+            delay = 30 if held else float(self.state.get("limit_delay", 0))
             if delay:
                 self.limit_at = time.time() + delay
                 self.state["busy"] = True
@@ -483,7 +487,10 @@ class Pane:
             self.state.setdefault("above", []).append(LIMIT_BANNER)
 
     def tick(self):
-        if self.limit_at is not None and time.time() >= self.limit_at:
+        held = self.state.get("limit_when")
+        if self.limit_at is not None and (
+            time.time() >= self.limit_at or (held and os.path.exists(held))
+        ):
             self.limit_at = None
             self.state["busy"] = False
             self.limited(banner=False)
@@ -562,7 +569,7 @@ class Pane:
             # Claude Code collapses a long paste in place, typed text around it
             # kept; " +N lines" only when it has newlines.
             lines = pasted.count(chr(10))
-            more = f" +{lines} lines" if lines else ""
+            more = f" +{lines} line{'s' * (lines > 1)}" if lines else ""
             rest = text[:at] + f"[Pasted text #{self.pastes}{more}]" + text[at + n :]
             box = [PROMPT + rest.replace(chr(10), " ")]
         elif text:
@@ -646,6 +653,8 @@ def main():
                     data = os.read(fd, 4096)
                 except OSError:
                     data = b""
+                if data and pane.state.get("log_raw"):
+                    pane.log("RAW " + data.hex())
                 if not data:
                     while pane.state.get("linger"):
                         time.sleep(1)

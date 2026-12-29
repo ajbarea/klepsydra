@@ -41,7 +41,7 @@ fi
 fleet_guard_positional "$usage" 0 "${@:1:2}"
 (( $# >= 2 )) || { err "$usage"; exit 2; }
 # A refused brief, on stderr and in the fleet log (fleet recover keeps no stderr).
-refuse() { err "$1"; flog ERROR "launch refused: $1" name="$name"; exit 2; }
+refuse() { err "$1"; flog ERROR "launch refused: $1" event=fleet.launch.refused name="$name"; exit 2; }
 name=$1 txt=$2
 shift 2
 # A face's name launches the orchestrator wearing that face: under any
@@ -51,22 +51,26 @@ case ${name,,} in
     # The name decides the face, over a FLEET_VOICE the launcher left set.
     [[ ${name,,} == athena ]] && FLEET_VOICE=bf_emma || FLEET_VOICE=am_michael
     FLEET_SETTINGS=${FLEET_SETTINGS-}
-    flog INFO "launch: a face's name starts the orchestrator" asked="$name" name="$FLEET_ORCH_NAME" voice="$FLEET_VOICE"
+    flog INFO "launch: a face's name starts the orchestrator" event=fleet.launch.face_renamed asked="$name" name="$FLEET_ORCH_NAME" voice="$FLEET_VOICE"
     name=$FLEET_ORCH_NAME
     ;;
 esac
 # The pane's shell reads the brief from the session's folder, not this one.
 src=$txt
 txt=$(readlink -f -- "$src") || refuse "no brief at $src"
-{ [[ -r $txt ]] && grep -q '[^[:space:]]' -- "$txt"; } || refuse "no brief at $txt"
-# claude would read a brief that starts with "-" as an option.
-[[ $(head -c1 -- "$txt") != - ]] || refuse "a brief cannot start with -: $txt"
+[[ -r $txt ]] || refuse "no brief at $txt"
 # It goes on claude's command line, where one argument holds at most 128 KiB.
-size=$(stat -c %s -- "$txt")
-(( size <= ${FLEET_BRIEF_MAX:-120000} )) || refuse "the brief is $size bytes, over the ${FLEET_BRIEF_MAX:-120000} a command line argument holds: $txt"
+fits() { (( $1 <= ${FLEET_BRIEF_MAX:-120000} )) || refuse "the brief is $1 bytes, over the ${FLEET_BRIEF_MAX:-120000} a command line argument holds: $txt"; }
+fits "$(stat -c %s -- "$txt")"
+# Text and nothing else, as a message is: PLAIN goes in, and is what the checks read.
+plain_text "name=$name" <"$txt" || refuse "the brief could not be cleaned, so nothing starts: $txt"
+[[ $PLAIN == *[![:space:]]* ]] || refuse "no brief at $txt"
+# claude would read a brief that starts with "-" as an option.
+[[ $PLAIN != -* ]] || refuse "a brief cannot start with -: $txt"
+fits "$(LC_ALL=C; printf '%s' "${#PLAIN}")"
 avail=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
 if (( avail < ${FLEET_MIN_AVAIL_MB:-3000} )); then
-  flog WARN "launch held: too little memory" name="$name" avail_mb="$avail"
+  flog WARN "launch held: too little memory" event=fleet.launch.held name="$name" avail_mb="$avail"
   echo "HOLD: only ${avail} MiB available" # logcheck: ignore[stderr-for-errors] # the result line callers read; flog has it on stderr
   exit 2
 fi
@@ -83,7 +87,7 @@ account=$(cap_folder "$account") # "~/.claude/" is the default too, which must n
 # A folder already marked (every folder is, when the pick fell back to one):
 # no pane. AJ was told when it was marked, so this is no new ERROR.
 if login_expired "$account"; then
-  flog INFO "launch skipped: the login on its config folder expired and is not renewed yet" name="$name" account="$account" command="$(login_cmd "$account")"
+  flog INFO "launch skipped: the login on its config folder expired and is not renewed yet" event=fleet.launch.login_expired name="$name" account="$account" command="$(login_cmd "$account")"
   echo "pane=none session=$sid account=$account avail=${avail}MiB brief=login-expired" # logcheck: ignore[stderr-for-errors] # the result line
   exit 1
 fi
@@ -103,20 +107,20 @@ if [[ $name != "$FLEET_ORCH_NAME" ]]; then
         # and leave the old running, counted nowhere.
         where="runs in $CAP_WHERE"
         [[ $CAP_WHY == starting ]] && where="is being started (pid $CAP_WHERE)"
-        flog WARN "launch refused: the agent already runs" name="$name" why="$CAP_WHY" where="$CAP_WHERE"
+        flog WARN "launch refused: the agent already runs" event=fleet.launch.refused name="$name" why="$CAP_WHY" where="$CAP_WHERE"
         err "launch refused: $name already $where; relaunch-fresh.sh replaces it, fleet done ends it"
         echo "launch refused: $name already $where" # logcheck: ignore[stderr-for-errors] # the result line
         ;;
       *)
         said=$(cap_said "$account")
-        flog WARN "launch refused: the worker cap" name="$name" account="$account" running="$CAP_N" cap="$CAP_MAX" who="$CAP_WHO" waiting="$CAP_WAITING"
+        flog WARN "launch refused: the worker cap" event=fleet.launch.refused name="$name" account="$account" running="$CAP_N" cap="$CAP_MAX" who="$CAP_WHO" waiting="$CAP_WAITING"
         err "launch refused: $said. Wait for one to finish (fleet done), or pass --force REASON first."
         echo "CAP: $said" # logcheck: ignore[stderr-for-errors] # the result line callers read
         ;;
     esac
     exit 2
   fi
-  (( forced )) && flog WARN "launch over the worker cap: forced" name="$name" account="$account" reason="$force" running="$CAP_N" cap="$CAP_MAX" who="$CAP_WHO"
+  (( forced )) && flog WARN "launch over the worker cap: forced" event=fleet.launch.forced name="$name" account="$account" reason="$force" running="$CAP_N" cap="$CAP_MAX" who="$CAP_WHO"
 fi
 # Workers bypass permissions and Heph does not, so Heph's SendMessage would wait
 # for AJ's approval; worker-settings.json accepts it (AJ approved).
@@ -156,10 +160,13 @@ fi
 # (NO_KEY_ENV), and a config folder or settings that set one are refused, since
 # a session on a key loses the claude.ai login, its connectors and Remote
 # Control, and the promotional credit does not cover interactive use.
+shown() { # SETTINGS: a file by its name, JSON by its length alone, as the key may be in it
+  if [[ ! -f $1 && $1 == *[{}]* ]]; then printf 'JSON, %s characters' "${#1}"; else printf '%s' "$1"; fi
+}
 for s in "$(keyed_settings "$account" "$dir")" ${settings:+"$settings"}; do
   if [[ -n $s ]] && key_settings "$s"; then
-    flog ERROR "launch refused: its settings hold an API key helper or key; interactive sessions run on the subscription only (fleet headless runs key jobs)" name="$name" settings="$s"
-    echo "launch refused: $s sets an API credential" # logcheck: ignore[stderr-for-errors] # the result line
+    flog ERROR "launch refused: its settings hold an API key helper or key; interactive sessions run on the subscription only (fleet headless runs key jobs)" event=fleet.launch.refused name="$name" settings="$(shown "$s")"
+    echo "launch refused: $(shown "$s") sets an API credential" # logcheck: ignore[stderr-for-errors] # the result line
     exit 2
   fi
 done
@@ -170,8 +177,9 @@ for a in "$@"; do
   [[ $a == --settings=* ]] && v=${a#--settings=}
   # A relative file is read from the session's folder, not this one.
   if [[ -n $v ]] && { key_settings "$v" || { [[ $v != /* ]] && key_settings "$dir/$v"; }; }; then
-    flog ERROR "launch refused: --settings holds an API key helper or key" name="$name"
-    echo "launch refused: --settings sets an API credential" # logcheck: ignore[stderr-for-errors] # the result line
+    v=$(shown "$v")
+    flog ERROR "launch refused: --settings holds an API key helper or key" event=fleet.launch.refused name="$name" settings="$v"
+    echo "launch refused: --settings sets an API credential ($v)" # logcheck: ignore[stderr-for-errors] # the result line
     exit 2
   fi
   prev=$a
@@ -184,6 +192,12 @@ pin=""
 # runs log under it, and its run id is the trace's, not the tmux server's.
 worker_tp=$(fleet_new_traceparent)
 worker_trace=${worker_tp:3:32}
+# The pane's shell reads the cleaned copy once its window is up, so it stays; one a day old goes.
+mkdir -p -- "$FLEET_STATE/briefs"
+find "$FLEET_STATE/briefs" -maxdepth 1 -type f -name 'given-*.txt' -mmin +1440 -delete 2>/dev/null
+txt=$FLEET_STATE/briefs/given-$sid.txt
+(umask 077 && printf '%s' "$PLAIN" >"$txt") || { rm -f -- "${txt:?}"; refuse "the brief could not be written whole in $FLEET_STATE/briefs, so nothing starts"; }
+plain_said "name=$name"
 cmd="$(fleet_oom_floor)env -u KERYX_ENABLED -u KERYX_VOICE -u KLEPSYDRA_WORKER ${NO_KEY_ENV}$(config_env "$account")$(fleet_oom_env)${pin}KLEPSYDRA_AGENT=$(printf '%q' "$name") KLEPSYDRA_SESSION=$sid TRACEPARENT=$worker_tp ${succeeds}${settings:+KLEPSYDRA_WORKER=1 }CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=3 ${FLEET_CLAUDE:-claude} --session-id $sid${settings:+ --settings $(printf '%q' "$settings")} $* --remote-control $(printf '%q' "$name") \"\$(cat -- $(printf '%q' "$txt"))\""
 tmax="" role=""
 if [[ ${FLEET_SCOPE:-1} != 0 ]]; then
@@ -193,7 +207,7 @@ if [[ ${FLEET_SCOPE:-1} != 0 ]]; then
   if tmax=$(fleet_tasks_max); then
     tasks="-p TasksMax=$tmax "
   else
-    flog WARN "no task cap readable; the scope inherits DefaultTasksMax" name="$name"
+    flog WARN "no task cap readable; the scope inherits DefaultTasksMax" event=fleet.launch.task_cap_unread name="$name"
   fi
   # The orchestrator (launched under FLEET_ORCH_NAME, as doctor and the fleet
   # hook know it) sits in the fleet's slice beside the workers'. No
@@ -211,8 +225,8 @@ if [[ ${FLEET_SCOPE:-1} != 0 ]]; then
 fi
 # The push gate: every repo under the session's folder pushes through the pre-push
 # hook that refuses a tree make pre-push has not stamped; installed where it is missing.
-timeout 10 python3 -I "$here/ci_gate.py" ensure "$dir" >/dev/null 2>&1 ||
-  flog WARN "ci gate hook not on in every repo; fleet ci-gate doctor lists where" dir="$dir"
+gate_said=$(timeout 10 python3 -I "$here/ci_gate.py" ensure "$dir" 2>&1 >/dev/null) ||
+  flog WARN "ci gate hook not on in every repo; fleet ci-gate doctor lists where" event=fleet.launch.ci_gate_incomplete dir="$dir" rc="$?" said="${gate_said:0:300}"
 began=$SECONDS
 DELIVER_DEADLINE=$((SECONDS + ${FLEET_LAUNCH_DEADLINE:-120}))
 # Seconds since the launch began, for each line's timing.
@@ -220,7 +234,7 @@ took() { printf '%s' "$((SECONDS - began))"; }
 # The lock covers only the window's creation, so the new pane is the one that
 # appeared; each launch then waits on its own session in parallel.
 exec 8>>"$FLEET_STATE/.launch.lock"
-flock -w 120 8 || { flog ERROR "launch held: another launch kept the lock for 2 min" name="$name"; exit 1; }
+flock -w 120 8 || { flog ERROR "launch held: another launch kept the lock for 2 min" event=fleet.launch.held name="$name"; exit 1; }
 before=$(fleet_panes | sort)
 # Every fleet launch opens behind the window in view. Its caller brings
 # a replacement forward only where AJ was watching the window it replaces
@@ -230,13 +244,13 @@ before=$(fleet_panes | sort)
 # its environment into every later pane, so Heph's FLEET_SETTINGS='' would start
 # each worker after him unmarked, on his account.
 if ! out=$(cd ~ && env -u FLEET_SETTINGS -u FLEET_ACCOUNT -u FLEET_SUCCEEDS -u FLEET_VIEW_FOLLOW -u FLEET_REPLACES -u KERYX_VOICE -u TRACEPARENT -u FLEET_RUN_ID KLEPSYDRA_CLAUDE="$cmd" KLEPSYDRA_TMUX_SOCKET="$FLEET_SOCK" KLEPSYDRA_BACKGROUND=1 bash "${FLEET_LAUNCHER:-$HOME/.claude/klepsydra-launch.sh}" new "$dir" </dev/null 2>&1 7>&- 8>&-); then
-  flog ERROR "launch failed: the launcher refused" name="$name" said="$out"
+  flog ERROR "launch failed: the launcher refused" event=fleet.launch.failed name="$name" said="$out"
   echo "launch failed: $out" # logcheck: ignore[stderr-for-errors] # the result line
   exit 1
 fi
 pane=$(comm -13 <(printf '%s\n' "$before") <(fleet_panes | sort) | grep . | head -1)
 if [[ -z $pane ]]; then
-  flog ERROR "launch failed: no new pane" name="$name"
+  flog ERROR "launch failed: no new pane" event=fleet.launch.failed name="$name"
   echo "no new pane" # logcheck: ignore[stderr-for-errors] # the result line
   exit 1
 fi
@@ -285,22 +299,22 @@ else
   else brief=started; fi
 fi
 if found && grep -q '"subtype":"bridge_status"' "$tp"; then
-  flog INFO "remote control on" name="$name" pane="$pane" took_s="$(took)"
+  flog INFO "remote control on" event=fleet.remote_control.on name="$name" pane="$pane" took_s="$(took)"
 else
-  flog WARN "remote control not in the transcript" name="$name" pane="$pane" took_s="$(took)"
+  flog WARN "remote control not in the transcript" event=fleet.remote_control.not_seen name="$name" pane="$pane" took_s="$(took)"
 fi
 case $brief in
-  started) flog INFO "brief delivered: a turn started" name="$name" pane="$pane" session_id="$sid" account="$account" took_s="$(took)" ;;
-  blocked-by-limit) flog WARN "brief delivered, but the account is at its limit; the resume service takes it from here" name="$name" pane="$pane" session_id="$sid" account="$account" took_s="$(took)" ;;
-  login-expired) flog ERROR "brief refused: the login on its config folder expired; the pane closes and the folder is skipped until it is signed in again" name="$name" pane="$pane" session_id="$sid" account="$account" took_s="$(took)" ;;
-  *) flog ERROR "brief not delivered" name="$name" pane="$pane" session_id="$sid" account="$account" took_s="$(took)" screen="$(screen "$pane" | plain | grep -v '^[[:space:]]*$' | tail -6)" ;;
+  started) flog INFO "brief delivered: a turn started" event=fleet.launch.brief_delivered name="$name" pane="$pane" session_id="$sid" account="$account" took_s="$(took)" ;;
+  blocked-by-limit) flog WARN "brief delivered, but the account is at its limit; the resume service takes it from here" event=fleet.launch.brief_limited name="$name" pane="$pane" session_id="$sid" account="$account" took_s="$(took)" ;;
+  login-expired) flog ERROR "brief refused: the login on its config folder expired; the pane closes and the folder is skipped until it is signed in again" event=fleet.launch.login_expired name="$name" pane="$pane" session_id="$sid" account="$account" took_s="$(took)" ;;
+  *) flog ERROR "brief not delivered" event=fleet.launch.brief_not_delivered name="$name" pane="$pane" session_id="$sid" account="$account" took_s="$(took)" screen="$(screen "$pane" | plain | grep -v '^[[:space:]]*$' | tail -6)" ;;
 esac
 
 # An expired login holds no slot: its own pane closes, NAME's row stays as it
 # was for the next recover, and the caller picks another folder.
 if [[ $brief == login-expired ]]; then
   mark_login_expired "$account"
-  kill_pane_reaped "$pane" || flog WARN "the expired login's pane would not close" name="$name" pane="$pane"
+  kill_pane_reaped "$pane" || flog WARN "the expired login's pane would not close" event=fleet.launch.pane_not_closed name="$name" pane="$pane"
   rm -f -- "$marker"
   echo "pane=none session=$sid account=$account avail=${avail}MiB brief=login-expired" # logcheck: ignore[stderr-for-errors] # the result line
   exit 1
@@ -312,7 +326,7 @@ row_brief=$(awk -F'\t' -v n="$name" '$2 "" == n "" { print $3; exit }' "$REGISTR
 [[ -z $row_brief && -f $FLEET_STATE/task-$name.src ]] && row_brief=$FLEET_STATE/task-$name.src
 exec 9>>"$FLEET_STATE/.registry.lock"
 if ! flock -w 60 9; then
-  flog ERROR "registry not updated: its lock was held for a minute" name="$name" pane="$pane" session_id="$sid"
+  flog ERROR "registry not updated: its lock was held for a minute" event=fleet.registry.not_updated name="$name" pane="$pane" session_id="$sid"
   row_brief=""
 fi
 if [[ -n $row_brief ]]; then

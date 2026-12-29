@@ -14,6 +14,8 @@ set -u
 
 root=$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)
 work=$(mktemp -d)
+# shellcheck source=fleet/tests/isolate.sh
+. "$root/fleet/tests/isolate.sh" && isolate "$work" SCREEN_CORPUS WATCH_TICK_BUDGET || exit 2 # never this machine's own fleet
 trap 'rm -rf -- "${work:?}"' EXIT
 
 pass=0 fail=0
@@ -237,6 +239,12 @@ differential() { # AWK-NAME [reverse]
   done
 }
 
+one_pass() { # AWK [reverse]: only ever in the background, where PATH and the counts are its own
+  PATH=$work/bin-$1:$PATH pass=0 fail=0
+  differential "$1" "${2:-}" >"$work/diff-$1-${2:-}.out"
+  echo "$pass $fail" >"$work/diff-$1-${2:-}.rc"
+}
+
 awks=()
 for a in awk mawk gawk; do
   p=$(command -v "$a") && p=$(readlink -f "$p") && [[ " ${awks[*]} " != *" $p "* ]] && awks+=("$p")
@@ -244,8 +252,17 @@ done
 for a in "${awks[@]}"; do
   mkdir -p "$work/bin-${a##*/}"
   ln -sf "$a" "$work/bin-${a##*/}/awk"
-  PATH=$work/bin-${a##*/}:$PATH differential "${a##*/}"
-  PATH=$work/bin-${a##*/}:$PATH differential "${a##*/}" reverse
+  # The passes share nothing, so they run at once; each leaves its two counts once it has read every screen.
+  for way in "" reverse; do one_pass "${a##*/}" "$way" & done
+done
+wait # before the timing budget below, which must have the machine to itself
+for a in "${awks[@]}"; do
+  for way in "" reverse; do
+    cat "$work/diff-${a##*/}-$way.out"
+    read -r p f 2>/dev/null <"$work/diff-${a##*/}-$way.rc" || p=0 f=1
+    (( p + f > 1 )) || printf '  FAIL %s %s: the pass ended early\n' "${a##*/}" "$way"
+    pass=$((pass + p)) fail=$((fail + f))
+  done
 done
 printf '  %s screens x %s awks: %s\n' "${#corpus[@]}" "${#awks[@]}" "${awks[*]}"
 if [[ -n ${CI:-} && " ${awks[*]} " != *mawk* ]]; then check "CI has mawk to test against" no yes; fi
@@ -340,6 +357,7 @@ for ((i = 0; i < 80; i++)); do
   big+=$(printf '\e[3%sm%s\e[0m%*s%s' $((i % 7)) "line $i ⠋ (12m 3s)" 200 "" "$(printf 'w %.0s' {1..40})")$'\n'
 done
 # Processor time, not the clock: at a load of 40 the clock read 2286 ms for 50 ms of work (#1019).
+# shellcheck source=scripts/cpu-ms.sh
 . "$root/scripts/cpu-ms.sh"
 clean_big() { unset SCR_RAW; screen_progress "$big"; }
 cpu_least 3 clean_big

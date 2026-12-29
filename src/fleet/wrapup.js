@@ -96,7 +96,7 @@ export function wrapupLine(s, request, nowMs, native = false) {
   }
   if (!(nowMs <= request.until * 1000)) return { state: "none", text: "No answer" };
   // A question asked after its turn ended (a background agent's): no Stop follows the answer.
-  if (s.status === "needs_you" && s.asked_after_turn) return { state: "by_hand", text: `Answer it, then ask by hand: /klepsydra-wrapup` };
+  if (s.status === "needs_you" && s.asked_after_turn) return { state: "by_hand", text: "Answer it, then /klepsydra-wrapup" };
   if (s.status === "needs_you") return { state: "waiting", text: "Answer it first; it wraps up after" };
   if (answer === "asked") return { state: "asked", text: "Wrapping up…" };
   if (sessionRoute(s, native) === "turn_end") return { state: "waiting", text: "Wraps up when this turn ends" };

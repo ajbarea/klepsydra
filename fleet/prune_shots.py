@@ -33,12 +33,14 @@ from fleet_version import fleet_version  # noqa: E402
 
 HOME = Path.home()
 STATE = Path(os.environ.get("FLEET_STATE", HOME / ".local/state/fleet-orchestrator"))
+# As in lib.sh: the tests set FLEET_WINDOWS_HOME, the fleet never does (#1118).
+WINDOWS_HOME = Path(os.environ.get("FLEET_WINDOWS_HOME") or "/mnt/c/Users/ajbar")
 # BRIEFING_DIR, else the folder lib.sh resolves, passed in by `fleet shots`;
 # the WSL clone for a bare run.
 REPO = Path(
     os.environ.get("BRIEFING_DIR")
     or os.environ.get("FLEET_BRIEFING")
-    or "/mnt/c/Users/ajbar/fleet-briefing"
+    or WINDOWS_HOME / "fleet-briefing"
 )
 SLUG = os.environ.get("BRIEFING_SLUG", "ajbarea/fleet-briefing")
 GH = os.environ.get("FLEET_GH", "gh")

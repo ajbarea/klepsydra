@@ -84,7 +84,7 @@ test("a stale reading dims and names its age; a fresh one does not", () => {
   const old = S - STALE_AFTER_MS / 1000 - 600;
   const c = chips([reading("agy", "Google AI Pro", { seven_day: win(95, 300_000) }, { harness: "agy", written_at: old, observed_at: old })]);
   assert.equal(c[0].stale, true);
-  assert.equal(c[0].age, "3h old");
+  assert.equal(c[0].age, "ran 3h ago");
   assert.equal(chips(LIVE)[0].stale, false);
   assert.equal(chips(LIVE)[0].age, null);
 });
@@ -270,7 +270,8 @@ test("a chip whose lead window is old is stale and says its age", () => {
   const old = reading("agy", "Google AI Pro", { five_hour: win(70, 6720) }, { harness: "agy", written_at: S - 4 * 3600, observed_at: S - 4 * 3600 });
   const [agy] = chips([old]);
   assert.equal(agy.stale, true);
-  assert.equal(agy.age, "4h old");
+  assert.equal(agy.age, "ran 4h ago", "its number is as new as its last run");
+  assert.ok(agy.detail.includes("Antigravity reports its usage only while it runs"), agy.detail.join(" | "));
   // Only the lead decides: a fresh lead beside an old window is not stale.
   assert.equal(chips([agyFresh, agyOld(10, 4 * 3600)])[0].stale, false);
   // And an old lead under a fresh reading of another window is.
@@ -279,6 +280,7 @@ test("a chip whose lead window is old is stale and says its age", () => {
   assert.equal(me.lead.window, "seven_day");
   assert.equal(me.stale, true);
   assert.equal(me.age, "4h old");
+  assert.ok(!me.detail.some((l) => l.includes("only while it runs")));
 });
 
 test("ages are written from 30 minutes; the linear row only once stale", () => {

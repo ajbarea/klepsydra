@@ -56,7 +56,7 @@ const titleText = (t) => t.trim().replace(/[:.]\s*$/, "").trim();
 /**
  * An item's parts: its title (the leading bold, else its first line's text),
  * the rest of its first line as `detail` nodes, and what is nested under it
- * as `more` nodes.
+ * as `more` nodes. `line` is the whole first line's nodes.
  */
 export function itemParts(li) {
   let kids = li.kids ?? [];
@@ -78,9 +78,9 @@ export function itemParts(li) {
       detail[0] = detail[0].replace(/^\s*[:.]?\s*/, "");
       if (!detail[0]) detail.shift();
     }
-    return { title: titleText(textOf(head)), detail, more };
+    return { title: titleText(textOf(head)), detail, more, line: lead };
   }
-  return { title: textOf({ kids: lead }).replace(/\s+/g, " ").trim(), detail: [], more };
+  return { title: textOf({ kids: lead }).replace(/\s+/g, " ").trim(), detail: [], more, line: lead };
 }
 
 const midnight = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
@@ -101,39 +101,116 @@ function nearest(month, day, today, year) {
   return null;
 }
 
-// "Wed 11-25", "11-26", "2026-12-06", "Dec 6", "December 6": the first whole one in the text.
+// "Wed 11-25", "11-26", "2026-12-06", "Dec 6", "December 6": whole ones, and none that is part of a
+// file's name or a path ("draft-2026-12-20.pdf", "notes/12-20.md").
 const UNIT = String.raw`\s+(?:min|mins|minutes?|h|hrs?|hours?|days?|weeks?|months?|years?|pages?|words?|times|slides?|people|steps?|percent)\b|\s*%`;
+/** After a date, what makes it part of a file's name or a path: "12-20.pdf", "12-20/notes.md", "12-20_v2". */
+const NAMED = String.raw`[-_]|\/[a-z]|\.[a-z]|\.[A-Z]{2}`;
 const DATES = [
-  [/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/g, (m) => [Number(m[2]), Number(m[3]), Number(m[1])]],
+  [new RegExp(String.raw`(?<![\w#./-])(\d{4})-(\d{1,2})-(\d{1,2})(?!\w|${NAMED})`, "g"), (m) => [Number(m[2]), Number(m[3]), Number(m[1])]],
   // After a weekday, any month-day: "Mon 1-4".
   [/\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\.?,?\s+(\d{1,2})-(\d{1,2})(?![\d-]|:\d)/g, (m) => [Number(m[1]), Number(m[2]), null]],
   // Alone, two digits each ("11-26", "01-05"), so a count range ("2-3 paragraphs", "rounds 1-10") is
   // no date; not glued to a word (r1-10), a time range (9:30-10:00), a number range (1.5-2), an
   // issue (#12-3) or a range of units. A two-digit range ("pages 12-15") still reads as a date:
   // the file writes dates this way, so the rare range is the price.
-  [new RegExp(String.raw`(?<![\w#.-]|\d:)(\d{2})-(\d{2})(?![\d-]|:\d|${UNIT})`, "g"), (m) => [Number(m[1]), Number(m[2]), null]],
-  // A month's name or its short form, capitalised: "Dec 6", "Sept. 9"; not "Decide 3" or "may 2".
+  [new RegExp(String.raw`(?<![\w#./-]|\d:)(\d{2})-(\d{2})(?!\d|:\d|${NAMED}|${UNIT})`, "g"), (m) => [Number(m[1]), Number(m[2]), null]],
+  // A month's name or its short form, capitalised: "Dec 6", "Sept. 9"; not "Decide 3" or "may 2",
+  // nor the hour after a date written day first ("22 Dec 10 am"): the list writes history that way.
   [
-    /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b\.?\s+(\d{1,2})(?![\d:])/g,
+    /\b(?<!\d\s{1,3}(?=\w+\.?\s+\d{1,2}\s*[ap]\.?m))(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b\.?\s+(\d{1,2})(?!\d|:\d)/g,
     (m) => [MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()) + 1, Number(m[2]), null],
   ],
 ];
 
-/** The first date `text` names, as local midnight, or null. */
-export function dueOf(text, today = new Date()) {
-  let best = null;
+const WEEKDAY = String.raw`(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\.?,?\s+`;
+/** What may stand between "by" and its date: "5:00 PM ET on", "tomorrow", "the end of", "next". */
+const BETWEEN = String.raw`\d{1,2}(?::\d{2})?(?:\s*[ap]\.?m\b\.?)?|[ECMP][SD]?T|UTC|GMT|AoE|noon|midnight|EOD|COB|EOB|close of business|end|of|day|week|morning|afternoon|evening|night|today|tonight|tomorrow|is|at|on|the|this|next|(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\.?`;
+/** Words that make a date to come after them a deadline, whatever stands between: "deadline for the form: Fri 01-08". */
+const AHEAD = /\b(?:due|deadlines?|by|before|no later than)\b/i;
+/** Words that make a past date right after them a deadline: "by noon ET, Thu 12-24". */
+const RIGHT_AFTER = new RegExp(String.raw`\b(?:(?:over)?due(?: date| since)?|by|before|deadlines?|no later than)\b(?:[\s:,()]+(?:${BETWEEN}))*[\s:,()]*$`, "i");
+/** Words that make a past date in their clause one: "due back Thu 12-24", not "due any day, your form went out 12-22" or "late due to the storm of 12-22". */
+const IN_CLAUSE = new RegExp(String.raw`\b(?:(?<!\b(?:late|closed|delayed|canceled|cancelled|postponed)\s)due|deadlines?|before)\b(?:(?!\band\s+(?:I|you|we|he|she|they|it)\b)(?:[^.,;:()]|\b(?:Dr|Prof|Mr|Mrs|Ms)\.))*(?:[\s:,()]+(?:${BETWEEN}))*[\s:,()]*$`, "i");
+/** Talk about a deadline, which makes a past date right after it history: "you asked for a deadline extension on 12-22". */
+const ABOUT = new RegExp(String.raw`\b(?:asked|emailed|wrote|sent)\b[^.,;:()]*\b(?:deadline|due date)(?:\s+extension(?:\s+on)?|\s+on)[\s(]+(?:${WEEKDAY})?$`, "i");
+/** The same after it, in the same clause: "01-08 is the deadline". */
+const AHEAD_OF = /^[^.,;]*\b(?:due|deadlines?)\b/i;
+/** Words that make the past date before them a deadline: "the 12-24 abstract deadline", but not "replied 12-22 with deadline 01-08". */
+const NAMES_IT = /^(?:\s+(?:is|was)\s+(?:the|our|my)|(?:\s+(?!(?:the|an?|with|about|for|on|of|to|and|but|no|if|that|when|whether|before|after|past|my|our|your|his|her|its|their)\b)[\w:-]+){0,3})\s+(?:deadlines?|due date)\b/i;
+/** Words that make a past date right after them history, but in "get the form submitted Thu 12-24". */
+const HISTORY = new RegExp(String.raw`^(?!.*\b(?:get|have|be|not)\b[^,;:(]*$).*\b(?:sent|asked|replied|emailed|wrote|submitted|posted|installed|merged|paid|since)\s+(?:again\s+)?(?:on\s+)?(?:${WEEKDAY})?$`, "is");
+const LAST_WEEKDAY = new RegExp(`${WEEKDAY}$`);
+/** Whether `text` holds a letter or a digit, not marks alone; an emoji may be one with a sign after it (1, i). */
+const hasWords = (text) => /[\p{L}\p{N}]/u.test(text.replace(/[\p{L}\p{N}]\uFE0F\u20E3?/gu, ""));
+/** How far around a date its words are looked for. */
+const LEAD = 60;
+
+/** Each date `text` names, in order: `{at, date, before, after, opens}`, `before` and `after` the text beside it, `opens` when `text` opens with it. */
+function datesIn(text, today) {
+  const out = [];
   for (const [re, parts] of DATES) {
-    re.lastIndex = 0;
     for (const m of text.matchAll(re)) {
       const [month, day, year] = parts(m);
-      const d = nearest(month, day, today, year);
-      if (d) {
-        if (!best || m.index < best.at) best = { at: m.index, date: d };
-        break;
-      }
+      const date = nearest(month, day, today, year);
+      if (date) out.push({ at: m.index, date, before: text.slice(Math.max(0, m.index - LEAD), m.index), after: text.slice(m.index + m[0].length, m.index + m[0].length + LEAD) });
     }
   }
-  return best?.date ?? null;
+  out.sort((a, b) => a.at - b.at);
+  return out.map((d, i) => ({ ...d, opens: i === 0 && !hasWords(text.slice(0, d.at).replace(LAST_WEEKDAY, "")) }));
+}
+
+/** Whether the words around a date call it a deadline: "due 01-08", "the 01-08 deadline". `t` is today's midnight. */
+function isDeadline({ date, before, after }, t) {
+  if (date >= t) return AHEAD.test(before) || AHEAD_OF.test(after);
+  if (NAMES_IT.test(after)) return true;
+  return !ABOUT.test(before) && (RIGHT_AFTER.test(before) || (IN_CLAUSE.test(before) && !HISTORY.test(before)));
+}
+
+/** The first of `dates` that is a deadline, or null. */
+const deadlineOf = (dates, t) => dates.find((d) => isDeadline(d, t))?.date ?? null;
+
+/**
+ * The date a title sets, as local midnight, or null: the first it names that
+ * is not history ("sent 12-22"). One it calls a deadline goes before that one
+ * when it is sooner, or when that one has passed and does not open the title
+ * ("notes of 12-22, due 01-08").
+ */
+export function dueOf(title, today = new Date()) {
+  const t = midnight(today);
+  const dates = datesIn(title, today);
+  const first = dates.find((d) => d.date >= t || !HISTORY.test(d.before));
+  const deadline = deadlineOf(dates, t);
+  return deadline && (!first || (first.date < t && !first.opens) || deadline < first.date) ? deadline : (first?.date ?? null);
+}
+
+/**
+ * The text of `nodes` with each digit in a link or code as "#", so no date is
+ * read there and the words still are. queue.js makes a span of links alone.
+ */
+function datedText(nodes) {
+  const text = (n, off) => {
+    if (typeof n === "string") return off ? n.replace(/\d/g, "#") : n;
+    if (n.tag === "br") return "\n";
+    const masked = off || n.tag === "span" || n.tag === "code";
+    return text(n.text ?? "", masked) + (n.kids ?? []).map((k) => text(k, masked)).join("");
+  };
+  return nodes.map((n) => text(n, false)).join("");
+}
+
+/**
+ * When an item is due, or null: the date in its bold title, else one its text
+ * calls a deadline. A line that opens with no bold may open with its date instead.
+ */
+function itemDue(line, today) {
+  const t = midnight(today);
+  const at = line.findIndex((n) => isEl(n) && n.tag === "strong");
+  if (at >= 0 && !hasWords(textOf({ kids: line.slice(0, at) }))) {
+    // With no date of its own, the title's words still lead the text: "**Form due:** 01-08".
+    return dueOf(datedText([line[at]]), today) ?? deadlineOf(datesIn(datedText(line), today), t);
+  }
+  const dates = datesIn(datedText(line), today);
+  return dates[0]?.opens ? dates[0].date : deadlineOf(dates, t);
 }
 
 const pad = (n) => String(n).padStart(2, "0");
@@ -174,7 +251,6 @@ export function needsModel(text, today = new Date()) {
     // Two identical items get distinct keys, in file order.
     const n = (seen.get(block) ?? 0) + 1;
     seen.set(block, n);
-    const due = dueOf(parts.title, today) ?? dueOf(textOf({ kids: parts.detail }), today);
     // Open only what the app opens: https, written in the item as it stands (markdown-it may re-encode the rest).
     const links = linksOf([node]).map((l) => ({ ...l, opens: opensInApp(l.url) && block.includes(l.url) }));
     return {
@@ -186,7 +262,7 @@ export function needsModel(text, today = new Date()) {
       links,
       block,
       line: node.lines ? node.lines[0] : null,
-      due,
+      due: itemDue(parts.line, today),
     };
   });
   const t = midnight(today);

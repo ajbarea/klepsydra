@@ -42,8 +42,10 @@ belong here.
 
 ## design
 
-- **Character art overwhelms its card.** A portrait on a wall card (Heph's hero, the cast) shows the whole figure and overflows the card past its top and side edges at every size, short and tall, including two-column widths. Never crop it to fit inside the frame: AJ, 12-04, would rather Heph overwhelm the card than look trapped or pinned in it like a prisoner.
-- **No empty band under a figure.** A comfortable card is as tall as its own content, never stretched to a taller row-mate (AJ, 12-10, #821). A cast card's text keeps one column past its figure from the band to the card's foot, the footer included, so every card's text shares a left edge for vertical scanning (12-16, #877; #821's wrap under the figure's feet is gone). Each row leaves above it only what its own figures rise past its top and 8 px clear (rowlift.js), so slim done cards sit close under a stand row. Exception marks (the blocked chip, partial) ride the footer left of Open terminal and cost no row. Fill space with the card's own rows, never by scaling or cropping the art.
+- **Character art overwhelms its card.** A portrait on a wall card overflows the card past its top and side edges at every size, including two-column widths. The orchestrator's figure is whole. Never crop a figure at the top or sides to fit inside the frame: AJ, 12-04, would rather Heph overwhelm the card than look trapped or pinned in it like a prisoner.
+- **No empty band under a figure.** A comfortable card is as tall as its own content, never stretched to a taller row-mate (AJ, 12-10, #821). A cast card's text keeps one column past its figure from the card's top to its base, so every card's text shares a left edge for vertical scanning (12-16, #877; #821's wrap under the figure's feet is gone). Each row leaves above it only what its own figures rise past its top and 8 px clear (rowlift.js), so slim done cards sit close under a stand row. Exception marks (the blocked chip, partial) ride the footer left of Open terminal and cost no row. Fill space with the card's own rows, never by scaling one card's art.
+- **The state is the loudest thing on a card (#968, 12-24).** Comfortable ("relief") is character first: the whole base of the card is the state's colour, with the state at its left and Open terminal at its right, and it cuts the figure. Compact ("signal") is text first: the card itself is amber or red, and the task is its largest line. The name is never larger than the task (the orchestrator's aside). `src/fleet/cards.css` holds both looks; the phone's page has its own compact card and wears the relief at the PC's shares of a card (#1155: he takes 91% of its width upright, a worker 46%; his words lie over his art; `src/fleet/phonelook.css`).
+- **Every worker stands at one scale (AJ, 12-23, #824).** One size, taken from the wall's width alone (`--stand-w`), is shared by every worker's card. The figure hangs from the top of its card and the card's foot cuts it; it is never enlarged to cover a tall card. The art is therefore painted past the foot of the tallest usual card, with no fade: `workers_at_one_scale` in `scripts/test_wall_browser.py` checks 420 to 2560 px.
 - **The orchestrator always moves.** Whichever face and voice the orchestrator wears, its card is animated, so the user always knows who is orchestrating. Other cards are animated only when measured cost leaves the fleet's workflows unaffected (#734): performance comes before motion.
 
 ## audit
@@ -59,10 +61,16 @@ belong here.
 ### Phase 3: Lint
 
 - `make shellcheck` (CI's files and `-x`; it takes the heavy lock)
+- `make lint` runs the next four.
 - `npm run lint`: Biome with only `noConsole` on (warn and error allowed);
   the pages log through `src/log.js`. `src/vendor/` is not linted.
 - `uvx ruff check`: the Python scripts, with ruff's `G` and `LOG` families
   (`pyproject.toml`).
+- `python3 -I scripts/check_log_events.py`: every `flog` and Python log call names its event
+  (`fleet.AREA.WHAT`, fixed text). The Rust calls have a test of their own in `logfmt.rs`.
+- `bash scripts/logcheck.sh`: techne's logging standard, by its own `logcheck.py` at a pinned
+  commit; an ignore comment there gives its reason. `python3 -I scripts/test_log_lints.py`
+  plants one finding of each.
 - `cd src-tauri && cargo fmt --all --check`
 - `cd src-tauri && cargo clippy --workspace --all-targets -- -D warnings`
   (in WSL: `-p klepsydra-fleet`, and `bash scripts/build-windows.sh --check`)
@@ -96,7 +104,17 @@ files belong to: the JS guards scan hooks and scripts too.
 - `python3 -I fleet/test_ci_watch.py`: the CI watch against a fake GitHub.
 - `python3 -I fleet/test_flog.py`: the fleet log's writer against the shared schema and samples.
 - `python3 -I fleet/test_trace.py`: the trace reader.
+- `python3 -I fleet/test_plain_text.py`: what a pane is given for a sent message, a brief, an inbox file and a lane's follow-up, byte for byte, and that no script pastes or types past the shared cleaning. `python3 -I fleet/test_worker_env.py`: which variables each start drops. Each starts a private tmux server; `--mutate` takes out each condition in turn (CI runs both).
 - `python3 -I fleet/test_prune_shots.py`: the briefing's screenshot prune against a fake gh.
+- `python3 -I fleet/test_pr_wait.py`: `fleet pr-wait` against a fake GitHub, gh and clock; `--mutate` breaks each decision in turn.
+- `python3 -I fleet/test_briefing.py`: what `fleet tidy report` says of the briefing folder, against a fake gh; `--mutate` breaks each rule in turn.
+- `python3 -I fleet/test_stages.py`: which Windows build folders the report says can go, against a small repo and a fake gh; `--mutate` breaks each rule in turn.
+- `python3 -I fleet/test_week.py`: the reports `fleet tidy report --save` keeps, what a later one takes back, and doctor's line; `--mutate` breaks each rule in turn.
+- `python3 -I fleet/test_holding.py`: the holding folder and `fleet tidy held | undo` on two real drives (`/tmp`, `/dev/shm`),
+  killed at every step; `--mutate` breaks each guard in turn (about a minute, four at a time: through `fleet heavy`).
+- `bash scripts/ci-gate-finished.sh`: `fleet tidy report` on a fake machine with every kind of unfinished work (`fleet/test_finished.py`),
+  against techne at the commit the script names; `--mutate` breaks each guard of both repos in a copy (about a minute).
+  CI only (`full = false` in ci-gate.toml): it refuses to start on a machine that has a `~/.claude/techne.toml`, since techne's script can remove worktrees.
 - `python3 -I fleet/test_whatsnew.py`: What's new's record and list, against a fake gh and repo.
 - `bash fleet/test_sync_mirror.sh`: the briefing sync's Drive mirror refusals (no tmux, no lock).
 - `python3 -I scripts/test_faces.py`: the face rules (docs/faces.md) against the real hook through random days;
@@ -125,12 +143,13 @@ files belong to: the JS guards scan hooks and scripts too.
   the ledger, and `ledger-verify` on its recorded transcript fixture.
 - `uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py`:
   the phone wall served by the real server (the fleet crate's `phone` example)
-  at 390x844. Needs cargo and Playwright's Chromium; local only.
+  at 390x844. Needs cargo and Playwright's Chromium. CI runs it.
 - `uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py`:
   the wall in a real browser at 1920 and 945 wide: its fit, ending and wrapping
   up sessions, the panels, Settings, and each character theme worn, switched
-  live and still fitting. Takes a few minutes. Needs Playwright's Chromium, or a
-  Chrome at `$KLEPSYDRA_CHROME`; local only, not in CI. The docstrings of both
+  live and still fitting. Name the cases your change touches; CI runs all of
+  them, in parts (`.github/workflows/browser.yml`, #659). Needs Playwright's
+  Chromium, or a Chrome at `$KLEPSYDRA_CHROME`. The docstrings of both
   suites, and of most of the wall suite's cases, say what they check.
 - `uv run -q --no-project --with playwright python -I scripts/test_whatsnew_browser.py`:
   What's new (#950) in the app's wall and on the real phone server: the mark only for what is new and
@@ -154,11 +173,12 @@ files belong to: the JS guards scan hooks and scripts too.
   do nothing (Ctrl+C, a held E, Enter after E, behind a dialog), the block
   toast and Amber Door's auto-open, and the file's text staying text.
   `--shots DIR` saves a screenshot per layout and width; `--needs FILE` shows
-  that file's shape with every word swapped. Local only.
+  that file's shape with every word swapped. CI runs it.
 
 ### do_not_run (interactive / long-running / platform-bound)
 
-- `scripts/cut-portraits.py`: recuts the committed kourai portraits; needs
+- `scripts/cut-portraits.py`: recuts the committed kourai portraits that
+  `scripts/cut_workers.py` does not (the workers' are its); needs
   kourai-khryseai and Pillow through `uv`.
 - `scripts/render-themes.sh`: re-renders the committed Professions and
   DiceBear faces from the npm packages that
@@ -182,24 +202,28 @@ files belong to: the JS guards scan hooks and scripts too.
   `.github/workflows/workflow-lint.yml` (zizmor and actionlint over the
   workflow files; not a required check) and
   `.github/workflows/dependabot-auto-merge.yml`.
-- The suites outside the fleet engine run as three parallel jobs of about ten
-  minutes each on `ubuntu-latest` with Node 24 (#910): `Hooks, lints and the
-  other suites` (unit tests, the hooks' tests, the keepalive, the release
-  memory check's tests, the CI gate's tests and parity, Biome and ruff, the
-  logging lints, as annotations, and the install-directory guard);
-  `Launcher, lane and allowance tests` (the launcher, the lane suites, some
-  with tmux servers, and the heavy lock); and `Fork budgets and shell lint`. A step
+- The suites outside the fleet engine run as six parallel jobs that aim to end
+  within ten minutes, on `ubuntu-latest` with Node 24 (#910, #547): `Hooks, lints and the
+  other suites` (unit tests, the hooks' tests but sign-in, the CI gate's tests and parity,
+  the root helpers, Biome and ruff, the logging lints, as annotations); `Fleet helper tests`;
+  `Fork budgets and keepalive`; `Shell lint`; `Launcher and lane
+  tests`; and `Allowance, cap and heavy lock tests`. A step
   that moves between them moves its `ci.yml/<job>/<step>` key in
-  `ci-gate.toml`. On a pull request, `Pick fleet shards` asks
+  `ci-gate.toml`. A pull request that changes only documents
+  (`scripts/ci-gate-docs.sh`) skips the last five, which take the documents out
+  of their checkout: a test there that opens one fails, and one that only
+  searches (`git grep`, a glob) finds fewer files without a word, so a test of the
+  documents belongs in the first job. On a pull request, `Pick fleet shards` asks
   `scripts/split-fleet-suite.sh --select` which shards of `fleet/test_fleet.sh`
-  the change reaches (every shard unless the change is app code that no
-  fleet script names), and `Fleet shard (<area>)` runs each as its own job
+  the change reaches (every shard; only `brief` and `doctor`, which read the
+  documents, when only documents change; none for app code that no fleet script
+  names), and `Fleet shard (<area>)` runs each as its own job
   (one that is not needed passes at once, so none sits pending); on main,
   nightly and by hand every shard runs, and `Fleet engine tests` runs the
   whole suite in one job as well. The `ci:full` label runs every shard
   (re-run the jobs after adding it). The same pick names the parts of the fleet
   guard's suite (`scripts/ci-gate-guard.sh --plan`), each a `Fleet guard tests
-  (<part>)` job: the checks and three shares of the mutants when the guard or
+  (<part>)` job: the checks and the shares of the mutants when the guard or
   what it gates changed, on main, nightly and by hand, else its case table.
   `Gauge logic + statusLine hook` needs
   all of them and passes only when each did; it is the name branch
@@ -242,7 +266,8 @@ files belong to: the JS guards scan hooks and scripts too.
 - include: `src/`, `src-tauri/src/`, `src-tauri/fleet/src/`, `hooks/`,
   `statusline/`, `scripts/`
 - exclude: `node_modules/`, `src-tauri/target/`, `src-tauri/icons/`, `assets/`,
-  `src/fleet/faces/` (kourai portraits cut by `scripts/cut-portraits.py`)
+  `src/fleet/faces/` (kourai portraits cut by `scripts/cut_workers.py` and
+  `scripts/cut-portraits.py`)
 - `src/dev-fixture.json` and `src/dev-fleet.json` are harness input for
   `visual-check.sh`, excluded from both builds on purpose. `src/dev-fleet.json`
   is generated by that script and gitignored. The wall's `?demo` sample,

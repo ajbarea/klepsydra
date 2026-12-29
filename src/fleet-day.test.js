@@ -347,13 +347,14 @@ test("the clock runs one frame loop, only while it shows on a visible, uncovered
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("./fleet/clock.js", import.meta.url), "utf8");
   assert.equal((src.match(/requestAnimationFrame\(frame\)/g) ?? []).length, 2, "the loop is kicked and continued, nowhere else");
-  assert.match(src, /function kick\(\) \{ if \(!raf && !resting\(\) && !root\.hidden && S\.win\) raf = requestAnimationFrame\(frame\); \}/);
+  assert.match(src, /const idle = \(\) => covered \|\| resting\(\);/, "a panel over the whole clock rests it as a hidden page does");
+  assert.match(src, /function kick\(\) \{ if \(!raf && !idle\(\) && !root\.hidden && S\.win\) raf = requestAnimationFrame\(frame\); \}/);
   assert.match(src, /const moving = !reduceMQ\.matches;/);
-  assert.match(src, /if \(\(moving \|\| held\.size\) && !root\.hidden && !resting\(\)\) \{\n\s+if \(!raf\) raf = requestAnimationFrame\(frame\);/, "with reduced motion, a frame only while a key is held; never a second loop (the browser case holds D)");
+  assert.match(src, /if \(\(moving \|\| held\.size\) && !root\.hidden && !idle\(\)\) \{\n\s+if \(!raf\) raf = requestAnimationFrame\(frame\);/, "with reduced motion, a frame only while a key is held; never a second loop (the browser case holds D)");
   assert.match(src, /if \(!flowing \|\| ts - drewAt >= FLOW_MS - 4\) draw\(ts, moving\);/, "calm, the flow is capped (#700); a move is not (the browser case times both)");
   const hide = src.slice(src.indexOf("function hide()"), src.indexOf("return { update"));
   assert.match(hide, /cancelAnimationFrame\(raf\)/);
-  assert.match(src, /const rest = \(\) => \{ if \(resting\(\)\) \{ cancelAnimationFrame\(raf\)/);
+  assert.match(src, /const rest = \(\) => \{ if \(idle\(\)\) \{ cancelAnimationFrame\(raf\)/);
   assert.match(src, /addEventListener\("visibilitychange", rest\);\s*document\.addEventListener\("restchange", rest\);/, "a hidden page and a covered wall (rest.js) both stop the loop");
   assert.doesNotMatch(src, /console\./, "the pages log through log.js");
 });
@@ -372,6 +373,27 @@ test("a PR or red run on a branch goes to the session there by then, never to on
   assert.deepEqual(kinds(B), []);
   // Unknown kinds are not shipped.
   assert.equal(fd.agents.flatMap((a) => a.events).filter((e) => e.kind === "deploy").length, 0);
+});
+
+test("a PR or red run on a branch only a subagent worked on goes to its session, as agent_on in fleet/ci_watch.py has it (#1178)", () => {
+  const place = (repo, branch) => ({ repo, branch, at: NOW - 3000 });
+  const kinds = (fd, id) => fd.agents.find((x) => x.id === id).events.filter((e) => ["pr_open", "pr_merge", "ci_red"].includes(e.kind)).map((e) => e.at);
+  const run = (a, b) => {
+    const { day, sessions, cards } = sample();
+    day.branch_ships = [[NOW - 900, "ci_red", "klepsydra", "feat/x", 42], [NOW - 100, "pr_merge", "klepsydra", "feat/x", 42]];
+    Object.assign(sessions[0], a);
+    Object.assign(sessions[1], b);
+    const fd = fleetDay(day, sessions, cards, NOW, TZ);
+    return [kinds(fd, A), kinds(fd, B), fd.loose.map((e) => e.at)];
+  };
+  const main = { repo: "klepsydra", branch: "main" };
+  const both = [NOW - 900, NOW - 100];
+  assert.deepEqual(run({ where: main, helper_places: [place("klepsydra", "feat/z"), place("klepsydra", "feat/x")] }, {}), [both, [], []], "its session's, not nobody's");
+  assert.deepEqual(run({ where: null, helper_places: [place("klepsydra", "feat/x")] }, {}), [both, [], []], "a session with no place of its own too");
+  assert.deepEqual(run({ where: main, helper_places: [place("klepsydra", "feat/x")] }, { where: { repo: "klepsydra", branch: "feat/x" } }), [[], both, []], "the session whose own branch it is comes first");
+  assert.deepEqual(run({}, { helper_places: [place("klepsydra", "feat/x")] }), [both, [], []], "also when the other one began later");
+  assert.deepEqual(run({ where: main, helper_places: [place("ideas", "feat/x"), place("klepsydra", null)] }, {}), [[], [], both], "another repo's branch of that name is another branch");
+  for (const helper_places of [undefined, null, []]) assert.deepEqual(run({ where: main, helper_places }, {}), [[], [], both]);
 });
 
 test("a short ask in a busy bucket still shows when folded, and an error does when no ask shares it", () => {
@@ -451,6 +473,36 @@ test("a session's role is the same for every status: a name or a pane makes a ri
         assert.deepEqual([...roles], [want], JSON.stringify({ name, tmux, inPane }));
       }
     }
+  }
+});
+
+test("a delegated job has a name and stays a run, on the wall and in the day log (#1185)", () => {
+  const states = [[NOW - 900, "working"], [NOW - 60, "done"], [NOW - 30, "ended"]];
+  for (const engine of ["agy", "copilot", "claude"]) {
+    const who = { name: "Bug hunt", engine, repo: "klepsydra", pane: false, orch: false };
+    const day = { v: 1, sessions: { [A]: { states, tools: [], ships: [], who } } };
+    const s = { session_id: A, name: "Bug hunt", engine, status: "ended", status_at: NOW - 30, where: { repo: "klepsydra" } };
+    // Only Claude Code titles its terminal with its name, so only its name says there is one.
+    const want = engine === "claude" ? "agent" : "run";
+    for (const [from, sessions] of [["the log", []], ["the wall", [s]], ["the wall, live", [{ ...s, status: "working" }]]]) {
+      const [a] = fleetDay(day, sessions, [], NOW, TZ).agents;
+      assert.deepEqual([a.role, a.title, a.repo, a.engine], [want, "Bug hunt", "klepsydra", engine], `${engine}, from ${from}`);
+    }
+    const [inPane] = fleetDay({ v: 1, sessions: { [A]: { states, tools: [], ships: [], who: { ...who, pane: true } } } }, [], [], NOW, TZ).agents;
+    assert.equal(inPane.role, "agent", "a locked window is a river, as before");
+  }
+});
+
+test("a delegated job owns no branch, so its caller keeps the PR and red CI (#1185)", () => {
+  const { day, sessions, cards } = sample();
+  day.branch_ships = [[NOW - 100, "pr_open", "klepsydra", "feat/x", 42], [NOW - 90, "ci_red", "klepsydra", "feat/x", 42]];
+  // As the hook leaves its card: the repo it was sent to, no branch. In a pane or not, it began last.
+  for (const pane of [false, true]) for (const engine of ["agy", "copilot"]) {
+    const C = "cccccccc-1111-4222-8333-444444444444";
+    day.sessions[C] = { states: [[NOW - 1900, "working"]], tools: [], ships: [], who: { name: "Review", engine, repo: "klepsydra", branch: null, pane, orch: false } };
+    const fd = fleetDay(day, sessions, cards, NOW, TZ);
+    const got = (id) => fd.agents.find((x) => x.id === id).events.filter((e) => ["pr_open", "ci_red"].includes(e.kind) && e.at > NOW - 200).map((e) => e.kind);
+    assert.deepEqual([got(A), got(C)], [["pr_open", "ci_red"], []], `${engine}, ${pane ? "in a pane" : "none"}`);
   }
 });
 

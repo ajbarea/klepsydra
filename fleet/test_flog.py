@@ -10,6 +10,7 @@ import json
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,10 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "tests"))
+import isolate  # noqa: E402
+
+isolate.here()  # before anything reads a default: never this machine's own fleet
 SHARED = HERE.parent / "src-tauri/fleet/tests/fixtures/log"
 SCHEMA = json.loads((SHARED / "log_schema.json").read_text())
 SAMPLES = [
@@ -654,6 +659,251 @@ class Flog(unittest.TestCase):
                 )
 
 
+class Repeats(unittest.TestCase):
+    """flog_change and its kin: a repeated state is logged when it changes, with one closing
+    line, and no first failure or change of reason goes unlogged."""
+
+    setUp, flog = Flog.setUp, Flog.flog
+    TRY = 'try() { FLEET_NOW=$1 flog_change send-7 "$2" WARN "not sent" event=fleet.a.b pane=%7 why="$2"; }\n'
+
+    def run_(self, script: str, **env: str) -> list[tuple]:
+        """(message, times, why) of each line SCRIPT logs; flog itself adds one, "end"."""
+        self.rows = self.flog("INFO", "end", "event=fleet.a.end", set_=self.TRY + script, **env)
+        for r in self.rows:
+            self.assertEqual(set(SCHEMA["required"]) - set(r), set())
+            self.assertRegex(r["event"], r"^fleet(\.[a-z_]+){2,}$")
+        self.assertEqual(self.rows[-1]["message"], "end")
+        return [(r["message"], r.get("times"), r.get("why")) for r in self.rows[:-1]]
+
+    def test_a_retried_failure_is_one_line_and_a_closing_one(self) -> None:
+        got = self.run_("for i in {1..226}; do try $((1000 + i * 30)) busy; done; flog_change_end send-7; flog_change_end send-7")
+        self.assertEqual(got, [("not sent", None, "busy"), ("not sent: 226 times in all", 226, "busy")])
+        last = self.rows[1]
+        self.assertEqual((last["event"], last["repeated"], last["pane"], last["level"]), ("fleet.log.repeats_ended", "fleet.a.b", "%7", "INFO"))
+        self.assertEqual((last["first"], last["last"]), ("1970-01-01T00:17:10Z", "1970-01-01T02:09:40Z"))
+        self.assertEqual(list((self.tmp / "repeats").iterdir()), [])
+
+    def test_a_new_reason_is_logged_at_once_and_closes_the_old_one(self) -> None:
+        got = self.run_("try 1 a; try 2 a; try 3 b; try 4 a; try 5 a; try 6 a; flog_change_end send-7")
+        self.assertEqual(got, [("not sent", None, "a"), ("not sent: 2 times in all", 2, "a"), ("not sent", None, "b"),
+                               ("not sent", None, "a"), ("not sent: 3 times in all", 3, "a")])  # fmt: skip
+
+    def test_one_failure_has_no_closing_line_but_a_recovery_has_its_own(self) -> None:
+        self.assertEqual(self.run_("try 1 a; flog_change_end send-7"), [("not sent", None, "a")])
+        up = 'flog_change_end send-7 INFO "it works again" event=fleet.a.recovered'
+        got = self.run_(f"{up}; try 1 a; {up}; {up}")
+        self.assertEqual(got, [("not sent", None, "a"), ("it works again", 1, None)])
+
+    def test_after_an_hour_without_a_try_it_is_a_first_failure_again(self) -> None:
+        got = self.run_("try 1 a; try 2 a; try 3602 a; try 7201 a")
+        self.assertEqual(got, [("not sent", None, "a"), ("not sent: 2 times in all", 2, "a"), ("not sent", None, "a")])
+        self.assertEqual(self.run_("FLEET_NOW=10800 flog_change_sweep"), [])  # met 3599 s ago
+        self.assertEqual(self.run_("FLEET_NOW=10801 flog_change_sweep"), [("not sent: 2 times in all", 2, "a")])
+
+    def test_a_restart_keeps_the_count_and_two_keys_stay_apart(self) -> None:
+        self.assertEqual(len(self.run_("try 1 a")), 1)
+        other = 'FLEET_NOW=2 flog_change "send-7 x/../y" a WARN "other" event=fleet.a.b'
+        self.assertEqual(self.run_(f"try 2 a; {other}; {other}; flog_change_end send-7"), [("other", None, None), ("not sent: 2 times in all", 2, "a")])
+        self.assertEqual([f.name for f in (self.tmp / "repeats").iterdir()], ["send-7_x_.._y"])
+
+    def test_a_count_that_cannot_be_kept_logs_every_time(self) -> None:
+        (self.tmp / "repeats").write_text("no folder")
+        self.assertEqual(self.run_("try 1 a; try 2 a"), [("not sent", None, "a")] * 2)
+        (self.tmp / "repeats").unlink()
+        for broken in ("", "a", "a\0x\0001\0001\0WARN\0m\0", "a\0001\000"):
+            f = self.tmp / "repeats/send-7"
+            f.parent.mkdir(exist_ok=True)
+            f.write_text(broken)
+            self.assertEqual(self.run_("try 1 a; try 2 a"), [("not sent", None, "a")], repr(broken))
+            f.write_text(broken)
+            self.assertEqual(self.run_("flog_change_sweep; flog_change_end send-7"), [])
+            self.assertFalse(f.exists())
+
+    def test_a_count_that_can_no_longer_be_written_logs_every_time(self) -> None:
+        self.run_("try 1 a")
+        (self.tmp / "repeats/send-7").chmod(0o444)
+        self.assertEqual(self.run_("try 2 a; try 3 a"), [("not sent", None, "a")] * 2)
+
+    def test_what_the_log_did_not_get_is_not_counted(self) -> None:
+        (self.tmp / "folder.log").mkdir()
+        (self.tmp / "full.log").symlink_to("/dev/full")
+        nowhere = ("/proc/none/fleet.log", self.tmp / "folder.log", self.tmp / "full.log")
+        for broken in (*(f"FLEET_LOG={x}" for x in nowhere), "FLOG_JQ=nonsense"):
+            shutil.rmtree(self.tmp / "repeats", ignore_errors=True)
+            got = self.run_(f"{broken} try 1 a; {broken} try 2 a; try 3 a; try 4 a; {broken} flog_change_end send-7; flog_change_end send-7")
+            self.assertEqual(got, [("not sent", None, "a"), ("not sent: 2 times in all", 2, "a")], broken)
+            got = self.run_(f"try 1 a; try 2 a; {broken} try 3 b; try 4 b; flog_change_end send-7")  # nor is a new reason
+            self.assertEqual(got, [("not sent", None, "a"), ("not sent: 2 times in all", 2, "a"), ("not sent", None, "b")], broken)
+
+    def test_what_goes_on_for_days_is_in_a_kept_log(self) -> None:
+        """The first line goes with the oldest log; each day has another one, with the count so far."""
+        noise = 'flog INFO "$(printf %01500d 0)" event=fleet.a.noise; '
+        self.run_(f"for i in {{0..89}}; do try $((1000 + i * 3000)) a; (( i % 3 )) || {noise} done", FLEET_LOG_MAX="4000")
+        logs = sorted((self.tmp / "log").glob("*.log"))
+        rows = [json.loads(x) for f in logs for x in f.read_text().splitlines()]
+        kept = [r for r in rows if r["event"] == "fleet.a.b"]
+        self.assertEqual(len(logs), 5)
+        self.assertEqual([(r["times"], r["first"], r["why"], r["level"]) for r in kept][-1:], [(88, "1970-01-01T00:16:40Z", "a", "WARN")])
+        self.assertNotIn(None, [r.get("times") for r in kept], "the first line is still there: the logs hold too much")
+        self.assertEqual(self.run_("flog_change_end send-7"), [("not sent: 90 times in all", 90, "a")])
+
+    def test_the_daily_line_comes_once_a_day_and_is_not_lost(self) -> None:
+        hours = "for i in {1..25} 25 26; do try $((i * 3500)) a; done"
+        self.assertEqual(self.run_(hours), [("not sent", None, "a"), ("not sent", 27, "a")])
+        got = self.run_("flog_change_end send-7; for i in {1..25}; do try $((i * 3500)) a; done; FLOG_JQ=nonsense try 91000 a; try 91001 a; try 91002 a; flog_change_end send-7")
+        self.assertEqual([t for _, t, _ in got], [27, None, 27, 28])
+        (self.tmp / "repeats").mkdir(exist_ok=True)
+        got = self.run_("for i in {1..25}; do try $((i * 3500)) a; done; chmod 444 $FLEET_STATE/repeats/send-7; try 91000 a")
+        self.assertEqual([t for _, t, _ in got], [None, 26])  # one line, though the count cannot be written
+
+    def test_tries_at_the_same_time_are_one_line_and_all_counted(self) -> None:
+        got = self.run_("for i in {1..60}; do try 1 a & done; wait; flog_change_end send-7")
+        self.assertEqual(got, [("not sent", None, "a"), ("not sent: 60 times in all", 60, "a")])
+        got = self.run_("ends() { for i in {1..20}; do flog_change_end send-7; done; }; for i in {1..40}; do try 1 a & done; ends & wait; flog_change_end send-7")
+        counted = sum(t if t else 0 for _, t, _ in got)
+        alone = sum(1 for (_, t, _), (_, after, _) in zip(got, [*got[1:], (None, None, None)]) if not t and not after)
+        self.assertEqual(counted + alone, 40)  # a first line with no closing one was met once
+
+    def test_a_lock_that_cannot_be_had_stops_nothing(self) -> None:
+        (self.tmp / ".repeats.lock").mkdir()
+        self.assertEqual(self.run_("set -eu; try 1 a; try 2 a; flog_change_end send-7"), [("not sent", None, "a"), ("not sent: 2 times in all", 2, "a")])
+
+    def test_a_process_killed_as_it_closes_loses_no_closing_line(self) -> None:
+        got = self.run_("try 1 a; try 2 a; (flog() { exit 9; }; flog_change_end send-7); flog_change_end send-7")
+        self.assertEqual(got, [("not sent", None, "a"), ("not sent: 2 times in all", 2, "a")])
+
+    def test_a_folder_that_lets_nothing_go_loses_nothing(self) -> None:
+        self.run_("try 1 a; try 2 a")
+        folder = self.tmp / "repeats"
+        folder.chmod(0o555)
+        self.addCleanup(folder.chmod, 0o755)
+        up = 'flog_change_end send-7 INFO "works" event=fleet.a.up'
+        got = self.run_(f"set -eu; try 3 b; {up}; {up}; try 4 b; try 5 b; {up}")
+        self.assertEqual([m for m, *_ in got], ["not sent: 2 times in all", "not sent", "works", "not sent", "works"])
+
+    def test_a_clock_that_steps_back_hides_nothing(self) -> None:
+        self.assertEqual(self.run_("try 9000 a; try 5000 a; try 5001 a"), [("not sent", None, "a")] * 2)
+        self.assertEqual(self.run_("FLEET_NOW=10 flog_change_sweep"), [("not sent: 2 times in all", 2, "a")])
+
+    def test_the_count_holds_no_secret_and_the_closing_line_every_field(self) -> None:
+        key = "sk-ant-" + "a1" * 12
+        kv = f'said="it was {key}" api_key=hunter2hunter n:=3 ok:=true two=$\'l 1\nl 2\''
+        got = self.run_(f'for i in 1 2 3; do FLEET_NOW=$i flog_change k "why {key}" WARN "m {key}" event=fleet.a.b {kv}; done')
+        self.assertEqual(len(got), 1)
+        [f] = (self.tmp / "repeats").iterdir()
+        self.assertNotRegex(f.read_text(), "sk-ant-a1|hunter2")
+        for why in ('{"api_key": "hunter2hunter"}', "[1, password=hunter2hunter]"):
+            self.run_(f"try 1 '{why}'")
+            self.assertNotIn("hunter2", (self.tmp / "repeats/send-7").read_text())
+        got = self.run_("set -eu; sha256sum() { return 127; }; try 1 '[a]'; try 2 '[b]'; try 3 '[b]'")
+        self.assertEqual([w for *_, w in got], ["[a]", "[b]", "[b]"])  # no hash: logged each time
+        self.run_("flog_change_end k")
+        last = self.rows[0] | {"times": self.rows[0]["times"]}
+        self.assertEqual(last["message"], "m [masked]: 3 times in all")
+        self.assertEqual([last[k] for k in ("said", "api_key", "n", "ok", "two")], ["it was [masked]", "[masked]", 3, True, "l 1\nl 2"])
+
+    def test_no_token_of_any_form_is_in_the_count(self) -> None:
+        starts = ("sk-ant-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "xoxb-", "xoxp-", "xapp-", "xwfp-", "AKIA", "ASIA")
+        for start in starts:
+            token = start + "A1" * 8
+            with self.subTest(start):
+                got = self.run_(f"try 1 'it was {token}'; try 2 'it was {token}'; flog_change_sweep")
+                self.assertEqual([w for *_, w in got][:1], ["it was [masked]"])
+                self.run_(f"try 1 'it was {token}'")
+                self.assertNotIn(token, (self.tmp / "repeats/send-7").read_text())
+                self.run_("flog_change_end send-7")
+
+    def test_the_counts_are_the_users_alone_and_a_long_key_has_a_file(self) -> None:
+        call = f'FLEET_NOW=1 flog_change {"k" * 300} a WARN "not sent" event=fleet.a.b'
+        self.assertEqual(len(self.run_(f"umask 022; {call}; {call}")), 1)
+        self.assertEqual((self.tmp / "repeats").stat().st_mode & 0o777, 0o700)
+        self.assertEqual([len(f.name) for f in (self.tmp / "repeats").iterdir()], [200])
+
+    def test_the_resume_services_retries(self) -> None:
+        """Its own lines, run here: the name of each, one line for two tries, and the key that closes it."""
+        code = (HERE / "resume-at-reset.sh").read_text()
+        given = """p=%7 got=not-pasted ACTIVE=A orch=0 RP_SID=s RP_TOKS=5 cur_sid=s cur_toks=5 inbox_name=n msg=/x/m-1.txt
+            pane_who() { echo 1 s; }; account_label() { echo A; }; """
+        for key, event in (
+            ("remote-control", "fleet.remote_control.not_settled"),
+            ("ask-back", "fleet.move_back.ask_not_delivered"),
+            ("ci-alert", "fleet.ci_alert.not_delivered"),
+            ("rotate-ask", "fleet.orchestrator.rotate.ask_not_delivered"),
+            ("context-ask", "fleet.context_budget.ask_not_delivered"),
+        ):
+            with self.subTest(key):
+                [said] = re.findall(rf'flog_change "{key}-.*', code)
+                [ends] = re.findall(rf'flog_change_end "{key}-[^"]*"', code)
+                said = said.removesuffix(";;")
+                self.run_(f"{given}\ntwice() {{\n{said}\n{said}\n{ends}\n}}\ntwice 7 A B")
+                rows = [(r["event"], r["level"], r.get("repeated"), r.get("times"), r["pane"]) for r in self.rows[:-1]]
+                self.assertEqual(rows, [(event, "WARN", None, None, "%7"), ("fleet.log.repeats_ended", "INFO", event, 2, "%7")])
+
+    def test_the_words_of_a_message_are_logged_once_and_kept_nowhere_else(self) -> None:
+        said = 'he said "go", then \\ and ,"text":"x"'
+        call = 'FLEET_NOW=1 flog_change k why WARN "not sent" event=fleet.a.b pane=%7 text="$SAID" result=held'
+        self.run_(f"{call}; {call}", SAID=said)
+        self.assertEqual(self.rows[0]["text"], said)
+        self.assertNotIn("he said", (self.tmp / "repeats/k").read_text())
+        self.run_("flog_change_end k")
+        self.assertEqual([self.rows[0].get(k) for k in ("times", "pane", "result", "text")], [2, "%7", "held", None])
+
+    def test_a_pane_id_used_again_is_another_pane(self) -> None:
+        fake = 't() { echo "$PROC"; }; live_session() { echo "$SID"; }; one() { FLEET_NOW=$1 PROC=$2 SID=$3; '
+        fake += 'FLEET_NOW=$1 flog_change send-7 "held $(pane_who %7)" WARN "not sent" event=fleet.a.b why="$2 $3"; }; '
+        got = self.run_(fake + "one 1 100 s1; one 2 100 s1; one 3 200 s1; one 4 200 s2; one 5 200 s2")
+        self.assertEqual([w for _, times, w in got if not times], ["100 s1", "200 s1", "200 s2"])
+
+    def test_a_script_under_set_e_goes_on(self) -> None:
+        got = self.run_("set -eu; flog_change_end send-7; flog_change_sweep; try 1 a; try 2 a; try 3 b; flog_change_sweep")
+        self.assertEqual([w for _, _, w in got], ["a", "a", "b"])
+
+    def test_a_repeat_starts_no_process(self) -> None:
+        self.run_("try 1 a; PATH=/nonexistent; for i in {2..50}; do try $i a; done; PATH=/usr/bin:/bin; flog_change_end send-7")
+        self.assertEqual(self.rows[1]["times"], 50)  # counted with no program to be had
+
+
+class DoctorDetails(unittest.TestCase):
+    """Which details doctor takes for the same trouble: those that differ in an age, a size or a time."""
+
+    def steady(self, text: str) -> str:
+        doctor = (HERE / "doctor.sh").read_text()
+        code = doctor[doctor.index("MOVING_RE=") : doctor.index("\n}\n", doctor.index("\nsteady() {")) + 3]
+        p = subprocess.run(["bash", "-c", code + 'steady "$1"; printf %s "$STEADY"', "x", text], capture_output=True, text=True, check=True)
+        return p.stdout
+
+    def test_the_same_trouble(self) -> None:
+        for a, b in (
+            ("observed 151 s ago while %116 runs a turn", "observed 9 s ago while %116 runs a turn"),
+            ("unread for over 30 min: x (%96, 24645 min), y (%97, 3 min): z", "unread for over 30 min: x (%96, 24646 min), y (%97, 4 min): z"),
+            ("failed 1 run in a row since 07:10 (1 min): push failed", "failed 12 runs in a row since 07:10 (1 h 5 min): push failed"),
+            ("it was quit at 4:05 PM, and", "it was quit at 11:51 AM, and"),
+            ("x overdue since Fri 12-25 09:52 (not-pasted)", "x overdue since Fri 12-25 10:52 (not-pasted)"),
+            ("the peak, 4342 MiB, passed the 3831 MiB", "the peak, 5076 MiB, passed the 4300 MiB"),
+            ("slot 2 (bash x, 37 min, 1069 of ~1024 MiB); 11 in line (first waiting 62 min); last 24 h: 501 runs, 460 waited 4086 min in all",
+             "slot 2 (bash x, 8 min, 9 of ~1024 MiB); 2 in line (first waiting 70 min); last 24 h: 7 runs, 1 waited 2.5 min in all"),
+            ("fleet-heph-9 7000/8745, x", "fleet-heph-9 7001/8745, x"),
+        ):  # fmt: skip
+            self.assertEqual(self.steady(a), self.steady(b))
+
+    def test_another_trouble(self) -> None:
+        for a, b in (
+            ("undelivered over an hour: kl-1048", "undelivered over an hour: kl-1129"),
+            ("no label: klepsydra#1167", "no label: klepsydra#1168"),
+            ("still at a limit: %3", "still at a limit: %7"),
+            ("on another account: %94 (x)", "on another account: %107 (x)"),
+            ("the probe failed (exit 28)", "the probe failed (exit 7)"),
+            ("HTTP 502 from the wall", "HTTP 404 from the wall"),
+            ("no answer from http://127.0.0.1:8318", "no answer from http://127.0.0.1:8319"),
+            ("stale: task-phone-927.src", "stale: task-phone-928.src"),
+            ("pid 3819386 (no session, idle 0 min)", "pid 1789420 (no session, idle 0 min)"),
+            ("2 differences: fleet accounts sync", "3 differences: fleet accounts sync"),
+            ("gone: a1 b2", "gone: a1 b3"),
+            ('line 41 ("Keep")', 'line 77 ("Keep")'),
+        ):
+            self.assertNotEqual(self.steady(a), self.steady(b))
+
+
 class PythonScripts(unittest.TestCase):
     """What each script writes when it is run, never its functions called from here."""
 
@@ -843,6 +1093,14 @@ class PythonScripts(unittest.TestCase):
         self.assertEqual((self.code, self.log), (0, "shots.log"), self.said)
         self.same_shape(lines, "fleet::shots")
         self.assertEqual([x["event"] for x in lines[1:-1]], ["shots.checked"])
+
+    def test_the_wait_for_a_pull_request(self) -> None:
+        lines = self.ran("pr_wait.py", "5", "--repo", "o/r", gh="")
+        self.assertEqual((self.code, self.log), (3, "pr-wait.log"), self.said)
+        self.same_shape(lines, "fleet::pr_wait")
+        self.assertEqual(
+            [x["event"] for x in lines[1:-1]], ["pr_wait.started", "pr_wait.ended"]
+        )
 
     def test_a_review_that_cannot_be_closed_names_no_address(self) -> None:
         repo = self.tmp / "briefing"

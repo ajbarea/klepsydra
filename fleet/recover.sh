@@ -147,7 +147,7 @@ launch() { # NAME TEXTFILE [env...]: one launch; prints "PANE SESSION", or "LOGI
     printf 'LOGIN %s' "$(grep -o 'account=[^ ]*' <<<"$out" | cut -d= -f2)"
     return 0
   fi
-  flog INFO "recovered" name="$name" result="$out"
+  flog INFO "recovered" event=fleet.recover.recovered name="$name" result="$out"
   grep -q 'pane=%[0-9]' <<<"$out" || return 0
   printf '%s %s' "$(grep -o 'pane=%[0-9]*' <<<"$out" | cut -d= -f2)" "$(grep -o 'session=[^ ]*' <<<"$out" | cut -d= -f2)"
 }
@@ -168,9 +168,9 @@ while IFS=$'\t' read -r -u 3 p name brief sid _; do
     echo "running: $name ($p, now session $now)"
     if (( !dry )); then
       if set_session "$p" "$sid" "$now"; then
-        flog INFO "registry repaired" pane="$p" name="$name" session="$now"
+        flog INFO "registry repaired" event=fleet.registry.repaired pane="$p" name="$name" session="$now"
       else
-        flog INFO "registry already names another session for the row; left as it is" pane="$p" name="$name" session="$now"
+        flog INFO "registry already names another session for the row; left as it is" event=fleet.registry.row_kept pane="$p" name="$name" session="$now"
       fi
     fi
     continue
@@ -186,7 +186,7 @@ while IFS=$'\t' read -r -u 3 p name brief sid _; do
   fi
   if [[ ! -r $brief ]]; then
     echo "not recovered: $name (brief $brief is gone)"
-    flog ERROR "recovery skipped: brief missing" name="$name" brief="$brief"
+    flog ERROR "recovery skipped: brief missing" event=fleet.recover.brief_missing name="$name" brief="$brief"
     continue
   fi
   lost=$((lost + 1))
@@ -211,16 +211,17 @@ while IFS=$'\t' read -r -u 3 p name brief sid _; do
   marked=""
   [[ -z $cap_said ]] && login_expired "$cap_to" && marked=$cap_to
   txt="$FLEET_STATE/fresh-$name-$(date +%Y%m%d-%H%M)-recover.src"
-  [[ -z $cap_said$marked ]] && {
-    if (( was_paused )); then fresh_preamble "was set aside with fleet pause and is now back"
-    else fresh_preamble "was stopped by a hard shutdown of the PC"; fi
-    printf '\n\nWhere it was, its last replies:\n%s\n' "${replies:-> (no transcript found)}"
-    [[ -n $impl ]] && printf '\nIts newest IMPL.md: %s\n' "$impl"
-    printf '\n'
-    cat "$brief"
-  } >"$txt"
+  why="was stopped by a hard shutdown of the PC" cut=""
+  (( was_paused )) && why="was set aside with fleet pause and is now back"
+  [[ -n $cap_said$marked ]] || {
+    fresh_preamble "$why" &&
+      printf '\n\nWhere it was, its last replies:\n%s\n' "${replies:-> (no transcript found)}" &&
+      { [[ -z $impl ]] || printf '\nIts newest IMPL.md: %s\n' "$impl"; } &&
+      printf '\n' && cat "$brief"
+  } >"$txt" || cut=1
   got=""
-  if [[ -n $cap_said ]]; then got="CAP $cap_said"
+  if [[ -n $cut ]]; then flog ERROR "recovery not launched: the brief could not be written whole" event=fleet.recover.brief_not_written name="$name" brief="$txt"
+  elif [[ -n $cap_said ]]; then got="CAP $cap_said"
   elif [[ -n $marked ]]; then got="LOGIN $marked"
   else
     stagger
@@ -228,7 +229,7 @@ while IFS=$'\t' read -r -u 3 p name brief sid _; do
     got=$(launch "$name" "$txt" FLEET_ACCOUNT="$cap_to")
     if [[ $got == "LOGIN "* ]] && again=$(cap_best_account "$(date +%s)" "$name") && [[ -n $again ]] && ! login_expired "$again"; then
       if cap_check "$again" "$name"; then
-        flog WARN "recovery tries another config folder: the login expired" name="$name" from="${got#LOGIN }" to="$again"
+        flog WARN "recovery tries another config folder: the login expired" event=fleet.recover.folder_changed name="$name" from="${got#LOGIN }" to="$again"
         stagger
         got=$(launch "$name" "$txt" FLEET_ACCOUNT="$again")
       else
@@ -239,31 +240,31 @@ while IFS=$'\t' read -r -u 3 p name brief sid _; do
   if [[ $got == "LOGIN "* ]]; then
     echo "recovered: $name -> NOT STARTED (the login on ${got#LOGIN } expired: $(login_cmd "${got#LOGIN }"))"
     if [[ -n $marked ]]; then
-      flog INFO "recovery not launched: the login expired on every logged-in config folder" name="$name" account="$marked"
+      flog INFO "recovery not launched: the login expired on every logged-in config folder" event=fleet.recover.login_expired name="$name" account="$marked"
     else
-      flog ERROR "recovery launch failed: the login expired" name="$name" account="${got#LOGIN }" brief="$txt"
+      flog ERROR "recovery launch failed: the login expired" event=fleet.recover.login_expired name="$name" account="${got#LOGIN }" brief="$txt"
     fi
     continue
   fi
   if [[ $got == "CAP "* ]]; then
     echo "waiting: $name (${got#CAP }); a later fleet recover starts it when a slot frees"
-    flog WARN "recovery waits its turn under the worker cap" name="$name" said="${got#CAP }"
+    flog WARN "recovery waits its turn under the worker cap" event=fleet.recover.waiting name="$name" said="${got#CAP }"
     continue
   fi
   if [[ $got == "TAKEN "* ]]; then
     echo "not recovered: ${got#TAKEN }"
-    flog WARN "recovery not needed: the agent was started meanwhile" name="$name" said="${got#TAKEN }"
+    flog WARN "recovery not needed: the agent was started meanwhile" event=fleet.recover.not_needed name="$name" said="${got#TAKEN }"
     continue
   fi
   new=${got%% *}
   (( cold )) && [[ -z $first_view ]] && first_view=$(in_view_pane)
   echo "recovered: $name -> ${new:-NOT STARTED}"
-  [[ -n $new ]] || flog ERROR "recovery launch failed" name="$name" brief="$txt"
+  [[ -n $new ]] || flog ERROR "recovery launch failed" event=fleet.recover.launch_failed name="$name" brief="$txt"
   # The unpause is done once panes.tsv names the new session for the agent
   # (a launch that could not update the row leaves it to be recovered again).
   if (( was_paused )) && [[ -n $new && $got == *" "?* ]] &&
     awk -F'\t' -v n="$name" -v s="${got#* }" '$2 "" == n "" && $4 == s { f = 1 } END { exit !f }' "$REGISTRY" 2>/dev/null; then
-    with_registry drop_unpaused "$sid" || flog WARN "recover: could not clear the unpause record" name="$name" session="$sid"
+    with_registry drop_unpaused "$sid" || flog WARN "recover: could not clear the unpause record" event=fleet.registry.unpause_not_dropped name="$name" session="$sid"
   fi
 done 3< <(cap_ranks; i=0; [[ -r $REGISTRY ]] && while IFS= read -r row; do
   IFS=$'\t' read -r _ rname _ <<<"$row"
@@ -273,13 +274,13 @@ done <"$REGISTRY" | sort -n -k1,1 -k2,2 | cut -f3-)
 # The orchestrator, by what was alive before the launches.
 if (( orch_too && heph_unsure )); then
   echo "not recovered: orchestrator ($heph_unsure live sessions in the fleet belong to no agent and none is on record as Heph; write Heph's pane to orchestrator.pane)"
-  flog WARN "orchestrator not relaunched: Heph unclear" candidates="$heph_unsure"
+  flog WARN "orchestrator not relaunched: Heph unclear" event=fleet.recover.orchestrator_unclear candidates="$heph_unsure"
 elif (( orch_too )) && [[ -n $heph_pane ]]; then
   echo "running: orchestrator ($heph_pane)"
   if (( ! dry )) && [[ $heph_pane != "$orch" || -n $osid && $osid != "$(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)" ]]; then
     printf '%s\n' "$heph_pane" >"$FLEET_STATE/orchestrator.pane"
     [[ -n $osid ]] && printf '%s\n' "$osid" >"$FLEET_STATE/orchestrator.session"
-    flog INFO "orchestrator record follows the live Heph" pane="$heph_pane" session="$osid"
+    flog INFO "orchestrator record follows the live Heph" event=fleet.orchestrator.recorded pane="$heph_pane" session="$osid"
   fi
 elif (( orch_too )) && [[ -n $osid ]] && session_alive "$osid" &&
   ! awk -F'\t' -v s="$osid" '$2 == s && $3 == 1 { f = 1 } END { exit !f }' <<<"$live_now"; then
@@ -301,32 +302,34 @@ elif (( orch_too )); then
       heph_on=$(as_heph best_account "$(date +%s)")
       heph_on=${heph_on:-$FLEET_DEFAULT_CONFIG}
       # A marked pick: no logged-in folder is left, so no note and no launch.
-      heph_marked=""
+      heph_marked="" new="" cut=""
       login_expired "$heph_on" && heph_marked=$heph_on
       txt="$FLEET_STATE/heph-recover-$(date +%Y%m%d-%H%M).md"
       # shellcheck disable=SC2016 # `fleet recover` is a command named in the text
       if [[ -n $heph_marked ]]; then
         new="LOGIN $heph_marked"
       elif [[ -n $fresh ]]; then
-        heph_note "is you, in a new session" "$osid" "$HEPH" '`fleet recover` found no orchestrator to bring back and relaunched the agents in panes.tsv.' fresh >"$txt"
+        heph_note "is you, in a new session" "$osid" "$HEPH" '`fleet recover` found no orchestrator to bring back and relaunched the agents in panes.tsv.' fresh >"$txt" || cut=1
       else
-        heph_note "was stopped by a hard shutdown of the PC" "$osid" "$HEPH" '`fleet recover` has relaunched the agents in panes.tsv.' >"$txt"
+        heph_note "was stopped by a hard shutdown of the PC" "$osid" "$HEPH" '`fleet recover` has relaunched the agents in panes.tsv.' >"$txt" || cut=1
       fi
-      if [[ -z $heph_marked ]]; then
+      if [[ -n $cut ]]; then
+        flog ERROR "recovery not launched: the note could not be written whole" event=fleet.recover.brief_not_written name=orchestrator brief="$txt"
+      elif [[ -z $heph_marked ]]; then
         stagger
         new=$(launch "$FLEET_ORCH_NAME" "$txt" FLEET_SETTINGS= FLEET_ACCOUNT="$heph_on")
       fi
       if [[ -z $heph_marked && $new == "LOGIN "* ]] && again=$(as_heph best_account "$(date +%s)") && [[ -n $again ]] && ! login_expired "$again"; then
-        flog WARN "recovery tries another config folder: the login expired" name=orchestrator from="${new#LOGIN }" to="$again"
+        flog WARN "recovery tries another config folder: the login expired" event=fleet.recover.folder_changed name=orchestrator from="${new#LOGIN }" to="$again"
         stagger
         heph_on=$again
         new=$(launch "$FLEET_ORCH_NAME" "$txt" FLEET_SETTINGS= FLEET_ACCOUNT="$heph_on")
       fi
       if [[ -n $heph_marked ]]; then
-        flog INFO "recovery not launched: the login expired on every logged-in config folder" name=orchestrator account="$heph_marked"
+        flog INFO "recovery not launched: the login expired on every logged-in config folder" event=fleet.recover.login_expired name=orchestrator account="$heph_marked"
         echo "recovered: orchestrator -> NOT STARTED (the login on $heph_marked expired: $(login_cmd "$heph_marked"))"
       elif [[ $new == "LOGIN "* ]]; then
-        flog ERROR "recovery launch failed: the login expired" name=orchestrator account="${new#LOGIN }" brief="$txt"
+        flog ERROR "recovery launch failed: the login expired" event=fleet.recover.login_expired name=orchestrator account="${new#LOGIN }" brief="$txt"
         echo "recovered: orchestrator -> NOT STARTED (the login on ${new#LOGIN } expired: $(login_cmd "${new#LOGIN }"))"
       elif [[ -n $new ]]; then
         printf '%s\n' "${new%% *}" >"$FLEET_STATE/orchestrator.pane"
@@ -348,10 +351,10 @@ elif (( orch_too )); then
         fi
         if [[ -n $fresh ]]; then echo "started: orchestrator -> ${new%% *}"; else echo "recovered: orchestrator -> ${new%% *}"; fi
       else
-        flog ERROR "recovery launch failed" name=orchestrator brief="$txt"
+        flog ERROR "recovery launch failed" event=fleet.recover.launch_failed name=orchestrator brief="$txt"
         echo "recovered: orchestrator -> NOT STARTED"
       fi
     fi
 fi
 (( lost )) || echo "nothing to recover"
-flog INFO "recover ran" lost="$lost" dry="$dry"
+flog INFO "recover ran" event=fleet.recover.ran lost="$lost" dry="$dry"
