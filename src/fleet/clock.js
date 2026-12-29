@@ -458,7 +458,8 @@ function layout(trimmed = false, trim = 0) {
   }
   sized("headless", { kind: "headless", ref: S.headless, key: "h", mode: 1 });
   add({ kind: "gap", h: GAP_H });
-  const room = roomFor() - trim;
+  const none = $("#wc-no-rivers"), words = none.offsetHeight; // a day with no stream says so under its rows
+  const room = roomFor() - trim - words;
   shareRoom(rows, room);
   let y = 0;
   for (const r of rows) { r.y = y; y += r.h; }
@@ -469,11 +470,10 @@ function layout(trimmed = false, trim = 0) {
   // What shows: all of it, as the phone's page scrolls; in the app the window's share, over which the band scrolls.
   const VH = served ? y : Math.min(y, Math.max(room, pinH + LEAST_BAND));
   // Compact never stretches: the room it leaves stays at the foot, on the streams' own ground, and a card may stand in it.
-  // A day with no stream leaves it at either size, and the words that say so stand in it, right under the rows.
-  const none = $("#wc-no-rivers"), words = none.offsetHeight;
-  none.style.top = VH + "px";
-  const foot = S.density === "compact" || words ? Math.max(VH + words, room) : VH;
-  L = { W, labelW, plotW, H: y, foot, pinH, rows, texRows: tex, base: size.base, strip, lines };
+  // So does a day with no stream at either size, for a card over its words; a phone has a sheet for that, and more of the page to come.
+  const free = words ? !served : S.density === "compact";
+  const foot = words + (free ? Math.max(VH, room) : VH);
+  L = { W, labelW, plotW, H: y, foot, pinH, rows, texRows: tex, base: size.base, strip, lines, none: words ? none : null };
   S.rows = rows;
 
   stage.style.height = foot + "px";
@@ -510,9 +510,15 @@ function layout(trimmed = false, trim = 0) {
 const GLIDE_MS = 420;
 let drawn = 1; // how much wider than its own width the plot is drawn now
 let glide = null; // { from, moves, wide, tall, rest, floor } while rows are on their way
-/** The plot `h` px tall: its canvases, the band that scrolls in it, and `floor`, where its lines end. */
+/** Where the rows end now: the plot's lines end there, and an empty day's words follow. */
+function endAt(y) {
+  L.floor = y;
+  if (L.none) L.none.style.top = y + "px";
+}
+/** The plot `h` px tall: its canvases, the band that scrolls in it, and its lines. */
 function reach(h) {
-  L.VH = L.floor = h;
+  L.VH = h;
+  endAt(h);
   for (const c of [unc, glc, ovc]) { c.style.height = h + "px"; c.height = Math.round(h * L.dpr); }
   plot.style.height = $("#wc-cross").style.height = h + "px";
   scroller.style.height = (h - L.pinH) + "px";
@@ -556,7 +562,7 @@ function glideStep(ts) {
     m.row.h = m.h0 + (m.h1 - m.h0) * e;
   }
   if (glide.wide !== 1) squeeze(glide.wide + (1 - glide.wide) * e);
-  L.floor = glide.floor + (glide.rest - glide.floor) * e;
+  endAt(glide.floor + (glide.rest - glide.floor) * e);
   for (const put of seats) put();
   followCard();
   S.dirtyOv = true;
@@ -2118,7 +2124,9 @@ function placeCard(row) {
   tip.hidden = !row.pin && (top + row.h <= L.pinH || top >= L.VH);
   if (tip.hidden) return;
   const tw = tip.offsetWidth, th = tip.offsetHeight;
-  let lx = L.labelW + card.x + 18; if (lx + tw > L.W - 8) lx = L.labelW + card.x - tw - 18;
+  let lx = L.labelW + card.x + 18;
+  // With no room on that side it opens to the other; one hung from the faces only moves over, or it would lie on them.
+  if (lx + tw > L.W - 8) lx = card.x === LABEL_X ? L.W - 8 - tw : L.labelW + card.x - tw - 18;
   const under = top + row.h;
   tip.style.left = Math.max(4, lx) + "px";
   tip.style.top = (under + th <= L.foot ? under : Math.max(0, top - th)) + "px";

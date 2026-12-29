@@ -10193,8 +10193,10 @@ def water_clock_labels(wall):
             card = page.locator("#wc-tip").inner_text()
             wall.check(re.search(r"Asked you\s+(\d\d:\d\d, .*\s+)*\d\d:\d\d, 2 h 9 m", card), "in Compact the 12-21 ask's whole wait is in its stream's card", card)
             pick_density(page, "comfortable")
-            # A new layout empties the list and the next frame fills it: read it once it holds something.
-            tags = painted(page, "(() => { const t = [...window.__clockAskTags.values()].flat(); return t.length ? t : null; })()").json_value()
+            # Its row is under the fold there, and only rows in view are drawn: scroll to it, then read its labels once a frame has drawn them.
+            rows_rest(page)
+            page.evaluate("(() => { const s = document.getElementById('wc-scroll'); s.scrollTop = s.scrollHeight; })()")
+            tags = painted(page, "(() => { const t = window.__clockAskTags.get('r:Hesychia'); return t?.length ? t : null; })()").json_value()
             wall.check("asked you, 2 h 9 m" in tags and "asked you, 9 m" not in tags, "the 12-21 ask's label is its whole wait", tags)
             box = page.locator("#wc-plot").bounding_box()
             now = page.evaluate("(() => { const v = window.__clockView; return (%d - v.t0) / (v.t1 - v.t0) * window.__clockLayout.plotW; })()" % page.evaluate("Math.floor(window.__clockView.t1 - 1)"))
@@ -10547,6 +10549,15 @@ def compact_glide(wall):
     g = page.evaluate(LINES)
     cut = page.evaluate("[...document.querySelectorAll('#water-clock .src .nm')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent)")
     wall.check(g["density"] == "compact" and g["side"] <= 0 and not cut and all(x["inside"] for x in g["rows"]) and all(x["task"] and x["says"] for x in g["streams"]), "420 px, the app's narrowest: every name whole, and each row still says its task and how it is or ended", [cut, [[x["name"], x["task"], x["says"]] for x in g["rows"]]])
+    # The pointer goes down the faces: the card open for one lies on none below it.
+    page.mouse.move(24, 2)
+    faces = page.evaluate("[...document.querySelectorAll('#water-clock .src:not(.is-lane)')].map((e) => { const r = e.getBoundingClientRect(); return [e.dataset.focus, r.top + r.height / 2]; }).sort((a, b) => a[1] - b[1])")
+    met = []
+    for _, y in faces:
+        page.mouse.move(24, y, steps=3)
+        page.wait_for_timeout(80)
+        met.append(page.evaluate("(y) => [document.elementFromPoint(24, y)?.closest('.src')?.dataset.focus ?? null, !document.getElementById('wc-tip').hidden]", y))
+    wall.check(met == [[key, True] for key, _ in faces], "there a card opens for each face the pointer comes to, and hides none of the others", [faces, met])
     page.close()
 
 
@@ -10627,6 +10638,50 @@ def calm_streams(wall):
         gap[density] = page.evaluate("document.getElementById('wc-no-rivers').getBoundingClientRect().top - Math.max(...[...document.querySelectorAll('#water-clock .src')].map((e) => e.getBoundingClientRect().bottom))")
     wall.check(0 <= gap["compact"] <= 80 and gap["comfortable"] <= 80, "and says it right under the rows, in Compact too", gap)
     wall.check(all(c["shown"] and c["cut"] <= 1 and c["top"] for c in cards.values()), "and the lock's and the headless runs' cards stand whole there, over those words", {" ".join(k): c for k, c in cards.items()})
+    # A short window: the words' height comes out of the rows' room, not on top of it.
+    page.click("#wc-newcomer [data-show='']")
+    pick_density(page, "comfortable")
+    over = {}
+    for details, heights in ((False, (272, 250, 236)), (True, (496, 475, 458))):
+        if details:
+            page.set_viewport_size({"width": 958, "height": 900})
+            page.click("#wc-legend-toggle")
+        for height in heights:
+            page.set_viewport_size({"width": 958, "height": height})
+            # Laid out in the resize's own frame, however late a busy PC draws it.
+            over[f"{height}, Details {'open' if details else 'shut'}"] = page.evaluate("""(h) => new Promise((done) => { const by = performance.now() + 5000;
+              const look = () => { const n = document.scrollingElement.scrollHeight - innerHeight; if ((innerHeight === h && n <= 0) || performance.now() > by) done(n); else requestAnimationFrame(look); }; look(); })""", height)
+    wall.check(max(over.values()) <= 0, "and a short window does not scroll for them", over)
+    page.click("#wc-legend-toggle") if page.locator("#wc-legend-toggle").is_visible() else None
+    page.set_viewport_size({"width": 958, "height": 1015})
+    page.wait_for_timeout(SETTLE_MS)
+    page.evaluate(PLAYED)
+    under = page.evaluate("""() => { const look = () => Math.round(document.getElementById('wc-no-rivers').getBoundingClientRect().top - Math.max(...[...document.querySelectorAll('#water-clock .src')].map((e) => e.getBoundingClientRect().bottom)));
+      const all = {}; for (const d of ['compact', 'comfortable']) { document.querySelector(`#size-switch [data-value=${d}]`).click(); all[d] = [look(), ...window.__second(60, look)]; } return all; }""")
+    wall.check(all(min(x) >= -1 for x in under.values()) and page.evaluate("getComputedStyle(document.getElementById('wc-no-rivers')).userSelect") == "text", "the words go with the rows when the size changes, never under one, and can be selected", {k: x[:12] for k, x in under.items()})
+    page.close()
+
+
+def calm_empty_phone(wall):
+    """#1187: on a phone a day with no stream keeps the first visit's line right under its words, with no blank ground between."""
+    fleet, none = calm_day(0, 0)
+    fleet["sessions"], none["sessions"] = [], {}
+    page = wall.browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
+    watch(page)
+    as_served(page)
+    page.route("**/fleet-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(fleet)))
+    page.route("**/day-demo.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(none)))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo&perf")
+    painted(page, "!document.getElementById('empty').hidden")
+    page.locator('#phone-tabs [data-view="day"]').tap()
+    painted(page, "document.querySelectorAll('#water-clock .src').length > 0")
+    got = {}
+    for density in ("comfortable", "compact"):
+        page.evaluate("(d) => document.querySelector(`#size-switch [data-value=${d}]`).click()", density)
+        page.wait_for_timeout(SETTLE_MS)
+        got[density] = page.evaluate("""() => { const r = (id) => document.getElementById(id).getBoundingClientRect(), w = r('wc-no-rivers'), n = r('wc-newcomer');
+          return { shown: document.getElementById('water-clock').dataset.density, whole: w.bottom <= r('wc-stage').bottom + 1, gap: Math.round(n.top - w.bottom), seen: n.height > 0 && n.bottom < innerHeight }; }""")
+    wall.check(all(g["shown"] == d and g["whole"] and g["seen"] and -1 <= g["gap"] <= 40 for d, g in got.items()), "a phone's empty day has its words and the first visit's line in view, one under the other", got)
     page.close()
 
 
@@ -14757,6 +14812,7 @@ def main() -> int:
             compact_lines,
             compact_card,
             compact_ends,
+            calm_empty_phone,
             compact_glide,
             calm_card,
             calm_moves,
