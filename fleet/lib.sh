@@ -1617,6 +1617,30 @@ orch_runs() {
   [[ -n $own ]] && grep -qxF -- "$own" < <(cut -f4 "$REGISTRY" "$fin" 2>/dev/null) && own=""
   pane_runs_own "$pane" "$own"
 }
+# Say MSG in the orchestrator's pane. MSG starts "fleet-watch: ", which marks it as the fleet's own words
+# (FLEET_PROMPT_RE), never AJ's in a handoff. As fleet schedule sends: under its tick lock, which a move of the
+# orchestrator holds throughout, and only to a pane he still runs in. Sets TOLD_PANE, and TOLD to fleet send's
+# word or why nothing was sent; returns 0 when he has it (sent or queued).
+TOLD="" TOLD_PANE=""
+orch_tell() { # MSG
+  local tl
+  TOLD="" TOLD_PANE=""
+  if ! { exec {tl}>>"$FLEET_STATE/.schedule-tick.lock"; } 2>/dev/null; then
+    TOLD=no-tick-lock
+    return 1
+  fi
+  if ! flock -w 10 "$tl"; then
+    TOLD=moving
+  elif ! orch_runs; then
+    TOLD=no-orchestrator-pane
+  else
+    TOLD_PANE=$(orchestrator)
+    TOLD=$(bash "${FLEET_SEND_CMD:-${BASH_SOURCE[0]%/*}/send.sh}" "$TOLD_PANE" - <<<"$1" 2>/dev/null {tl}>&- 9>&-) || true
+    TOLD=${TOLD##*$'\n'}
+  fi
+  exec {tl}>&-
+  [[ $TOLD == sent || $TOLD == queued ]]
+}
 # The fields pane_dead_reason reads, tab-separated (tmux prints other control
 # characters as octal) with "-" for a field that can be empty (tab is IFS
 # whitespace, so an empty field would shift the rest; tmux 3.8 prints no pid
@@ -2010,7 +2034,13 @@ FLEET_ORCH_PEAK_DAYS=7
 # Fails with no reading at all. A record that cannot take the lock in 5 s
 # writes nothing: the next doctor run records.
 orch_mem_peak() { # [record|-] [CG]
-  local f=$FLEET_STATE/orchestrator.mem pid cg now="" today since days peak lk="" locked=0 total
+  local days
+  days=$(orch_mem_days "$@") || return 1
+  awk '$2 > m { m = $2 } END { printf "%d", m }' <<<"$days"
+}
+# The same, day by day: "YYYY-MM-DD MIB" lines, oldest first.
+orch_mem_days() { # [record|-] [CG]
+  local f=$FLEET_STATE/orchestrator.mem pid cg now="" today since days lk="" locked=0 total
   total=$(mem_total_mib) || total=""
   if (( $# > 1 )); then cg=$2; else cg=""; pid=$(heph_pid) && cg=$(proc_cgroup "$pid"); fi
   [[ $cg =~ /fleet-${FLEET_ORCH_NAME}-[0-9]+[.]scope$ ]] && now=$(cgroup_kept_mib "$cg")
@@ -2034,8 +2064,7 @@ orch_mem_peak() { # [record|-] [CG]
   fi
   [[ -n $lk ]] && exec {lk}>&-
   [[ -n $days ]] || return 1
-  peak=$(awk '$2 > m { m = $2 } END { print m + 0 }' <<<"$days")
-  printf '%s' "$peak"
+  printf '%s\n' "$days"
 }
 
 # MiB of free memory under which earlyoom kills, on a machine of TOTAL MiB

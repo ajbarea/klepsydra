@@ -1,5 +1,18 @@
 # IMPL: klepsydra main
 
+## Branch feat/doctor-tells (#1223, #1247, #963): the orchestrator hears of a new warning by itself
+- **Slice**: `report()` in `fleet/doctor.sh` takes `who=`, `do=` and `about=`; `fleet/doctor_tell.py` holds what is new, what was told and what is put off; `orch_tell` in `fleet/lib.sh` is the one way to his pane, shared with the briefing sync; `fleet/guard_behind.py` tells whether the installed guard lacks a commit that can change a verdict; `failed_units_check` names failed user units.
+- **Decided**: only the run that writes the wall's own report tells. Two runs in a row to tell, two to end (Prometheus' `for` and `keep_firing_for`).
+  The memory cap warns when the peak was past the room on two days of the window and the last is today or yesterday: "on two days" alone would have warned on 12-29 for 12-23 (4342 MiB) and 12-26 (5108), with nothing to do.
+  A put-off covers what the check found when it was set, never a failure.
+- **Not changed**: any `fleet install` sizes the slices to the week's highest peak (`fleet_slice_caps`), so one before 01-02 takes about a fifth from the workers.
+- **Verify**: `python3 -I fleet/test_doctor_tell.py --mutate`; `make test-fleet FLEET_SHARD=doctor`, and `misc` for the sync's alert; `make test-slice`; `bash fleet/test_review_cap.sh`.
+- **Reviewed**: r1 (fresh Opus, on the first commits): 7 Should-fix (a guard commit whose logging code stops the guard, moves a line or turns to CRLF read as harmless; a put-off engine read as well by the keepalive; a check that could not look ended what it had found; a second failure of one subject untold; a unit that runs again counted as recovered; secrets in a unit's last line; three subjects that moved), 7 nits; fixed but for two: `schedule` names its first overdue job alone, and further commits behind on the guard are not told again.
+  r2 (fresh Opus, 942bda26): 1 Should-fix (a unit that failed anew while another of its check still failed was untold, with its old age: r1's own fix), 6 nits; all fixed, the limits of the two name lists (`HALTS`, `SECRET_RE`) stated where they stand.
+  r3 (fresh Opus, 7d8813c7, against a model of #1247): 1 Should-fix (a check that failed for two subjects ended a run early, and twice), 5 nits. The end is now one rule for a whole check, and a test holds it over random sequences. Left: with a prefs.json that does not read, a told failure of the phone wall over Tailscale ends.
+  r4 (fresh Opus, 0c3df3d8, its own model over 20,000 sequences): clean; 7 nits. The put-off sentence in the docs is corrected; left: `done reports` shows unread ones only once none is undelivered, so one may be told again (so with `agents` and `finished agents`); past five failed units only names are shown; a failure back before its end could be sent keeps its old age; #1251 tracks these.
+- **Next**: PR #1252, reviewed clean; CI's first run was red for two tests that leaned on the machine and on the source's words, both fixed. The orchestrator merges and installs.
+
 ## Branch feat/effort-1053 (#1053, #1075): a + with a one-click list, Model and Effort in Settings
 - **How it goes**: `newsession.js` is the logic, free of the page: `buildEntries` (the engines), `linesOf` (the list), `setupOf`, `choiceArgs` and `valueWords` (an engine's row in Settings), `launchArgs`.
   `createMenuButton` in `menu.js` opens the list and More. `wall.js` fills the lines from what it holds (`ns`), so an opening asks the app nothing. `settings.js` `syncMade` makes the rows for accounts and engines alike.

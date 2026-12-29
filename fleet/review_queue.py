@@ -285,9 +285,9 @@ def report() -> None:
 def unlabelled() -> None:
     data = read("cap")
     # A team repo's labels are its team's: no fleet label is asked of its PRs.
-    solo = {r.split("/")[1] for r in sisters(team=False)[1]}
+    solo = {r.split("/")[1]: r for r in sisters(team=False)[1]}
     rows = [
-        p
+        p | {"slug": solo[p["repo"]]}
         for p in data["prs"]
         if p["engine"] == "" and p["created_at"] >= LABELS_SINCE and p["repo"] in solo
     ]

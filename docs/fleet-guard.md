@@ -206,8 +206,12 @@ Clearing `WSLENV` and naming `wsl.exe` by its path keep what a session set on th
 of the root process.
 
 The check needs git, and Python 3.11 or newer at `/usr/bin/python3`; its bytecode cache halves each
-call. `fleet doctor` reads "fleet guard: installed, root-owned, the same as ..." and warns when the
-checkout's `fleet/guard/` is newer, or older, than what is installed.
+call. `fleet doctor` reads "fleet guard: installed, root-owned, the same as ..." and warns when what is
+installed is behind the checkout by a commit that can change a verdict, or ahead of it. `fleet/guard_behind.py`
+decides that: it compares the parsed code before and after each commit, without comments, docstrings, the
+words of a refusal and the log line. Anything else counts as a change of verdict, and so does a commit it cannot read. The code that
+only writes the log counts when it gains a known way to stop the guard, print or set what is not its own (a list of names, so not every way). Behind
+by other commits only, the line passes and says how many.
 
 The managed entry runs the guard as `env -i PATH=/usr/bin:/bin /bin/bash
 /usr/local/lib/fleet-guard/fleet-guard.sh` in exec form, so no variable a

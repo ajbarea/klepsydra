@@ -44,6 +44,8 @@
 # AJ's needs-you.md: a line that reads as a choice the fleet can settle is a warning.
 # With `--json FILE` (the fleet-doctor timer) it also writes the checks to FILE
 # for the wall. A finding is logged when it is new or its detail changes, not at each run, by hand or by timer.
+# The timer's run also tells the orchestrator of each new problem, once (doctor_tell.py, #1247).
+# `put-off CHECK DAY WHY` keeps a warning quiet until that day (#1223).
 # `--prune` instead removes finished agents' rows from panes.tsv, with a
 # backup beside it, and runs no checks.
 set -u
@@ -57,8 +59,9 @@ proc_root=${proc_root%/}; proc_root=${proc_root:-/}
 export FLEET_PROC=$proc_root KLEPSYDRA_PROC=$proc_root
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
-usage="usage: fleet doctor [--json FILE] [--prune]"
+usage="usage: fleet doctor [--json FILE] [--prune] | fleet doctor put-off [CHECK DAY WHY... | --end CHECK]"
 json="" prune=0
+if [[ ${1:-} == put-off ]]; then FLEET_STATE=$FLEET_STATE exec python3 -I "$here/doctor_tell.py" "$@"; fi
 while (( $# )); do
   case $1 in
     -h | --help) echo "$usage"; exit 0 ;;
@@ -71,6 +74,7 @@ while (( $# )); do
   esac
 done
 SYSTEMCTL=${FLEET_SYSTEMCTL:-systemctl}
+JOURNALCTL=${FLEET_JOURNALCTL:-journalctl}
 # The phone wall listens on Windows' loopback, which WSL reaches only through Windows' own curl.
 CURL=${FLEET_CURL:-curl.exe}
 TAILSCALE=${FLEET_TAILSCALE:-tailscale.exe}
@@ -87,12 +91,25 @@ if [[ -n $json && -f $json ]]; then
   while IFS=$'\t' read -r c s d; do
     [[ -n $c ]] || continue
     was[$c]=$s
+    [[ $d != "put off until "* ]] || was[$c]=warn # a second miss still fails
     # A wall down because klepsydra was quit is no strike against it.
     [[ $d == "klepsydra is not running"* ]] && was_quit[$c]=1
   done < <(jq -r '.checks[]? | [.check, .status, (.detail // "")] | @tsv' "$json" 2>/dev/null)
 fi
 results=()
 declare -A reported=() still=()
+# What doctor_tell.py keeps, by check and subject: since when each problem has stood, and what is put off
+# (until which day, and why).
+SEP=$'\x1f' tell_rows=()
+declare -A stood=() off_day=() off_why=()
+if [[ -e $FLEET_STATE/doctor-told.json || -e $FLEET_STATE/doctor-put-off.json ]]; then
+  while IFS=$'\t' read -r k c a d w; do
+    case $k in
+      put) off_day[$c$SEP$a]=$d off_why[$c$SEP$a]=$w ;;
+      since) stood[$c$SEP$a]=$d ;;
+    esac
+  done < <(FLEET_STATE=$FLEET_STATE timeout 15 python3 -I "$here/doctor_tell.py" given 2>/dev/null)
+fi
 
 # steady TEXT: TEXT without the numbers that move by themselves (an age, a size, a time of day, a count of
 # runs), in STEADY. Every other number stays: a pane, a pull request or an exit code tells one trouble from another.
@@ -108,29 +125,64 @@ steady() {
 }
 
 
-report() { # ok|warn|FAIL CHECK DETAIL [KEY=VALUE...]: the values are logged with it
-  local check detail
+# report STATUS CHECK DETAIL [KEY=VALUE...]: STATUS is ok, warn or FAIL, and the values are logged with it.
+# Three of them are for the message to the orchestrator instead (doctor_tell.py):
+#   who=user    only AJ can act; who=nobody: it passes by itself, or is told elsewhere (else the orchestrator acts)
+#   do=COMMAND  what ends it
+#   about=WHAT  what it is about, several with SEP between, when that is not DETAIL without its moving numbers:
+#               one problem is told once, so nothing that changes from run to run belongs in it.
+#               about=unread: the check could not look, so what it found before still stands
+report() {
+  local st=$1 check detail kv who=orchestrator how="" about="" left="" put="" STEADY
   check=$(tilde "$2") detail=$(tilde "$3")
-  local -a vals=("${@:4}")
-  printf '%-4s %s: %s\n' "$1" "$check" "$detail"
-  results+=("$1"$'\t'"${check//[$'\t\n']/ }"$'\t'"${detail//[$'\t\n']/ }")
-  [[ $1 == FAIL ]] && failed=1
+  check=${check//[$'\t\r\n']/ } detail=${detail//[$'\t\r\n']/ }
+  local -a vals=() subjects=()
+  for kv in "${@:4}"; do
+    case $kv in
+      who=*) who=${kv#who=} ;;
+      do=*) how=$(tilde "${kv#do=}") ;;
+      about=*) about=${kv#about=} ;;
+      *) vals+=("$kv") ;;
+    esac
+  done
+  how=${how//[$'\t\r\n']/ }
+  if [[ $st != ok ]]; then
+    [[ -n ${about//$SEP/} ]] || { steady "$detail"; about=$STEADY; }
+    IFS=$SEP read -r -a subjects <<<"${about//[$'\t\r\n']/ }"
+    for kv in "${subjects[@]}"; do
+      [[ -n $kv ]] || continue
+      if [[ $st == warn && -n ${off_day[$check$SEP$kv]-} ]]; then put+=$SEP$kv; else left+=$SEP$kv; fi
+    done
+    [[ -z $put ]] || tell_rows+=(put$'\t'"$check"$'\t'"$who"$'\t'"${how:--}"$'\t'"${put#"$SEP"}"$'\t'"$detail")
+    [[ -z $left ]] || tell_rows+=("$st"$'\t'"$check"$'\t'"$who"$'\t'"${how:--}"$'\t'"${left#"$SEP"}"$'\t'"$detail")
+    if [[ -n $put && -z $left ]]; then
+      put=${put#"$SEP"} put=$check$SEP${put%%"$SEP"*}
+      st=ok detail="put off until ${off_day[$put]} (${off_why[$put]}): $detail"
+    else
+      put=""
+    fi
+  fi
+  printf '%-4s %s: %s\n' "$st" "$check" "$detail"
+  results+=("$st"$'\t'"$check"$'\t'"$detail")
+  [[ $st == FAIL ]] && failed=1
   # The same trouble as at the last run, the timer's or one by hand, is not logged again; another
   # detail is. A check with several findings in one run has one count for each.
   local n=$(( ${reported["$check"]:-0} + 1 ))
   reported["$check"]=$n
-  local key="doctor-$check-$n" why MET_F STEADY
+  local key="doctor-$check-$n" why MET_F
   steady "$detail"
-  why="$1 $STEADY"
+  why="$st $STEADY"
   flog_met_file "$key"
   still["${MET_F##*/}"]=1
-  case $1 in
+  case $st in
     FAIL) flog_change "$key" "$why" ERROR "doctor: $check" event=fleet.doctor.check_failed check="$check" detail="$detail" "${vals[@]}" ;;
     warn) flog_change "$key" "$why" WARN "doctor: $check" event=fleet.doctor.check_warned check="$check" detail="$detail" "${vals[@]}" ;;
     # An ok detail can be a Remote Control link, which opens a session: not logged.
     # A check AJ switched off (its values hold switched=off) did not recover.
     ok)
-      if [[ " ${vals[*]} " == *" switched=off "* ]]; then
+      if [[ -n $put ]]; then
+        flog_change "$key" "$why" INFO "doctor: $check is put off" event=fleet.doctor.check_put_off check="$check" detail="$detail" "${vals[@]}"
+      elif [[ " ${vals[*]} " == *" switched=off "* ]]; then
         flog_change_end "$key" INFO "doctor: $check switched off" event=fleet.doctor.check_switched_off check="$check" "${vals[@]}"
       else
         flog_change_end "$key" INFO "doctor: $check recovered" event=fleet.doctor.check_recovered check="$check" "${vals[@]}"
@@ -215,35 +267,50 @@ fi
 if $SYSTEMCTL --user is-active --quiet fleet-resume-at-reset.service 2>/dev/null; then
   report ok "resume service" "active"
 else
-  report FAIL "resume service" "not active: systemctl --user start fleet-resume-at-reset"
+  report FAIL "resume service" "not active: systemctl --user start fleet-resume-at-reset" do="systemctl --user start fleet-resume-at-reset"
 fi
 beat=$(stat -c %Y -- "$FLEET_STATE/resume.beat" 2>/dev/null || echo 0)
 saw=$(head -1 "$FLEET_STATE/resume.beat" 2>/dev/null | sed 's/ at=.*//')
 if (( now - beat <= BEAT_MAX_S )); then
   report ok "resume loop" "last pass $((now - beat)) s ago${saw:+: $saw}"
 else
-  report FAIL "resume loop" "$( ((beat)) && echo "last pass $((now - beat)) s ago" || echo "no pass recorded")"
+  report FAIL "resume loop" "$( ((beat)) && echo "last pass $((now - beat)) s ago" || echo "no pass recorded")" about=late do="systemctl --user restart fleet-resume-at-reset"
 fi
 
 # The worker cap: who runs on each account against its cap, and the
 # priority order the resume service and fleet recover start the waiting in.
 while IFS=$'\t' read -r cap_st cap_check cap_d; do
-  report "$cap_st" "$cap_check" "$cap_d"
+  cap_about=""
+  [[ $cap_check == "worker cap order" ]] || cap_about="its count"
+  report "$cap_st" "$cap_check" "$cap_d" about="$cap_about"
 done < <(cap_doctor)
 
 # The keepalive timer: its health and the last idle span, from its state.
 IFS=$'\t' read -r ka_st ka_d < <(bash "$here/keepalive.sh" --doctor 2>/dev/null)
-report "${ka_st:-FAIL}" "keepalive" "${ka_d:-fleet keepalive --doctor gave no answer}"
+case $ka_d in # its line also holds times and the last run's result, which move
+  *"timer not active"*) ka_about=timer ;;
+  *"orchestrator down since"*) ka_about="the orchestrator" ;;
+  *"; paused since"*) ka_about=paused ;;
+  *"; last run"*) ka_about=late ;;
+  *) ka_about="" ;;
+esac
+report "${ka_st:-FAIL}" "keepalive" "${ka_d:-fleet keepalive --doctor gave no answer}" about="$ka_about"
 
 # The orchestrator's schedule: its timer, and a job held past 15 min.
 IFS=$'\t' read -r sc_st sc_d < <(python3 -I "$here/schedule.py" --doctor 2>/dev/null)
-report "${sc_st:-FAIL}" "schedule" "${sc_d:-fleet schedule --doctor gave no answer}"
+sc_about="" sc_do=""
+[[ $sc_st == warn ]] && sc_about=${sc_d%% *} sc_do="fleet schedule list"
+[[ $sc_d == "timer not active"* ]] && sc_about=timer sc_do="fleet install, then fleet cutover" # it ends with a count of jobs
+report "${sc_st:-FAIL}" "schedule" "${sc_d:-fleet schedule --doctor gave no answer}" about="$sc_about" do="$sc_do"
 
 # The cleanup's daily report (fleet tidy report --save): how much is finished, how much room the
 # Windows build folders take, and whether it still runs. No timer and no report: no line.
 if [[ -e $FLEET_UNIT_DIR/fleet-tidy.timer || -d $FLEET_STATE/tidy ]]; then
   IFS=$'\t' read -r ti_st ti_d < <(FLEET_STATE=$FLEET_STATE timeout 20 python3 -I "$here/week.py" 2>/dev/null)
-  report "${ti_st:-warn}" "cleanup report" "${ti_d:-the saved reports in $FLEET_STATE/tidy could not be read}"
+  # What is wrong stands among counts that change every day.
+  ti_about=""
+  for ti in "do not count" "no report yet" "not looked at" "none since"; do [[ ${ti_d-} != *"$ti"* ]] || ti_about+="$ti$SEP"; done
+  report "${ti_st:-warn}" "cleanup report" "${ti_d:-the saved reports in $FLEET_STATE/tidy could not be read}" about="$ti_about" do="fleet tidy report --save"
 fi
 
 # The briefing sync: its failing streak, if any, from sync-briefing.state.
@@ -277,7 +344,7 @@ briefing_sync_check() {
   (( BSYNC_COUNT == 1 )) && run_w=run
   (( BSYNC_COUNT >= 3 )) && st=FAIL
   report "$st" "briefing sync" "failed $BSYNC_COUNT $run_w in a row since $since_s ($age_s): $BSYNC_REASON${dir_err:+; $dir_err}" \
-    count="$BSYNC_COUNT" since="$BSYNC_SINCE" reason="$BSYNC_REASON"
+    count="$BSYNC_COUNT" since="$BSYNC_SINCE" reason="$BSYNC_REASON" who=nobody # the sync tells him itself
 }
 briefing_sync_check
 
@@ -287,25 +354,28 @@ briefing_sync_check
 # and are left out: they go when what they report ends. The warning names the line and the
 # first words that make it a choice, not the rest: its detail goes to the log and the wall.
 needs_you_check() {
-  local f=${FLEET_NEEDS_YOU:-${FLEET_BRIEFING%/}/needs-you.md} out=""
+  local f=${FLEET_NEEDS_YOU:-${FLEET_BRIEFING%/}/needs-you.md} out="" n keys asks
   [[ -e $f || -L $f ]] || return 0
   [[ ! -f $f ]] || out=$(timeout 20 /usr/bin/python3 -I -c '
-import re, sys
+import hashlib, re, sys
 sys.path.insert(0, sys.argv[1])
 import fleet_guard
 with open(sys.argv[2], encoding="utf-8") as f:
-    asks = [(n, fleet_guard.choice_ask(line)) for n, line in enumerate(f, 1)
+    asks = [(n, fleet_guard.choice_ask(line), hashlib.sha256(line.strip().encode()).hexdigest()[:12]) for n, line in enumerate(f, 1)
             if not re.search("<!-- (ci:|keepalive|login-expired:|orchestrator-rotation)", line)]
-asks = [(n, " ".join("".join(c if c.isprintable() else " " for c in why).split())) for n, why in asks if why]
-asks = [f"line {n} (\"{why if len(why) <= 40 else why[:40] + chr(8230)}\")" for n, why in asks]
-print(len(asks), ", ".join(asks[:5]) + (", ..." if len(asks) > 5 else ""), sep="\t")
+asks = [(n, " ".join("".join(c if c.isprintable() else " " for c in why).split()), key) for n, why, key in asks if why]
+keys = [key for _, _, key in asks]
+asks = [f"line {n} (\"{why if len(why) <= 40 else why[:40] + chr(8230)}\")" for n, why, _ in asks]
+print(len(asks), " ".join(keys), ", ".join(asks[:5]) + (", ..." if len(asks) > 5 else ""), sep="\t")
 ' "$here/guard" "$f" 2>/dev/null)
   if [[ ! $out =~ ^[0-9]+$'\t' ]]; then
-    report warn "needs-you list" "$(tilde "$f") could not be checked"
+    report warn "needs-you list" "$(tilde "$f") could not be checked" about=unread
   elif [[ $out == 0$'\t'* ]]; then
     report ok "needs-you list" "no line reads as a choice the fleet can settle"
   else
-    report warn "needs-you list" "a choice the fleet can settle: ${out#*$'\t'}: settle it, or word it as the step only AJ can take ($(tilde "$f"))" count="${out%%$'\t'*}"
+    # Each line by its own text: its number moves with every edit above it.
+    IFS=$'\t' read -r n keys asks <<<"$out"
+    report warn "needs-you list" "a choice the fleet can settle: $asks: settle it, or word it as the step only AJ can take ($(tilde "$f"))" count="$n" about="${keys// /$SEP}"
   fi
 }
 needs_you_check
@@ -326,7 +396,7 @@ panes=$(awk -F'\t' 'NF >= 3 { print $1 }' "$REGISTRY" 2>/dev/null)
 SESSION_ROWS=$(fleet_sessions_tsv)
 if [[ -s ${FLEET_STATE:-}/bad-sessions ]]; then
   bad_sessions=$(tr '\n' ' ' <"${FLEET_STATE:-}/bad-sessions" | sed 's/ $//')
-  report warn "session files" "corrupt or truncated: $bad_sessions" files="$bad_sessions"
+  report warn "session files" "corrupt or truncated: $bad_sessions" files="$bad_sessions" about="${bad_sessions// /$SEP}"
 else
   report ok "session files" "every session file parsed"
 fi
@@ -375,9 +445,9 @@ for p in $orch $panes; do
   fi
 done
 if [[ -n $overdue ]]; then
-  report FAIL "limits" "still at a limit past its reset: ${overdue% } (the resume service missed it)" panes="${overdue% }" resets="${resets% }" overdue_s="${FLEET_OVERDUE_S:-600}"
+  report FAIL "limits" "still at a limit past its reset: ${overdue% } (the resume service missed it)" panes="${overdue% }" resets="${resets% }" overdue_s="${FLEET_OVERDUE_S:-600}" about="${overdue// /$SEP}"
 elif [[ -n $unknown ]]; then
-  report warn "limits" "a reset time shows beside a limit message the fleet does not recognise: ${unknown% } (LIMIT_RE in fleet/lib.sh)" panes="${unknown% }"
+  report warn "limits" "a reset time shows beside a limit message the fleet does not recognise: ${unknown% } (LIMIT_RE in fleet/lib.sh)" panes="${unknown% }" about="${unknown// /$SEP}"
 else
   report ok "limits" "no pane waits past its reset"
 fi
@@ -387,7 +457,7 @@ for p in $orch $panes; do
   [[ $p == "$orch" ]] && who=orchestrator
   if ! fleet_panes | grep -qx "$p"; then
     # A worker's gone pane gets its one verdict from the agents check.
-    [[ $p == "$orch" ]] && report FAIL "remote control $p ($who)" "the orchestrator's pane is gone"
+    [[ $p == "$orch" ]] && report FAIL "remote control $p ($who)" "the orchestrator's pane is gone" who=nobody # no one is there to be told; keepalive brings him back
     continue
   fi
   # Open with its agent dead: the session file still holds the link, so
@@ -396,7 +466,7 @@ for p in $orch $panes; do
   if why=$(pane_dead_why "$p") && { [[ $why != *prompt* ]] || { sleep "${FLEET_DEAD_RECHECK_S:-1}"; why=$(pane_dead_why "$p"); }; }; then
     flog WARN "doctor: pane open with its agent dead" event=fleet.doctor.agent_dead pane="$p" who="$who" reason="$why"
     dead[$p]=$why
-    [[ $p == "$orch" ]] && report FAIL "remote control $p ($who)" "the pane is open but its agent is dead: $why"
+    [[ $p == "$orch" ]] && report FAIL "remote control $p ($who)" "the pane is open but its agent is dead: $why" who=nobody
     continue
   fi
   f=$(session_of "$p")
@@ -405,7 +475,7 @@ for p in $orch $panes; do
   elif url=$(jq -er '.remote_url // empty' "$f" 2>/dev/null); then
     report ok "remote control $p ($who)" "$url"
   else
-    report FAIL "remote control $p ($who)" "off: the resume service turns it on at its next idle prompt"
+    report FAIL "remote control $p ($who)" "off: the resume service turns it on at its next idle prompt" who=nobody
   fi
 done
 
@@ -445,16 +515,16 @@ phone() { # CHECK BASE
     if (( rc != 0 )); then
       local quit
       if quit=$(app_quit_at); then
-        report warn "$1" "klepsydra is not running: it was quit at $quit, and the wall returns when it starts" url="$2/fleet.json" quit="$quit"
+        report warn "$1" "klepsydra is not running: it was quit at $quit, and the wall returns when it starts" url="$2/fleet.json" quit="$quit" who=nobody about=unread
         return
       fi
       # A stall twice running is as red as a refusal; only a missing program is at once.
       if (( rc == 127 )); then
         report FAIL "$1" "cannot run the probe: ${CURL%% *} is not installed" url="$2/fleet.json"
       elif (( rc == 124 || rc == 28 || rc == 126 )); then
-        report_debounced "$1" "no answer from $2/fleet.json within ${wait_s} s (tried twice)" url="$2/fleet.json"
+        report_debounced "$1" "no answer from $2/fleet.json within ${wait_s} s (tried twice)" url="$2/fleet.json" about="no answer"
       else
-        report_debounced "$1" "no answer from $2/fleet.json (tried twice)" url="$2/fleet.json"
+        report_debounced "$1" "no answer from $2/fleet.json (tried twice)" url="$2/fleet.json" about="no answer"
       fi
       return
     fi
@@ -472,7 +542,7 @@ prefs_get theme >/dev/null
 # as the wall reads it (src-tauri/src/phone.rs: a missing or unreadable file is off).
 pw=$(prefs_get phone_wall)
 case $? in
-  2) report warn "phone wall" "prefs.json does not read as one JSON object, so the wall reads it as off: not checked" prefs="$KLEPSYDRA_DIR/prefs.json" ;;
+  2) report warn "phone wall" "prefs.json does not read as one JSON object, so the wall reads it as off: not checked" prefs="$KLEPSYDRA_DIR/prefs.json" who=nobody about=unread ;; # the line above tells it
   *) [[ $pw == true ]] || report ok "phone wall" "off (prefs.json phone_wall): not checked, nor over Tailscale" phone_wall="${pw:-missing}" switched=off ;;
 esac
 if [[ $pw == true ]]; then
@@ -481,18 +551,18 @@ if [[ $pw == true ]]; then
   dns_out=$(timeout 5 $TAILSCALE status --json 2>/dev/null)
   ts_rc=$?
   if (( ts_rc == 127 )); then
-    report FAIL "phone wall over Tailscale" "Tailscale is not installed"
+    report FAIL "phone wall over Tailscale" "Tailscale is not installed" who=user
   elif (( ts_rc == 124 || ts_rc == 126 )); then
-    report_debounced "phone wall over Tailscale" "Tailscale did not answer within 5 s"
+    report_debounced "phone wall over Tailscale" "Tailscale did not answer within 5 s" about="no answer"
   else
     dns=$(jq -r '.Self.DNSName // empty' <<<"$dns_out" 2>/dev/null | sed 's/\.$//')
     # shellcheck disable=SC2086
     serve_out=$(timeout 5 $TAILSCALE serve status 2>/dev/null)
     serve_rc=$?
     if (( serve_rc == 124 || serve_rc == 126 || serve_rc == 127 )); then
-      report_debounced "phone wall over Tailscale" "Tailscale Serve did not answer within 5 s"
+      report_debounced "phone wall over Tailscale" "Tailscale Serve did not answer within 5 s" about="no answer"
     elif [[ -z $dns ]]; then
-      report_debounced "phone wall over Tailscale" "Tailscale is not running or not logged in"
+      report_debounced "phone wall over Tailscale" "Tailscale is not running or not logged in" who=user
     elif [[ -z $serve_out || $serve_out == *"No serve config"* ]]; then
       report_debounced "phone wall over Tailscale" "Tailscale Serve is not set up (README: Fleet on your phone)"
     else
@@ -523,7 +593,7 @@ if [[ -n $phone_body ]]; then
     elif (( age <= FRESH_MAX_S )); then
       report ok "usage readings" "observed $age s ago ($by)" "${vals[@]}"
     elif [[ -n $mid ]]; then
-      report warn "usage readings" "stale: observed $age s ago while $mid runs a turn" "${vals[@]}"
+      report warn "usage readings" "stale: observed $age s ago while $mid runs a turn" "${vals[@]}" about=stale
     else
       report ok "usage readings" "observed $age s ago; no pane runs a turn, so none refreshes them" "${vals[@]}"
     fi
@@ -535,13 +605,13 @@ for dir in $FLEET_ACCOUNTS; do
   if login_expired "$dir"; then
     st=warn
     [[ $dir == "$FLEET_DEFAULT_CONFIG" ]] && st=FAIL
-    report "$st" "account $dir" "login expired, so the fleet skips it: $(login_cmd "$dir")"
+    report "$st" "account $dir" "login expired, so the fleet skips it: $(login_cmd "$dir")" who=user do="$(login_cmd "$dir")"
   elif id=$(account_of "$dir"); then
     report ok "account $dir" "logged in: $(account_label "$id")"
   elif [[ $dir == "$FLEET_DEFAULT_CONFIG" ]]; then
-    report FAIL "account $dir" "not logged in: claude auth login"
+    report FAIL "account $dir" "not logged in: claude auth login" who=user do="claude auth login"
   else
-    report warn "account $dir" "not logged in, so the fleet runs on one account: CLAUDE_CONFIG_DIR=$dir claude auth login"
+    report warn "account $dir" "not logged in, so the fleet runs on one account: CLAUDE_CONFIG_DIR=$dir claude auth login" who=user do="CLAUDE_CONFIG_DIR=$dir claude auth login"
   fi
   if [[ $dir != "$FLEET_DEFAULT_CONFIG" && -d $dir ]]; then
     if drift=$(bash "$here/accounts-sync.sh" --check "$dir" 2>/dev/null); then
@@ -549,7 +619,7 @@ for dir in $FLEET_ACCOUNTS; do
     else
       # Nothing listed: the sync did not run there (a link to the first folder, say).
       if [[ -n $drift ]]; then drift="$(grep -c . <<<"$drift") differences"; else drift="it cannot be compared, and the sync says why"; fi
-      report FAIL "settings $dir" "$drift: fleet accounts sync"
+      report FAIL "settings $dir" "$drift: fleet accounts sync" about=drift do="fleet accounts sync"
     fi
   fi
   # Where the login's organization sends settings, the managed guard entry is skipped (#988).
@@ -559,9 +629,9 @@ for dir in $FLEET_ACCOUNTS; do
   case $(guard_reach "$dir") in
     managed) ;;
     own) report ok "fleet guard $dir" "its organization's settings replace the managed entry; the folder's own settings run the guard" ;;
-    unread) report warn "fleet guard $dir" "remote-settings.json cannot be read; the folder's own settings run the guard, unless its organization stops them" ;;
-    stopped) report FAIL "fleet guard $dir" "its organization's settings stop the guard's hook, so no session there is guarded: only the organization's admin can change that (docs/fleet-guard.md)" ;;
-    *) report FAIL "fleet guard $dir" "its organization's settings replace the managed entry and the folder's own do not run the guard, so no session there is guarded: $guard_fix" ;;
+    unread) report warn "fleet guard $dir" "remote-settings.json cannot be read; the folder's own settings run the guard, unless its organization stops them" about=unread ;;
+    stopped) report FAIL "fleet guard $dir" "its organization's settings stop the guard's hook, so no session there is guarded: only the organization's admin can change that (docs/fleet-guard.md)" who=user ;;
+    *) report FAIL "fleet guard $dir" "its organization's settings replace the managed entry and the folder's own do not run the guard, so no session there is guarded: $guard_fix" do="$guard_fix" ;;
   esac
 done
 
@@ -582,7 +652,7 @@ for p in $orch $panes; do
   away+="$p ($who, prefers $(account_label "$pref_id")) "
 done
 if [[ -n $away ]]; then
-  report warn "preferred accounts" "on another account while their own has room: ${away% } (each moves back at its next finished turn)"
+  report warn "preferred accounts" "on another account while their own has room: ${away% } (each moves back at its next finished turn)" who=nobody
 else
   report ok "preferred accounts" "every pane on its role's preferred account, or that one is short of room or runs all the workers it may"
 fi
@@ -606,7 +676,7 @@ done < <(fleet_rows "$KLEPSYDRA_DIR/fleet" '[(.face | or_q),
 # CI reds routed to an agent wait in its inbox for an idle prompt; an hour is too long.
 stale_inbox=$(find "$FLEET_STATE/inbox" -mindepth 2 -maxdepth 2 -name '*.txt' -type f -mmin +60 -printf '%P ' 2>/dev/null)
 if [[ -n $stale_inbox ]]; then
-  report warn "CI inbox" "undelivered over an hour (the agent never sat idle): ${stale_inbox% }"
+  report warn "CI inbox" "undelivered over an hour (the agent never sat idle): ${stale_inbox% }" about="${stale_inbox// /$SEP}"
 else
   report ok "CI inbox" "nothing waiting over an hour"
 fi
@@ -615,7 +685,7 @@ fi
 if $SYSTEMCTL --user cat fleet-watch.service >/dev/null 2>&1; then
   wstate=$($SYSTEMCTL --user is-active fleet-watch.service 2>/dev/null)
   if [[ $wstate == active ]]; then report ok "pane watcher unit" "fleet-watch.service runs"
-  else report FAIL "pane watcher unit" "fleet-watch.service is ${wstate:-unknown}: systemctl --user enable --now fleet-watch.service (fleet handoff --resume does it)" state="$wstate"; fi
+  else report FAIL "pane watcher unit" "fleet-watch.service is ${wstate:-unknown}: systemctl --user enable --now fleet-watch.service (fleet handoff --resume does it)" state="$wstate" do="systemctl --user enable --now fleet-watch.service"; fi
 fi
 # Processes running watch-panes.sh itself (bash, then the script), not a shell that names it.
 watchers=$($PS -eo args= 2>/dev/null | awk '$1 ~ /(^|\/)bash$/ && $2 ~ /(^|\/)watch-panes\.sh$/ { $1 = $2 = ""; sub(/^ +/, ""); printf "%s;", $0 }')
@@ -643,15 +713,15 @@ else
   if [[ -z $limited && -z $free ]]; then
     report ok "pane watcher" "no agents to watch"
   elif [[ -n $limited && -z $free ]]; then
-    report warn "pane watcher" "none running while every agent waits out a usage limit (resets ${resets:-at an unknown time}): start one after the reset" limited="$limited" resets="$resets"
+    report warn "pane watcher" "none running while every agent waits out a usage limit (resets ${resets:-at an unknown time}): start one after the reset" limited="$limited" resets="$resets" who=nobody
   else
-    report FAIL "pane watcher" "none running: the orchestrator is not woken when an agent finishes; start the watcher unit: systemctl --user restart fleet-watch.service (fleet handoff --resume does it)" limited="$limited" not_limited="$free"
+    report FAIL "pane watcher" "none running: the orchestrator is not woken when an agent finishes; start the watcher unit: systemctl --user restart fleet-watch.service (fleet handoff --resume does it)" limited="$limited" not_limited="$free" about="none running" do="systemctl --user restart fleet-watch.service"
   fi
 fi
 # Registered agents, one verdict per row: a session gone without an end
 # (after a hard shutdown, all of them) is a FAIL for `fleet recover`; one that
 # finished cleanly is a warn until its row is pruned.
-gone="" done_=""
+gone="" gone_names="" done_=""
 while IFS= read -r row; do
   IFS=$'\t' read -r p name _ sid _ <<<"$row"
   [[ -n $p && -n $name ]] || continue
@@ -673,38 +743,38 @@ while IFS= read -r row; do
       # Recorded on first sight, so the finish outlives the session's file.
       with_registry record_finished "$row" || flog WARN "doctor: could not record a finished row" event=fleet.registry.finish_not_recorded name="$name"
       ;;
-    gone) gone+="$name${dead[$p]:+ (pane $p open, ${dead[$p]})} " ;;
+    gone) gone_names+="$name$SEP" gone+="$name${dead[$p]:+ (pane $p open, ${dead[$p]})} " ;;
   esac
 done < <(cat "$REGISTRY" 2>/dev/null)
 if [[ -n $gone ]]; then
-  report FAIL "agents" "sessions gone: ${gone% }: fleet recover"
+  report FAIL "agents" "sessions gone: ${gone% }: fleet recover" about="$gone_names" do="fleet recover"
 elif [[ -n $done_ ]]; then
-  report warn "agents" "finished, still in panes.tsv: ${done_% }: fleet doctor --prune"
+  report warn "agents" "finished, still in panes.tsv: ${done_% }: fleet doctor --prune" about="${done_// /$SEP}" do="fleet doctor --prune"
 else
   report ok "agents" "every registered session runs"
 fi
-[[ -n $gone && -n $done_ ]] && report warn "finished agents" "still in panes.tsv: ${done_% }: fleet doctor --prune"
+[[ -n $gone && -n $done_ ]] && report warn "finished agents" "still in panes.tsv: ${done_% }: fleet doctor --prune" about="${done_// /$SEP}" do="fleet doctor --prune"
 # Agents set aside (paused.tsv, `fleet pause`): listed, never a failure.
 paused=$(awk -F'\t' '$1 != "" && $1 !~ /^#/ { printf "%s, ", $1 }' "${FLEET_PAUSED:-$FLEET_STATE/paused.tsv}" 2>/dev/null)
 [[ -n $paused ]] && report ok "paused agents" "${paused%, }: fleet unpause NAME brings one back" paused="${paused%, }"
 # Reports `fleet done` could not deliver, and finished panes left open and
 # unread (done-reports.tsv; `fleet close NAME` clears a row).
-undelivered="" unread="" panes_now=$(fleet_panes)
+undelivered="" unread="" lost="" closes="" panes_now=$(fleet_panes)
 # shellcheck disable=SC2034 # _ absorbs the optional 5th column (the report text)
 while IFS=$'\t' read -r at rname rpane rresult _; do
   [[ $at =~ ^[0-9]+$ ]] || continue
   if [[ $rresult == pending ]] && (( now - at <= 300 )); then
     : # its send is still running
   elif [[ $rresult != sent && $rresult != queued && $rresult != delivered && $rresult != acked ]]; then
-    undelivered+="$rname ($rresult), "
+    undelivered+="$rname ($rresult), " lost+="$rname$SEP"
   elif (( now - at > ${FLEET_UNREAD_S:-1800} )) && grep -qx -- "$rpane" <<<"$panes_now"; then
-    unread+="$rname ($rpane, $(( (now - at) / 60 )) min), "
+    unread+="$rname ($rpane, $(( (now - at) / 60 )) min), " closes+="${closes:+$SEP}$rname"
   fi
 done < <(cat "$DONE_REPORTS" 2>/dev/null)
 if [[ -n $undelivered ]]; then
-  report warn "done reports" "not delivered to the orchestrator: ${undelivered%, }: fleet inbox (or queue file's Running now); fleet close NAME once read" undelivered="${undelivered%, }"
+  report warn "done reports" "not delivered to the orchestrator: ${undelivered%, }: fleet inbox (or queue file's Running now); fleet close NAME once read" undelivered="${undelivered%, }" about="$lost" do="fleet inbox"
 elif [[ -n $unread ]]; then
-  report warn "done reports" "finished and left open, report unread for over $(( ${FLEET_UNREAD_S:-1800} / 60 )) min: ${unread%, }: fleet close NAME" unread="${unread%, }"
+  report warn "done reports" "finished and left open, report unread for over $(( ${FLEET_UNREAD_S:-1800} / 60 )) min: ${unread%, }: fleet close NAME" unread="${unread%, }" about="$closes" do="fleet inbox --all, and once read fleet close ${closes//$SEP/; fleet close }"
 else
   report ok "done reports" "no finished agent's report waits, undelivered or unread"
 fi
@@ -716,7 +786,7 @@ done_sessions_check() {
   stale_s=$((10#$stale_s))
   [[ $dnow =~ ^[0-9]{1,15}$ ]] || dnow=$now
   dnow=$((10#$dnow))
-  local f at pane dir age tenths hrs item list="" count=0 i
+  local f at pane dir age tenths hrs item list="" ids="" count=0 i
   local -a info=()
   local osid="" orch engine sock
   { read -r osid <"$FLEET_STATE/orchestrator.session"; } 2>/dev/null
@@ -742,14 +812,14 @@ done_sessions_check() {
     item="${f:0:8} (${info[0]}"
     for ((i = 1; i < ${#info[@]}; i++)); do item+=", ${info[$i]}"; done
     item+=")"
-    list+="$item; "
+    list+="$item; " ids+="${f:0:8}$SEP"
     count=$((count + 1))
   done < <(fleet_rows "$KLEPSYDRA_DIR/fleet" \
     'select(.state == "done" and .ended == null and (.state_at | type) == "number") | [(.state_at | floor), ((.tmux | objects | .pane | strings | gsub("[\t\r\n]"; " ") | select(length > 0)) // "-"), ((.launch_dir | strings | gsub("[\t\r\n]"; " ") | select(length > 0)) // "-"), (if .orchestrator == true then "1" else "0" end), ((.engine | strings | select(length > 0) | gsub("[\t\r\n]"; " ")) // "claude"), ((.tmux | objects | .socket | strings | gsub("[\t\r\n]"; " ") | select(length > 0)) // "-")]')
   local thresh="${stale_s} s"
   (( stale_s >= 3600 && stale_s % 3600 == 0 )) && thresh="$((stale_s / 3600)) h"
   if [[ -n $list ]]; then
-    report warn "done sessions" "open and done over $thresh: ${list%; } (read report and fleet close ID)" count="$count" max_s="$stale_s"
+    report warn "done sessions" "open and done over $thresh: ${list%; } (read report and fleet close ID)" count="$count" max_s="$stale_s" about="$ids"
   else
     report ok "done sessions" "no open session done over $thresh" max_s="$stale_s"
   fi
@@ -761,7 +831,11 @@ if (( ! ${#briefs[@]} )); then
 elif stale=$(bash "$here/brief.sh" --check "${briefs[@]}" 2>/dev/null); then
   report ok "briefs" "no registered brief carries shared rules (launch.sh puts them in the system prompt)"
 else
-  report warn "briefs" "$(tr '\n' ' ' <<<"$stale")(fleet brief --check)"
+  olds="" files=""
+  for f in "${briefs[@]}"; do
+    grep -qxF -- "stale: ${f##*/}" <<<"$stale" && olds+="${f##*/}$SEP" files+=" $f"
+  done
+  report warn "briefs" "$(tr '\n' ' ' <<<"$stale")(fleet brief --check)" about="$olds" do="fleet brief --refresh$files"
 fi
 
 # The heavy lock: who holds it, since when, and from which scope
@@ -775,7 +849,7 @@ fi
 # holds it for nobody: a warning naming the pid to stop (a job's orphaned
 # sleep can hold it while other jobs queue behind it).
 heavy_lock_check() {
-  local lock=${FLEET_HEAVY_LOCK:-/tmp/fleet-heavy.lock} real p q rc comm args age cg job st jpid wchan what=() bad=() waiting=0
+  local lock=${FLEET_HEAVY_LOCK:-/tmp/fleet-heavy.lock} real p q rc comm args age cg job st jpid wchan what=() bad=() stop="" waiting=0
   local -a open=() stat=()
   local -A waiter=()
   local up hz env up_file=$proc_root/uptime
@@ -812,13 +886,13 @@ heavy_lock_check() {
     q="pid $p ($args), ${age:-?} s, ${cg:-no scope}${job:+, job $job}"
     what+=("$q")
     if [[ $comm == sleep ]]; then
-      bad+=("pid $p is a bare sleep ($args, ${age:-?} s${job:+, job $job}): kill $p")
+      bad+=("pid $p is a bare sleep ($args, ${age:-?} s${job:+, job $job}): kill $p") stop+=" $p"
     elif [[ -n $job && $job =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ && -f $FLEET_STATE/headless/$job/job.json ]]; then
       # Ended only on its record's word: a job this state folder does not hold is not judged.
       st=$(jq -r '.state // ""' "$FLEET_STATE/headless/$job/job.json" 2>/dev/null)
       jpid=$(cat "$FLEET_STATE/headless/$job/pid" 2>/dev/null)
       if [[ $st != running ]] || { [[ $jpid =~ ^[0-9]+$ ]] && ! kill -0 "$jpid" 2>/dev/null; }; then
-        bad+=("pid $p outlived its job $job (${st:-no state}; $args, ${age:-?} s): kill $p")
+        bad+=("pid $p outlived its job $job (${st:-no state}; $args, ${age:-?} s): kill $p") stop+=" $p"
       fi
     fi
   done
@@ -826,7 +900,7 @@ heavy_lock_check() {
   (( waiting )) && queued="; $waiting queued"
   if (( ${#bad[@]} )); then
     list=$(printf '%s; ' "${bad[@]}")
-    report warn "heavy lock" "held for nobody: ${list%; }$queued" lock="$lock"
+    report warn "heavy lock" "held for nobody: ${list%; }$queued" lock="$lock" about="${stop// /$SEP}" do="kill$stop"
   elif (( ${#what[@]} )); then
     list=$(printf '%s; ' "${what[@]}")
     report ok "heavy lock" "held by ${list%; }$queued" lock="$lock"
@@ -843,7 +917,7 @@ heavy_lock_check
 heavy_pool_check() {
   local lock=${FLEET_HEAVY_LOCK:-/tmp/fleet-heavy.lock} log size n=1 k f rc pid est cur start rest t exp l q fd st
   local -a args=()
-  local held=() stopped=() line=0 oldest=0 now=$EPOCHSECONDS warn_min=${FLEET_HEAVY_WAIT_WARN_MIN:-60} level=ok stats
+  local held=() stopped=() about="" line=0 oldest=0 now=$EPOCHSECONDS warn_min=${FLEET_HEAVY_WAIT_WARN_MIN:-60} level=ok stats
   [[ $warn_min =~ ^[0-9]+$ ]] || warn_min=60
   [[ -L $lock ]] && lock=$(readlink -f -- "$lock")
   log=${FLEET_HEAVY_LOG:-${FLEET_STATE:-$HOME/.local/state/fleet-orchestrator}/heavy-runs.tsv}
@@ -886,7 +960,7 @@ heavy_pool_check() {
     t=$(( 10#$t / 1000000 ))
     (( oldest == 0 || t < oldest )) && oldest=$t
   done
-  (( line && (now - oldest) / 60 >= warn_min )) && level=warn
+  (( line && (now - oldest) / 60 >= warn_min )) && level=warn about="the line"
   # A stopped process (Ctrl-Z, SIGSTOP) holding a pool file's flock holds its
   # slot, or the door every admission needs, until it is continued or killed.
   for l in "$proc_root"/[0-9]*/fd/*; do
@@ -895,7 +969,7 @@ heavy_pool_check() {
       q=${l#"$proc_root"/}; fd=${q##*/}; q=${q%%/*}
       grep -q '^lock:' "$proc_root/$q/fdinfo/$fd" 2>/dev/null || continue
       st=$(cat "$proc_root/$q/stat" 2>/dev/null) st=${st##*) }
-      [[ ${st:0:1} == [Tt] ]] && stopped+=("pid $q holds ${f##*/} stopped: kill -CONT $q or kill $q")
+      [[ ${st:0:1} == [Tt] ]] && stopped+=("pid $q holds ${f##*/} stopped: kill -CONT $q or kill $q") about+="$SEP$q"
     done
   done 2>/dev/null
   (( ${#stopped[@]} )) && level=warn
@@ -909,7 +983,7 @@ heavy_pool_check() {
   local list=""
   (( ${#stopped[@]} )) && list=$(printf '%s; ' "${stopped[@]}")
   (( ${#held[@]} )) && list+=$(printf '%s; ' "${held[@]}")
-  report "$level" "heavy pool" "$size; ${list}$line in line$( (( line )) && printf ' (first waiting %d min)' $(( (now - oldest) / 60 )) ); last 24 h: ${stats:-no run log}" lock="$lock"
+  report "$level" "heavy pool" "$size; ${list}$line in line$( (( line )) && printf ' (first waiting %d min)' $(( (now - oldest) / 60 )) ); last 24 h: ${stats:-no run log}" lock="$lock" about="$about"
 }
 heavy_pool_check
 
@@ -918,7 +992,7 @@ heavy_pool_check
 # last changed). One idle past FLEET_BROWSER_IDLE_MIN minutes (30) warns, as
 # does one whose MCP server is gone (the resume service closes it).
 browser_check() {
-  local min=${FLEET_BROWSER_IDLE_MIN:-30} idle_max pid server claude idle dir who f list="" warned=0 cpid pane name sock ended
+  local min=${FLEET_BROWSER_IDLE_MIN:-30} idle_max pid server claude idle dir who f list="" warned=0 idle_ones="" cpid pane name sock ended
   [[ $min =~ ^[0-9]+$ ]] || min=30
   idle_max=$((min * 60))
   while IFS=$'\t' read -r pid server claude idle dir; do
@@ -941,11 +1015,14 @@ browser_check() {
     fi
     list+="pid $pid ($who, idle $( [[ $idle == - ]] && echo '?' || echo "$((idle / 60)) min")"
     if [[ $server == - ]]; then list+=", its MCP server is gone"; warned=1
-    elif [[ $idle != - ]] && (( idle >= idle_max )); then list+=", past $min min"; warned=1; fi
+    elif [[ $idle != - ]] && (( idle >= idle_max )); then list+=", past $min min"; warned=1 idle_ones+="$pid$SEP"; fi
     list+="); "
   done < <(bash "${FLEET_BROWSER_SCRIPT:-${here%/fleet}/hooks/klepsydra-browser.sh}" --list 2>/dev/null </dev/null)
   if [[ -z $list ]]; then report ok "MCP browsers" "none open"
-  elif (( warned )); then report warn "MCP browsers" "${list%; } (the resume service closes one whose server is gone; an idle one closes with browser_close in its session, or a kill of its pid)"
+  elif (( warned )); then
+    who=nobody # the resume service closes the ones left without a server
+    [[ -z $idle_ones ]] || who=orchestrator
+    report warn "MCP browsers" "${list%; } (the resume service closes one whose server is gone; an idle one closes with browser_close in its session, or a kill of its pid)" who="$who" about="${idle_ones:-no server}"
   else report ok "MCP browsers" "${list%; }"; fi
 }
 browser_check
@@ -963,9 +1040,9 @@ browser_hook_check() {
     elif grep -qv -- '|| true$' <<<"$cmds"; then ungated+="$(tilde "$dir") "; fi
   done
   if (( !n )); then return 0
-  elif [[ -n $ungated ]]; then report FAIL "browser hook" "can block every browser call in ${ungated% } (no || true): fleet install"
-  elif [[ -n $unregistered ]]; then report warn "browser hook" "not registered in ${unregistered% }: fleet install"
-  elif ! bash "$script" --pre-tool </dev/null >/dev/null 2>&1; then report warn "browser hook" "$(tilde "$script") has no --pre-tool: fleet install"
+  elif [[ -n $ungated ]]; then report FAIL "browser hook" "can block every browser call in ${ungated% } (no || true): fleet install" do="fleet install"
+  elif [[ -n $unregistered ]]; then report warn "browser hook" "not registered in ${unregistered% }: fleet install" do="fleet install"
+  elif ! bash "$script" --pre-tool </dev/null >/dev/null 2>&1; then report warn "browser hook" "$(tilde "$script") has no --pre-tool: fleet install" do="fleet install"
   else report ok "browser hook" "registered in $n accounts; it never blocks a browser call"; fi
 }
 browser_hook_check
@@ -975,7 +1052,7 @@ browser_hook_check
 if v=$(bash "$here/voices.sh" --check 2>/dev/null); then
   report ok "voices" "$v"
 else
-  report warn "voices" "${v:-could not compare}"
+  report warn "voices" "${v:-could not compare}" do="fleet voices"
 fi
 # Every fleet scope and both memory slices, read in one call: each
 # unit's tasks, slice and memory cap, in the blocks systemctl separates with a
@@ -997,17 +1074,17 @@ done < <($SYSTEMCTL --user show -p Id -p TasksCurrent -p TasksMax -p Slice -p Me
 # Each fleet session's scope against its task cap: past TASKS_WARN_PCT
 # its next forks fail and its claude aborts.
 TASKS_WARN_PCT=${TASKS_WARN_PCT:-80}
-near="" fullest="" fullest_pct=-1 uncapped=""
+near="" near_ones="" fullest="" fullest_pct=-1 uncapped=""
 for unit in "${scopes[@]}"; do
   cur=${tasks_now[$unit]-} max=${tasks_cap[$unit]-}
   [[ $cur =~ ^[0-9]+$ ]] || continue
   if ! [[ $max =~ ^[1-9][0-9]*$ ]]; then uncapped+="${unit%.scope} "; continue; fi
   pct=$((cur * 100 / max))
   (( pct > fullest_pct )) && fullest_pct=$pct fullest="${unit%.scope} $cur/$max"
-  (( pct >= TASKS_WARN_PCT )) && near+="${unit%.scope} $cur/$max, "
+  (( pct >= TASKS_WARN_PCT )) && near+="${unit%.scope} $cur/$max, " near_ones+="${unit%.scope}$SEP"
 done
 if [[ -n $near ]]; then
-  report warn "task caps" "past ${TASKS_WARN_PCT}% of the cap: ${near%, } (its next forks fail at the cap)" scopes="${near%, }"
+  report warn "task caps" "past ${TASKS_WARN_PCT}% of the cap: ${near%, } (its next forks fail at the cap)" scopes="${near%, }" about="$near_ones"
 elif [[ -n $fullest ]]; then
   report ok "task caps" "fullest scope: $fullest${uncapped:+; no task cap: ${uncapped% }}" fullest="$fullest" uncapped="${uncapped% }"
 elif [[ -n $uncapped ]]; then
@@ -1023,7 +1100,7 @@ fi
 # peak is recorded here, every 5 minutes, for fleet install.
 hcg=""
 hp=$(heph_pid) && hcg=$(proc_cgroup "$hp")
-heph_peak=$(orch_mem_peak record "$hcg")
+heph_days=$(orch_mem_days record "$hcg")
 # A cap under 1 MiB reads as none: systemd takes MemoryMax=0 as it is written.
 bytes_mib() { [[ $1 =~ ^[0-9]+$ ]] && (( $1 >= 1048576 )) && printf '%s' "$(($1 / 1048576))"; }
 fleet_cap=$(bytes_mib "${mem_cap[$FLEET_SLICE]-}") worker_cap=$(bytes_mib "${mem_cap[$FLEET_WORKER_SLICE]-}")
@@ -1031,7 +1108,7 @@ fleet_cap=$(bytes_mib "${mem_cap[$FLEET_SLICE]-}") worker_cap=$(bytes_mib "${mem
 # it); a filesystem without birth times gives 0, and its last change stands in.
 sliced=$(stat -c %W -- "$FLEET_UNIT_DIR/$FLEET_SLICE" 2>/dev/null) || sliced=0
 [[ $sliced =~ ^[1-9][0-9]*$ ]] || sliced=$(stat -c %Y -- "$FLEET_UNIT_DIR/$FLEET_SLICE" 2>/dev/null) || sliced=0
-nocap="" astray="" before="" shape="" sized=""
+nocap="" astray="" before="" shape="" sized="" peak_said="" peak_back=""
 [[ -n $fleet_cap ]] || nocap+="$FLEET_SLICE "
 [[ -n $worker_cap ]] || nocap+="$FLEET_WORKER_SLICE "
 if [[ -z $nocap ]]; then
@@ -1058,22 +1135,49 @@ for unit in "${scopes[@]}"; do
   if [[ $began =~ ^[0-9]+$ ]] && (( began < sliced )); then before+="${unit%.scope} in ${in_slice[$unit]:-no slice}, "
   else astray+="${unit%.scope} in ${in_slice[$unit]:-no slice}, "; fi
 done
+# The orchestrator's peak of these days against the room the workers' cap leaves him. A day past it
+# needs nothing: it drops out of the window by itself, and a resize takes the room from the workers.
+# It warns when it comes back: two days past it, the last one today or yesterday.
+heph_peak="" peak_day=""
+while read -r d m; do
+  [[ -n $heph_peak ]] && (( m < heph_peak )) || heph_peak=$m peak_day=$d
+done < <([[ -z $heph_days ]] || printf '%s\n' "$heph_days")
+if [[ -z $nocap$shape && -n $heph_peak ]] && (( heph_peak > fleet_cap - worker_cap )); then
+  room=$((fleet_cap - worker_cap))
+  mapfile -t over < <(awk -v room="$room" '$2 > room { print $1 }' <<<"$heph_days")
+  peak_ends=$(date -d "$peak_day 12:00 $FLEET_ORCH_PEAK_DAYS days" +%F)
+  if (( ${#over[@]} > 1 )) && [[ ! ${over[-1]} < $(date -d "$(date +%F) 12:00 1 day ago" +%F) ]]; then
+    peak_back=1
+    peak_said="the orchestrator passed the $room MiB $FLEET_WORKER_SLICE leaves him on ${#over[@]} days, the last $(date -d "${over[-1]}" +%m-%d): peak $heph_peak MiB on ${peak_day#*-}, which counts until ${peak_ends#*-}"
+    if caps=$(fleet_slice_caps) && read -r _ m _ <<<"$caps" && (( m < worker_cap )); then
+      peak_said+=". fleet install gives him that room and takes it from the workers: $worker_cap to $m MiB, $(( (worker_cap - m) * 100 / worker_cap ))% less"
+    fi
+  else
+    peak_said="the orchestrator's peak, $heph_peak MiB on ${peak_day#*-}, passed the $room MiB $FLEET_WORKER_SLICE leaves him; nothing to do unless it comes back, and it stops counting on ${peak_ends#*-}"
+  fi
+fi
 if [[ -z ${mem_cap[$FLEET_SLICE]+x} && -z ${mem_cap[$FLEET_WORKER_SLICE]+x} ]]; then
-  report warn "memory cap" "could not read the slices: systemctl --user did not answer"
+  report warn "memory cap" "could not read the slices: systemctl --user did not answer" about=unread
 elif [[ -n $nocap || -n $shape || -n $astray ]]; then
+  mem_do=""
+  [[ -z $nocap$shape ]] || mem_do="fleet install"
   why="${nocap:+no MemoryMax on ${nocap% } (fleet install writes it)}"
   [[ -n $shape ]] && why+="${why:+; }$shape (fleet install writes both)"
   [[ -n $astray ]] && why+="${why:+; }outside their slice: ${astray%, }"
-  report FAIL "memory cap" "$why" no_cap="${nocap% }" shape="$shape" astray="${astray%, }"
-elif [[ -n $sized || -n $before ]] || { [[ -n $heph_peak ]] && (( heph_peak > fleet_cap - worker_cap )); }; then
+  report FAIL "memory cap" "$why" no_cap="${nocap% }" shape="$shape" astray="${astray%, }" about="${nocap:+no cap$SEP}${shape:+shape$SEP}${astray//, /$SEP}" do="$mem_do"
+elif [[ -n $sized || -n $before || -n $peak_back ]]; then
   why="$sized${sized:+: fleet install resizes the slices}"
-  [[ -n $heph_peak ]] && (( heph_peak > fleet_cap - worker_cap )) &&
-    why+="${why:+; }the orchestrator's peak, $heph_peak MiB, passed the $((fleet_cap - worker_cap)) MiB $FLEET_WORKER_SLICE leaves it: fleet install resizes the slices"
+  [[ -n $peak_said ]] && why+="${why:+; }$peak_said"
+  # A scope from before the slices moves by itself: with nothing else wrong, no one has to act.
+  who=nobody mem_do=""
+  [[ -z $sized$peak_back ]] || who=orchestrator mem_do="fleet install"
   [[ -n $before ]] && why+="${why:+; }started before the slices, outside them: ${before%, } (each moves at its next fresh start)"
-  report warn "memory cap" "$why" peak_mb="${heph_peak:-}" fleet_mb="$fleet_cap" workers_mb="$worker_cap" before="${before%, }"
+  report warn "memory cap" "$why" peak_mb="${heph_peak:-}" fleet_mb="$fleet_cap" workers_mb="$worker_cap" before="${before%, }" \
+    who="$who" do="$mem_do" about="${sized:+sized$SEP}${peak_back:+peak$SEP}${before:+before}"
 else
   of_heph=""
   [[ -n $heph_peak ]] && of_heph=", the orchestrator's peak $heph_peak MiB"
+  [[ -n $peak_said ]] && of_heph="; $peak_said"
   report ok "memory cap" "$FLEET_SLICE $fleet_cap MiB, $FLEET_WORKER_SLICE $worker_cap MiB$of_heph" \
     fleet_mb="$fleet_cap" workers_mb="$worker_cap" peak_mb="${heph_peak:-}"
 fi
@@ -1081,14 +1185,14 @@ fi
 # brings a new kernel with an update, so the day it brings one that does not, this says so.
 kernel=${FLEET_KERNEL:-$(uname -r)}
 kernel_loses_oom_victims "$kernel" &&
-  report warn "kernel" "$kernel can kill an agent right after a command of its own that filled the fleet's memory; update to Linux 7.3.10, 7.4 or later, which have the fix (on WSL: wsl --update, once it offers one)" kernel="$kernel"
+  report warn "kernel" "$kernel can kill an agent right after a command of its own that filled the fleet's memory; update to Linux 7.3.10, 7.4 or later, which have the fix (on WSL: wsl --update, once it offers one)" kernel="$kernel" who=user
 # A worker counts the heavy pool's slots from its slice's cap and the orchestrator
 # from its scope's: with fewer, the workers' runs queue beside an empty slot (#1013).
 if [[ -n $worker_cap && $hcg =~ /fleet-${FLEET_ORCH_NAME}-[0-9]+[.]scope$ ]]; then
   slots_of() { FLEET_HEAVY_PROBE=1 FLEET_HEAVY_CGROUP=$1 bash "$here/heavy.sh" 2>/dev/null </dev/null | sed -nE 's/^slots=([0-9]+) cap_mib=([0-9]+) .*/\1 (\2 MiB cap)/p'; } # CG
   ws=$(slots_of "${hcg%/*}/$FLEET_WORKER_SLICE") os=$(slots_of "$hcg")
   [[ -n $ws && -n $os && ${ws%% *} != "${os%% *}" ]] &&
-    report warn "heavy slots" "a worker counts $ws, the orchestrator $os: the MemoryMax of $FLEET_WORKER_SLICE and of the orchestrator's scope should hold the same number of slots" workers="$ws" orchestrator="$os"
+    report warn "heavy slots" "a worker counts $ws, the orchestrator $os: the MemoryMax of $FLEET_WORKER_SLICE and of the orchestrator's scope should hold the same number of slots" workers="$ws" orchestrator="$os" about=counts
 fi
 # A service keeps the PATH its install wrote: one with an older Node, or the folders of a
 # session or a plugin since updated, runs old programs (#1021).
@@ -1101,10 +1205,70 @@ for f in "$FLEET_UNIT_DIR"/fleet-*.service; do
   [[ $(services_path "$unit_path") == "$unit_path" ]] || stale+="$(basename "$f" .service) "
 done
 if [[ -n $stale ]]; then
-  report warn "service paths" "an older Node, or folders of one session, in the PATH of: ${stale% } (fleet install writes it again)" services="${stale% }"
+  report warn "service paths" "an older Node, or folders of one session, in the PATH of: ${stale% } (fleet install writes it again)" services="${stale% }" about="${stale// /$SEP}" do="fleet install"
 elif (( units )); then
   report ok "service paths" "$units services on the newest Node, with no folder of one session"
 fi
+# User units that failed, each with its own last line (#963); the briefing sync has a check
+# of its own. More than a day is a failure: what the unit did has not been done. A unit that runs
+# again, or has not run since the PC started, leaves systemd's list without having succeeded: it stays.
+# SECRET_RE knows the usual shapes, not every one: a unit should not print its secrets at all.
+SECRET_RE='://[^/[:space:]]*@|bearer|authorization|(token|secret|pass|pwd|(api|access|private)[ _-]?key|credential|cookie)[a-z0-9_-]*["'"'"']?[[:space:]]*[=:]|(password|passphrase|passwd)[[:space:]]|(^|[[:space:]])(-u|--user)[[:space:]=]*[^[:space:]]+:|[a-z0-9_+=-]{32,}'
+# shellcheck disable=SC2086 # a test's command may hold its arguments
+unit_unsettled() { # UNIT: why a unit that had failed has not succeeded yet, in UNSETTLED; 1 when it has, or is gone
+  local k v act="" load="" by="" ran=""
+  while IFS='=' read -r k v; do
+    case $k in ActiveState) act=$v ;; LoadState) load=$v ;; TriggeredBy) by=$v ;; ExecMainStartTimestampMonotonic) ran=$v ;; esac
+  done < <(timeout 5 $SYSTEMCTL --user show -p ActiveState -p LoadState -p TriggeredBy -p ExecMainStartTimestampMonotonic -- "$1" 2>/dev/null)
+  if [[ $act == activating ]]; then UNSETTLED="it runs again now"
+  elif [[ $act == inactive && $load == loaded && -n $by && $ran == 0 ]]; then UNSETTLED="it has not run since this PC started"
+  else return 1; fi
+}
+# shellcheck disable=SC2086
+failed_units_check() {
+  local all unit said raw since st n=0 UNSETTLED
+  local -a every=()
+  local -A state_of=() list=() units=() more=()
+  if ! all=$(timeout 10 $SYSTEMCTL --user list-units --state=failed --type=service,timer,path,socket --no-legend --plain 2>/dev/null); then
+    report warn "failed units" "unknown: systemctl --user did not answer" about=unread
+    return
+  fi
+  while read -r unit _; do state_of[$unit]=failed; done < <(printf '%s\n' "${all:--}")
+  for unit in "${!stood[@]}"; do
+    [[ $unit == "failed units$SEP"?* ]] || continue
+    unit=${unit#*"$SEP"}
+    [[ -n ${state_of[$unit]-} || $unit != *.service ]] || ! unit_unsettled "$unit" || state_of[$unit]=$UNSETTLED
+  done
+  mapfile -t every < <(printf '%s\n' "${!state_of[@]}" | sort)
+  for unit in "${every[@]}"; do
+    [[ $unit =~ ^[A-Za-z0-9:_.@\\-]+[.](service|timer|path|socket)$ && $unit != fleet-sync-briefing.service ]] || continue
+    since=${stood["failed units$SEP$unit"]-}
+    [[ $since =~ ^[0-9]{1,12}$ ]] || since=$now
+    st=warn
+    (( now - since <= 86400 )) || st=FAIL
+    n=$((n + 1)) units[$st]+="$unit$SEP"
+    (( n <= 5 )) || { more[$st]+="${more[$st]:+, }$unit"; continue; }
+    said=${state_of[$unit]}
+    if [[ $said == failed ]]; then
+      raw=$(timeout 3 $JOURNALCTL --user "_SYSTEMD_USER_UNIT=$unit" -n 1 -o cat --no-pager 2>/dev/null </dev/null)
+      [[ -n ${raw//[[:space:]]/} ]] || raw=$(timeout 3 $JOURNALCTL --user -u "$unit" -n 1 -o cat --no-pager 2>/dev/null </dev/null)
+      raw=${raw:0:4000} said=$(briefing_clean "$raw" 120)
+      # Read whole: a cut can leave half a token, and a code inside one hides it. The log's own pattern,
+      # but for its last part: any bracket, as in [Errno 28].
+      if [[ "$raw $said" =~ ${FLOG_MASKED_RE%'|[{[]'} || "${raw,,} ${said,,}" =~ $SECRET_RE ]]; then said="its last line may hold a secret, so it is not shown"
+      elif [[ -n ${said//[[:space:]]/} ]]; then said="\"$said\""
+      else said="it said nothing"; fi
+    fi
+    list[$st]+="$unit (for $(briefing_fmt_dur $((now - since))): $said); "
+  done
+  if (( ! n )); then report ok "failed units" "no user unit has failed"; return; fi
+  for st in FAIL warn; do # one that failed today is no failure for standing beside one that is
+    [[ -n ${units[$st]-} ]] || continue
+    said="${list[$st]-}${more[$st]:+also ${more[$st]}; }" unit=${units[$st]%"$SEP"}
+    report "$st" "failed units" "${said%; }" about="${units[$st]}" do="journalctl --user -n 20 -u ${unit//$SEP/ -u }"
+  done
+}
+failed_units_check
 # A hook or cast copy older than the checkout gives every session old behaviour.
 root=${here%/fleet} differ="" missing=""
 for c in "${HOOK_COPIES[@]}"; do
@@ -1114,7 +1278,7 @@ done
 if [[ -n $missing ]]; then
   report FAIL "installed copies" "missing from $root: ${missing% }"
 elif [[ -n $differ ]]; then
-  report FAIL "installed copies" "make install-fleet: differ from $root: ${differ% }"
+  report FAIL "installed copies" "make install-fleet: differ from $root: ${differ% }" about="${differ// /$SEP}" do="make -C $root install-fleet"
 else
   report ok "installed copies" "the hooks, status line, launcher and cast match $root"
 fi
@@ -1182,7 +1346,7 @@ if [[ -f $helpers_at/usr/local/sbin/fleet-guard-update ]]; then
 fi
 guard_check() {
   local managed=${FLEET_GUARD_MANAGED:-/etc/claude-code/managed-settings.d} lib=${FLEET_GUARD_LIB:-/usr/local/lib/fleet-guard}
-  local owner=${FLEET_GUARD_OWNER:-0} above=${FLEET_GUARD_ABOVE_OWNER:-0} f src dst missing="" loose="" linked="" unread="" stale="" from
+  local owner=${FLEET_GUARD_OWNER:-0} above=${FLEET_GUARD_ABOVE_OWNER:-0} f src dst missing="" loose="" linked="" unread="" stale="" from since n deciding newest
   # The tests' install folders and owners, only beside a state folder of their
   # own: against the fleet's real state, a session cannot point the line elsewhere.
   if [[ $(readlink -m -- "$FLEET_STATE") == "$(readlink -m -- "$HOME/.local/state/fleet-orchestrator")" ]]; then
@@ -1213,25 +1377,33 @@ guard_check() {
     [[ ${f%%:*} == cache* ]] || cmp -s -- "$src" "$dst" || stale+="${dst##*/} "
   done
   if [[ -n $linked ]]; then
-    report FAIL "fleet guard" "a link, not a root-owned plain file: $(tilde "${linked% }"): take the link out as root, then $guard_update" linked="${linked% }"
+    report FAIL "fleet guard" "a link, not a root-owned plain file: $(tilde "${linked% }"): take the link out as root, then $guard_update" linked="${linked% }" who=user
   elif [[ -n $loose ]]; then
-    report FAIL "fleet guard" "not root-owned or writable by others: $(tilde "${loose% }"): a session could change it" loose="${loose% }"
+    report FAIL "fleet guard" "not root-owned or writable by others: $(tilde "${loose% }"): a session could change it" loose="${loose% }" who=user
   elif [[ -n $unbound ]]; then
-    report FAIL "fleet guard" "a bytecode cache that is not the installed source compiled checked-hash: $(tilde "${unbound% }"): $guard_update" unbound="${unbound% }"
+    report FAIL "fleet guard" "a bytecode cache that is not the installed source compiled checked-hash: $(tilde "${unbound% }"): $guard_update" unbound="${unbound% }" who=user do="$guard_update"
   elif [[ -n $missing && $missing != *50-fleet-guard.json* ]]; then
-    report FAIL "fleet guard" "the managed settings entry is installed but ${missing% } is missing: the hook cannot start, so every Bash, Write and Edit call is refused: $guard_update" missing="${missing% }"
+    report FAIL "fleet guard" "the managed settings entry is installed but ${missing% } is missing: the hook cannot start, so every Bash, Write and Edit call is refused: $guard_update" missing="${missing% }" who=user do="$guard_update"
   elif [[ $missing == *50-fleet-guard.json* && ($missing != *fleet_guard.py* || $missing != *fleet-guard.sh*) ]]; then
-    report FAIL "fleet guard" "the managed settings entry is missing (${missing% }), so no session is guarded: $guard_update" missing="${missing% }"
+    report FAIL "fleet guard" "the managed settings entry is missing (${missing% }), so no session is guarded: $guard_update" missing="${missing% }" who=user do="$guard_update"
   elif [[ -n $missing ]]; then
-    report warn "fleet guard" "not installed (${missing% }): $guard_update" missing="${missing% }"
+    report warn "fleet guard" "not installed (${missing% }): $guard_update" missing="${missing% }" who=user do="$guard_update"
   elif [[ -n $unread ]]; then
-    report warn "fleet guard" "cannot read the owner and mode of $(tilde "${unread% }") to check them" unread="${unread% }"
+    report warn "fleet guard" "cannot read the owner and mode of $(tilde "${unread% }") to check them" unread="${unread% }" about=unread
   elif [[ -n $stale ]] && from=$(cat -- "$lib/COMMIT" 2>/dev/null) && [[ $from =~ ^[0-9a-f]{40}$ ]] &&
     ! git -C "$root" merge-base --is-ancestor "$from" HEAD 2>/dev/null; then
     # The update takes GitHub's main, so it can be ahead of a checkout nobody has pulled.
-    report warn "fleet guard" "the installed copy is main's ${from:0:12}, which $(tilde "$root") does not hold yet: git pull --ff-only origin main there" stale="${stale% }"
+    report warn "fleet guard" "the installed copy is main's ${from:0:12}, which $(tilde "$root") does not hold yet: git pull --ff-only origin main there" stale="${stale% }" about=ahead do="git -C $root pull --ff-only origin main"
+  elif [[ -n $stale && -n $from ]] && since=$(timeout 30 python3 -I "$here/guard_behind.py" "$root" "$from" "$lib" "$managed" "$FLEET_STATE/guard-behind" 2>/dev/null); then
+    IFS=$'\t' read -r n deciding newest <<<"$since"
+    since="$n commit$( ((n > 1)) && echo s) behind $(tilde "$root")"
+    if (( deciding )); then
+      report warn "fleet guard" "the installed copy is $since, and $deciding of them can change a verdict, the newest $newest: $guard_update" behind="$n" deciding="$deciding" stale="${stale% }" who=user do="$guard_update" about=behind
+    else
+      report ok "fleet guard" "installed, root-owned, $since, which change no verdict (logs, wording or comments only)" behind="$n" deciding=0 stale="${stale% }"
+    fi
   elif [[ -n $stale ]]; then
-    report warn "fleet guard" "the installed copy differs from $(tilde "$root"): ${stale% }: $guard_update" stale="${stale% }"
+    report warn "fleet guard" "the installed copy differs from $(tilde "$root"): ${stale% }: $guard_update" stale="${stale% }" who=user do="$guard_update" about=behind
   else
     report ok "fleet guard" "installed, root-owned, the same as $(tilde "$root")/fleet/guard"
   fi
@@ -1260,19 +1432,19 @@ helpers_check() {
   [[ $missing == "fleet-guard-update " && ! -e ${guard_lib:?} ]] && missing=""
   loose=$linked$loose
   if [[ -n $loose ]]; then
-    report FAIL "root helpers" "root runs them, and they are not root's alone: $(tilde "${loose% }")" loose="${loose% }"
+    report FAIL "root helpers" "root runs them, and they are not root's alone: $(tilde "${loose% }")" loose="${loose% }" who=user
   elif [[ -e $helpers_at/etc/systemd/system/wsl-defrag.timer ]] && ! $SYSTEMCTL is-active --quiet wsl-defrag.timer 2>/dev/null; then
-    report FAIL "root helpers" "the memory timer is not running, so Windows programs may stop starting: $first_paste"
+    report FAIL "root helpers" "the memory timer is not running, so Windows programs may stop starting: $first_paste" who=user do="$first_paste"
   elif [[ -e $helpers_at/etc/systemd/system/wsl-defrag.timer ]] && result=$($SYSTEMCTL show -P Result wsl-defrag.service 2>/dev/null); [[ ${result:-success} != success ]]; then
-    report FAIL "root helpers" "the memory check fails (${result}), so Windows programs may stop starting: journalctl -u wsl-defrag.service says why" result="$result"
+    report FAIL "root helpers" "the memory check fails (${result}), so Windows programs may stop starting: journalctl -u wsl-defrag.service says why" result="$result" about=failing do="journalctl -u wsl-defrag.service"
   elif [[ -n $missing ]]; then
-    report warn "root helpers" "not installed (${missing% }): the guard's short update and the memory timer (docs/wsl-memory.md): $new_paste" missing="${missing% }"
+    report warn "root helpers" "not installed (${missing% }): the guard's short update and the memory timer (docs/wsl-memory.md): $new_paste" missing="${missing% }" who=user do="$new_paste"
   elif [[ -n $unread ]]; then
-    report warn "root helpers" "cannot read the owner and mode of $(tilde "${unread% }") to check them" unread="${unread% }"
+    report warn "root helpers" "cannot read the owner and mode of $(tilde "${unread% }") to check them" unread="${unread% }" about=unread
   elif [[ -n $stale ]]; then
-    report warn "root helpers" "the code root runs differs from $(tilde "$root"): ${stale% }: $new_paste" stale="${stale% }"
+    report warn "root helpers" "the code root runs differs from $(tilde "$root"): ${stale% }: $new_paste" stale="${stale% }" who=user do="$new_paste" about=behind
   elif [[ -n $newer ]]; then
-    report warn "root helpers" "the installed ${newer% } differs from $(tilde "$root"), which is behind main: git pull --ff-only origin main there, then look again" newer="${newer% }"
+    report warn "root helpers" "the installed ${newer% } differs from $(tilde "$root"), which is behind main: git pull --ff-only origin main there, then look again" newer="${newer% }" about=ahead do="git -C $root pull --ff-only origin main"
   else
     report ok "root helpers" "installed, root-owned, the same as $(tilde "$root")/fleet/root; the memory timer runs"
   fi
@@ -1296,7 +1468,7 @@ lock_check() {
   if (( rc )); then
     report FAIL "lock folder" "${live:-lock_dir did not run}: until it is fixed the fleet hook records no session and the launcher refuses clicks" why="$live"
   elif [[ $t =~ ^[0-9]{1,12}$ && $btime =~ ^[0-9]+$ ]] && (( t >= btime && t <= now && now - t < 3600 )); then
-    report warn "lock folder" "the fleet hook could not lock at $(date -d "@$t" +%H:%M) ($why), so it recorded no session then; it can now, in $live" refused_at="$t" why="$why"
+    report warn "lock folder" "the fleet hook could not lock at $(date -d "@$t" +%H:%M) ($why), so it recorded no session then; it can now, in $live" refused_at="$t" why="$why" who=nobody
   else
     report ok "lock folder" "$live"
   fi
@@ -1309,10 +1481,10 @@ if t has-session 2>/dev/null; then
     if [[ -f $FLEET_HOOK_DIR/klepsydra-pane-died.sh ]]; then
       report ok "pane-died hook" "set on the fleet's tmux server"
     else
-      report warn "pane-died hook" "set, but $(tilde "$FLEET_HOOK_DIR")/klepsydra-pane-died.sh is missing, so a dead pane stays dead: fleet install"
+      report warn "pane-died hook" "set, but $(tilde "$FLEET_HOOK_DIR")/klepsydra-pane-died.sh is missing, so a dead pane stays dead: fleet install" do="fleet install"
     fi
   else
-    report warn "pane-died hook" "not set on the fleet's tmux server, which tmux 3.4 lets a dead pane crash: fleet install sets it" socket="$FLEET_SOCK"
+    report warn "pane-died hook" "not set on the fleet's tmux server, which tmux 3.4 lets a dead pane crash: fleet install sets it" socket="$FLEET_SOCK" do="fleet install"
   fi
 fi
 # A crash ends the fleet's tab, and WSL then shuts down within 15 s unless
@@ -1341,14 +1513,14 @@ elif credit=$(credit_out "${FLEET_NOW:-$(date +%s)}"); then
   # A spent credit: jobs are refused until the limit lifts.
   read -r c_at c_known c_job c_ended <<<"$credit"
   report warn "auth mode" "subscription only until $(credit_label "$c_at" "$c_known"): the headless credit is spent (job $c_job hit the API spend limit at $c_ended), so fleet headless refuses jobs until then" \
-    credit_reset="$(date -u -d "@$c_at" +%FT%TZ)" job="$c_job"
+    who=nobody credit_reset="$(date -u -d "@$c_at" +%FT%TZ)" job="$c_job"
 else
   credit_login=1
   command -v "${FLEET_ANT:-ant}" >/dev/null && { credit_login=0; headless_login || credit_login=$?; }
   if (( credit_login == 124 )); then
-    report warn "auth mode" "subscription only for now: ant did not answer within ${FLEET_ANT_TIMEOUT:-15} s for profile $FLEET_HEADLESS_PROFILE (network?)"
+    report warn "auth mode" "subscription only for now: ant did not answer within ${FLEET_ANT_TIMEOUT:-15} s for profile $FLEET_HEADLESS_PROFILE (network?)" about=unread
   elif (( credit_login )); then
-    report warn "auth mode" "subscription only: the headless credit has no ant login (ant --profile $FLEET_HEADLESS_PROFILE auth login)"
+    report warn "auth mode" "subscription only: the headless credit has no ant login (ant --profile $FLEET_HEADLESS_PROFILE auth login)" who=user do="ant --profile $FLEET_HEADLESS_PROFILE auth login"
   else
     report ok "auth mode" "subscription + headless credit: interactive sessions on the subscription, fleet headless jobs on ant profile $FLEET_HEADLESS_PROFILE ($FLEET_HEADLESS_CONFIG)"
   fi
@@ -1377,9 +1549,9 @@ for e in "${ENGINES[@]}"; do
     copilot) [[ -s ${COPILOT_HOME:-$HOME/.copilot}/config.json ]] && login="config present" || login="not signed in (copilot login)" ;;
   esac
   if [[ ! -r $ENG_LOCK || ! -r $FLEET_HOOK_DIR/klepsydra-engine-rules.md ]]; then
-    report warn "engine $e" "$login; lanes OFF: the lock policy or helper rules are missing from $FLEET_HOOK_DIR (fleet install)"
+    report warn "engine $e" "$login; lanes OFF: the lock policy or helper rules are missing from $FLEET_HOOK_DIR (fleet install)" about="lanes off" do="fleet install"
   elif [[ $login == "not signed in"* ]]; then
-    report warn "engine $e" "$login; lanes: ${lanes% }"
+    report warn "engine $e" "$login; lanes: ${lanes% }" who=user
   else
     report ok "engine $e" "$login; lanes: ${lanes% }, locked"
   fi
@@ -1414,14 +1586,14 @@ for e in "${ENGINES[@]}"; do
     fi
   fi
   if [[ ! -s $snap ]]; then
-    report warn "models $e" "its model list could not be read (asked $(date -r "$asked" '+%m-%d %H:%M')): changes go unseen"
+    report warn "models $e" "its model list could not be read (asked $(date -r "$asked" '+%m-%d %H:%M')): changes go unseen" about=unread
     continue
   fi
   count=$(grep -c . -- "$snap")
   if [[ -s $seen ]] && (( now_s - $(stat -c %Y -- "$seen") < models_warn )); then
     report warn "models $e" "changed $(paste -sd';' - <"$seen" | sed 's/;/; /g'): review routing in docs/engines.md" count="$count"
   elif [[ $asked -nt $snap ]] && (( now_s - $(stat -c %Y -- "$snap") >= 2 * models_every )); then
-    report warn "models $e" "not read since $(date -r "$snap" '+%m-%d %H:%M') (its listing failed): changes go unseen" count="$count"
+    report warn "models $e" "not read since $(date -r "$snap" '+%m-%d %H:%M') (its listing failed): changes go unseen" count="$count" about=unread
   else
     report ok "models $e" "$count models" count="$count"
   fi
@@ -1454,12 +1626,13 @@ if [[ ${FLEET_PRS:-1} != 0 ]]; then
   if prs_out=$(FLEET_REVIEW_CAP_TTL=${FLEET_DOCTOR_PRS_TTL:-900} timeout 40 python3 -I "$here/review_queue.py" unlabelled 2>/dev/null); then
     prs_n=$(jq ".prs | length" <<<"$prs_out")
     if (( prs_n > 0 )); then
-      report warn "engine labels" "$prs_n open PRs carry no engine:<x> label: $(jq -r '[.prs[] | "\(.repo)#\(.number)"] | join(" ")' <<<"$prs_out") (label each: gh pr edit N -R OWNER/REPO --add-label engine:<x>)" count="$prs_n"
+      prs_do=$(jq -r '[.prs[:5][] | "gh pr edit \(.number) -R \(.slug) --add-label engine:<x>"] | join("; ")' <<<"$prs_out")
+      report warn "engine labels" "$prs_n open PRs carry no engine:<x> label: $(jq -r '[.prs[] | "\(.repo)#\(.number)"] | join(" ")' <<<"$prs_out") (label each: gh pr edit N -R OWNER/REPO --add-label engine:<x>)" count="$prs_n" about="$(jq -r --arg sep "$SEP" '[.prs[] | "\(.repo)#\(.number)"] | join($sep)' <<<"$prs_out")" do="$prs_do (<x>: agy, copilot, opus or sonnet, the one that wrote it)"
     else
       report ok "engine labels" "every open fleet PR names its engine"
     fi
   else
-    report warn "engine labels" "the open PRs could not be read: $(jq -r '.error // "no answer"' <<<"$prs_out" 2>/dev/null)"
+    report warn "engine labels" "the open PRs could not be read: $(jq -r '.error // "no answer"' <<<"$prs_out" 2>/dev/null)" about=unread
   fi
 fi
 # The push gate: every worktree of every repo under FLEET_DIR pushes through the
@@ -1468,10 +1641,10 @@ fi
 if gate_out=$(timeout 30 python3 -I "$here/ci_gate.py" doctor "${FLEET_DIR:-$HOME/ajsoftworks}" 2>&1); then
   report ok "ci gate hook" "$(tail -n 1 <<<"$gate_out")"
 elif (( $? == 124 )); then
-  report warn "ci gate hook" "the sweep of the repos under ${FLEET_DIR:-$HOME/ajsoftworks} took over 30 s and was stopped; run fleet ci-gate doctor"
+  report warn "ci gate hook" "the sweep of the repos under ${FLEET_DIR:-$HOME/ajsoftworks} took over 30 s and was stopped; run fleet ci-gate doctor" about=slow do="fleet ci-gate doctor"
 else
   gate_bad=$(grep -vc '^ci-gate hook:' <<<"$gate_out")
-  report warn "ci gate hook" "$(tail -n 1 <<<"$gate_out"): $(head -n 3 <<<"$gate_out" | tr '\n' ' ')(run fleet ci-gate ensure, or fleet ci-gate doctor for the full list)" count="$gate_bad"
+  report warn "ci gate hook" "$(tail -n 1 <<<"$gate_out"): $(head -n 3 <<<"$gate_out" | tr '\n' ' ')(run fleet ci-gate ensure, or fleet ci-gate doctor for the full list)" count="$gate_bad" about="$(grep -v '^ci-gate hook:' <<<"$gate_out" | tr '\n' "$SEP")" do="fleet ci-gate ensure ${FLEET_DIR:-$HOME/ajsoftworks}"
 fi
 # A trouble this run did not find is over: some checks say nothing when all is well, and one that found
 # two may find one. Closed now, so that one that returns within the hour is logged again.
@@ -1487,6 +1660,26 @@ for f in "$FLEET_STATE/repeats/doctor-"*; do
   fi
 done
 flog_change_sweep
+# What is new since the last runs goes to the orchestrator in one message; what does not reach him is
+# planned again at the next run.
+tell_orchestrator() {
+  local msg
+  local -x FLEET_STATE=$FLEET_STATE FLEET_SEND_WAIT=${FLEET_SEND_WAIT:-20} # the unit's time limit covers the checks too
+  if ! msg=$(printf '%s\n' "${tell_rows[@]}" | timeout 15 python3 -I "$here/doctor_tell.py" plan 2>&1); then
+    flog_change tell-plan failed ERROR "doctor: could not work out what is new for the orchestrator" event=fleet.doctor.tell_failed state="$FLEET_STATE" said="${msg##*$'\n'}"
+    return
+  fi
+  flog_change_end tell-plan
+  [[ -n $msg ]] || return 0
+  if ! orch_tell "$msg"; then
+    flog_change tell-doctor "${TOLD:-none}" INFO "doctor: the orchestrator was not told what is new; the next run tries again" event=fleet.doctor.not_told pane="${TOLD_PANE:-none}" result="${TOLD:-none}"
+    return
+  fi
+  flog_change_end tell-doctor
+  flog INFO "doctor: told the orchestrator what is new" event=fleet.doctor.told pane="$TOLD_PANE" result="$TOLD" said="${msg:0:1000}"
+  timeout 15 python3 -I "$here/doctor_tell.py" sent 2>/dev/null ||
+    flog ERROR "doctor: could not keep what the orchestrator was told, so he may hear it twice" event=fleet.doctor.tell_failed state="$FLEET_STATE"
+}
 if [[ -n $json ]]; then
   tmp=$json.tmp.$$
   if printf '%s\n' "${results[@]}" | jq -R -s --argjson at "$now" --argjson failed "$failed" \
@@ -1496,6 +1689,8 @@ if [[ -n $json ]]; then
     rm -f -- "${tmp:?}"
     flog ERROR "doctor: could not write its report" event=fleet.doctor.report_not_written path="$json"
   fi
+  # Only the timer's run tells: a report written elsewhere is someone looking.
+  [[ $(readlink -m -- "$json") != "$(readlink -m -- "$KLEPSYDRA_DIR/fleet-health.json")" ]] || tell_orchestrator
 else
   flog INFO "doctor ran" event=fleet.doctor.ran failed="$failed"
 fi

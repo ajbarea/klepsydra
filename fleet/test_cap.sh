@@ -627,7 +627,12 @@ check "an account under it reads ok" "$(awk -F'\t' 'NR == 2 { print $1 "|" $3 }'
 check "a FLEET_MAX_WORKERS out of range is shown as the cap it falls back to" "$(rm -f "$FLEET_CAP_CONF"; FLEET_MAX_WORKERS=100 cap_doctor | awk -F'\t' 'END { print $3 }' | grep -o 'default cap [0-9]*')" "default cap 2"
 printf 'max %s 2\norder w2\n' "$A" >"$FLEET_CAP_CONF"
 check "and the order line" "$(awk -F'\t' 'NR == 3 { print $1 "|" $3 }' <<<"$d")" "ok|w2 ($(tilde "$FLEET_CAP_CONF"))"
-check "fleet doctor prints them" "$(grep -c 'worker cap' "$here/doctor.sh")" "1"
+# The doctor's own lines, run here: each row as it stands, and as one problem however many run.
+# shellcheck disable=SC2329 # the lines it evaluates call it
+shown=$(report() { printf '%s\t%s\t%s\t%s\n' "$@"; }
+  eval "$(sed -n '/^while .* cap_d; do$/,/^done < <(cap_doctor)$/p' "$here/doctor.sh")")
+check "fleet doctor prints them" "$shown" \
+  "$(awk -F'\t' -v OFS='\t' '{ print $0, "about=" ($2 == "worker cap order" ? "" : "its count") }' <<<"$d")"
 
 echo "no start path left uncapped"
 # Every fleet script that runs launch.sh, and every claude it starts by hand.
