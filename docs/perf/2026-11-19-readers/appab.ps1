@@ -2,8 +2,9 @@
 # round starts each build in turn on a fresh copy of -Data (its own
 # KLEPSYDRA_DIR and WebView2 folder, the login entry untouched), lets it warm
 # up, then reads that process's Windows I/O counters over -Seconds. Only the
-# processes this script started are stopped. The installed app's
-# .window-state.json is restored afterwards. Prints one JSON line per run.
+# processes this script started are stopped, and nothing of the installed app
+# is written: a copy with both settings keeps its window places in its own
+# folder and does without the one-copy lock. Prints one JSON line per run.
 param(
   [Parameter(Mandatory)] [string]$Before,
   [Parameter(Mandatory)] [string]$After,
@@ -16,8 +17,11 @@ param(
 $ErrorActionPreference = "Stop"
 $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 $login = (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).klepsydra
-$state = Join-Path $env:APPDATA "dev.ajsoftworks.klepsydra\.window-state.json"
-$saved = if (Test-Path $state) { Get-Content -Raw $state } else { $null }
+# The installed app, which must be the same process at the end.
+$own = @($Before, $After) | ForEach-Object { [IO.Path]::GetFullPath($_) }
+function Installed { (Get-Process klepsydra -ErrorAction SilentlyContinue |
+    Where-Object { $own -notcontains $_.Path } | ForEach-Object Id | Sort-Object) -join "," }
+$installed = Installed
 $started = @()
 
 function Counters([int]$id) {
@@ -54,7 +58,6 @@ try {
   }
 } finally {
   foreach ($p in $started) { if (-not $p.HasExited) { $p.Kill() } }
-  if ($null -ne $saved) { Set-Content -NoNewline -Path $state -Value $saved }
   $now = (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).klepsydra
-  [ordered]@{ login_entry_unchanged = ($now -eq $login); window_state_restored = ($null -ne $saved) } | ConvertTo-Json -Compress
+  [ordered]@{ login_entry_unchanged = ($now -eq $login); installed_app_untouched = ((Installed) -eq $installed) } | ConvertTo-Json -Compress
 }

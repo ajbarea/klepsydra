@@ -3,7 +3,9 @@
 //! modification and change times, file id), so a pass over the folder opens
 //! only the files written since the last one. On Windows one directory query
 //! returns every entry's stamp (no call per file); on Unix each costs one
-//! `fstatat` in place of an open, a read and a close.
+//! `fstatat` in place of an open, a read and a close. A file read on its own,
+//! by name, goes by the same rule (`Stamp::at`, `Memo::one`, and
+//! `bounded::Follow` for a text a follower turns into its view).
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -44,10 +46,12 @@ thread_local! {
 /// index keeps them. Windows: NTFS `ChangeTime` and the 64-bit file id.
 /// NTFS copies a file's length and times into its directory entry only when
 /// the file's last handle closes, so a file written in place through a handle
-/// still open lists its old stamp until then. Every klepsydra writer of
-/// file contents writes a temp file and renames it, which lists the new stamp
-/// at once; the one in-place change, the fleet hook's `touch -c` of a session file,
-/// moves only the time and closes at once.
+/// still open lists its old stamp until then. Every writer into the folders
+/// read by a listing (the hooks, the statusline, the fleet's scripts, keryx, the
+/// app) writes a temp file and renames it, which lists the new stamp at once;
+/// the one in-place change, the fleet hook's `touch -c` of a session file, moves
+/// only the time and closes at once. The person's own lists, which editors and
+/// agents write in place, are asked for by `Stamp::at`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stamp {
     pub len: u64,

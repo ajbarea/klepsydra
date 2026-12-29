@@ -75,7 +75,7 @@ for k in session gauge list; do
 done
 # Twice within one second, untouched otherwise: tried until both fall in one.
 for _ in {1..20}; do
-  while [[ $(date +%N) > 200000000 ]]; do sleep 0.02; done
+  while (( 10#$(date +%N) > 200000000 )); do sleep 0.02; done
   write_gauge 43; one=$(stat -c '%s %Y' "$(file_of gauge)"); look; mid=$(part gauge)
   write_gauge 44; two=$(stat -c '%s %Y' "$(file_of gauge)"); look
   [[ $one == "$two" ]] && break

@@ -14,7 +14,7 @@ for ln in open(os.path.join(here, "ab.txt")):
         side = m.group(1)
         continue
     m = re.match(
-        r"(scan|usage|reader step): reads/call=(\d+) other/call=(\d+) bytes/call=(\d+) median_us=(\d+)",
+        r"([a-z -]+): reads/call=(\d+) other/call=(\d+) bytes/call=(\d+) median_us=(\d+)",
         ln,
     )
     if m:
@@ -27,7 +27,7 @@ def ms(v):
 
 
 print("| Reader, per call | Before | After |\n|---|---|---|")
-for r in ("scan", "usage", "reader step"):
+for r in dict.fromkeys(name for name, _ in runs):
     cells = []
     for s in ("before", "after"):
         v = runs[(r, s)]
@@ -40,9 +40,7 @@ for r in ("scan", "usage", "reader step"):
 app = [
     a for a in map(json.loads, open(os.path.join(here, "appab.txt"))) if "build" in a
 ]
-print(
-    "\n| Whole app, 60 s idle (median of 3, range) | Before | After |\n|---|---:|---:|"
-)
+print("\n| Whole app, 60 s idle (median, range) | Before | After |\n|---|---:|---:|")
 for key, name in (
     ("reads", "read operations"),
     ("other", "other operations"),
