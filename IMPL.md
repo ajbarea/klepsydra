@@ -1,11 +1,10 @@
 # IMPL: klepsydra main
 
 ## Branch fix/guard-text (#1034, #1216, PR #1221): harmless text the fleet guard misread
-- **Slice**: of 149 calls marked wrong that main still refuses, 7 now pass: `:`, Python's `t = ..`, a lone `"|"` string, and a git that only looks in a folder held in a name. `docs/fleet-guard.md` says what passes; `test_guard.py` holds it from `# Harmless text and commands` on.
-- **Decided after two reviews**: a rule that needs one more condition goes, instead of getting it. Judged as on main again: Python's own functions, the words of a list, `wslpath`, `bash -n` beside a Python file, a file whose first line names bash, `git apply --check`.
-- **The git call**: two parts. `typed_python`: the heredoc is for certain the text Python runs. `git_looks`: all that may stand in the call is listed, and any other kind of code is refused, a later Python's too (`look_lists`).
-- **Verify**: `make test-guard`; `GUARD_MUTANT_TEXTS_ONLY=1` first, it names a stale mutant in seconds; `test_guard.py --shapes 60 7` for a longer look than the suite's.
-- **Next**: a fresh review until a round is clean, green CI, merge and install by the orchestrator.
+- **Slice**: two misreadings go. Python's `t = ..` in a file a call writes is no tmux (`t_assigned`), and a lone `"|"` or `">"` among code's strings is no piece of a path (`lits` in `check_code`). `test_guard.py` holds both from `# Harmless text and commands` on, beside the twins that stay refused.
+- **Decided after three reviews**: a rule that needs one more condition goes, instead of getting it. Everything else the branch once let through is judged as on main again; the list is in the PR text.
+- **Verify**: `make test-guard`; `GUARD_MUTANT_TEXTS_ONLY=1` first, it names a stale mutant in seconds.
+- **Next**: a fresh review, green CI, merge and install by the orchestrator.
 
 ## Branch feat/streams-compact (#1187): Compact in Streams is one line a stream
 - **Slice**: `SIZES.compact`, `lineSeat`, `emptyParts`, `endWord` and `busyTimes` in `calm.js` (pure, `fleet-calm.test.js`); `seatLines`, `speak`, `saysOf` and `addUnsaid` in `clock.js`; `.says` and `.is-lines` in `clock.css`. The picture AJ approved is the spec; its prototype and script are gone.

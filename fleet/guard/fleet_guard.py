@@ -176,7 +176,7 @@ NO_WRITE = {
     "uptime", "uname", "hostname", "printenv", "expr", "bc", "numfmt", "systemctl", "journalctl",
     "pgrep", "lsof", "ss", "ip", "getent", "locale", "tty", "groups", "md5sum", "cksum", "b2sum",
 }  # fmt: skip
-NO_WRITE |= {"tasklist.exe", "where.exe", "umask", ":"}
+NO_WRITE |= {"tasklist.exe", "where.exe", "umask"}
 # Git subcommands that only read, whatever words xargs adds to them.
 GIT_LOOKS = {"ls-files", "rev-parse", "status", "describe", "ls-tree"}
 # Programs with no option that writes a file or runs a program: whatever words xargs adds.
@@ -1051,9 +1051,8 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
             if langs:
                 ctx.posix = True  # (os.system runs sh)
                 ctx.held = True  # (check_heavy reads what the shell runs, not an interpreter's strings)
-                typed = typed_python(s, ctx) if depth == 0 else None
                 for text in texts:
-                    check_code(text, ctx, here, depth, env_s, langs, text == typed)
+                    check_code(text, ctx, here, depth, env_s, langs)
                     ctx.at, ctx.careful = here, s.careful or here
                 ctx.held, ctx.posix = held, posix
             if not CODE.match(effective_program(words, pi)):
@@ -1412,94 +1411,6 @@ WRITE_MODE = re.compile(
 )
 
 
-# What can make python3 another program, or give git or Python settings the call does not show.
-UNSURE = re.compile(r"GIT_|PATH|PYTHON|BASH_ENV|HOME=|XDG_|environ|putenv|\b(alias|enable|eval|function|hash|source)\b|python3\s*\(|(^|[\s;&|({])\.\s")
-# Characters and lines for which Python may read another text than the one that stands there:
-# a control character, a coding line.
-ODD_TEXT = re.compile(r"[^\n\t\x20-\x7e\xa0-\U0010ffff]|^[ \t]*#.*coding[:=]", re.M)
-
-
-def typed_python(s, ctx):
-    """The heredoc of S where it is for certain the text Python runs, character for character: a
-    plain python3 or python3 -, <<'WORD' its one redirect, and nothing in the whole command that
-    is UNSURE. Else None: the code is judged by its strings alone."""
-    plain = s.words in (["python3"], ["python3", "-"]) and not (s.quoted_words or s.redirs or s.dups)
-    if not plain or s.parent is not None or not s.typed == len(s.bodies) == 1 or len(s.bodies[0]) > 20_000:
-        return None
-    return None if UNSURE.search(ctx.text) or ODD_TEXT.search(s.bodies[0]) else s.bodies[0]
-
-
-# A git argv that only looks: its subcommands, and its options, each spelled in full
-# (git takes --outp for --output, and git grep -O starts a program).
-GIT_LOOK_SUBS = {"log", "show", "diff", "grep", "ls-files", "ls-tree", "rev-parse", "rev-list", "status", "merge-base", "cat-file", "for-each-ref"}
-GIT_LOOK_OPTION = re.compile(
-    r"--|-[EFIPceilnprstwz]+|-U?\d+|--(all|cached|count|git-common-dir|git-dir|is-ancestor|name-only|name-status|no-merges|numstat|oneline|patch|porcelain|short|show-toplevel|stat|verify)"
-    r"|--(abbrev|author|date|diff-filter|format|grep|max-count|path-format|pretty|since|until)=.*", re.S
-)  # fmt: skip
-
-
-def kind(node):
-    return type(node).__name__
-
-
-def look_folder(e):
-    """Whether E is a folder held in a name: NAME or str(NAME)."""
-    if kind(e) == "Call" and kind(e.func) == "Name" and e.func.id == "str" and len(e.args) == 1 and not e.keywords:
-        e = e.args[0]
-    return kind(e) == "Name"
-
-
-def look_word(e):
-    """The word E of an argv: a string, or a string that goes on in a name ("a:" + x, f"a:{x}"),
-    whose rest stands as a NUL. None for every other kind of code."""
-    parts = [e]
-    if kind(e) == "BinOp" and kind(e.op) == "Add":
-        parts = [e.left, e.right]
-    elif kind(e) == "JoinedStr":
-        parts = [x.value if kind(x) == "FormattedValue" and x.format_spec is None else x for x in e.values]
-    first, more = parts[0] if parts else None, parts[1:]
-    if kind(first) != "Constant" or not isinstance(first.value, str) or not first.value or any(kind(x) not in ("Constant", "Name") for x in more):
-        return None
-    return first.value + "\0" * bool(more)
-
-
-def git_looks(call):
-    """Whether CALL is subprocess.run(["git", "-C", FOLDER, SUBCOMMAND, ..]), its folder held in a
-    name, and only looks: each word, option and keyword is one of those listed here."""
-    f = call.func
-    if not (kind(f) == "Attribute" and f.attr == "run" and kind(f.value) == "Name" and f.value.id == "subprocess"):
-        return False
-    if [kind(a) for a in call.args] != ["List"] or any(k.arg not in ("capture_output", "check", "encoding", "errors", "text", "timeout") for k in call.keywords):
-        return False
-    elts = call.args[0].elts
-    words = [look_word(e) for e in elts]
-    return (
-        words[:2] == ["git", "-C"] and len(elts) > 3 and look_folder(elts[2]) and words[3] in GIT_LOOK_SUBS
-        and all(w and (w[0] != "-" or GIT_LOOK_OPTION.fullmatch(w)) for w in words[4:])
-    )  # fmt: skip
-
-
-def without_git_looks(text):
-    """Python code TEXT with [] for the argv of each call that is one of git_looks: by the strings
-    alone, the word behind the folder's name would be the folder. The rest stays as it is."""
-    if not ("subprocess" in text and "-C" in text):
-        return text
-    import ast  # (here: few calls hold Python, and the guard starts anew for each call)
-    import warnings
-
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")  # ("\d" in a string)
-            looks = [n.args[0] for n in ast.walk(ast.parse(text)) if kind(n) == "Call" and git_looks(n)]
-    except (SyntaxError, ValueError, RecursionError, MemoryError):
-        return text
-    raw = text.encode()
-    at = [0, *itertools.accumulate(len(x) for x in raw.splitlines(keepends=True))]  # (a node's column counts bytes)
-    for start, end in sorted(((at[e.lineno - 1] + e.col_offset, at[e.end_lineno - 1] + e.end_col_offset) for e in looks), reverse=True):
-        raw = raw[:start] + b"[]" + raw[end:]
-    return raw.decode()
-
-
 def code_reads_only(text):
     """Whether code TEXT calls nothing but READ_CALLS, and opens no file for
     writing."""
@@ -1640,12 +1551,11 @@ def spawn_args(text):
     return out
 
 
-def check_code(text, ctx, bases, depth=0, env=None, langs=(), typed=False):
+def check_code(text, ctx, bases, depth=0, env=None, langs=()):
     """Another language's code (python3 -c, node -e, a heredoc for them). With a
     process start in it, each string and each list of strings (an argv) is
     read as a shell command, call by call. With a file write in it, a string
-    that is a path is resolved from every folder the code may run in. TYPED: TEXT is
-    for certain what Python runs (typed_python)."""
+    that is a path is resolved from every folder the code may run in."""
     # The code runs where its shell stands (BASES, after the command's cd); a
     # cwd= it passes is where its commands stand, and a chdir to a literal
     # folder moves it there.
@@ -1656,7 +1566,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=(), typed=False):
     if any(not q for q, _ in moves):
         bases.append(UNKNOWN_DIR)  # a chdir to a folder built at run time
     bases = list(dict.fromkeys(bases))
-    text, started = (re.sub(r"""(?<!["'])(["'])\s*(?:[+.~&|^]{1,2})?\s*\1(?=\w)""", "", x) for x in (text, without_git_looks(text) if typed else text))  # "cl"+"aude", "cl"."aude", "cl" "aude"
+    text = re.sub(r"""(?<!["'])(["'])\s*(?:[+.~&|^]{1,2})?\s*\1(?=\w)""", "", text)  # "cl"+"aude", "cl"."aude", "cl" "aude"
     ctx.env_names |= code_env_names(text)
     # The needs-you writer's own functions are no route for an agent's code, and
     # code that names needs-you writes its strings there as lines.
@@ -1720,7 +1630,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=(), typed=False):
             kills = any(x.startswith(("kill-", "respawn-")) for x in named)
             what = "closes or replaces a pane" if kills else "types into a pane"
             ctx.deny("send", f"this code runs a tmux command that {what} on the fleet's tmux server.", *([own_tmux(), message()] if not kills else [CLOSE, own_tmux()] if any(re.match(r"%\d", x) for x in lits) else [own_tmux(), CLOSE]))
-    for args in spawn_args(started):
+    for args in spawn_args(text):
         # A string outside a list is a whole command (os.system, shell=True); and
         # every string of the call in order is one argv: run(["git", "pull"]),
         # system("rm", "-rf", X), spawnSync("rm", ["-rf", X]), execlp, a tuple.

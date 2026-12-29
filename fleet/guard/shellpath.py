@@ -149,7 +149,6 @@ class Seg:
         self.careful = None  # the same, by the careful walk
         self.pattern = False  # a case pattern
         self.piped = False  # in a pipeline or backgrounded: a subshell too
-        self.typed = 0  # how many of its bodies stand as typed: <<'WORD' up to its closing line
         self.herestrings = set()  # the index of each <<< word: the command reads it on stdin
         self.quoted_words = set()  # indexes of words holding a quote or backslash (never a reserved word)
         self.plain_words = set()  # indexes of words holding a $ that is text ('a$b', \$, a lone $)
@@ -185,7 +184,7 @@ class Lexer:
         st = {"seg": Seg(parent, scope), "word": [], "has": False, "redir": None, "groups": []}
         cases = []  # each case open here, outermost first: at a "pattern" or in a "body"
         self.segs.append(st["seg"])
-        pending = []  # heredocs: [delim, strip_tabs, quoted, seg, as_typed]
+        pending = []  # heredocs: [delim, strip_tabs, quoted, seg]
         st["depth"] = 0
 
         def endword():
@@ -195,8 +194,7 @@ class Lexer:
                     op = st["redir"]
                     st["seg"].redirected = True
                     if op in ("<<", "<<-"):
-                        as_typed = s.endswith(f" <<'{w}'", 0, i)
-                        pending.append([w, op == "<<-", st["quoted"], st["seg"], as_typed])
+                        pending.append([w, op == "<<-", st["quoted"], st["seg"]])
                     elif op in (">&", "<&") and FD_WORD.fullmatch(w):
                         st["seg"].dups.append((op, w))  # POSIX 2.7.5, 2.7.6: no file
                     else:
@@ -503,7 +501,7 @@ class Lexer:
 
     def heredocs(self, i, pending):
         s, n = self.s, len(self.s)
-        for delim, strip, quoted, seg, as_typed in pending:
+        for delim, strip, quoted, seg in pending:
             body = []
             while True:
                 if i >= n:
@@ -513,7 +511,6 @@ class Lexer:
                 line = s[i:j]
                 i = j + 1
                 if (line.lstrip("\t") if strip else line) == delim:
-                    seg.typed += as_typed
                     break
                 body.append(line)
             text = "\n".join(body)

@@ -113,11 +113,7 @@ were tried and broken in review (#1145); `test_guard.py` keeps every way that br
 In another language's code (`python3 -c`, `node -e`, a heredoc an interpreter
 reads), the commands a process start runs are read as commands, and
 code that does more than read is checked against the protected paths its
-strings name. One git call is read by Python's parsed tree instead: `subprocess.run(["git", "-C", repo, "log", "--stat"])`,
-whose folder stands in a name. It passes when the subcommand only looks and each option is on a short list, spelled in
-full, in a plain `python3 - <<'E'` heredoc of the call itself. Behind any other option, wrapper or quoting, or in a command
-that sets git's, Python's or the shell's own settings, the text here may not be the text that runs, so the code is judged by
-its strings alone. The needs-you check runs at every level a shell runs.
+strings name. The needs-you check runs at every level a shell runs.
 
 A poll is judged by its loop, not by its words. A `while`, `until` or `watch` that reads
 the same PR each round is refused; a `for`, `select` or `while read` only when it also
