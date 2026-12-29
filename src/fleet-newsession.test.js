@@ -181,6 +181,15 @@ test("the default stands first: your choice, else the last engine you started, e
   const asking = entriesOf(REAL, { agy: { state: "waiting", models: [] } });
   assert.equal(first({ default: null, last: "agy" }, asking), "agy", "one still being asked about keeps its place");
   assert.equal(lineOf(byId(asking, "agy")).args, null, "and Enter there starts nothing");
+  // An account with no reading is known only as the saved choice until the launcher answers.
+  const unread = (prefs, opts = {}) => linesOf(entriesOf([REAL[0]], { engines: null, saved: [prefs.default, prefs.last], ...opts }), prefs);
+  for (const prefs of [{ default: `claude:${RIT}` }, { last: `claude:${RIT}` }]) {
+    const [a, b] = unread(prefs);
+    assert.deepEqual([a.id, a.state, a.args, b.name], [`claude:${RIT}`, "wait", null, "Claude on Personal"], "it stands first, and starts no other");
+  }
+  const failed = unread({ default: `claude:${RIT}` }, { enginesError: "no wsl" });
+  assert.deepEqual([failed[0].id, failed.find((l) => l.id === `claude:${RIT}`).state], [`claude:${PERSONAL}`, "retry"], "when nobody can say, it can be asked for again");
+  assert.equal(unread({ default: `claude:${RIT}` }, { engines: { ...ENGINES, claude: [PERSONAL] } }).some((l) => l.id === `claude:${RIT}`), false, "gone from here, it is not listed");
 });
 
 test("then what can start, then what is out, then what is not set up, each in the gauge's order", () => {

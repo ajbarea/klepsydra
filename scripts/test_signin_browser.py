@@ -313,6 +313,18 @@ def the_list_leads_to_a_sign_in(wall):
     wall.check(got == [2, 1], "signed in while agy lists its models: that one ask is enough, so a second that fails cannot take them away", got)
     page.close()
 
+    # Asked again after a sign-in, the open list says so, never the last failure with its Try again.
+    page = wall_suite.open_app(wall, init=wall_suite.SETTINGS_ANSWERS + init(book(rows(agy={"state": "out"}))) + f"window.__engines = {{ claude: {json.dumps([HOME])}, agy: true, copilot: true }}; window.__agyError = 'agy models did not answer.';")
+    page.wait_for_function("!document.getElementById('new-session').hasAttribute('aria-disabled')")
+    page.wait_for_timeout(200)
+    page.click("#new-session")
+    page.evaluate("() => { window.__answers.agy_models = () => new Promise(() => {}); }")
+    tell(page, book())
+    page.wait_for_timeout(200)
+    got = page.evaluate(line, "agy")
+    wall.check(got == ["wait", "Asking Antigravity for its models…", ""], "asked again after a sign-in, the line says it is being asked", got)
+    page.close()
+
     # An account with no reading yet has its sign-in button in a row of another id.
     unread = [r for r in accounts_suite.usage() if r["account"] != HOME]
     page = wall_suite.open_app(wall, init=wall_suite.SETTINGS_ANSWERS + init(book(rows(home={"state": "expired"}))) + here_all + f"window.__usage = {json.dumps(unread)};")

@@ -1726,7 +1726,7 @@ pub async fn engines_status(app: tauri::AppHandle) -> Result<Engines, String> {
     .map_err(|e| format!("Could not ask which engines are here: {e}"))?
 }
 
-/// agy's models, asked of the launcher once and kept for the app's run: the
+/// agy's models, asked of the launcher once and kept for the app's run:
 /// Settings offers them for a new session.
 #[derive(Default)]
 pub struct AgyModels(Mutex<Option<Vec<AgyModel>>>);

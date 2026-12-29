@@ -400,8 +400,16 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
     document.addEventListener("pointerdown", light, true); // the window's scrollbar is outside the page's container
   }
 
-  // A row's own control: a button beside its switch is something else.
-  const focusControl = (e, part) => ((part ? e.el.querySelector(part) : null) ?? e.ctrl.querySelector("[role='switch']") ?? e.ctrl.querySelector("[tabindex='0'], input:enabled, select, button:not([tabindex='-1'])"))?.focus();
+  /** Focus row `e`'s `part` where it has that, else its own control (a button beside its switch is something else), else, with nothing to set there now, the row, so a screen reader reads what it says. */
+  function focusControl(e, part) {
+    const at = (part ? e.el.querySelector(part) : null) ?? e.ctrl.querySelector("[role='switch']") ?? e.ctrl.querySelector("[tabindex='0'], input:enabled, select, button:not([tabindex='-1'])");
+    at?.focus();
+    if (at && at === document.activeElement) return;
+    const { id } = e.row;
+    for (const [name, value] of [["role", "group"], ["aria-labelledby", `label-${id}`], ["aria-describedby", `desc-${id} note-${id}`]]) e.el.setAttribute(name, value);
+    e.el.tabIndex = -1;
+    e.el.focus({ preventScroll: true });
+  }
 
   /**
    * Row `e`'s last change was refused, in `text`; "" once it no longer is. The
@@ -805,12 +813,6 @@ export function mountSettings({ container, invoke, inApp = true, bindings: given
       clearSearch();
       e.el.scrollIntoView({ block: "center" });
       focusControl(e, part);
-      if (!e.el.contains(document.activeElement)) {
-        // Nothing to set here now: the row itself takes the focus, and a screen reader reads what it says.
-        for (const [name, value] of [["role", "group"], ["aria-labelledby", `label-${id}`], ["aria-describedby", `desc-${id} note-${id}`]]) e.el.setAttribute(name, value);
-        e.el.tabIndex = -1;
-        e.el.focus({ preventScroll: true });
-      }
       clicked = { id: e.row.section, y: scrollY };
       markReading();
       e.el.classList.add("found");

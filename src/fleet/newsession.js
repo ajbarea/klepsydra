@@ -139,15 +139,17 @@ export function agyGroups(models, agyRows, nowMs = Date.now()) {
 }
 
 /**
- * Every engine + New session can start, one entry per Claude account.
+ * Every engine the + can start, one entry per Claude account.
  *
  * `rows`: toRows over read_usage. `engines`: the launcher's list
  * ({ claude: [account ids], agy, copilot }) or null before it answers;
  * `enginesError` why it did not.
  * `agy`: { state: "ok" | "missing" | "signedout" | "error" | "waiting",
  * models, error }. `signins`: the rows of the last sign-in check (signin.rs).
+ * `saved`: the ids the list may start with; an account among them that has no
+ * reading is listed before the launcher answers, so no other stands in for it.
  */
-export function buildEntries({ rows = [], engines = null, enginesError = null, agy = { state: "waiting", models: [] }, signins = [], nowMs = Date.now() } = {}) {
+export function buildEntries({ rows = [], engines = null, enginesError = null, agy = { state: "waiting", models: [] }, signins = [], saved = [], nowMs = Date.now() } = {}) {
   const byHarness = (h) => rows.filter((r) => r.harness === h);
   const entries = [];
   // What the last check says of a login that is over; null while one of `its` still stands, or none is known to be over.
@@ -161,7 +163,9 @@ export function buildEntries({ rows = [], engines = null, enginesError = null, a
   const claudeRows = byHarness("claude");
   const accounts = new Map();
   for (const r of claudeRows) if (!accounts.has(r.account)) accounts.set(r.account, r.accountLabel ?? null);
-  for (const id of engines?.claude ?? []) if (!accounts.has(id)) accounts.set(id, null);
+  const logins = engines?.claude ?? saved.filter((id) => id?.startsWith("claude:")).map((id) => id.slice("claude:".length));
+  for (const id of logins) if (!accounts.has(id)) accounts.set(id, null);
+  const asking = "Checking which accounts are here…";
   // With more than one, each line has a name of its own: the short form of its label, the whole label where another's
   // short form is the same, its folder before its first reading, and the meter's number where even that is shared.
   const multi = accounts.size > 1;
@@ -188,6 +192,9 @@ export function buildEntries({ rows = [], engines = null, enginesError = null, a
       room: limitingRoom(mine, nowMs),
       installed: true,
       signedOut: here ? over((r) => r.tool === "claude" && r.account === account) : "Not signed in",
+      // Known only as a saved choice: whether it is still here, the launcher's list says.
+      failed: engines || mine.length ? null : enginesError,
+      waiting: engines || mine.length || enginesError ? null : asking,
       models: claudeModels(),
     });
   }
@@ -195,7 +202,7 @@ export function buildEntries({ rows = [], engines = null, enginesError = null, a
     entries.push({
       id: "claude", engine: "claude", account: null, name: "Claude",
       accountLabel: "Claude Code's own account", room: null, installed: true, signedOut: null,
-      waiting: !engines && !enginesError ? "Checking which accounts are here…" : null,
+      waiting: !engines && !enginesError ? asking : null,
       models: [], // the launch takes a model only with an account
     });
   }

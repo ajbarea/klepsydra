@@ -9190,6 +9190,24 @@ def new_session_list(wall):
                "while a launch runs the + stays off", starts(page))
     page.close()
 
+    # The default is an account with no reading: it stands first while the launcher is asked, and Enter starts no other.
+    one = [r for r in readings() if r["account"] != RIT]
+    page = open_app(wall, init=(f"window.__engines = {json.dumps(ENGINES)}; window.__agy = {json.dumps(AGY)}; window.__usage = {json.dumps(one)}; window.__nsprefs = {json.dumps({'default': f'claude:{RIT}', 'last': None})};"
+                                "window.__enginesHold = new Promise((r) => (window.__enginesCome = r));"))
+    page.wait_for_function("!document.getElementById('new-session').hasAttribute('aria-disabled')")
+    page.wait_for_timeout(200)
+    page.click("#new-session")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(100)
+    early, sent = [r[:3] for r in page.evaluate(NEW_LINES)][:2], starts(page)
+    page.evaluate("window.__enginesCome()")
+    page.wait_for_function("document.querySelector('#new-menu [role=menuitem]').dataset.state === 'go'")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(100)
+    wall.check(early[0] == ["wait", "Claude", "Checking which accounts are here…"] and early[1][:2] == ["go", "Claude on Personal"] and sent == [] and starts(page) == [["launch_session", {"engine": "claude", "account": RIT}]],
+               "a default account with no reading waits in its place, then Enter starts that one", [early, sent, starts(page)])
+    page.close()
+
     # Opened before anything of Claude's is known: the first account takes the waiting line's place, the rest come last.
     page = open_app(wall, init=(f"window.__engines = {json.dumps(ENGINES)}; window.__answers = {{ agy_models: () => new Promise(() => {{}}) }}; window.__enginesHold = new Promise((r) => (window.__enginesCome = r));"))
     page.wait_for_function("!document.getElementById('new-session').hasAttribute('aria-disabled')")
@@ -9347,6 +9365,15 @@ def engine_rows(wall):
     page = open_settings(wall, init=init({"default": None, "last": None, "choices": {"agy": {"model": "gemini-carbon-low"}, f"claude:{RIT}": {"model": "fable", "effort": "xhigh"}}}))
     got = [[p[1] for p in page.evaluate(lists, r)] for r in ("#row-engine-agy", rit)]
     wall.check(got == [["gemini-carbon-*", "low"], ["fable", "xhigh"]], "what was saved is shown", got)
+    page.close()
+
+    # A row whose Reset leaves nothing to set takes the focus itself.
+    page = open_settings(wall, init=init({"default": None, "last": None, "choices": {"agy": {"model": "gemini-carbon-low", "effort": None}}}) + " window.__agy = null; window.__agyError = 'agy models did not answer.';")
+    page.wait_for_function("document.querySelector('#note-engine-agy').textContent.includes('did not answer')")
+    page.focus("#row-engine-agy .row-reset")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(200)
+    wall.check(saved() == [{"id": "agy", "model": None, "effort": None}] and page.evaluate("document.activeElement.id") == "row-engine-agy", "Reset on a row with no lists keeps the focus in the row", [saved(), page.evaluate("document.activeElement.id")])
     page.close()
 
     # Antigravity has not listed its models: its saved one is still named by the whole page's reset, cleared, and brought back.

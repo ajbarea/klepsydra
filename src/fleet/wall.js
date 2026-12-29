@@ -144,7 +144,7 @@ const ns = {
   ready: !inTauri, // the saved default can be judged: prefs, engines and (when it names agy) agy answered
 };
 
-const nsEntries = () => buildEntries({ rows: ns.rows, engines: ns.engines, enginesError: ns.enginesError, agy: ns.agy, signins: ns.signins ?? [], nowMs: Date.now() });
+const nsEntries = () => buildEntries({ rows: ns.rows, engines: ns.engines, enginesError: ns.enginesError, agy: ns.agy, signins: ns.signins ?? [], saved: [ns.prefs.default, ns.prefs.last], nowMs: Date.now() });
 
 async function startSession(args) {
   setOff(startButton, true);
@@ -185,7 +185,7 @@ const newList = createMenuButton({
   pick(item, close) {
     const line = newLines.get(item.dataset.key);
     if (line.state === "retry") {
-      (line.engine === "copilot" ? readEngines() : readAgy()).then(paintNewSession);
+      (line.engine === "agy" ? readAgy() : readEngines()).then(paintNewSession);
       paintNewSession(); // "Asking…", in its place
       return;
     }
@@ -309,7 +309,10 @@ async function takeSignins(rows) {
   // One on its way is waited for: a second would throw its models away.
   const agy = async () => {
     await agyAsked;
-    if (ns.agy.state !== "ok") await readAgy();
+    if (ns.agy.state === "ok") return;
+    const again = readAgy();
+    paintNewSession(); // "Asking…", never the last failure with its Try again
+    await again;
   };
   await Promise.all([readEngines(), agyIn ? agy() : null]);
   paintNewSession();
