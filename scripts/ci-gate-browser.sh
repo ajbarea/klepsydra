@@ -46,8 +46,11 @@ reached() {
 # network in there. A runner's network holds still, and a kernel that allows no such network keeps this one.
 net=()
 own_network() {
-  if [[ -n ${CI:-} ]] || ! unshare -rn ip link set lo up 2>/dev/null; then return 0; fi
-  py -c "import playwright" >/dev/null 2>&1 || return 0
+  [[ -z ${CI:-} ]] || return 0
+  if ! unshare -rn ip link set lo up 2>/dev/null || ! py -c "import playwright" >/dev/null 2>&1; then
+    echo "ci-gate-browser: no network of its own here, so a change of this PC's links can drop a page's files" >&2
+    return 0
+  fi
   # shellcheck disable=SC2016 # the inner shell's own $@
   net=(env UV_OFFLINE=1 unshare -rn bash -c 'ip link set lo up && exec "$@"' own-network)
 }

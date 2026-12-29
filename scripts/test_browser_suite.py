@@ -326,6 +326,13 @@ esac
                 self.assertEqual([r[0] for r in ran], ["3/16", "4/16"], p.stdout)
                 for _, offline, links in ran:
                     self.assertEqual((offline, links.split() == ["lo"]), ("1", True) if alone else ("0", len(socket.if_nameindex()) == 1))
+                self.assertEqual("no network of its own" in p.stderr, not alone and "CI" not in extra, p.stderr)
+                # The whole run: the phone suite may build its server, which can need the internet.
+                (pathlib.Path(tmp) / "changed").write_text("src/wall.html\n")
+                p = subprocess.run(["bash", str(HERE / "ci-gate-browser.sh")], capture_output=True, text=True,
+                                   env={**env, **extra, "PATH": f"{tmp}:{env['PATH']}", "CI_GATE_CHANGED_FILE": f"{tmp}/changed"})
+                own = "1" if alone else "0"
+                self.assertEqual(re.findall(r"^part scripts/test_(\w+)_browser.py offline (\d)", p.stdout, re.M), [("wall", own), ("rooms", own), ("phone", "0")], p.stdout + p.stderr)
 
     def test_an_unknown_suite_is_refused(self):
         for name in ("wal", "wall", "walls 1/2", "rooms", "rooms 9/2", "accounts", "--part"):
