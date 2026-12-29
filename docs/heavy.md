@@ -137,6 +137,9 @@ shorter than the command's longest run plus its usual wait, and names
   then KILL after `FLEET_HEAVY_KILL_S`. Ctrl-C or a stopped tool call reaches
   the group as TERM, and if heavy.sh itself is killed, the parent-death signal
   stops the run.
+- The command has no terminal of its own, so changing the terminal's modes cannot
+  freeze the run. An input that is a terminal is empty for it, `PAGER` and
+  `GIT_PAGER` are `cat` when its output is one, and a prompt at `/dev/tty` is an error.
 
 ## Settings
 
