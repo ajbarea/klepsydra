@@ -283,14 +283,6 @@ def main():
         save(page.locator("#ledger").screenshot(), "ledger")
         page.close()
 
-        # The Needs you room: blocked sessions, then the to-do file's sections.
-        page = wall(browser, port, 1920, 1000, "demo=8", "comfortable")
-        page.keyboard.press("n")
-        page.wait_for_selector("#needs-room .ny-row")
-        page.wait_for_timeout(SETTLE_MS)
-        save(page.locator("#needs").screenshot(), "needs-you")
-        page.close()
-
         save(today(browser, port), "today")
         save(settings(browser, port), "settings")
 
