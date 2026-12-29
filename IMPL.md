@@ -20,7 +20,8 @@
 - **Verify**: `make test-accounts`, `bash hooks/test_orchestrator.sh`, `make test-fleet FLEET_SHARD=brief`.
 - **Reviewed**: r1 (fresh Opus, 49e47db0): 5 Should-fix (a future reading counted as fresh, the probe's reason was unfiltered and asked again on every failure, an unreadable Claude reading was full room, a missing Duet file was silent), 5 nits; all fixed. r2 (fresh Opus, 51b4eb3b): 5 Should-fix (agy and Claude readings from the future, a stale daily reset, a limit past its stated end and an unwritable state folder asked on every run, a held lock hid the spend), 6 nits; fixed but for two that hide nothing today: the handoff shows 8 rooms and there are 7; with `ant auth status` hung the text names only that.
   r3 (fresh Opus, e5be8fa6): 1 Should-fix (agy's reading drops its five hours once the week is spent, so an idle agy stayed unknown after the reset), 4 nits; fixed but for one: a window whose reset is null or past reads as full (`room_resets_vars` in `lib.sh`, shared with the launcher; none of 98 real readings has that shape).
-- **Next**: a clean review round, then a PR once the guard's is merged.
+  r4 (fresh Opus, ebf5f375): clean, 3 nits, left and listed in the PR.
+- **Next**: green CI, then the orchestrator merges and installs.
 
 ## Branch free-pools-guard (#781, first of two): the orchestrator's subagents write no code, and free engines go first
 - **Slice**: `fleet/orch_guard.py` (the rules), called by `hooks/klepsydra-orchestrator.sh`; `fleet/route.sh` (`fleet route KIND`, local readings only); two PreToolUse entries and a SubagentStart one in `fleet/install.sh`.
