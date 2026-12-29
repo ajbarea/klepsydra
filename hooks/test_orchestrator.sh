@@ -115,6 +115,7 @@ git -C "$repo" worktree add -q --detach "$repo/.claude/worktrees/rev"
 git -C "$repo" worktree add -q -b other "$scratch/onbranch"
 git init -q -b main "$scratch/toy" && git -C "$scratch/toy" commit -q --allow-empty -m base
 git init -q -b main "$scratch/clone" && git -C "$scratch/clone" remote add origin https://github.com/o/r.git
+git init -q --bare "$scratch/bare.git"
 git init -q -b main "$scratch/local" && git -C "$scratch/local" remote add origin "$repo"
 fix=$repo/.claude/worktrees/fix rev=$repo/.claude/worktrees/rev
 route() { # JSON: what the stand-in for fleet route answers
@@ -152,6 +153,9 @@ ev Edit "$(file "$fix/new/dir/a.py")"; check "in a folder not made yet too" "$GO
 ev Write "$(file "$work/home/notes/a.md")"; check "a report in no repo is no code" "$GOT" pass
 ln -s "$repo/a.py" "$work/home/notes/link.py"
 ev Write "$(file "$work/home/notes/link.py")"; check "but a link there to a repo's file is that file" "$GOT" deny
+git init -q "$work/briefing"
+FLEET_BRIEFING=$work/briefing ev Write "$(file "$work/briefing/review/a.md")"; check "a report in the briefing folder is no code" "$GOT" pass
+FLEET_BRIEFING=$work/briefing ev Bash "$(sh "git -C $work/briefing commit -m x")"; check "a commit there is refused" "$GOT" deny
 TYPE=techne:seele-seat ev Write "$(file "$repo/runs/vote.md")"; check "a skill's own agent writes where its skill says" "$GOT" pass
 TYPE=heuresis:judge ev Bash "$(sh "git -C $fix commit -m x")"; check "but does not commit" "$GOT" deny
 mkdir -p "$repo/.git/modules/sub" "$fix/sub"; echo "gitdir: $repo/.git/modules/sub" >"$fix/sub/.git"; echo 0000 >"$repo/.git/modules/sub/HEAD"
@@ -175,6 +179,8 @@ ev Edit "$(file "$repo/a.py")"; check "a detached main checkout is no review wor
 git -C "$repo" checkout -q main
 mkdir "$repo/.git/worktrees/rev/rebase-merge"; echo "detached HEAD" >"$repo/.git/worktrees/rev/rebase-merge/head-name"
 ev Bash "$(sh "git rebase --continue")" ag1 "$ORCH" "$rev"; check "a reviewer may rebase a detached one" "$GOT" pass
+rm "$repo/.git/worktrees/rev/rebase-merge/head-name"
+ev Edit "$(file "$rev/a.py")"; check "one whose rebase names no branch is held by one" "$GOT" deny
 echo refs/heads/fix >"$repo/.git/worktrees/rev/rebase-merge/head-name"
 ev Edit "$(file "$rev/a.py")"; check "nor is a worktree in the middle of a branch's rebase" "$GOT" deny
 rm -rf -- "${repo:?}/.git/worktrees/rev/rebase-merge"
@@ -210,6 +216,10 @@ for c in "merge --no-edit origin/main" "rebase origin/main" "cherry-pick abc" "r
 done
 pass_sh "git merge --no-edit origin/main" "$rev"
 pass_sh "git merge --abort" "$fix"
+pass_sh "git push -n origin fix" "$fix"
+pass_sh "T=\$(mktemp -d); mkdir \$T/r; cd \$T/r; git init -q a; cd a; git commit -qm x" "$fix"
+deny_sh "git push github.com:o/r.git HEAD:x" "$scratch/toy"
+deny_sh "git -C $scratch/bare.git push --mirror $repo"
 pass_sh "git pull --ff-only" "$fix"
 pass_sh "git merge-base origin/main HEAD" "$fix"
 pass_sh "git commit --dry-run" "$fix"
@@ -282,10 +292,12 @@ check "on record too" "$(jq -r 'select(.event == "fleet.orch_guard.unread") | .t
 ev Edit "$(file "$fix/a.py")" ag1 "$ORCH" /nowhere; check "a call's folder that is gone changes nothing for a full path" "$GOT" deny
 
 start() { # SESSION: what a subagent of SESSION is told at its start
-  jq -cn --arg s "$1" '{session_id: $s, hook_event_name: "SubagentStart", agent_id: "ag1", agent_type: "general-purpose"}' |
+  jq -cn --arg s "$1" '{session_id: $s, hook_event_name: "SubagentStart", agent_id: "ag1", agent_type: $ty}' --arg ty "${2:-general-purpose}" |
     bash "$hook" | jq -r '.hookSpecificOutput.additionalContext // empty'
 }
 check "his subagent is told at its start" "$([[ $(start "$ORCH") == *"worktree add --detach"* ]] && echo told)" told
+check "with where a report may go" "$([[ $(start "$ORCH") == *"a report"* ]] && echo told)" told
+check "a plugin's own agent is told nothing: its skill says where it writes" "$(start "$ORCH" techne:seele-seat)" ""
 check "a worker's is not" "$(start "$OTHER")" ""
 
 echo

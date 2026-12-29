@@ -4,9 +4,10 @@ hooks/klepsydra-orchestrator.sh runs it on a PreToolUse event of the orchestrato
 session, never on a worker's. A subagent of his reviews, or looks something up; code is
 written by a worker or a free engine, which count toward the worker cap and show in Streams.
 
-  a subagent's Edit or Write   refused in a repo, but for one in scratch or a review worktree
+  a subagent's Edit or Write   refused in a repo, but for one in scratch, a review worktree
+                               or the briefing folder, where reports go
   a subagent's git commit      refused, but in a repo of its own in scratch or a review worktree;
-                               so is what else moves a branch (merge, rebase, cherry-pick, ...)
+                               so is what else puts commits on a branch (MOVES)
   a subagent's git push        refused, but from a repo of its own in scratch to another there
   his Agent call               refused when it starts a subagent that writes code; any other but a
                                review is refused while `fleet route` names a free engine with room,
@@ -52,9 +53,9 @@ AUTHOR = re.compile(VERB + r"|\A\W*you (build|write (code|one pull request))\b|\
 REVIEWER = re.compile(r"\A.{0,80}\b(review(er)?|verify pass|auditor)\b", re.I | re.S)  # how a review's prompt opens
 READ_ONLY = re.compile(r"\bread[- ]only\b", re.I)
 NOT_FREE = re.compile(r"^[ \t>*-]*not free:[ \t]*(\S.*)$", re.I | re.M)
-NETWORK = re.compile(r"^(https?|ssh|git)://|^[\w.-]+@[\w.-]+:")
+NETWORK = re.compile(r"^(?!file:)[^/]+:")  # a URL, or HOST:PATH as git reads it: a colon before any slash
 
-# What moves a branch, and the flags with which it does not.
+# What puts commits on a branch, and the flags with which it does not.
 MOVES = {"commit", "merge", "rebase", "cherry-pick", "revert", "am", "pull"}
 HARMLESS = {"--abort", "--quit", "--ff-only", "--dry-run", "--help", "-h"}
 PUSH_VALUES = {"-o", "--push-option", "--receive-pack", "--exec"}  # each takes the next word
@@ -102,6 +103,8 @@ def repo_of(path):
             except OSError:  # a submodule: a repo of its own
                 return git, git
             return git, os.path.realpath(os.path.join(git, common))
+        if os.path.isfile(os.path.join(d, "HEAD")) and os.path.isdir(os.path.join(d, "objects")):  # a bare repo
+            return d, d
         if d == "/":
             return None
         d = os.path.dirname(d)
@@ -113,14 +116,25 @@ def review_tree(repo):
     if git == common:
         return False
     for x in ("rebase-merge", "rebase-apply"):
-        if os.path.exists(f"{git}/{x}") and Path(git, x, "head-name").read_text(encoding="utf-8").strip() != "detached HEAD":
+        if os.path.exists(f"{git}/{x}"):
+            try:
+                if Path(git, x, "head-name").read_text(encoding="utf-8").strip() == "detached HEAD":
+                    continue
+            except OSError:  # a stopped git am names none
+                pass
             return False
     return not Path(git, "HEAD").read_text(encoding="utf-8").startswith("ref:")
 
 
+def briefing():
+    """The briefing folder, as fleet/lib.sh names it: a repo, but of reports and notes."""
+    named = os.environ.get("FLEET_BRIEFING")
+    return [os.path.realpath(d) for d in ([named] if named else ["/mnt/c/Users/ajbar/fleet-briefing", os.path.expanduser("~/fleet-briefing")])]
+
+
 def may_write(path, roots):
     path = os.path.realpath(path)
-    if within(path, roots):
+    if within(path, roots + briefing()):
         return True
     repo = repo_of(os.path.dirname(path))
     return repo is None or review_tree(repo)  # in no repo: a report, a note, a skill's answer
@@ -186,15 +200,14 @@ def git_writes(command, cwd, home, depth=0):
 
 def git_refusal(command, cwd, roots):
     """(subcommand, folder) of the first git call COMMAND may not run, or None."""
-    import shellpath as sp
-
     for sub, args, folders in git_writes(command, cwd, os.path.expanduser("~")):
         if HARMLESS & set(args) or (sub == "push" and "-n" in args):  # (commit -n skips the hooks)
             continue
         # After `test -d X && cd X; git commit` the reader gives both folders, the last the one where every
         # cd worked: the one meant. One the command alone does not tell ($1, $(...)) is no evidence.
-        folder = folders[-1] if folders else sp.UNKNOWN_DIR
-        if folder.startswith(sp.UNKNOWN_DIR) or "$" in folder or "\x01" in folder:
+        folder = folders[-1] if folders else ""
+        # Nor is one that is not there: the reader made it up from a cd it could not follow.
+        if not os.path.isdir(folder):
             continue
         if refused(sub, folder, args, roots):
             return sub, folder

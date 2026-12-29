@@ -107,7 +107,8 @@ case $event in
       '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
     ;;
   SubagentStart)
-    jq -cn --arg c "You are a subagent of the fleet's orchestrator: you review or look something up, and write no code (klepsydra#781). Edits, commits and pushes are refused but in your scratch folder and in a review worktree of your own with no branch: git -C REPO worktree add --detach SCRATCH/rev-NAME origin/BRANCH. If the task is to change code, say so in your report instead of starting: a worker does it." \
+    [[ $(jq -r '.agent_type // empty' <<<"$input" 2>/dev/null) != *:* ]] || exit 0 # a plugin's agent writes where its skill says
+    jq -cn --arg c "You are a subagent of the fleet's orchestrator: you review or look something up, and write no code (klepsydra#781). Write a report in your scratch folder, the briefing folder or any folder in no repo. In a repo, edits, commits and pushes are refused but in a review worktree of your own with no branch: git -C REPO worktree add --detach SCRATCH/rev-NAME origin/BRANCH. If the task is to change code, say so in your report instead of starting: a worker does it." \
       '{hookSpecificOutput: {hookEventName: "SubagentStart", additionalContext: $c}}'
     ;;
   PreCompact)
