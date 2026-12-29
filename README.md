@@ -143,7 +143,7 @@ Each account publishes to its own file, so terminals on different logins never
 overwrite each other, and the overlay shows each account on its own chip:
 
 <p align="center">
-  <img src="assets/two-accounts.png" alt="Three rows: Personal session 57% used, Personal week 27% used and Team session 12% used, each with its reset time" width="428">
+  <img src="assets/two-accounts.png" alt="The gauge with a line per account: Google AI Pro 7% of its session and 4% of its week, Copilot with no reading yet, Claude Personal 57% and 27%, Claude Team 12% of its session, each with the time to its reset" width="640">
 </p>
 
 A separate config dir is a separate *everything* though: settings,
@@ -539,7 +539,7 @@ itself alone; the tray's puts keryx back to **Orchestrator only**.
 [Watch it for 16 seconds](assets/settings.mp4).
 
 <p align="center">
-  <img src="assets/settings.png" alt="The Settings page at 1920 px: the palette, density and Needs you layout, and beside them a small desktop showing Hephaestus, Athena and a list of agents" width="800">
+  <img src="assets/settings.png" alt="The Settings page at 1920 px: the palette, the density of the cards and of the Timeline, and the Needs you layout, and beside them a small desktop showing Hephaestus, Athena and a list of agents" width="800">
 </p>
 
 Press `/` to search by name, description, choice or an everyday word (`audio` finds
@@ -603,7 +603,7 @@ accounts. Off, the gauge stacks them: a line per account with every
 window's percent and countdown.
 
 <p align="center">
-  <img src="assets/compact-taskbar.png" alt="The compact gauge at taskbar height: rings for 57% of the personal session with 7m to reset, 27% of the personal week with 6d 6h, 12% of the team session with 2h 29m, then sixteen session portraits with status badges" width="720">
+  <img src="assets/compact-taskbar.png" alt="The compact gauge at taskbar height, a chip per account: Google AI Pro 7% with 1h 51m to reset, Copilot with no reading yet, Personal 57% with 7m, Team 12% with 2h 29m, each chip with the portraits of its sessions and their status badges" width="720">
 </p>
 
 Each layout keeps its own size from the handle, since compact is sized to the
@@ -675,7 +675,7 @@ is revealed.
 ## The fleet strip
 
 <p align="center">
-  <img src="assets/fleet-strip.png" alt="The gauge's three account rows (57%, 27% and 12% used, each with its reset time), and beside them sixteen session portraits, each with a badge for its status" width="760">
+  <img src="assets/fleet-strip.png" alt="The gauge's line per account (Google AI Pro, Copilot, Claude Personal and Claude Team, each with its use and time to reset), and at the end of each line the portraits of its sessions, sixteen in all, each with a badge for its status" width="760">
 </p>
 
 With several Claude Code sessions open, klepsydra shows a portrait for each
@@ -1396,7 +1396,7 @@ mark in `src-tauri/icons/`.
 ### The ledger
 
 <p align="center">
-  <img src="assets/ledger.png" alt="The Ledger docked beside the wall, its title, one plain line and Close at the top: totals for today (tokens, input, output, cache, lines, commits, pull requests, active time), tokens by character as bars, and tokens by model with the list-price estimate" width="420">
+  <img src="assets/ledger.png" alt="The Ledger docked beside the wall, its title, one plain line and Close at the top: totals for today (tokens, input, output, cache, lines, commits, pull requests, active time), tokens by character as bars, and the start of tokens by model" width="420">
 </p>
 
 With the `env` block above, every Claude Code session sends its
