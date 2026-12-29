@@ -257,8 +257,8 @@ def judge_agent(call, given):
         return None
     engine = str(answer["pick"])
     return "free-engine", (
-        f'"{title}" would spend Claude usage while {engine} has room, and free engines go first. Write the task to a file and run '
-        f"`fleet delegate --engine {engine.lower()} --kind research TASK-FILE` (or --kind draft). {rooms(answer)} "
+        f'"{title}" would spend Claude usage while {engine} has room, and free engines go first. '
+        f"Hand it over with: {answer.get('how')}. {rooms(answer)} "
         f'If {engine} cannot do it, add a line "Not free: WHY" to the prompt. A review starts its description with "Review".'
     )
 

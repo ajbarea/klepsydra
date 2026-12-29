@@ -255,7 +255,7 @@ accounts() {
 # says so. Copilot's room is its copilot record's alone (fleet accounts: a
 # refusal, its allowance or GitHub's quota API), never a reading's (#849), and is
 # no room when spent or unknown: a lane nobody can read is no lane to route work
-# to. The API credit, whose room is never known, is left out.
+# to. The API credit and Duet's are left out: nothing here starts work on either.
 # shellcheck disable=SC2016 # jq's own $vars
 ENGINES_JQ='
 def name: if .source == "claude" then .label

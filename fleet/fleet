@@ -20,7 +20,7 @@
 #   fleet accounts [--json]  every allowance: each config folder's account and room (* where
 #                         a new worker starts; workers prefer the first, Heph the last), agy,
 #                         Copilot's AI credits and the API credit's spend per workspace cap
-#   fleet route KIND [--json]  the first pool with room for research, draft, review, ci or code, free
+#   fleet route KIND [--jobs N] [--json]  the first pool with room for research, draft, review, ci or code, free
 #                         engines first, and every pool's room, from this machine's readings alone (#781)
 #   fleet accounts sync   make the second config folder behave like ~/.claude
 #   fleet recover         relaunch every agent whose session is gone, and Heph (fresh when none is on record)
