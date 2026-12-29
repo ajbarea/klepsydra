@@ -118,16 +118,15 @@ def review_tree(repo):
     for x in ("rebase-merge", "rebase-apply"):
         if os.path.exists(f"{git}/{x}"):
             try:
-                if Path(git, x, "head-name").read_text(encoding="utf-8").strip() == "detached HEAD":
-                    continue
-            except OSError:  # a stopped git am names none
-                pass
-            return False
+                if Path(git, x, "head-name").read_text(encoding="utf-8").strip() != "detached HEAD":
+                    return False
+            except OSError:  # a stopped git am names none, and leaves HEAD on its branch
+                continue
     return not Path(git, "HEAD").read_text(encoding="utf-8").startswith("ref:")
 
 
 def briefing():
-    """The briefing folder, as fleet/lib.sh names it: a repo, but of reports and notes."""
+    """The briefing folder, a repo of reports and notes: FLEET_BRIEFING, else where fleet/lib.sh looks by default."""
     named = os.environ.get("FLEET_BRIEFING")
     return [os.path.realpath(d) for d in ([named] if named else ["/mnt/c/Users/ajbar/fleet-briefing", os.path.expanduser("~/fleet-briefing")])]
 

@@ -93,7 +93,9 @@ names the way that works and the rooms at that moment.
 
 It stops a habit, not an evasion. What goes through: a script that commits, a file
 written from the shell, a folder named only at run time (a loop's variable too), a
-branch or worktree made in the same command, `git reset`, and `gh pr merge`. Each
+branch or worktree made in the same command, a push whose target is a variable or
+`--repo=`, `git reset`, `gh pr merge`, and git started as `bash -c '...'` or by its
+path, for which Claude Code does not run the hook. Each
 subagent is told the rule at its start, and its commit and push are where code would
 leave. A check that
 fails, hangs or cannot read its input lets the call through and logs

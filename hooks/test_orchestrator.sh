@@ -180,7 +180,10 @@ git -C "$repo" checkout -q main
 mkdir "$repo/.git/worktrees/rev/rebase-merge"; echo "detached HEAD" >"$repo/.git/worktrees/rev/rebase-merge/head-name"
 ev Bash "$(sh "git rebase --continue")" ag1 "$ORCH" "$rev"; check "a reviewer may rebase a detached one" "$GOT" pass
 rm "$repo/.git/worktrees/rev/rebase-merge/head-name"
-ev Edit "$(file "$rev/a.py")"; check "one whose rebase names no branch is held by one" "$GOT" deny
+ev Edit "$(file "$rev/a.py")"; check "a stopped git am, which names no branch, holds none" "$GOT" pass
+mkdir "$repo/.git/worktrees/fix/rebase-apply"
+ev Edit "$(file "$fix/a.py")"; check "one on a branch is still on it" "$GOT" deny
+rmdir "$repo/.git/worktrees/fix/rebase-apply"
 echo refs/heads/fix >"$repo/.git/worktrees/rev/rebase-merge/head-name"
 ev Edit "$(file "$rev/a.py")"; check "nor is a worktree in the middle of a branch's rebase" "$GOT" deny
 rm -rf -- "${repo:?}/.git/worktrees/rev/rebase-merge"
