@@ -40,7 +40,7 @@ report=$(tr '\r\n' '  ' <<<"$report" | sed -E 's/^ +//; s/ +$//')
 [[ -n $report ]] || { err "$usage"; exit 2; }
 # The old one-argument form named an agent. A lone word that is one is refused, not sent as a report,
 # and a worker names only itself (an unquoted two-word report must not finish another agent).
-if (( $# == 1 )) && awk -F'\t' -v n="$report" '$2 "" == n "" { f = 1 } END { exit !f }' "${named[@]}" 2>/dev/null; then
+if (( $# == 1 )) && DN=$report awk -F'\t' 'BEGIN { n = ENVIRON["DN"] } $2 "" == n "" { f = 1 } END { exit !f }' "${named[@]}" 2>/dev/null; then
   err "$report is an agent's name; fleet done takes the report: $usage"
   exit 2
 fi
@@ -71,12 +71,12 @@ fi
 label=$name
 [[ -n $label ]] || label=$(reg_field "$pane" 2)
 rpane=$pane
-[[ -n $name ]] && rpane=$(awk -F'\t' -v n="$name" '$2 "" == n "" { p = $1 } END { print p }' "${named[@]}" 2>/dev/null)
 
-# Move the matching rows; prints how many moved. finished.tsv gets them only
-# once panes.tsv is replaced, and a row finished.tsv refuses goes back.
+# Move the matching rows; prints how many moved and the moved row's pane.
+# finished.tsv gets them only once panes.tsv is replaced, and a row
+# finished.tsv refuses goes back.
 finish_now() { # NAME PANE SID
-  local tmp fin moved
+  local tmp fin out_meta moved moved_pane
   [[ -e $REGISTRY ]] || { echo 0; return; }
   # finished.tsv must take the rows before panes.tsv gives them up.
   if ! : >>"$FINISHED"; then
@@ -86,10 +86,20 @@ finish_now() { # NAME PANE SID
   tmp=$(mktemp "$REGISTRY.XXXXXX") || return 1
   fin=$(mktemp "$REGISTRY.XXXXXX") || { rm -f -- "${tmp:?}"; return 1; }
   # Names compare as strings ("1" is not "01").
-  moved=$(awk -F'\t' -v n="$1" -v p="$2" -v s="$3" -v out="$tmp" -v fo="$fin" -v at="$(date -Is)" '
-    (n != "" && $2 "" == n "") || (n == "" && $1 == p && $4 == s) { print $0 "\t" at > fo; c++; next }
+  out_meta=$(DN=$1 DP=$2 DS=$3 FOUT=$tmp FFIN=$fin FAT=$(date -Is) awk -F'\t' '
+    BEGIN {
+      n = ENVIRON["DN"]; p = ENVIRON["DP"]; s = ENVIRON["DS"]
+      out = ENVIRON["FOUT"]; fo = ENVIRON["FFIN"]; at = ENVIRON["FAT"]
+    }
+    (n != "" && $2 "" == n "") || (n == "" && $1 == p && $4 == s) {
+      print $0 "\t" at > fo
+      mp = $1
+      c++
+      next
+    }
     { print > out }
-    END { close(out); close(fo); print c + 0 }' "$REGISTRY") || { rm -f -- "${tmp:?}" "${fin:?}"; return 1; }
+    END { close(out); close(fo); printf "%d\t%s\n", c + 0, mp }' "$REGISTRY") || { rm -f -- "${tmp:?}" "${fin:?}"; return 1; }
+  IFS=$'\t' read -r moved moved_pane <<<"$out_meta"
   if (( moved > 0 )); then
     mv -f -- "$tmp" "$REGISTRY" || { rm -f -- "${tmp:?}" "${fin:?}"; return 1; }
     if ! cat -- "$fin" >>"$FINISHED"; then
@@ -108,7 +118,7 @@ finish_now() { # NAME PANE SID
     rm -f -- "${tmp:?}"
   fi
   rm -f -- "${fin:?}"
-  echo "$moved"
+  printf '%d\t%s\n' "$moved" "$moved_pane"
 }
 # Sends the report and keeps its record (done-reports.tsv: time, name, pane, result, report).
 deliver_report() {
@@ -146,9 +156,12 @@ deliver_report() {
   fi
   return 0
 }
-moved=$(with_registry finish_now "$name" "$pane" "$sid") || { err "panes.tsv or finished.tsv could not be written; see fleet log"; exit 1; }
+finish_out=$(with_registry finish_now "$name" "$pane" "$sid") || { err "panes.tsv or finished.tsv could not be written; see fleet log"; exit 1; }
+IFS=$'\t' read -r moved moved_pane <<<"$finish_out"
+[[ -n $moved_pane ]] && rpane=$moved_pane
 if (( moved == 0 )); then
-  if [[ -n $name ]] && awk -F'\t' -v n="$name" '$2 "" == n "" { f = 1 } END { exit !f }' "$FINISHED" 2>/dev/null; then
+  if [[ -n $name ]] && rpane_fin=$(DN=$name awk -F'\t' 'BEGIN { n = ENVIRON["DN"] } $2 "" == n "" { p = $1; f = 1 } END { if (!f) exit 1; printf "%s", p }' "$FINISHED" 2>/dev/null); then
+    rpane=$rpane_fin
     echo "already finished: $name"
     deliver_report
     exit 0
