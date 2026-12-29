@@ -1321,7 +1321,7 @@ _dr_rewrite() { # stdin: AWK program
   prog=$(cat)
   tmp=$(mktemp "$DONE_REPORTS.XXXXXX") || return 1
   if awk -F'\t' -v OFS='\t' "$prog" "$DONE_REPORTS" >"$tmp"; then
-    chmod 0600 "$tmp" 2>/dev/null || true
+    chmod --reference="$DONE_REPORTS" "$tmp" 2>/dev/null || chmod 0600 "$tmp" 2>/dev/null || true
     if mv -f -- "$tmp" "$DONE_REPORTS"; then
       return 0
     fi
@@ -1401,10 +1401,10 @@ dr_mark_delivered() { # NAME REPORT [AT]
     { print }
 AWK
 }
-dr_drop() { # NAME: forget its reports
-  DR_NAME=$1 _dr_rewrite <<'AWK'
-    BEGIN { n = ENVIRON["DR_NAME"] }
-    $2 "" != n ""
+dr_drop() { # NAME [PANE]: forget its reports (for PANE when given)
+  DR_NAME=$1 DR_PANE=${2:-} _dr_rewrite <<'AWK'
+    BEGIN { n = ENVIRON["DR_NAME"]; p = ENVIRON["DR_PANE"] }
+    p != "" ? ($2 "" != n "" || $3 "" != p "") : ($2 "" != n "")
 AWK
 }
 dr_ack() { # TARGET [--all or NAME] [NOW]
@@ -1666,6 +1666,24 @@ finished_here() { # PANE
   name=$(awk -F'\t' -v p="$1" -v s="$sid" '$1 == p && $4 == s { n = $2; f = 1 } END { if (!f) exit 1; printf "%s", n }' "$fin" 2>/dev/null) || return 1
   # shellcheck disable=SC2034 # read by send.sh
   FINISHED_SID=$sid FINISHED_NAME=$name
+}
+
+# If PANE is in finished.tsv but finished_here failed (no single live session
+# matching finished.tsv), prints why and returns 0; otherwise returns 1.
+finished_miss_why() { # PANE
+  local fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} f pane ended found=() fin_sids
+  [[ -e $fin ]] || return 1
+  fin_sids=$(awk -F'\t' -v p="$1" '$1 == p { s = (s ? s ", " : "") $4 } END { if (s == "") exit 1; printf "%s", s }' "$fin" 2>/dev/null) || return 1
+  while IFS=$'\t' read -r f pane _ ended _; do
+    [[ $pane == "$1" && $ended == 0 ]] && found+=("${f%.json}")
+  done < <(fleet_sessions_tsv)
+  if (( ${#found[@]} == 0 )); then
+    printf 'no live session file names %s' "$1"
+  elif (( ${#found[@]} > 1 )); then
+    printf '%d live session files name %s' "${#found[@]}" "$1"
+  else
+    printf 'live session %s differs from finished %s' "${found[0]}" "$fin_sids"
+  fi
 }
 
 # Who is in PANE now, for a WHY: its process and its live session. A pane id alone says neither: tmux
@@ -3255,8 +3273,12 @@ set_pane_of() { # FROM SID TO
   [[ -e $REGISTRY && -n $2 ]] || return 1
   awk -F'\t' -v p="$1" -v s="$2" '$1 == p && $4 == s { f = 1 } END { exit !f }' "$REGISTRY" || return 1
   tmp=$(mktemp "$REGISTRY.XXXXXX") || return 1
-  if ! awk -F'\t' -v OFS='\t' -v p="$1" -v s="$2" -v to="$3" '!done && $1 == p && $4 == s { $1 = to; done = 1 } { print }' "$REGISTRY" >"$tmp" ||
-    ! mv -f -- "$tmp" "$REGISTRY"; then
+  if ! awk -F'\t' -v OFS='\t' -v p="$1" -v s="$2" -v to="$3" '!done && $1 == p && $4 == s { $1 = to; done = 1 } { print }' "$REGISTRY" >"$tmp"; then
+    rm -f -- "${tmp:?}"
+    return 1
+  fi
+  chmod --reference="$REGISTRY" "$tmp" 2>/dev/null || true
+  if ! mv -f -- "$tmp" "$REGISTRY"; then
     rm -f -- "${tmp:?}"
     return 1
   fi
@@ -3275,23 +3297,37 @@ restore_pane() { # SID PANE
 # `fleet done` rows leave panes.tsv, so they never meet this.
 # Prints how many lines it dropped.
 forget_finished() { # SID
-  local fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} n
+  local fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} n tmp
   [[ -n $1 && -e $fin ]] || { echo 0; return 0; }
   n=$(awk -F'\t' -v s="$1" '$4 == s { n++ } END { print n + 0 }' "$fin")
   (( n )) || { echo 0; return 0; }
-  if ! { awk -F'\t' -v s="$1" '$4 != s' "$fin" >"$fin.$$" && mv -f -- "$fin.$$" "$fin"; }; then
-    rm -f -- "$fin.$$"
+  tmp=$(mktemp "$fin.XXXXXX") || return 1
+  if ! awk -F'\t' -v s="$1" '$4 != s' "$fin" >"$tmp"; then
+    rm -f -- "${tmp:?}"
+    return 1
+  fi
+  chmod --reference="$fin" "$tmp" 2>/dev/null || true
+  if ! mv -f -- "$tmp" "$fin"; then
+    rm -f -- "${tmp:?}"
     return 1
   fi
   echo "$n"
 }
 
+# Pane of a panes.tsv row for another session carrying the same worker name.
+retask_conflict_pane() { # NAME SID
+  [[ -n $1 && -e $REGISTRY ]] || return 1
+  awk -F'\t' -v n="$1" -v s="$2" '$2 "" == n "" && $4 != s { p = ($1 != "" ? $1 : "-"); f = 1; exit } END { if (!f) exit 1; printf "%s", p }' "$REGISTRY" 2>/dev/null
+}
+
 # Put a finished pane's row back in panes.tsv, drop its finish in finished.tsv
-# and drop its open done reports in done-reports.tsv. Must run under with_registry.
-# Never loses the row from both files and never leaves it in both on failure.
+# and drop its open done reports (by name and pane) in done-reports.tsv. Must
+# run under with_registry. Never loses the row from both files and never leaves
+# it in both on failure. Prints the conflicting pane and returns 2 when another
+# session already holds NAME in panes.tsv.
 retask_finished() { # PANE SID
   local p=$1 sid=$2 fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
-  local row name in_reg=0 reg_existed=0 reg_tmp="" reg_bak="" fin_bak=""
+  local row name cur_p="" reg_existed=0 reg_tmp="" reg_bak="" fin_bak="" conflict=""
   [[ -e $fin ]] || return 0
   row=$(awk -F'\t' -v p="$p" -v s="$sid" '
     $1 == p && $4 == s {
@@ -3304,8 +3340,12 @@ retask_finished() { # PANE SID
   name=$(awk -F'\t' '{ print $2; exit }' <<<"$row")
   if [[ -e $REGISTRY ]]; then
     reg_existed=1
+    if [[ -n $name ]] && conflict=$(retask_conflict_pane "$name" "$sid"); then
+      printf '%s\n' "$conflict"
+      return 2
+    fi
     : >>"$REGISTRY" 2>/dev/null || return 1
-    awk -F'\t' -v s="$sid" '$4 == s { f = 1 } END { exit !f }' "$REGISTRY" 2>/dev/null && in_reg=1
+    cur_p=$(awk -F'\t' -v s="$sid" '$4 == s { print $1; exit }' "$REGISTRY" 2>/dev/null)
   fi
   : >>"$fin" 2>/dev/null || return 1
   if [[ -n $name && -e $DONE_REPORTS ]] && ! : >>"$DONE_REPORTS" 2>/dev/null; then
@@ -3324,9 +3364,9 @@ retask_finished() { # PANE SID
       return 1
     fi
   fi
-  if (( in_reg )); then
-    if awk -F'\t' -v p="$p" -v s="$sid" '$4 == s && $1 == "-" { f = 1 } END { exit !f }' "$REGISTRY" 2>/dev/null; then
-      if ! restore_pane "$sid" "$p"; then
+  if [[ -n $cur_p ]]; then
+    if [[ $cur_p != "$p" ]]; then
+      if ! set_pane_of "$cur_p" "$sid" "$p"; then
         rm -f -- "${fin_bak:?}"
         [[ -n $reg_bak ]] && rm -f -- "${reg_bak:?}"
         return 1
@@ -3349,12 +3389,12 @@ retask_finished() { # PANE SID
   fi
   if ! forget_finished "$sid" >/dev/null; then
     if (( reg_existed )); then mv -f -- "$reg_bak" "$REGISTRY" 2>/dev/null || :; else rm -f -- "$REGISTRY" 2>/dev/null || :; fi
-    rm -f -- "${fin_bak:?}"
+    mv -f -- "$fin_bak" "$fin" 2>/dev/null || rm -f -- "${fin_bak:?}"
     return 1
   fi
-  if [[ -n $name ]] && ! dr_drop "$name"; then
+  if [[ -n $name ]] && ! dr_drop "$name" "$p"; then
     if (( reg_existed )); then mv -f -- "$reg_bak" "$REGISTRY" 2>/dev/null || :; else rm -f -- "$REGISTRY" 2>/dev/null || :; fi
-    mv -f -- "$fin_bak" "$fin" 2>/dev/null || :
+    mv -f -- "$fin_bak" "$fin" 2>/dev/null || rm -f -- "${fin_bak:?}"
     return 1
   fi
   rm -f -- "${fin_bak:?}"

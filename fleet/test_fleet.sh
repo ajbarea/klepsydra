@@ -9039,6 +9039,9 @@ RT_SID2=12060000-0000-4000-8000-000000000002
 RT_SID3=12060000-0000-4000-8000-000000000003
 RT_NEWSID=12060000-0000-4000-8000-000000000004
 RT_RECSID=12060000-0000-4000-8000-000000000005
+RT_DUP1=12060000-0000-4000-8000-000000000006
+RT_DUP2=12060000-0000-4000-8000-000000000007
+RT_DUP3=12060000-0000-4000-8000-000000000008
 rt_now=$(date +%s)
 rt_sfile() { # SID PANE ENGINE STATE PID START
   jq -c -n --arg s "$1" --arg p "$2" --arg e "$3" --arg st "$4" --argjson pid "$5" --argjson srt "$6" --arg b "$RT_BOOT" --argjson at "$rt_now" \
@@ -9104,16 +9107,15 @@ check "#1206 point 4 (before): recover skips finished rt1, keepalive nudges, doc
   "$(grep -c 'rt1' <<<"$(rt_rec)")|$(wc -l <"$rt/ka.sent")|$(rt_doc | grep '^warn *done reports' | grep -c 'rt1 (not-pasted)')" \
   "0|1|1"
 
-# Point 1a: plain fleet send to finished worker sends question, changes nothing, prints 1-line note + result.
-out=$(bash "$here/fleet" send "$w_rt" "what did you change?" 2>/dev/null); rc=$?
-note_line=$(head -n -1 <<<"$out")
-last_line=$(tail -n 1 <<<"$out")
-check "#1206 point 1: plain send to finished worker delivers question and leaves tables unchanged" \
-  "$rc|$last_line|$(grep -c '^SUBMIT what did you change?$' "$work/rt1.log")|$(awk -F'\t' '$2 == "rt1"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$FLEET_STATE/finished.tsv" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$DONE_REPORTS" | wc -l)" \
-  "0|sent|1|0|1|1"
-check "#1206 point 1: plain send answer says in one line he is marked finished and --task gives new work" \
-  "$(wc -l <<<"$out")|$(grep -c 'marked finished' <<<"$note_line")|$(grep -c -- '--task' <<<"$note_line")" \
-  "2|1|1"
+# Point 1a (r2 #3, #7): plain fleet send to finished worker sends question, changes nothing, prints exact sent on stdout and 1-line note on stderr using "the worker" (not "him").
+out=$(bash "$here/fleet" send "$w_rt" "what did you change?" 2>"$rt/plain.err"); rc=$?
+plain_notes=$(grep '^note: ' "$rt/plain.err" || true)
+check "#1206 point 1: plain send to finished worker delivers question, prints exact sent on stdout, and leaves tables unchanged" \
+  "$rc|$out|$(wc -l <<<"$out")|$(grep -c '^SUBMIT what did you change?$' "$work/rt1.log")|$(awk -F'\t' '$2 == "rt1"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$FLEET_STATE/finished.tsv" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$DONE_REPORTS" | wc -l)" \
+  "0|sent|1|1|0|1|1"
+check "#1206 point 1 (r2 #3/#7): plain send puts 1-line note on stderr saying marked finished, --task, the worker, and no him" \
+  "$(grep -c '^note: ' "$rt/plain.err")|$(grep -c 'marked finished' <<<"$plain_notes")|$(grep -c -- '--task' <<<"$plain_notes")|$(grep -c 'the worker' <<<"$plain_notes")|$(grep -cw 'him' <<<"$plain_notes")" \
+  "1|1|1|1|0"
 
 # Point 2a: failed send (--task when box has typing) leaves tables unchanged.
 t send-keys -t "$w_rt" -l "AJ: typing"; settle
@@ -9124,7 +9126,7 @@ check "#1206 point 2: failed send under --task leaves registry, finished.tsv and
   "1|not-pasted|0|1|1"
 t send-keys -t "$w_rt" C-u; settle
 
-# Point 2b/2c/2d: unwritable registry / finished.tsv / done-reports.tsv fails non-zero, never loses or duplicates.
+# Point 2b/2c/2d + r2 #4/#6: unwritable registry / finished.tsv / done-reports.tsv fails non-zero, never loses or duplicates, keeps mode/no backups, and allows retry without re-sending.
 cp "$REGISTRY" "$rt/reg.save"
 cp "$FLEET_STATE/finished.tsv" "$rt/fin.save"
 cp "$DONE_REPORTS" "$rt/dr.save"
@@ -9135,12 +9137,20 @@ check "#1206 point 2: unwritable panes.tsv dir says so, exits non-zero, and keep
   "$rc|$(grep -c 'error: registry could not be updated' "$rt/err1")|$(awk -F'\t' '$2 == "rt1"' "$FLEET_STATE/finished.tsv" | wc -l)" \
   "1|1|1"
 chmod 755 "$rt/ro-reg"
+: >"$work/rt1.log"
 chmod 444 "$REGISTRY"
 out=$(bash "$here/fleet" send --task "$w_rt" "chmod reg" 2>"$rt/err2"); rc=$?
-check "#1206 point 2: read-only panes.tsv says so, exits non-zero, never loses or duplicates row" \
-  "$rc|$(grep -c 'error: registry could not be updated' "$rt/err2")|$(awk -F'\t' '$2 == "rt1"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$FLEET_STATE/finished.tsv" | wc -l)" \
-  "1|1|0|1"
+err2=$(cat "$rt/err2")
+check "#1206 point 2 (r2 #4): read-only panes.tsv says text was delivered and must not be sent again, exits non-zero, keeps row" \
+  "$rc|$(grep -c 'error: registry could not be updated' <<<"$err2")|$(grep -c 'delivered' <<<"$err2")|$(grep -c 'not be sent again' <<<"$err2")|$(awk -F'\t' '$2 == "rt1"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$FLEET_STATE/finished.tsv" | wc -l)" \
+  "1|1|1|1|0|1"
 chmod 644 "$REGISTRY"
+out_retry=$(bash "$here/fleet" send --task "$w_rt" 2>"$rt/retry.err"); rc_retry=$?
+check "#1206 (r2 #4): fleet send --task PANE with no text puts row back and types nothing (worker has text once)" \
+  "$rc_retry|$out_retry|$(grep -cE '^(note|error): ' "$rt/retry.err")|$(grep -c '^SUBMIT chmod reg$' "$work/rt1.log")|$(awk -F'\t' '$2 == "rt1"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$FLEET_STATE/finished.tsv" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$DONE_REPORTS" | wc -l)" \
+  "0|retasked|0|1|1|0|0"
+cp "$rt/reg.save" "$REGISTRY"; cp "$rt/fin.save" "$FLEET_STATE/finished.tsv"; cp "$rt/dr.save" "$DONE_REPORTS"
+
 cp "$FLEET_STATE/finished.tsv" "$rt/ro-fin/finished.tsv"
 chmod 555 "$rt/ro-fin"
 out=$(FLEET_FINISHED="$rt/ro-fin/finished.tsv" bash "$here/fleet" send --task "$w_rt" "blocked fin" 2>"$rt/err3"); rc=$?
@@ -9163,15 +9173,39 @@ check "#1206 point 2: unwritable done-reports.tsv rolls back panes.tsv and finis
 chmod 755 "$rt/ro-dr"
 cp "$rt/reg.save" "$REGISTRY"; cp "$rt/fin.save" "$FLEET_STATE/finished.tsv"; cp "$rt/dr.save" "$DONE_REPORTS"
 
-# Point 1b + Point 4 (after retask): fleet send --task restores row, drops finish & report.
+# r2 #6a: rollback when forget_finished fails (and no backup files left behind).
+chmod 640 "$REGISTRY"; chmod 600 "$FLEET_STATE/finished.tsv"; chmod 640 "$DONE_REPORTS"
+( forget_finished() { return 1; }; with_registry retask_finished "$w_rt" "$RT_SID1" ) >/dev/null 2>&1; rc_ff=$?
+check "#1206 (r2 #6): forget_finished failure rolls back panes.tsv, keeps modes, leaves no backup files" \
+  "$(( rc_ff != 0 ))|$(awk -F'\t' '$2 == "rt1"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$FLEET_STATE/finished.tsv" | wc -l)|$(stat -c %a "$REGISTRY")|$(stat -c %a "$FLEET_STATE/finished.tsv")|$(find "$FLEET_STATE" -maxdepth 1 \( -name 'panes.tsv.*' -o -name 'finished.tsv.*' -o -name 'done-reports.tsv.*' \) | wc -l)" \
+  "1|0|1|640|600|0"
+
+# r2 #6b: registry lock is held by retask (held lock blocks retask without touching tables, both with text and without text).
+exec 9>>"$FLEET_STATE/.registry.lock"
+flock 9
+FLEET_REGISTRY_WAIT=1 bash "$here/fleet" send --task "$w_rt" "under lock" >/dev/null 2>"$rt/err_lock"; rc_lock=$?
+FLEET_REGISTRY_WAIT=1 bash "$here/fleet" send --task "$w_rt" >/dev/null 2>"$rt/err_lock2"; rc_lock2=$?
+exec 9>&-
+check "#1206 (r2 #6): held registry lock blocks retask and leaves panes.tsv and finished.tsv unchanged" \
+  "$rc_lock|$rc_lock2|$(grep -c 'error: registry could not be updated' "$rt/err_lock")|$(grep -c 'error: registry could not be updated' "$rt/err_lock2")|$(awk -F'\t' '$2 == "rt1"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$FLEET_STATE/finished.tsv" | wc -l)" \
+  "1|1|1|1|0|1"
+
+# r2 #6c/d + Point 1b + Point 4 (after retask): fleet send --task restores row, drops finish & report, keeps modes, leaves no backup files.
+# Add a second finished row in finished.tsv so finished.tsv stays non-empty and mode 640 can be checked.
+printf '%s\tdummyfin\t%s\t%s\t/w\t%s\t2026-12-29T00:00:00Z\n' "%998" "$work/brief.src" "12060000-0000-4000-8000-000000000099" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
+printf '1700000000\tdummyrep\t%%998\tsent\tdummy\n' >>"$DONE_REPORTS"
+chmod 640 "$REGISTRY"; chmod 640 "$FLEET_STATE/finished.tsv"; chmod 640 "$DONE_REPORTS"
 : >"$work/rt1.log"
-out=$(bash "$here/fleet" send --task "$w_rt" "second task for rt1" 2>/dev/null); rc=$?
-check "#1206 point 1: fleet send --task sends text, restores panes.tsv row, drops finish and open report" \
-  "$rc|$out|$(grep -c '^SUBMIT second task for rt1$' "$work/rt1.log")|$(awk -F'\t' '$2 == "rt1"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$FLEET_STATE/finished.tsv" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$DONE_REPORTS" | wc -l)" \
-  "0|sent|1|1|0|0"
+out=$(bash "$here/fleet" send --task "$w_rt" "second task for rt1" 2>"$rt/task1.err"); rc=$?
+check "#1206 point 1 (r2 #6): fleet send --task sends text, restores row, drops finish & report, keeps modes, leaves no backups" \
+  "$rc|$out|$(grep -cE '^(note|error): ' "$rt/task1.err")|$(grep -c '^SUBMIT second task for rt1$' "$work/rt1.log")|$(awk -F'\t' '$2 == "rt1"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$FLEET_STATE/finished.tsv" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$DONE_REPORTS" | wc -l)|$(stat -c %a "$REGISTRY")|$(stat -c %a "$FLEET_STATE/finished.tsv")|$(stat -c %a "$DONE_REPORTS")|$(find "$FLEET_STATE" -maxdepth 1 \( -name 'panes.tsv.*' -o -name 'finished.tsv.*' -o -name 'done-reports.tsv.*' \) | wc -l)" \
+  "0|sent|0|1|1|0|0|640|640|640|0"
 check "#1206 point 1: restored row keeps original pane, name, brief, session, cwd, config" \
   "$(awk -F'\t' '$2 == "rt1" { print NF, $1, $2, $4, $6 }' "$REGISTRY")" \
   "6 $w_rt rt1 $RT_SID1 $work/cfg-a"
+chmod 644 "$REGISTRY" "$FLEET_STATE/finished.tsv" "$DONE_REPORTS"
+sed -i '/dummyfin/d' "$FLEET_STATE/finished.tsv"
+sed -i '/dummyrep/d' "$DONE_REPORTS"
 
 rt_ka
 doc_after=$(rt_doc)
@@ -9199,38 +9233,94 @@ check "#1206 point 1: fleet send --task PANE - (stdin, queued) restores row and 
   "$rc|$out|$(grep -c '^SUBMIT queued stdin task$' "$work/rt2.log")|$(awk -F'\t' '$2 == "rt2"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt2"' "$FLEET_STATE/finished.tsv" | wc -l)|$(awk -F'\t' '$2 == "rt2"' "$DONE_REPORTS" | wc -l)" \
   "0|queued|1|1|0|0"
 
-# Point 3a: --task to a worker who is not finished is a plain send.
+# Point 3a (r2 #2): --task to a worker who is not finished is a plain send with no stderr line.
 : >"$work/rt3.log"
-out=$(bash "$here/fleet" send --task "$w_rt3" "just a check-in" 2>/dev/null); rc=$?
-check "#1206 point 3: --task to non-finished worker is a plain send" \
-  "$rc|$out|$(grep -c '^SUBMIT just a check-in$' "$work/rt3.log")|$(awk -F'\t' '$2 == "rt3"' "$REGISTRY" | wc -l)" \
-  "0|sent|1|1"
+out=$(bash "$here/fleet" send --task "$w_rt3" "just a check-in" 2>"$rt/nonfin.err"); rc=$?
+check "#1206 point 3 (r2 #2): --task to non-finished worker is a plain send with no stderr note" \
+  "$rc|$out|$(grep -cE '^(note|error): ' "$rt/nonfin.err")|$(grep -c '^SUBMIT just a check-in$' "$work/rt3.log")|$(awk -F'\t' '$2 == "rt3"' "$REGISTRY" | wc -l)" \
+  "0|sent|0|1|1"
 
-# Point 3b: a new session in an old finished pane must not bring the old row back or warn on plain send.
+# Point 3b (r2 #2): a new session in an old finished pane must not bring the old row back; --task says why on stderr.
 env "TMUX=/tmp/tmux-1/$FLEET_SOCK,1,0" TMUX_PANE="$w_rt3" bash "$here/fleet" "done" "rt3 finished" >/dev/null 2>&1
 rm -f -- "$KLEPSYDRA_DIR/fleet/$RT_SID3.json"
 rt_sfile "$RT_NEWSID" "$w_rt3" agy working 4242 777
-out_plain=$(bash "$here/fleet" send "$w_rt3" "plain to new session" 2>/dev/null)
-out_task=$(bash "$here/fleet" send --task "$w_rt3" "task to new session" 2>/dev/null)
-check "#1206 point 3: new session in finished pane neither warns on plain send nor restores old row on --task" \
-  "$out_plain|$out_task|$(awk -F'\t' '$2 == "rt3"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt3"' "$FLEET_STATE/finished.tsv" | wc -l)|$(awk -F'\t' '$2 == "rt3"' "$DONE_REPORTS" | wc -l)" \
-  "sent|sent|0|1|1"
+out_plain=$(bash "$here/fleet" send "$w_rt3" "plain to new session" 2>"$rt/plain_new.err")
+out_task=$(bash "$here/fleet" send --task "$w_rt3" "task to new session" 2>"$rt/diff.err"); rc_diff=$?
+diff_err=$(grep '^note: ' "$rt/diff.err" || true)
+check "#1206 point 3 (r2 #2): new session in finished pane leaves row out; --task explains on stderr" \
+  "$out_plain|$(grep -cE '^(note|error): ' "$rt/plain_new.err")|$rc_diff|$out_task|$(grep -c '^note: ' "$rt/diff.err")|$(grep -c 'delivered' <<<"$diff_err")|$(grep -c 'still marked finished' <<<"$diff_err")|$(grep -c "$RT_NEWSID" <<<"$diff_err")|$(awk -F'\t' '$2 == "rt3"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt3"' "$FLEET_STATE/finished.tsv" | wc -l)" \
+  "sent|0|0|sent|1|1|1|1|0|1"
 
-# record_finished case: row still in panes.tsv with "-" in col 1 and also in finished.tsv.
+# r2 #2: session file gone -> delivered, still marked finished, why on stderr.
+rm -f -- "$KLEPSYDRA_DIR/fleet/$RT_NEWSID.json"
+out_gone=$(bash "$here/fleet" send --task "$w_rt3" "task no sfile" 2>"$rt/gone.err"); rc_gone=$?
+gone_err=$(grep '^note: ' "$rt/gone.err" || true)
+check "#1206 (r2 #2): gone session file explains on stderr in one line" \
+  "$rc_gone|$out_gone|$(grep -c '^note: ' "$rt/gone.err")|$(grep -c 'delivered' <<<"$gone_err")|$(grep -c 'still marked finished' <<<"$gone_err")|$(grep -c 'no live session' <<<"$gone_err")|$(awk -F'\t' '$2 == "rt3"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt3"' "$FLEET_STATE/finished.tsv" | wc -l)" \
+  "0|sent|1|1|1|1|0|1"
+
+# r2 #2: two live session files name the pane -> delivered, still marked finished, why on stderr.
+rt_sfile "$RT_NEWSID" "$w_rt3" agy working 4242 777
+rt_sfile "$RT_DUP1" "$w_rt3" agy working 4242 777
+out_two=$(bash "$here/fleet" send --task "$w_rt3" "task two sfiles" 2>"$rt/two.err"); rc_two=$?
+two_err=$(grep '^note: ' "$rt/two.err" || true)
+check "#1206 (r2 #2): two live session files explain on stderr in one line" \
+  "$rc_two|$out_two|$(grep -c '^note: ' "$rt/two.err")|$(grep -c 'delivered' <<<"$two_err")|$(grep -c 'still marked finished' <<<"$two_err")|$(grep -c '2 live session' <<<"$two_err")|$(awk -F'\t' '$2 == "rt3"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt3"' "$FLEET_STATE/finished.tsv" | wc -l)" \
+  "0|sent|1|1|1|1|0|1"
+rm -f -- "$KLEPSYDRA_DIR/fleet/$RT_DUP1.json"
+
+# record_finished case + r2 #6d: row still in panes.tsv with "-" in col 1 and also in finished.tsv keeps file mode.
 w_rec=$(pane rtrec '{"above":["idle"],"on_submit":"none"}'); settle
 rt_sfile "$RT_RECSID" "$w_rec" agy working 4242 777
 printf '%s\trtrec\t%s\t%s\t/w\t%s\n' "$w_rec" "$work/brief.src" "$RT_RECSID" "$work/cfg-a" >>"$REGISTRY"
 with_registry record_finished "$(awk -F'\t' '$2 == "rtrec"' "$REGISTRY")"
+chmod 644 "$REGISTRY"
 out=$(bash "$here/fleet" send --task "$w_rec" "retask parked row" 2>/dev/null); rc=$?
-check "#1206: retask restores pane id in place when row was parked by record_finished" \
+check "#1206 (r2 #6): retask restores pane id in place and preserves panes.tsv mode" \
+  "$rc|$out|$(awk -F'\t' '$2 == "rtrec" { c++; p = $1 } END { print c + 0, p }' "$REGISTRY")|$(awk -F'\t' '$2 == "rtrec"' "$FLEET_STATE/finished.tsv" | wc -l)|$(stat -c %a "$REGISTRY")" \
+  "0|sent|1 $w_rec|0|644"
+
+# r2 #5: session already in panes.tsv under another pane puts the right pane in the row.
+printf '%s\trtrec\t%s\t%s\t/w\t%s\t2026-12-29T00:00:00Z\n' "$w_rec" "$work/brief.src" "$RT_RECSID" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
+with_registry set_pane_of "$w_rec" "$RT_RECSID" "%999"
+out=$(bash "$here/fleet" send --task "$w_rec" "retask moved pane" 2>/dev/null); rc=$?
+check "#1206 (r2 #5): retask updates row from another pane to the right pane" \
   "$rc|$out|$(awk -F'\t' '$2 == "rtrec" { c++; p = $1 } END { print c + 0, p }' "$REGISTRY")|$(awk -F'\t' '$2 == "rtrec"' "$FLEET_STATE/finished.tsv" | wc -l)" \
   "0|sent|1 $w_rec|0"
 
+# r2 #1: finished w1 still open in %1, new w1 running in %2 with an unread report -> refuse before typing, lock check, drop by name AND pane.
+w_dup1=$(pane rtd1 '{"above":["idle"],"on_submit":"none"}')
+w_dup2=$(pane rtd2 '{"above":["idle"],"on_submit":"none"}'); settle
+rt_sfile "$RT_DUP2" "$w_dup1" agy "done" 4242 777
+rt_sfile "$RT_DUP3" "$w_dup2" agy working 4242 777
+printf '%s\trtd\t%s\t%s\t/w\t%s\t2026-12-29T00:00:00Z\n' "$w_dup1" "$work/brief.src" "$RT_DUP2" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
+printf '%s\trtd\t%s\t%s\t/w\t%s\n' "$w_dup2" "$work/brief.src" "$RT_DUP3" "$work/cfg-a" >>"$REGISTRY"
+printf '1700000001\trtd\t%s\tnot-pasted\told report\n' "$w_dup1" >>"$DONE_REPORTS"
+printf '1700000002\trtd\t%s\tnot-pasted\tnew unread report\n' "$w_dup2" >>"$DONE_REPORTS"
+: >"$work/rtd1.log"
+out=$(bash "$here/fleet" send --task "$w_dup1" "more" 2>"$rt/dup_refuse.err"); rc=$?
+dup_err=$(cat "$rt/dup_refuse.err")
+check "#1206 (r2 #1): --task refuses before typing when another session holds same name, names other pane, keeps new report" \
+  "$rc|${#out}|$(wc -l <"$rt/dup_refuse.err")|$(grep -cF "$w_dup2" <<<"$dup_err")|$(grep -c 'more' "$work/rtd1.log")|$(awk -F'\t' '$2 == "rtd"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rtd"' "$FLEET_STATE/finished.tsv" | wc -l)|$(awk -F'\t' -v p="$w_dup2" '$2 == "rtd" && $3 == p' "$DONE_REPORTS" | wc -l)" \
+  "1|0|1|1|0|1|1|1"
+# Check under lock too (retask_finished directly) and dr_drop by name AND pane.
+with_registry retask_finished "$w_dup1" "$RT_DUP2" >/dev/null 2>&1; rc_lock_dup=$?
+check "#1206 (r2 #1): retask_finished under lock also refuses duplicate name" \
+  "$(( rc_lock_dup != 0 ))|$(awk -F'\t' '$2 == "rtd"' "$REGISTRY" | wc -l)|$(awk -F'\t' -v p="$w_dup2" '$2 == "rtd" && $3 == p' "$DONE_REPORTS" | wc -l)" \
+  "1|1|1"
+# Remove the other session row from panes.tsv (keeping its report in done-reports.tsv) and retask w_dup1: drops only w_dup1's report, keeps w_dup2's.
+sed -i "/^$w_dup2\t/d" "$REGISTRY"
+out=$(bash "$here/fleet" send --task "$w_dup1" "now unique" 2>/dev/null); rc=$?
+check "#1206 (r2 #1): retask drops done-reports by name AND pane, keeping other pane's report" \
+  "$rc|$out|$(awk -F'\t' '$2 == "rtd"' "$REGISTRY" | wc -l)|$(awk -F'\t' -v p="$w_dup1" '$2 == "rtd" && $3 == p' "$DONE_REPORTS" | wc -l)|$(awk -F'\t' -v p="$w_dup2" '$2 == "rtd" && $3 == p' "$DONE_REPORTS" | wc -l)" \
+  "0|sent|1|0|1"
+
 t kill-window -t "$h_rt" 2>/dev/null; t kill-window -t "$w_rt" 2>/dev/null
 t kill-window -t "$w_rt2" 2>/dev/null; t kill-window -t "$w_rt3" 2>/dev/null; t kill-window -t "$w_rec" 2>/dev/null
+t kill-window -t "$w_dup1" 2>/dev/null; t kill-window -t "$w_dup2" 2>/dev/null
 : >"$REGISTRY"
 rm -f -- "$FLEET_STATE/finished.tsv" "$DONE_REPORTS" "$FLEET_STATE/orchestrator.pane" "$FLEET_STATE/orchestrator.session" "$FLEET_STATE/keepalive.state"
-rm -f -- "$KLEPSYDRA_DIR/fleet/$RT_HSID.json" "$KLEPSYDRA_DIR/fleet/$RT_SID1.json" "$KLEPSYDRA_DIR/fleet/$RT_SID2.json" "$KLEPSYDRA_DIR/fleet/$RT_SID3.json" "$KLEPSYDRA_DIR/fleet/$RT_NEWSID.json" "$KLEPSYDRA_DIR/fleet/$RT_RECSID.json"
+rm -f -- "$KLEPSYDRA_DIR/fleet/$RT_HSID.json" "$KLEPSYDRA_DIR/fleet/$RT_SID1.json" "$KLEPSYDRA_DIR/fleet/$RT_SID2.json" "$KLEPSYDRA_DIR/fleet/$RT_SID3.json" "$KLEPSYDRA_DIR/fleet/$RT_NEWSID.json" "$KLEPSYDRA_DIR/fleet/$RT_RECSID.json" "$KLEPSYDRA_DIR/fleet/$RT_DUP1.json" "$KLEPSYDRA_DIR/fleet/$RT_DUP2.json" "$KLEPSYDRA_DIR/fleet/$RT_DUP3.json"
 rm -rf -- "$rt"
 
 echo "the tmux server watchdog (#290)"
