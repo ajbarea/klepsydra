@@ -3128,6 +3128,11 @@ check "#1223: the log says it is put off, not that it recovered" \
 timed $'backup.service\nmail.service'; timed $'backup.service\nmail.service'
 check "#1223: another unit that fails is not covered by it" \
   "$(told) $(jq -r '.checks[] | select(.check == "failed units") | .status' "$KLEPSYDRA_DIR/fleet-health.json")" "5 warn"
+# Over a day failed is a failure, which nothing puts off.
+jq --argjson at "$(( $(date +%s) - 90000 ))" 'map(if .about == "backup.service" then .since = $at else . end)' "$FLEET_STATE/doctor-told.json" >"$work/told.new" && mv -f -- "$work/told.new" "$FLEET_STATE/doctor-told.json"
+timed backup.service
+check "#1223: a warning put off that becomes a failure shows" \
+  "$(jq -r '.checks[] | select(.check == "failed units") | "\(.status) \(.detail)"' "$KLEPSYDRA_DIR/fleet-health.json")" "FAIL backup.service (for 25 h: disk full)"
 check "#1223: ended by hand" "$(bash "$here/doctor.sh" put-off --end 'failed units' | cut -d: -f1-2 | cut -d';' -f1) $(bash "$here/doctor.sh" put-off)" "failed units: no longer put off nothing is put off"
 # The commands it names are the ones that end the trouble.
 cp "$REGISTRY" "$work/reg.tell"
