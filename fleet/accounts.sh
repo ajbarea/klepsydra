@@ -147,7 +147,7 @@ copilot() {
 
 # Whether the API credit answers: one token of the small model on FLEET_HEADLESS_PROFILE,
 # the only reading there is (#648: under $0.001; "credit balance is too low" with none
-# left). Asked at most once an hour, whatever the answer and however many runs there are
+# left). Asked at most once an hour (and when a limit ends), whatever the answer and however many runs there are
 # (ant itself tries an overloaded API twice more). ok or empty is kept in api-credit.json,
 # where `fleet route` reads it; any other answer (no network, an overload) is unknown, and
 # only that it was asked, and why it failed, is kept (api-credit.asked).
@@ -161,7 +161,10 @@ credit_probe() (
   kept() {
     jq -ce --argjson now "$now" "$hour"' select((.observed_at | hour) and (.state | IN("ok", "empty")) and (.resets_at == null or .resets_at > $now))' "$CREDIT" 2>/dev/null
   }
-  keep() { printf '%s\n' "$2" >"$1.$BASHPID" && mv -fT -- "$1.$BASHPID" "$1" || { rm -f -- "$1.$BASHPID"; return 1; }; } # FILE JSON
+  keep() { # FILE JSON
+    if { printf '%s\n' "$2" >"$1.$BASHPID"; } 2>/dev/null && mv -fT -- "$1.$BASHPID" "$1" 2>/dev/null; then return; fi
+    rm -f -- "$1.$BASHPID"; return 1
+  }
   unknown_for() { # WHY, on one line with no token in it; kept with the time
     jq -cn --arg w "$(first_err <<<"$1")" '{unknown: (if $w == "" then "ant failed" else $w end)}'
   }

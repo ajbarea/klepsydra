@@ -320,6 +320,9 @@ rm -f -- "$FLEET_STATE"/api-credit.*
 exec 8>"$FLEET_STATE/api-credit.lock"; flock 8
 check "while another run asks, none is sent, and the wait ends inside the budget" "$(FLEET_ALLOWANCE_TIMEOUT=4 probe ok)" "  API credit (LDQIS): unknown: another run is asking
 none 0"
+touch "$REC/ant-admin"
+check "and the spend still shows meanwhile" "$(FLEET_ALLOWANCE_TIMEOUT=4 acc | grep -c 'API spend (LDQIS) in 2026-11')" 1
+rm -f -- "$REC/ant-admin" "$REC/curl-calls" "$REC/curl-stdin"
 exec 8>&-
 check "a reason shows no token, and one line" "$(probe leak)" "  API credit (LDQIS): unknown: panic: bad token <redacted> Bearer <redacted>
 none 1"
@@ -487,6 +490,12 @@ echo '{"label": "Google", "windows": {"five_h' >"$agy"
 check "nor is a reading of agy that is cut off" "$(route research | tr '\n' '|' | cut -d';' -f1,2)" "Personal|Duet unknown (no reading); agy unknown (no reading)"
 jq -cn --argjson at "$((FLEET_NOW + 3600))" '{label: "Google", observed_at: 1, windows: {seven_day: {used_percentage: 5, resets_at: $at}}}' >"$agy"
 check "nor is one with a window missing" "$(route research | tr '\n' '|' | cut -d';' -f1,2)" "Personal|Duet unknown (no reading); agy unknown (no reading)"
+# agy's own shape once its week is spent: the five-hour window is gone (agy-primary, 12-28).
+spent_week() { jq -cn --argjson at "$((FLEET_NOW + $1))" '{label: "Google", observed_at: ($at - 9000), windows: {seven_day: {used_percentage: 100, resets_at: $at}}}' >"$agy"; } # RESETS-IN
+spent_week 600
+check "a spent week, whose reading holds no five hours, is no room" "$(route code | tr '\n' '|' | cut -d';' -f1)" "Personal|agy 5h 100%, week 0%, about 0 jobs (read 2 h ago)"
+spent_week -600
+check "and is full again once it has reset" "$(route code | tr '\n' '|' | cut -d';' -f1)" "agy|agy 5h 100%, week 100%, about 9 jobs (read 2 h ago)"
 jq -cn '{label: "Google", observed_at: 1890000000, windows: ({used_percentage: 5, resets_at: 1890000000} | {five_hour: ., seven_day: .})}' >"$agy"
 check "nor is one from the future" "$(route code | head -1)" "Personal"
 mkdir -p "$work/r-spent"; reading "$agy" "Google" 53 83; echo "$((FLEET_NOW + 86400)) $FLEET_NOW delegate" >"$work/r-spent/agy"
@@ -530,7 +539,7 @@ duet() { # PERSONAL-USED RESETS READ-AT [DAY-USED]
 credit() { jq -cn --arg s "$1" --argjson at "$((FLEET_NOW - $2))" '{state: $s, observed_at: $at}' >"$FLEET_STATE/api-credit.json"; } # STATE AGE
 part() { route "$1" --json | jq -r '.rooms' | tr ';' '\n' | sed 's/^ //' | grep "^$2"; } # KIND POOL
 duet 100.40 2026-12-02T13:00-05:00 2026-11-30T05:00:00-05:00
-check "Duet with a reading of today goes first for research" "$(route research --json | jq -c '[.pick, .free]') $(part research Duet)" '["Duet Personal",true] Duet Personal $399 of $500 (read 2 h ago)'
+check "Duet with a reading of today goes first for research" "$(route research --json | jq -c '[.pick, .free]') $(part research Duet)" "[\"Duet Personal\",true] Duet Personal \$399 of \$500 (read 2 h ago)"
 check "it is never picked for code or CI" "$(route code | head -1) $(route ci | head -1)" "agy agy"
 check "and the way to hand it work is named" "$(route research --json | jq -r .how)" 'a request in the Google Doc "Duet requests (Personal)"'
 duet 100 2026-12-02T13:00-05:00 2026-11-29T06:59:00-05:00
@@ -545,7 +554,7 @@ duet -100 2026-12-02T13:00-05:00 2026-11-30T05:00:00-05:00
 check "less than nothing used is no reading" "$(part research Duet)" "Duet Personal unknown (its row cannot be read)"
 for d in '75\t75\t2026-11-29T13:00-05:00' '\t75\t2026-12-01T13:00-05:00'; do
   { printf '\xef\xbb\xbfaccount\tused_usd\tweekly_usd\tresets\tday_used_usd\tday_cap_usd\tday_resets\tends\tread_at\tsource\n'
-    printf "rit\\t1\\t500\\t2026-12-02T13:00-05:00\\t$d\\t2027-01-08T23:59-08:00\\t2026-11-30T05:00:00-05:00\\tx\\n"; } >"$FLEET_STATE/duet-credit.tsv"
+    printf 'rit\t1\t500\t2026-12-02T13:00-05:00\t%b\t2027-01-08T23:59-08:00\t2026-11-30T05:00:00-05:00\tx\n' "$d"; } >"$FLEET_STATE/duet-credit.tsv"
   check "nor is a day nobody updated: $d" "$(part research Duet)" "Duet RIT unknown (its row cannot be read)"
 done
 duet x 2026-12-02T13:00-05:00 2026-11-30T05:00:00-05:00
@@ -569,6 +578,7 @@ check "one job fits, two do not" "$(route code --jobs 1 | head -1) $(route code 
 reading "$agy" "Google" 53 20
 check "the five hours bound it too" "$(part code agy)" "agy 5h 47%, week 80%, about 3 jobs (read 0 min ago)"
 check "--jobs wants a number" "$(for a in 0 x ""; do route code --jobs $a >/dev/null; printf '%s ' $?; done)" "2 2 2 "
+rm -f -- "$FLEET_STATE"/api-credit.*
 reading "$agy" "Google" 95 10; credits 100 60; credit ok 600; reading "$rt/accounts/id-b/s.json" "Personal" 12 17
 check "the API credit that answers comes after them" "$(route research --json | jq -c '[.pick, .free, .how]') $(part research LDQIS)" \
   '["LDQIS",true,"fleet headless NAME BRIEF"] LDQIS answers (read 10 min ago)'
@@ -580,6 +590,9 @@ check "a spend limit holds to its end, however old the answer" "$(part research 
 credit ok 600
 jq -cn --argjson n "$FLEET_NOW" '{state: "empty", observed_at: ($n - 600), resets_at: ($n - 60)}' >"$FLEET_STATE/api-credit.json"
 check "one whose end has passed is unknown" "$(part research LDQIS)" "LDQIS unknown (its limit has ended)"
+echo "{\"unknown\":\"no credentials\",\"asked_at\":$((FLEET_NOW - 60))}" >"$FLEET_STATE/api-credit.asked"
+credit ok 7200; check "an answer older than a request that failed is unknown" "$(part research LDQIS)" "LDQIS unknown (the last request failed)"
+rm -f -- "$FLEET_STATE/api-credit.asked"
 credit odd 600; check "so is a state nobody writes" "$(part research LDQIS)" "LDQIS unknown (no reading)"
 credit ok 600
 limit_hit() { jq -cn --argjson n "$FLEET_NOW" --argjson s "$1" '{name: "j", result: "credit-exhausted", started_at: ($n - $s - 60 | todate), ended_at: ($n - $s | todate), credit_reset: ($n + 86400 | todate), credit_reset_known: true}' >"$FLEET_STATE/headless/ledger.jsonl"; }

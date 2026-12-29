@@ -64,7 +64,8 @@ agy() {
   local spent f five seven n at room=""
   if spent=$(spent_until agy "$now"); then
     pool agy "spent until $(date -u -d "@${spent%% *}" '+%b %-d')$(running agy)" "" true ""
-  elif f=$(reading_of agy-primary) && at=$(read_at "$f" '[.five_hour, .seven_day]'); then
+  elif f=$(reading_of agy-primary) && at=$(read_at "$f" '[.seven_day, (.five_hour // (.seven_day | select(.used_percentage >= 100)) // null)]'); then
+    # (agy drops its five hours once its week is spent.)
     # An old reading still counts: a pool nobody works on gets no new one. Its age shows.
     read -r five seven <<<"$(headroom agy-primary "$now")"
     n=$(((five - 100 + FLEET_ROOM_PCT) / JOB_FIVE))
@@ -101,7 +102,7 @@ duet() {
 
 # The LDQIS API credit, as the one-token probe of `fleet accounts` last found it.
 ldqis() {
-  local state at out reset ended
+  local state at out reset ended asked
   if ! read -r state at reset < <(jq -er '"\(.state) \(.observed_at | floor) \(.resets_at // 0)"' "$FLEET_STATE/api-credit.json" 2>/dev/null); then
     pool LDQIS "unknown (no reading)" "" true ""
   elif ((at > now + FUTURE_S)); then pool LDQIS "unknown (read in the future)" "" true ""
@@ -110,6 +111,8 @@ ldqis() {
   elif ((now - at > OLD_S)); then pool LDQIS "unknown ($(ago "$at"))" "" true ""
   elif out=$(credit_out "$now") && read -r reset _ _ ended <<<"$out" && (($(date -u -d "$ended" +%s 2>/dev/null || echo 0) >= at)); then
     pool LDQIS "at its spend limit until $(date -u -d "@$reset" '+%b %-d')" "" true ""
+  elif asked=$(jq -er '.asked_at | floor' "$FLEET_STATE/api-credit.asked" 2>/dev/null) && ((asked > at)); then
+    pool LDQIS "unknown (the last request failed)" "" true ""
   elif [[ $state == ok ]]; then pool LDQIS "answers ($(ago "$at"))" 1 true "fleet headless NAME BRIEF"
   elif [[ $state == empty && $reset == 0 ]]; then pool LDQIS "empty ($(ago "$at"))" "" true ""
   elif [[ $state == empty ]]; then pool LDQIS "unknown (its limit has ended)" "" true ""
@@ -124,8 +127,9 @@ for dir in $FLEET_ACCOUNTS; do
   id=$(account_of "$dir") || { pool "$(basename "$dir")" "signed out" "" false ""; continue; }
   # headroom takes an account with no reading for one with full room; a worker may try it, a pick may not.
   # (A Team seat has no weekly window, so one window is a reading.)
-  f=$(reading_of "$id") && at=$(read_at "$f" '[.[]]') ||
-    { pool "$(account_label "$id")" "unknown (no reading)" "" false ""; continue; }
+  if ! { f=$(reading_of "$id") && at=$(read_at "$f" '[.[]]'); }; then
+    pool "$(account_label "$id")" "unknown (no reading)" "" false ""; continue
+  fi
   read -r five seven <<<"$(headroom "$id" "$now")"
   pool "$(account_label "$id")" "5h $five%, week $seven% ($(ago "$at"))" "$(id_has_room "$id" "$now" && echo 1)" false "fleet brief NAME FILE, then fleet/launch.sh NAME"
 done
