@@ -3379,7 +3379,7 @@ rules_in_prompt() { # SID
   local pid
   session_alive "$1" || return 1
   pid=$(jq -r '.claude.pid' "$KLEPSYDRA_DIR/fleet/$1.json" 2>/dev/null)
-  tr '\0' '\n' <"${FLEET_PROC:-/proc}/$pid/cmdline" 2>/dev/null | grep -qxE -- '--append-system-prompt-file(=.*)?'
+  tr '\0' '\n' 2>/dev/null <"${FLEET_PROC:-/proc}/$pid/cmdline" | grep -qxE -- '--append-system-prompt-file(=.*)?'
 }
 
 # Whether session SID started on the running fleet tmux server: its fleet file
