@@ -69,16 +69,16 @@ M = [
         "            changed,\n            id: meta.ino(),",
         "            changed: SystemTime::UNIX_EPOCH,\n            id: meta.ino(),",
     ),
-    # Equivalent where a replace moves the ctime the stamp already holds:
-    # measured for rename, recreate and `ln -f` on ext4, tmpfs and drvfs
-    # (POSIX leaves rename's ctime unspecified, so the id stays). winmutate.sh's
-    # "listing file id dropped" is killed on NTFS.
+    # Told apart from the change time only when a file is replaced within one
+    # tick of the clock its times are kept by, so a run may kill it or not:
+    # a replace moves the ctime on ext4, tmpfs and drvfs, but POSIX leaves
+    # rename's ctime unspecified. winmutate.sh kills it on NTFS every time.
     (
         "file id not stamped",
         "src/memo.rs",
         "            id: meta.ino(),",
         "            id: 0,",
-        "equivalent",
+        "either",
     ),
     (
         "still by the write time alone",
@@ -230,14 +230,9 @@ def judge(tree, name, f, old, new, expect):
         for ln in out.splitlines()
         if ln.startswith("    ") and "::" in ln and " " not in ln.strip()
     }
+    verdict = "KILLED" if r.returncode else "SURVIVED"
     if expect:
-        verdict = (
-            "EQUIVALENT, survived as expected"
-            if r.returncode == 0
-            else "KILLED (expected equivalent)"
-        )
-    else:
-        verdict = "KILLED" if r.returncode else "SURVIVED"
+        verdict = f"EITHER ({verdict})"
     return f"{verdict}: {name} :: {', '.join(sorted(fails))[:300]}"
 
 
@@ -274,7 +269,7 @@ def main():
             t.start()
         for t in threads:
             t.join()
-    good = sum(v.startswith(("KILLED:", "EQUIVALENT")) for v in verdicts)
+    good = sum(v.startswith(("KILLED:", "EITHER")) for v in verdicts)
     print(f"{good} of {len(M)} as expected")
     sys.exit(good != len(M) or len(verdicts) != len(M))
 
