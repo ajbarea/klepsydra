@@ -136,7 +136,7 @@ pub struct View {
     /// (`one_orchestrator_a_face`). Left out when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub orchestrator: bool,
-    /// When keryx last kept this session's spoken reply (`reply::written_at`),
+    /// When keryx last kept this session's spoken reply (`reply::written`),
     /// so the card can play it; left out of the JSON without one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_at: Option<i64>,

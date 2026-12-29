@@ -1,11 +1,5 @@
 # IMPL: klepsydra main
 
-## Branch fix/guard-text (#1034, PR #1221): harmless text the fleet guard misread
-- **Slice**: two misreadings go. Python's `t = ..` in a file a call writes is no tmux (`t_assigned`), and a lone `"|"` or `">"` among Python's strings is no piece of a path (`lits` in `check_code`). `test_guard.py` holds both from `# Harmless text and commands` on, beside the twins that stay refused.
-- **Decided after five reviews**: a rule that needs one more condition goes, instead of getting it. Everything else the branch once let through is judged as on main again; the list is in the PR text.
-- **Verify**: `make test-guard`; `GUARD_MUTANT_TEXTS_ONLY=1` first, it names a stale mutant in seconds.
-- **Next**: a fresh review, green CI, merge and install by the orchestrator.
-
 ## Branch feat/streams-compact (#1187): Compact in Streams is one line a stream
 - **Slice**: `SIZES.compact`, `lineSeat`, `emptyParts`, `endWord` and `busyTimes` in `calm.js` (pure, `fleet-calm.test.js`); `seatLines`, `speak`, `saysOf` and `addUnsaid` in `clock.js`; `.says` and `.is-lines` in `clock.css`. The picture AJ approved is the spec; its prototype and script are gone.
 - **Decided**: 56, 40 and 24 px, never stretched, the free room at the foot of the stage, where a card may stand. The names' column is 152 px. Words take the first empty part of the row that holds them, else the widest. A strip of 16 px over the water holds them, with no change of the row's height, on a live stream with less than 240 px empty and on any other row where the task or the words would go. On a touch page rows stay 44 px and the words stay in the strip.

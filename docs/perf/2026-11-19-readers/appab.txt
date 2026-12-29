@@ -1,0 +1,7 @@
+{"build":"before","round":1,"pid":27588,"seconds":60,"reads":8394,"other":15978,"bytes":2915916,"cpu_ms":562}
+{"build":"after","round":1,"pid":9724,"seconds":60,"reads":46,"other":2430,"bytes":5152,"cpu_ms":359}
+{"build":"before","round":2,"pid":5004,"seconds":60,"reads":8394,"other":15978,"bytes":2915916,"cpu_ms":797}
+{"build":"after","round":2,"pid":11908,"seconds":60,"reads":44,"other":2430,"bytes":4928,"cpu_ms":266}
+{"build":"before","round":3,"pid":16144,"seconds":60,"reads":8396,"other":15978,"bytes":2916140,"cpu_ms":922}
+{"build":"after","round":3,"pid":9424,"seconds":60,"reads":44,"other":2430,"bytes":4928,"cpu_ms":391}
+{"login_entry_unchanged":true,"installed_app_untouched":true}

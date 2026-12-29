@@ -5,6 +5,9 @@
 use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::path::Path;
+use std::time::SystemTime;
+
+use crate::memo::{self, Memo, Stamp};
 
 /// Why a file was not read.
 #[derive(Debug)]
@@ -108,6 +111,11 @@ pub fn without_bom(text: &str) -> &str {
 /// symlink or FIFO swapped in between the two is refused; on Windows a
 /// swapped-in link is followed to a regular file, read within the cap.
 pub fn read_text(path: &Path, max: u64) -> Result<String, Refused> {
+    read_text_stamped(path, max).map(|(text, _)| text)
+}
+
+/// `read_text`, with the stamp of the handle the text was read through.
+pub fn read_text_stamped(path: &Path, max: u64) -> Result<(String, Option<Stamp>), Refused> {
     let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
     let meta = match std::fs::symlink_metadata(path) {
         Ok(m) => m,
@@ -133,13 +141,67 @@ pub fn read_text(path: &Path, max: u64) -> Result<String, Refused> {
     }
     // One byte past the cap tells a file that grew since the check.
     let mut bytes = Vec::new();
-    file.take(max + 1)
+    (&file)
+        .take(max + 1)
         .read_to_end(&mut bytes)
         .map_err(Refused::Unreadable)?;
+    // Stamped after the read, as scan's reads are: a write during the read
+    // moves the stamp off the listed one, so the text is not kept.
+    let stamp = Stamp::of_file(&file);
     if bytes.len() as u64 > max {
         return Err(Refused::TooLarge);
     }
-    String::from_utf8(bytes).map_err(|_| Refused::NotUtf8)
+    let text = String::from_utf8(bytes).map_err(|_| Refused::NotUtf8)?;
+    Ok((text, stamp))
+}
+
+/// One text file its reader looks at again and again. The text is handed over
+/// when the file is new or changed and not kept here; a file that could not be
+/// read is tried at every look.
+#[derive(Debug, Default)]
+pub struct Follow {
+    memo: Memo<()>,
+    /// The file's stamp just before it was last read.
+    at: Option<Stamp>,
+}
+
+impl Follow {
+    /// What the file at `path` reads as, or `None` while it is the file last
+    /// handed over.
+    pub fn look(&mut self, path: &Path, max: u64) -> Option<Result<String, Refused>> {
+        let listed = Stamp::at(path);
+        let mut read = None;
+        let _ = self.memo.pass().get(path, listed, memo::now(), || {
+            self.at = listed;
+            match read_text_stamped(path, max) {
+                Ok((text, held)) => {
+                    read = Some(Ok(text));
+                    Ok(((), held))
+                }
+                Err(why) => {
+                    read = Some(Err(why));
+                    Err(())
+                }
+            }
+        });
+        read
+    }
+
+    /// When the file was last written, as of its last read.
+    pub fn written(&self) -> Option<SystemTime> {
+        self.at.map(|s| s.modified)
+    }
+
+    /// Read the file at the next look whatever its stamp.
+    pub fn forget(&mut self) {
+        self.memo.forget();
+    }
+
+    /// How many times the file was read, or tried.
+    #[cfg(test)]
+    pub fn reads(&self) -> u64 {
+        self.memo.reads()
+    }
 }
 
 #[cfg(test)]
@@ -220,5 +282,108 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(5))
             .expect("returned");
         assert_eq!(got, ("NotFile".to_string(), Some(false)));
+    }
+
+    fn aged(file: &Path) {
+        let at = SystemTime::now() - std::time::Duration::from_secs(60);
+        let f = OpenOptions::new().write(true).open(file).unwrap();
+        f.set_modified(at).unwrap();
+    }
+
+    #[test]
+    fn a_followed_file_is_handed_over_once_per_change() {
+        let dir = Scratch::new("follow");
+        let file = dir.0.join("q.md");
+        let mut f = Follow::default();
+        for _ in 0..2 {
+            assert!(matches!(f.look(&file, 8), Some(Err(Refused::Missing))));
+        }
+        dir.write("q.md", "aaaa");
+        aged(&file);
+        assert_eq!(f.look(&file, 8).unwrap().unwrap(), "aaaa");
+        assert_eq!(
+            f.written(),
+            std::fs::metadata(&file).unwrap().modified().ok()
+        );
+        let reads = f.reads();
+        for _ in 0..5 {
+            assert!(f.look(&file, 8).is_none());
+        }
+        assert_eq!(f.reads(), reads, "unchanged: not opened");
+        f.forget();
+        assert_eq!(f.look(&file, 8).unwrap().unwrap(), "aaaa", "asked for");
+        // The same length and write time, in another file renamed over it.
+        dir.write("q.tmp", "bbbb");
+        let t = std::fs::metadata(&file).unwrap().modified().unwrap();
+        let w = OpenOptions::new().write(true).open(dir.0.join("q.tmp"));
+        w.unwrap().set_modified(t).unwrap();
+        std::fs::rename(dir.0.join("q.tmp"), &file).unwrap();
+        assert_eq!(f.look(&file, 8).unwrap().unwrap(), "bbbb");
+        dir.write("q.md", "123456789");
+        for _ in 0..2 {
+            assert!(matches!(f.look(&file, 8), Some(Err(Refused::TooLarge))));
+        }
+    }
+
+    /// The lists are the person's own files: editors and agents write them in
+    /// place, some holding them open. What is handed over last must be what the
+    /// file holds once its writer closed, and an append shows while it is held.
+    /// The clock here never calls a file young, so the stamp alone tells.
+    #[test]
+    fn a_file_written_in_place_is_handed_over_whole_once_its_writer_closes() {
+        use std::io::Write;
+        let pause = || std::thread::sleep(std::time::Duration::from_millis(30));
+        let dir = Scratch::new("follow-held");
+        let file = dir.0.join("q.md");
+        dir.write("q.md", "aaaa");
+        aged(&file);
+        let mut f = Follow::default();
+        let mut last = f.look(&file, 64).unwrap().unwrap();
+        pause();
+        let mut w = OpenOptions::new().write(true).open(&file).unwrap();
+        for half in [b"bb", b"cc"] {
+            w.write_all(half).unwrap();
+            if let Some(t) = f.look(&file, 64) {
+                last = t.unwrap();
+            }
+            pause();
+        }
+        drop(w);
+        if let Some(t) = f.look(&file, 64) {
+            last = t.unwrap();
+        }
+        assert_eq!(last, "bbcc", "the same length, written in two halves");
+        pause();
+        let mut w = OpenOptions::new().append(true).open(&file).unwrap();
+        w.write_all(b"dd").unwrap();
+        assert_eq!(f.look(&file, 64).unwrap().unwrap(), "bbccdd", "still held");
+        drop(w);
+    }
+
+    /// A program that shares its file with no one: its stamp still shows, its
+    /// text is refused at every look, and is handed over once it lets go.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_for_one_program_alone_is_tried_until_it_lets_go() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = Scratch::new("follow-locked");
+        let file = dir.0.join("q.md");
+        dir.write("q.md", "aaaa");
+        aged(&file);
+        let free = Stamp::at(&file);
+        assert!(free.is_some());
+        let mut f = Follow::default();
+        let held = OpenOptions::new().read(true).share_mode(0).open(&file);
+        let held = held.unwrap();
+        assert_eq!(Stamp::at(&file), free);
+        for _ in 0..2 {
+            assert!(matches!(
+                f.look(&file, 8),
+                Some(Err(Refused::Unreadable(_)))
+            ));
+        }
+        drop(held);
+        assert_eq!(f.look(&file, 8).unwrap().unwrap(), "aaaa");
+        assert!(f.look(&file, 8).is_none());
     }
 }

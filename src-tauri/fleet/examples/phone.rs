@@ -112,8 +112,13 @@ fn main() {
         )
     };
     let usage: Option<Usage> = dir.map(|dir| {
+        let reader = std::sync::Mutex::new(klepsydra_fleet::usage::Reader::default());
         let read: Usage = Arc::new(move || {
-            let mut readings = klepsydra_fleet::usage::read([&dir]);
+            let mut r = reader
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut readings = r.read([&dir]);
+            drop(r);
             let saved = klepsydra_fleet::prefs::read_at(&dir.join("prefs.json"));
             klepsydra_fleet::hidden::mark(
                 &mut readings,
