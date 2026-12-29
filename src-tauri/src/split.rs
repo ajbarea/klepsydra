@@ -2285,7 +2285,14 @@ mod win {
                 // Back to the real ones, and settled, for the next test.
                 Self::announce();
                 std::thread::sleep(super::super::STEADY_AFTER);
-                std::thread::sleep(std::time::Duration::from_millis(300)); // the timer
+                // The timer, late as a busy machine may be with it.
+                let due = || SCREENS.lock().unwrap().as_ref().is_some_and(|s| s.due);
+                for _ in 0..300 {
+                    if !due() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
             }
         }
 

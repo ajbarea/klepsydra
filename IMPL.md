@@ -17,7 +17,8 @@
   r3 (fresh Opus, 75b719da): 1 Should-fix (a screen that blinks within 8 s still counted as the user's act), 5 nits (one a race between two tests, which did fail once); all fixed.
   r4 (fresh Opus, 05125011): 1 Should-fix (a screen change made it forget which windows the user had put away, r3's own fix), 6 nits, fixed but two: a minute that passes while the PC sleeps ends in Waiting with no try, and with no split standing the 8 s are about 7.
   r5 (fresh Opus, dbec11f8): 1 Should-fix (the other order: a window put away after a screen change was restored by a try), 1 nit; both fixed, by a rule in place of the patches of r3 and r4.
-- **Next**: more review rounds, `make pre-push`, the PR; the orchestrator installs and looks.
+  Verify pass (fresh Opus, 2f271ae2, its own model over 6 million random orders): clean; 4 nits, a test's margin fixed, the rest in #1256.
+- **Next**: the PR's CI; the orchestrator builds, installs and looks (the list is in the PR), then merges.
 
 ## Branch feat/doctor-tells (#1223, #1247, #963): the orchestrator hears of a new warning by itself
 - **Slice**: `report()` in `fleet/doctor.sh` takes `who=`, `do=` and `about=`; `fleet/doctor_tell.py` holds what is new, what was told and what is put off; `orch_tell` in `fleet/lib.sh` is the one way to his pane, shared with the briefing sync; `fleet/guard_behind.py` tells whether the installed guard lacks a commit that can change a verdict; `failed_units_check` names failed user units.
