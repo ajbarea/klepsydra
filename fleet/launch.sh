@@ -129,15 +129,37 @@ fi
 # Who speaks is keryx's own setting, which `fleet voices` keeps in line with
 # Settings' Voices mode, so no session is started with KERYX_ENABLED.
 settings=${FLEET_SETTINGS-$FLEET_STATE/worker-settings.json}
-# A worker gets the shared rules (brief-tail.md) in its system prompt, which
-# compaction keeps and a /clear builds again (#317); the orchestrator has HEPH.md.
+# A worker gets the shared rules (brief-tail.md, rendered for this machine's
+# briefing folder) in its system prompt, which compaction keeps and a /clear
+# builds again (#317); the orchestrator has HEPH.md.
 rules=""
 if [[ $name != "$FLEET_ORCH_NAME" ]]; then
-  rules=$FLEET_STATE/brief-tail.md
-  [[ -e $rules || -L $rules ]] || rules=$here/brief-tail.md
-  if ! grep -q '^Resources: ' "$rules" 2>/dev/null; then
-    flog ERROR "launch refused: the shared rules file is missing, empty or has no Resources: line" event=fleet.launch.refused name="$name" rules="$rules"
-    err "no shared rules at $rules; nothing launched"
+  rules_src=$FLEET_STATE/brief-tail.md
+  [[ -e $rules_src || -L $rules_src ]] || rules_src=$here/brief-tail.md
+  if [[ ! -r $rules_src ]]; then
+    flog ERROR "launch refused: the shared rules file is missing, empty or has no Resources: line" event=fleet.launch.refused name="$name" rules="$rules_src"
+    err "no shared rules at $rules_src; nothing launched"
+    exit 2
+  fi
+  mkdir -p -- "$FLEET_STATE" 2>/dev/null
+  rules=$FLEET_STATE/brief-tail.rendered.md
+  if ! rules_tmp=$(mktemp -- "$FLEET_STATE/brief-tail.rendered.XXXXXX" 2>/dev/null); then
+    flog ERROR "launch refused: the shared rules file could not be staged" event=fleet.launch.refused name="$name" rules="$rules"
+    err "could not write shared rules at $rules; nothing launched"
+    exit 2
+  fi
+  if ! briefing_paths <"$rules_src" >"$rules_tmp" || ! grep -q '^Resources: ' "$rules_tmp" 2>/dev/null; then
+    rm -f -- "${rules_tmp:?}"
+    flog ERROR "launch refused: the shared rules file is missing, empty or has no Resources: line" event=fleet.launch.refused name="$name" rules="$rules_src"
+    err "no shared rules at $rules_src; nothing launched"
+    exit 2
+  fi
+  if [[ -f $rules ]] && cmp -s -- "$rules_tmp" "$rules"; then
+    rm -f -- "${rules_tmp:?}"
+  elif ! mv -fT -- "$rules_tmp" "$rules"; then
+    rm -f -- "${rules_tmp:?}"
+    flog ERROR "launch refused: the shared rules file could not be written" event=fleet.launch.refused name="$name" rules="$rules"
+    err "could not write shared rules at $rules; nothing launched"
     exit 2
   fi
 fi

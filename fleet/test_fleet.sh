@@ -7892,7 +7892,29 @@ for _ in $(seq 50); do [[ -s $work/claude-env ]] && break; sleep 0.1; done
 check "#309: a worker's claude runs with the mark in its environment, so the stale-PR list skips it" \
   "$(tr '\n' ' ' <"$work/claude-env")$(grep -c -- '--settings' "$work/cmd")" "ran KLEPSYDRA_WORKER=1 1"
 check "#317: a worker starts with the shared rules appended to its system prompt" \
-  "$(grep -cF -- "--append-system-prompt-file $here/brief-tail.md" "$work/cmd")" "1"
+  "$(grep -cF -- "--append-system-prompt-file $FLEET_STATE/brief-tail.rendered.md" "$work/cmd")" "1"
+# #317 review: rendered with FLEET_BRIEFING, left in the state folder for /clear, untouched when unchanged, refused when unwritable.
+: >"$work/cmd"
+mkdir -p "$work/b317-state"
+FLEET_STATE="$work/b317-state" FLEET_BRIEFING="$work/b317-briefing" FLEET_SETTINGS='' FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 \
+  FLEET_LAUNCHER="$work/launcher-rec.sh" FLEET_DIR="$work" FLEET_CLAUDE="python3 -I $fake $work/nosettings.json $work/nosettings.log" \
+  bash "$here/launch.sh" b317w "$work/task.src" >/dev/null 2>&1
+b317_file=$(awk '{ for (i = 1; i < NF; i++) if ($i == "--append-system-prompt-file") print $(i + 1) }' "$work/cmd" | tail -n 1)
+check "#317: the file passed to --append-system-prompt-file renders FLEET_BRIEFING and drops /mnt/c/Users/ajbar" \
+  "$b317_file $(grep -cF "$work/b317-briefing/queue.md" "$b317_file" 2>/dev/null) $(grep -c '/mnt/c/Users/ajbar' "$b317_file" 2>/dev/null)" \
+  "$work/b317-state/brief-tail.rendered.md 1 0"
+b317_ino=$(stat -c %i -- "$b317_file" 2>/dev/null)
+FLEET_STATE="$work/b317-state" FLEET_BRIEFING="$work/b317-briefing" FLEET_SETTINGS='' FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 \
+  FLEET_LAUNCHER="$work/launcher-rec.sh" FLEET_DIR="$work" FLEET_CLAUDE="python3 -I $fake $work/nosettings.json $work/nosettings.log" \
+  bash "$here/launch.sh" b317w2 "$work/task.src" >/dev/null 2>&1
+check "#317: an unchanged rendered rules file is not rewritten" \
+  "$(stat -c %i -- "$b317_file" 2>/dev/null)" "$b317_ino"
+mkdir -p "$work/bad-rules-state/brief-tail.rendered.md"; : >"$work/cmd"
+check "#317: an unwritable rendered rules file refuses the launch" \
+  "$(FLEET_STATE="$work/bad-rules-state" FLEET_SETTINGS='' FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/launcher-rec.sh" \
+    FLEET_DIR="$work" FLEET_CLAUDE="python3 -I $fake $work/nosettings.json $work/nosettings.log" \
+    bash "$here/launch.sh" badrules "$work/task.src" >/dev/null 2>&1; echo $?) $(wc -c <"$work/cmd")" "2 0"
+rm -rf -- "${work:?}/b317-state" "${work:?}/bad-rules-state"
 : >"$work/claude-env"
 KLEPSYDRA_WORKER=1 FLEET_SETTINGS='' FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/launcher-rec.sh" FLEET_DIR="$work" \
   FLEET_CLAUDE="$work/envclaude.sh" bash "$here/launch.sh" nosettings "$work/task.src" >/dev/null 2>&1
@@ -7908,22 +7930,23 @@ FLEET_SETTINGS='' FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/launc
   FLEET_CLAUDE="python3 -I $fake $work/nosettings.json $work/nosettings.log" bash "$here/launch.sh" athena "$work/task.src" >/dev/null 2>&1
 check "#317: a face's name starts the orchestrator without them too" \
   "$(grep -c -- '--append-system-prompt-file' "$work/cmd") $(grep -c -- '--session-id' "$work/cmd")" "0 1"
-# Installed via fleet install (links) and via copies: the path holds in both.
+# Installed via fleet install (links) and via copies: the path holds in both, reading the installed brief-tail.md.
 mkdir -p "$work/inst-l/state" "$work/inst-l/units" "$work/inst-l/bin" "$work/inst-l/claude"
 FLEET_STATE="$work/inst-l/state" FLEET_UNITS="$work/inst-l/units" FLEET_BIN="$work/inst-l/bin" FLEET_HOOK_DIR="$work/inst-l/claude" \
   bash "$here/install.sh" --force --no-cutover >/dev/null 2>&1
 : >"$work/cmd"
 FLEET_STATE="$work/inst-l/state" FLEET_SETTINGS='' FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/launcher-rec.sh" FLEET_DIR="$work" \
   FLEET_CLAUDE="python3 -I $fake $work/nosettings.json $work/nosettings.log" bash "$work/inst-l/state/launch.sh" linkw "$work/task.src" >/dev/null 2>&1
-check "#317: after fleet install (links), launch passes the installed brief-tail.md" \
-  "$(grep -cF -- "--append-system-prompt-file $work/inst-l/state/brief-tail.md" "$work/cmd")" "1"
+check "#317: after fleet install (links), launch renders the installed brief-tail.md to the state folder" \
+  "$(grep -cF -- "--append-system-prompt-file $work/inst-l/state/brief-tail.rendered.md" "$work/cmd") $(grep -c '^Resources: ' "$work/inst-l/state/brief-tail.rendered.md" 2>/dev/null)" "1 1"
 mkdir -p "$work/inst-c"
-cp "$here"/*.sh "$here"/*.py "$here"/*.jq "$here/brief-tail.md" "$work/inst-c/"
+cp "$here"/*.sh "$here"/*.py "$here"/*.jq "$work/inst-c/"
+sed 's|^Resources: .*|Resources: copied rules for /mnt/c/Users/ajbar/fleet-briefing.|' "$here/brief-tail.md" >"$work/inst-c/brief-tail.md"
 : >"$work/cmd"
-FLEET_STATE="$work/inst-c" FLEET_SETTINGS='' FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/launcher-rec.sh" FLEET_DIR="$work" \
+FLEET_STATE="$work/inst-c" FLEET_BRIEFING="$work/inst-c-briefing" FLEET_SETTINGS='' FLEET_SCOPE=0 FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/launcher-rec.sh" FLEET_DIR="$work" \
   FLEET_CLAUDE="python3 -I $fake $work/nosettings.json $work/nosettings.log" bash "$work/inst-c/launch.sh" copyw "$work/task.src" >/dev/null 2>&1
-check "#317: with scripts copied, launch passes the installed brief-tail.md" \
-  "$(grep -cF -- "--append-system-prompt-file $work/inst-c/brief-tail.md" "$work/cmd")" "1"
+check "#317: with scripts copied, launch renders the copied brief-tail.md to the state folder" \
+  "$(grep -cF -- "--append-system-prompt-file $work/inst-c/brief-tail.rendered.md" "$work/cmd") $(grep -cF 'Resources: copied rules for '"$work/inst-c-briefing" "$work/inst-c/brief-tail.rendered.md" 2>/dev/null)" "1 1"
 # Missing file, or one with no Resources: line, refuses the launch.
 mkdir -p "$work/norules"; cp "$here"/*.sh "$here"/*.py "$here"/*.jq "$work/norules/"; : >"$work/cmd"
 check "#317: with no shared rules file a worker is not launched" \
