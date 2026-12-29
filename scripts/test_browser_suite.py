@@ -12,6 +12,7 @@ import os
 import pathlib
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -91,6 +92,13 @@ if path.name == "test_rooms_browser.py":
 for name in os.environ["CASES"].split():
     setattr(suite, name, stand_in(name))
 sys.exit(suite.main())
+"""
+
+
+# Stands in for uv where the question is which network a part runs on: it lists the links.
+NET_UV = """#!/bin/bash
+case "$*" in *" -c "*) exit 0 ;; esac
+echo "part ${*: -1} offline ${UV_OFFLINE:-0}, links: $(python3 -I -c 'import socket; print(*(n for _, n in socket.if_nameindex()))')"
 """
 
 
@@ -300,6 +308,24 @@ esac
         limit = int(re.search(r"KLEPSYDRA_PART_LIMIT:-(\d+)m", script_text)[1])
         install = sum(map(int, re.search(r"^limits=\((.*)\)$", (HERE / "ci-apt.sh").read_text(), re.M)[1].split())) / 60
         self.assertLess(limit + install + 1, WORKFLOW["jobs"]["suite"]["timeout-minutes"])
+
+    def test_on_a_pc_the_pages_load_over_a_network_of_their_own(self):
+        """#1233: Chromium drops what it is loading when a link of the PC changes. In CI, and where
+        the kernel allows no such network, a part runs on the network there is."""
+        here = subprocess.run(["unshare", "-rn", "ip", "link", "set", "lo", "up"], capture_output=True).returncode == 0
+        env = {k: v for k, v in os.environ.items() if k not in ("CI", "UV_OFFLINE")}
+        for name, extra, refused, alone in (("a PC", {}, False, here), ("CI", {"CI": "true"}, False, False), ("no such network", {}, True, False)):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                fakes = {"uv": NET_UV} | ({"unshare": "#!/bin/sh\nexit 1\n"} if refused else {})
+                for f, text in fakes.items():
+                    (pathlib.Path(tmp) / f).write_text(text)
+                    (pathlib.Path(tmp) / f).chmod(0o755)
+                p = subprocess.run(["bash", str(HERE / "ci-gate-browser.sh"), "wall 2/8"], capture_output=True, text=True, env={**env, **extra, "PATH": f"{tmp}:{env['PATH']}"})
+                self.assertEqual(p.returncode, 0, p.stderr)
+                ran = re.findall(r"^part (\S+) offline (\d), links: (.*)$", p.stdout, re.M)
+                self.assertEqual([r[0] for r in ran], ["3/16", "4/16"], p.stdout)
+                for _, offline, links in ran:
+                    self.assertEqual((offline, links.split() == ["lo"]), ("1", True) if alone else ("0", len(socket.if_nameindex()) == 1))
 
     def test_an_unknown_suite_is_refused(self):
         for name in ("wal", "wall", "walls 1/2", "rooms", "rooms 9/2", "accounts", "--part"):

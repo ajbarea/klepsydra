@@ -40,6 +40,18 @@ reached() {
   return "$rc"
 }
 
+# On a PC the wall and rooms pages load over a network of their own, with nothing in it but this
+# machine: Chromium drops every file it is loading when any link changes (ERR_NETWORK_CHANGED), and
+# under WSL the Wi-Fi's does, many times an hour (#1233). uv fills its cache first, since it has no
+# network in there. A runner's network holds still, and a kernel that allows no such network keeps this one.
+net=()
+own_network() {
+  if [[ -n ${CI:-} ]] || ! unshare -rn ip link set lo up 2>/dev/null; then return 0; fi
+  py -c "import playwright" >/dev/null 2>&1 || return 0
+  # shellcheck disable=SC2016 # the inner shell's own $@
+  net=(env UV_OFFLINE=1 unshare -rn bash -c 'ip link set lo up && exec "$@"' own-network)
+}
+
 # Job K of N of a suite: its parts at once, each one's whole output in turn, red if either is.
 job() { # SUITE K N
   local i part out r rc=0 parts=() pids=() within=(timeout -k 10 "$part_limit")
@@ -68,13 +80,16 @@ job() { # SUITE K N
 }
 
 within=() # what a job's parts run under
-py() { "${within[@]}" uv run -q --no-project --with "$playwright" python -u -I "$@"; }
+py() { "${within[@]}" "${net[@]}" uv run -q --no-project --with "$playwright" python -u -I "$@"; }
 
 case ${1:-} in
   "")
     if ! reached; then echo "no browser suite reads what this change touches"; exit 0; fi
     rc=0
-    for suite in wall rooms phone; do py "scripts/test_${suite}_browser.py" || rc=1; done
+    own_network
+    for suite in wall rooms; do py "scripts/test_${suite}_browser.py" || rc=1; done
+    net=() # the phone suite may build its server, which can need the internet
+    py scripts/test_phone_browser.py || rc=1
     exit "$rc"
     ;;
   --plan)
@@ -92,7 +107,7 @@ case ${1:-} in
       install-deps uv run -q --no-project --with "$playwright" python -I -m playwright install-deps chromium
     py -m playwright install --only-shell chromium
     ;;
-  "wall "[1-9]/[1-9] | "rooms "[1-9]/[1-9]) k=${1#* }; job "${1%% *}" "${k%/*}" "${k#*/}" ;;
+  "wall "[1-9]/[1-9] | "rooms "[1-9]/[1-9]) own_network; k=${1#* }; job "${1%% *}" "${k%/*}" "${k#*/}" ;;
   phone) py scripts/test_phone_browser.py ;;
   *) echo "ci-gate-browser: no suite ${1@Q}" >&2; exit 2 ;;
 esac

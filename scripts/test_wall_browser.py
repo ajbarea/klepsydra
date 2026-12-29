@@ -156,6 +156,18 @@ def laid(page):
     page.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))))")
 
 
+def at_last(page, read):
+    """What the expression `read` gives once it has left nought and stood still for 200 ms: a key's or a wheel's scroll
+    glides, and a look on the way gives a place it only passes."""
+    return page.wait_for_function(f"""() => {{
+      const w = window.__atLast ??= {{ is: undefined, since: 0 }}, now = {read}, t = performance.now();
+      if (now !== w.is) {{ w.is = now; w.since = t; }}
+      if (!now || t - w.since < 200) return false;
+      delete window.__atLast;
+      return {{ is: now }};
+    }}""").json_value()["is"]
+
+
 def resized(page, width, height):
     """Resize the window and wait for Auto's own look at it, not for a time: a timer set in the page once the new size has
     reached it, and due after the wall's own (RESIZE_SETTLE_MS, 100), runs after the look, however slow the machine."""
@@ -1864,9 +1876,13 @@ def cards_read(wall, look):
             page.locator('#session-menu [data-act="end"]').click()
             page.wait_for_selector("#end-dialog .end-confirm:not([aria-disabled='true'])")
             page.wait_for_timeout(600)
+            # Reading the cards can outlast the undo window on a busy machine, so the window does not run out here.
+            page.evaluate("""() => { const real = window.setTimeout; window.__setTimeout = real;
+              window.setTimeout = (f, ms, ...rest) => (ms >= 5000 ? 0 : real.call(window, f, ms, ...rest)); }""")
             page.locator("#end-dialog .end-confirm").click()
             page.wait_for_selector(f"{card} .undo", state="visible")
             read(f"light, {'asking' if card == asking else 'in error'}, its End to undo")
+            page.evaluate("() => { window.setTimeout = window.__setTimeout; }")
             page.locator(f"{card} .undo").click()
             page.evaluate("(q) => { document.querySelector(q + ' .note').textContent = 'That window is gone'; }", card)
             page.wait_for_timeout(SETTLE_MS)  # the undo's own line is off the screen by then, on a busy machine too
@@ -2723,8 +2739,7 @@ def chat_markdown_350(wall):
         page.locator("#portrait .view-message .q-table").focus()
         page.keyboard.press("ArrowRight")
         page.keyboard.press("ArrowRight")
-        laid(page)
-        scrolled = page.evaluate("document.querySelector('#portrait .view-message .q-table').scrollLeft")
+        scrolled = at_last(page, "document.querySelector('#portrait .view-message .q-table').scrollLeft")
         page.evaluate("""([snap, grown]) => {
           window.__keptWrap = document.querySelector('#portrait .view-message .q-table');
           window.__answers.session_message = async () => grown;
@@ -7716,6 +7731,17 @@ LEDGER_SHUT = "!document.getElementById('ledger').open && document.getElementByI
 LEDGER_READ = "#ledger[open] .ledger-content table"
 
 
+def stepped(page, read):
+    """Wait for `read` on a page whose clock is paused, moving that clock 20 ms at a time: a slow
+    machine takes more real time here, and never more than 6 s of the page's."""
+    for _ in range(300):
+        if page.evaluate(f"Boolean({read})"):
+            return
+        page.clock.run_for(20)
+        page.wait_for_timeout(100)
+    raise AssertionError(f"never came: {read}")
+
+
 def press_ledger(page):
     """Press the Ledger's button, in the bar or, where the bar has no room for it, under More; the id of the one in the bar, which has the focus again when the Ledger shuts."""
     if page.locator("#ledger-open").is_visible():
@@ -8369,8 +8395,13 @@ def github_links_open_through_the_app(wall):
 
 def ledger_reads_bounded(wall):
     """An open Ledger reads the ledger at most once every 5 s however fast
-    snapshots come, and catches up once after a burst."""
-    page = open_app(wall, 1920, 1000)
+    snapshots come, and catches up once after a burst. The page's clock is
+    paused first, so 2 s of snapshots are 2 s on a slow machine too."""
+    import datetime
+
+    now = datetime.datetime.now(datetime.UTC)
+    page = open_app(wall, 1920, 1000, before=lambda p: p.clock.install(time=now))
+    page.clock.pause_at(now + datetime.timedelta(minutes=10))
     page.evaluate("""() => {
       const inv = window.__TAURI__.core.invoke;
       window.__reads = 0;
@@ -8385,16 +8416,16 @@ def ledger_reads_bounded(wall):
     opened = page.evaluate("window.__reads")
     for _ in range(20):
         page.evaluate("(s) => window.__channel.onmessage(s)", page.snapshot)
-        page.wait_for_timeout(100)
+        page.clock.run_for(100)
     burst = page.evaluate("window.__reads") - opened
-    page.wait_for_timeout(4000)
+    page.clock.run_for(4000)
     caught = page.evaluate("window.__reads") - opened
     press_ledger(page)
     page.wait_for_function(LEDGER_SHUT)
     shut = page.evaluate("window.__reads")
     for _ in range(5):
         page.evaluate("(s) => window.__channel.onmessage(s)", page.snapshot)
-    page.wait_for_timeout(5500)
+    page.clock.run_for(5500)
     after = page.evaluate("window.__reads") - shut
     wall.check(
         opened == 1 and burst == 0 and caught == 1 and after == 0,
@@ -8412,11 +8443,11 @@ def ledger_rolls_over_at_midnight(wall):
     never reads again; a page coming back into view after another sleep reads
     at once. A shut Ledger does not read.
 
-    The page loads at 23:59:22 and the clock is paused at 23:59:30, so real
-    time spent loading (under 8 s, or pause_at raises) cannot move it. The
-    wall's 15 s ticks then fall that load time after :37, :52, :07 and :22,
-    never at 00:00:00 to 00:00:02, so only the midnight timer can read there. After a
-    fast_forward the ticks restart from where it lands."""
+    The page loads on a clock paused at 23:59:22 and moved by `stepped`, at most
+    6 s, so a slow machine's loading time cannot move it. The wall's 15 s ticks
+    then fall that much after :37, :52, :07 and :22, never at 00:00:00 to
+    00:00:02, so only the midnight timer can read there. After a fast_forward
+    the ticks restart from where it lands."""
     import datetime
     import time
 
@@ -8425,7 +8456,8 @@ def ledger_rolls_over_at_midnight(wall):
     snapshot = shifted(fixture, int(time.time()) - at)
     utc = datetime.UTC
     page = wall.browser.new_page(viewport={"width": 1920, "height": 1000}, timezone_id="UTC")
-    page.clock.install(time=datetime.datetime(2026, 10, 27, 23, 59, 22, tzinfo=utc))
+    page.clock.install(time=datetime.datetime(2026, 10, 27, 23, 59, 21, tzinfo=utc))
+    page.clock.pause_at(datetime.datetime(2026, 10, 27, 23, 59, 22, tzinfo=utc))
     page.add_init_script(TAURI_STUB % json.dumps(snapshot))
     page.add_init_script("""(() => {
       const inv = window.__TAURI__.core.invoke;
@@ -8437,7 +8469,7 @@ def ledger_rolls_over_at_midnight(wall):
       };
     })()""")
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html")
-    page.wait_for_function("document.querySelectorAll('#wall > .card').length > 0")
+    stepped(page, "document.querySelectorAll('#wall > .card').length > 0")
     press_ledger(page)
     page.wait_for_selector(LEDGER_READ)
     page.clock.pause_at(datetime.datetime(2026, 10, 27, 23, 59, 30, tzinfo=utc))
@@ -15091,9 +15123,14 @@ def main() -> int:
         # the layout without status lanes; scripts/test_rooms_browser.py
         # checks the lanes of the other two.
         plain_page = browser.new_page
+        # KLEPSYDRA_SLOW=6 draws every page six times slower, as a busy runner does: a case that waits a fixed time and
+        # then looks once goes red here before it does on CI (#1233).
+        slow = float(os.environ.get("KLEPSYDRA_SLOW") or 1)
 
         def new_page(*args, **kwargs):
             page = plain_page(*args, **kwargs)
+            if slow > 1:
+                page.context.new_cdp_session(page).send("Emulation.setCPUThrottlingRate", {"rate": slow})
             page.add_init_script("window.__layout ??= 'E'; try { localStorage.getItem('klepsydra.needs.layout') ?? localStorage.setItem('klepsydra.needs.layout', 'E'); } catch {}")
             return page
 
