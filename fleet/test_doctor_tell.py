@@ -399,10 +399,12 @@ class PutOff(Case):
     def test_a_file_that_was_damaged_is_none(self):
         self.main("put-off", "briefs", "2026-12-26", "later")
         rows = json.loads(tell.PUT_OFF.read_text())
-        for text in (json.dumps([rows[0] | {"about": [["a"]]}]), "[" * 100_000):
+        for text in (json.dumps([rows[0] | {"about": [["a"]]}]), "["):
             tell.PUT_OFF.write_text(text)
             self.assertEqual(self.main("put-off"), (0, "nothing is put off\n", ""))
             self.assertEqual(self.main("plan", stdin=row() + "\n")[0], 0)
+        with mock.patch.object(json, "loads", side_effect=RecursionError):  # how deep is too deep differs by Python and stack
+            self.assertEqual(self.main("put-off"), (0, "nothing is put off\n", ""))
 
     def test_one_he_was_told_of_comes_back_too(self):
         self.assertTrue(self.run_with(row()))
