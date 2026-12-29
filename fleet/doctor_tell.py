@@ -11,7 +11,8 @@ problem has stood. `plan` takes the timer's run, one problem a line, and prints 
 
 A problem is a check and what it is about: an agent, a pane, a file, or else its own words without the numbers
 that move. It is told once, when two runs in a row have found it, and again when a warning has become a failure.
-It is over when two runs in a row did not find it; only the end of a failure is told. The two runs are what
+It is over when two runs in a row did not find it; only the end of a failure is told, be it a warning still. A
+check that could not look (about "unread") says nothing of what it found before. The two runs are what
 Prometheus calls `for` and `keep_firing_for`: https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/"""
 
 import contextlib
@@ -30,6 +31,8 @@ SEEN = STATE / "doctor-told.json"  # the problems that stand, and which of them 
 PUT_OFF = STATE / "doctor-put-off.json"
 LOCK = STATE / ".doctor-tell.lock"
 RUNS = 2  # in a row, before a problem is told or counts as over
+UNREAD = "unread"  # what a check is about when it could not look
+WAIT = 10.0  # seconds for the lock: the timer's run has two minutes for all it does
 SEP = "\x1f"  # between what a line is about
 MOST = 8  # problems spelled out in one message; the others are named
 WIDTH = 320  # characters of what is wrong; a command is never cut
@@ -53,7 +56,15 @@ def alone() -> Iterator[None]:
     """One process at a time reads and writes the two files."""
     STATE.mkdir(parents=True, exist_ok=True)
     with LOCK.open("a") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
+        until = time.monotonic() + WAIT
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > until:
+                    raise OSError(f"another fleet doctor holds {LOCK}") from None
+                time.sleep(0.05)
         yield
 
 
@@ -62,7 +73,7 @@ def load(path: Path, needs: dict[str, type]) -> list[dict]:
     is then told once too often, which is better than never."""
     try:
         rows = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return []
     return [r for r in rows if isinstance(r, dict) and all(isinstance(r.get(k), t) for k, t in needs.items())] if isinstance(rows, list) else []
 
@@ -72,7 +83,8 @@ def problems() -> list[dict]:
 
 
 def put_offs() -> list[dict]:
-    return load(PUT_OFF, {"check": str, "about": list, "until": str, "why": str, "at": int, "gone": int})
+    rows = load(PUT_OFF, {"check": str, "about": list, "until": str, "why": str, "at": int, "gone": int})
+    return [p for p in rows if all(isinstance(a, str) for a in p["about"])]
 
 
 def save(path: Path, rows: list[dict]) -> None:
@@ -138,29 +150,44 @@ def plan(rows: list[str]) -> str:
     known = {(e["check"], e["about"]): e for e in problems()}
     for key, f in found.items():
         e = known.pop(key, None) or {"since": at, "runs": 0, "fails": 0, "told": ""}
-        e |= f | {"gone": 0, "sending": "", "runs": e["runs"] + 1, "fails": e["fails"] + 1 if f["status"] == "FAIL" else 0}
+        e |= f | {"gone": 0, "sending": "", "runs": e["runs"] + 1}
+        # Runs in a row as a failure, or below 0 as none.
+        e["fails"] = max(e["fails"], 0) + 1 if f["status"] == "FAIL" else min(e["fails"], 0) - 1
         if e["status"] == "put":
-            e["told"] = ""  # told anew on the day it comes back
+            e |= {"told": "", "runs": 0, "fails": 0}  # new on the day it comes back
         elif e["who"] != "nobody" and ((not e["told"] and e["runs"] >= RUNS) or (e["told"] == "warn" and e["fails"] >= RUNS)):
             e["sending"] = e["status"]
         kept.append(e)
     failing = {e["check"] for e in kept if e["status"] == "FAIL"}
+    unread = {check for check, about in found if about == UNREAD}
     over: list[str] = []
+    for e in kept:
+        if e["told"] == "FAIL" and e["fails"] <= -RUNS:  # a warning now, so its next failure is news
+            if e["check"] in failing:
+                e["told"] = "warn"
+            else:
+                e["sending"] = "eased"
+                over.append(e["check"])
     for e in known.values():
+        if e["check"] in unread:
+            kept.append(e | {"sending": ""})
+            continue
         e |= {"gone": e["gone"] + 1, "sending": ""}
         if not e["told"]:
             continue  # it did not stand for two runs in a row
         if e["gone"] >= RUNS:
-            if e["told"] != "FAIL" or e["check"] in failing:
+            if e["told"] != "FAIL":
                 continue
-            e["sending"] = "over"
-            over.append(e["check"])
+            if e["check"] not in failing:  # else it waits for the end of the check's last failure
+                e["sending"] = "over"
+                over.append(e["check"])
         kept.append(e)
     save(SEEN, kept)
     if PUT_OFF.exists():
         standing, left = {k for k, f in found.items() if f["status"] == "put"}, []
         for p in put_offs():
-            p["gone"] = 0 if any((p["check"], a) in standing for a in p["about"]) else p["gone"] + 1
+            if p["check"] not in unread:
+                p["gone"] = 0 if any((p["check"], a) in standing for a in p["about"]) else p["gone"] + 1
             if p["until"] > today() and p["gone"] < RUNS:
                 left.append(p)
         save(PUT_OFF, left)
@@ -172,7 +199,7 @@ def sent() -> None:
     for e in problems():
         if e["sending"] == "over":
             continue
-        kept.append(e | {"told": e["sending"] or e["told"], "sending": ""})
+        kept.append(e | {"told": {"eased": "warn", "": e["told"]}.get(e["sending"], e["sending"]), "sending": ""})
     save(SEEN, kept)
 
 
@@ -180,7 +207,7 @@ def given() -> Iterator[str]:
     for p in put_offs():
         if p["until"] > today():
             yield from ("\t".join(("put", p["check"], str(a), p["until"], p["why"])) for a in p["about"])
-    yield from ("\t".join(("since", e["check"], e["about"], str(e["since"]), "-")) for e in problems())
+    yield from ("\t".join(("since", e["check"], e["about"], str(e["since"]), "-")) for e in problems() if e["gone"] < RUNS)
 
 
 # --- put-off, for people and agents ---

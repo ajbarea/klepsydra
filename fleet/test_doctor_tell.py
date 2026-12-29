@@ -5,6 +5,7 @@
 """
 
 import contextlib
+import fcntl
 import io
 import json
 import os
@@ -230,6 +231,54 @@ class Told(Case):
         self.assertEqual(self.main("else")[0], 2)
 
 
+    def test_a_check_that_could_not_look_says_nothing_of_what_it_found(self):
+        failed, blind = row("failed units", "a.service", "FAIL"), row("failed units", "unknown", about="unread")
+        self.run_with(failed)
+        self.assertIn("a.service", self.run_with(failed))
+        said = [self.run_with(blind) for _ in range(3)]
+        self.assertEqual([("unknown" in x, "no longer" in x) for x in said], [(False, False), (True, False), (False, False)])
+        self.assertIn(f"since\tfailed units\ta.service\t{T0}\t-", list(tell.given()))
+        self.assertEqual([self.run_with(failed) for _ in range(3)], [""] * 3)
+        self.assertEqual([bool(self.run_with()) for _ in range(3)], [False, True, False])
+
+    def test_a_failure_that_is_a_warning_again_has_ended_and_can_fail_anew(self):
+        bad, less = row("models agy", "old", "FAIL"), row("models agy", "old")
+        self.run_with(bad)
+        self.run_with(bad)
+        self.assertEqual([self.run_with(less) for _ in range(3)], ["", "fleet-watch: fleet doctor: no longer failing: models agy", ""])
+        self.assertEqual([bool(self.run_with(bad)) for _ in range(3)], [False, True, False])
+
+    def test_one_that_eases_while_its_check_still_fails_is_told_when_it_fails_anew(self):
+        a, b = (row("agents", x, "FAIL") for x in "ab")
+        self.run_with(a, b)
+        self.run_with(a, b)
+        self.assertEqual([self.run_with(a, row("agents", "b")) for _ in range(3)], [""] * 3)
+        self.assertEqual([bool(self.run_with(a, b)) for _ in range(3)], [False, True, False])
+
+    def test_an_end_that_did_not_get_there_as_a_warning_is_said_again(self):
+        self.run_with(row(status="FAIL"))
+        self.run_with(row(status="FAIL"))
+        self.run_with(row())
+        self.assertTrue(self.run_with(row(), lands=False))
+        self.assertIn("no longer failing", self.run_with(row()))
+        self.assertEqual(self.run_with(row()), "")
+
+    def test_an_end_waits_for_the_other_failures_of_its_check(self):
+        a, b = (row("agents", x, "FAIL") for x in "ab")
+        self.run_with(a)
+        self.run_with(a)
+        self.run_with()
+        self.assertEqual(self.run_with(b), "")  # a ended in the run where b failed, once
+        self.assertEqual(self.run_with(), "fleet-watch: fleet doctor: no longer failing: agents")
+        self.assertEqual(self.run_with(), "")
+
+    def test_a_held_lock_is_not_waited_for_without_end(self):
+        with tell.LOCK.open("a") as f, mock.patch.object(tell, "WAIT", 0.1):
+            fcntl.flock(f, fcntl.LOCK_EX)
+            code, _, err = self.main("given")
+        self.assertEqual((code, "holds" in err), (1, True))
+
+
 class PutOff(Case):
     def setUp(self):
         super().setUp()
@@ -242,15 +291,30 @@ class PutOff(Case):
             self.assertEqual(self.run_with(row(status="put")), "")
         self.at(3 * DAY)
         self.assertEqual([x for x in tell.given() if x.startswith("put")], [])
-        self.assertIn("briefs", self.run_with(row()))
+        self.assertEqual(self.run_with(row()), "")
         self.assertEqual(json.loads(tell.PUT_OFF.read_text()), [])
+        self.assertIn("briefs", self.run_with(row()))
+
+    def test_a_check_that_could_not_look_does_not_end_it(self):
+        self.main("put-off", "briefs", "2026-12-26", "later")
+        for _ in range(3):
+            self.run_with(row(detail="unknown", about="unread"))
+        self.assertIn("later", self.main("put-off")[1])
+
+    def test_a_file_that_was_damaged_is_none(self):
+        self.main("put-off", "briefs", "2026-12-26", "later")
+        rows = json.loads(tell.PUT_OFF.read_text())
+        for text in (json.dumps([rows[0] | {"about": [["a"]]}]), "[" * 100_000):
+            tell.PUT_OFF.write_text(text)
+            self.assertEqual(self.main("put-off"), (0, "nothing is put off\n", ""))
+            self.assertEqual(self.main("plan", stdin=row() + "\n")[0], 0)
 
     def test_one_he_was_told_of_comes_back_too(self):
         self.assertTrue(self.run_with(row()))
         self.main("put-off", "briefs", "2026-12-26", "later")
         self.run_with(row(status="put"))
         self.at(3 * DAY)
-        self.assertIn("briefs", self.run_with(row()))
+        self.assertEqual([bool(self.run_with(row())) for _ in range(3)], [False, True, False])
 
     def test_the_list_and_the_end(self):
         self.assertEqual(self.main("put-off"), (0, "nothing is put off\n", ""))
@@ -344,7 +408,7 @@ SHELL = "#!/bin/bash\n# why\nrecord() {\n  echo x\n}\ngo() {\n  exit 0\n}\ngo\n"
 
 
 def deciding(old: str, new: str) -> bool:
-    return guard_behind.decides("fleet_guard.py", OLD) != guard_behind.decides("fleet_guard.py", OLD.replace(old, new))
+    return guard_behind.differs("fleet_guard.py", OLD, OLD.replace(old, new))
 
 
 class Behind(unittest.TestCase):
@@ -372,18 +436,36 @@ class Behind(unittest.TestCase):
             ("import os", "import os.path"),
             ("RULES = (", "RULES = OTHER = ("),
             ("got = decide(None", "got = decide(1"),
+            ("    print(kind)", "    print(kind)\n    sys.exit(0)"),
+            ("    print(kind)", "    raise SystemExit"),
+            ("    print(kind)", "    print(kind)\n    print(kind)"),
+            ("    print(kind)", "    global RULES\n    RULES = ()"),
+            ("    print(kind)", "    kind.verdict = None"),
+            ("log_refusal(got)", "log_refusal(os._exit(0))"),
+            ("    return WAYS[name]", "    raise KeyError"),
+            ('way("a")', "quit()"),
         ):
             self.assertIn(old, OLD)
             self.assertTrue(deciding(old, new), new)
 
     def test_the_library_counts_whole(self):
         a, b = "def used():\n    return 1\n", "def used():\n    return 1\n\n\ndef other():\n    return 2\n"
-        self.assertNotEqual(guard_behind.decides("shellpath.py", a), guard_behind.decides("shellpath.py", b))
+        self.assertTrue(guard_behind.differs("shellpath.py", a, b))
+
+    def test_the_order_counts(self):
+        a, b = "X = 1\nX |= 2\ndef main():\n    return X\n", "X |= 2\nX = 1\ndef main():\n    return X\n"
+        self.assertTrue(guard_behind.differs("fleet_guard.py", a, b))
 
     def test_the_entry_script(self):
-        same = lambda new: guard_behind.decides("fleet-guard.sh", SHELL) == guard_behind.decides("fleet-guard.sh", new)  # noqa: E731
+        same = lambda new: not guard_behind.differs("fleet-guard.sh", SHELL, new)  # noqa: E731
         self.assertTrue(same(SHELL.replace("# why", "# because")))
         self.assertTrue(same(SHELL.replace("echo x", "echo y")))
+        self.assertTrue(same(SHELL.replace("echo x", "local v\n  v=$(set -o pipefail; cat a | wc) && v=1\n  echo x")))
+        for more in ("exit 0", "[[ -d x ]] || exit 0", "return 1", "set -e", "echo y", "payload=1", "[[ -d x ]] && tool=1", "cd /"):
+            self.assertFalse(same(SHELL.replace("echo x", f"echo x\n  {more}")), more)
+        self.assertTrue(guard_behind.differs("fleet-guard.sh", "go\n", "go\r\n"))
+        long = SHELL + "run a \\\n  b\n"
+        self.assertTrue(guard_behind.differs("fleet-guard.sh", long, long.replace("  b\n", "  # a note\n  b\n")))
         self.assertFalse(same(SHELL.replace("exit 0", "exit 1")))
         self.assertFalse(same(SHELL.replace("#!/bin/bash", "#!/bin/sh")))
         with self.assertRaises(ValueError):
@@ -438,20 +520,30 @@ BROKEN = [
     ("three are needed", "RUNS = 2", "RUNS = 3"),
     ("told each run", '(not e["told"] and e["runs"] >= RUNS)', '(e["runs"] >= RUNS)'),
     ("a good run between", "        if not e[\"told\"]:\n            continue", "        if not e[\"told\"]:\n            kept.append(e)\n            continue"),
+    ("one that could not look has ended", 'if e["check"] in unread:', "if False:"),
+    ("a put-off ends unlooked at", 'if p["check"] not in unread:', "if True:"),
+    ("a warning again is no end", 'if e["told"] == "FAIL" and e["fails"] <= -RUNS:', "if False:"),
+    ("a warning again at one run", 'e["fails"] <= -RUNS', 'e["fails"] <= -1'),
+    ("eased while the check fails", '            if e["check"] in failing:\n                e["told"] = "warn"', '            if e["check"] in failing:\n                pass'),
+    ("eased is told each run", '{"eased": "warn", "": e["told"]}', '{"eased": "FAIL", "": e["told"]}'),
+    ("the lock without end", "if time.monotonic() > until:", "if False:"),
+    ("a list in a put-off", 'if all(isinstance(a, str) for a in p["about"])', "if True"),
+    ("a deep file", "ValueError, RecursionError):\n        return []", "ValueError):\n        return []"),
+    ("back at its first run", '"runs": 0, "fails": 0}  # new', '"fails": 0}  # new'),
     ("a failure at one run", '(e["told"] == "warn" and e["fails"] >= RUNS)', '(e["told"] == "warn" and e["fails"])'),
     ("a warning that fails is not told", ' or (e["told"] == "warn" and e["fails"] >= RUNS)', ""),
-    ("the count of failures goes on", '"fails": e["fails"] + 1 if f["status"] == "FAIL" else 0', '"fails": e["fails"] + 1'),
+    ("the count of failures goes on", 'max(e["fails"], 0) + 1 if f["status"] == "FAIL" else min(e["fails"], 0) - 1', 'e["fails"] + 1'),
     ("told what passes by itself", 'elif e["who"] != "nobody" and (', "elif ("),
-    ("the end of a warning", 'if e["told"] != "FAIL" or e["check"] in failing:', 'if e["check"] in failing:'),
-    ("the end of one of two", ' or e["check"] in failing:', ":"),
-    ("no end", 'over.append(e["check"])', "pass"),
+    ("the end of a warning", '            if e["told"] != "FAIL":\n                continue\n', ""),
+    ("the end of one of two", 'if e["check"] not in failing:', "if True:"),
+    ("no end", 'e["sending"] = "over"\n                over.append(e["check"])', "pass"),
     ("an end at one run", '        if e["gone"] >= RUNS:', '        if e["gone"]:'),
     ("the end is kept", '        if e["sending"] == "over":\n            continue\n', ""),
     ("one that is back is still gone", '{"gone": 0, "sending": "", "runs"', '{"sending": "", "runs"'),
     ("sent before it got there", '            e["sending"] = e["status"]\n', '            e["sending"] = e["told"] = e["status"]\n'),
     ("an old message is said again", '"sending": "", "runs": e["runs"] + 1', '"runs": e["runs"] + 1'),
     ("a put-off one is told", 'if e["status"] == "put":', "if False:"),
-    ("one put off is not new on its day", '            e["told"] = ""  # told anew', "            pass  # told anew"),
+    ("one put off is not new on its day", 'e |= {"told": "", "runs"', 'e |= {"runs"'),
     ("the failure first", 'key=lambda e: e["status"] != "FAIL"', 'key=lambda e: e["status"] == "FAIL"'),
     ("one line for two subjects", 'lines.setdefault((e["check"], e["detail"]), e)', 'lines.setdefault((e["check"], e["about"]), e)'),
     ("a command said twice", "        what = what.removesuffix(do)\n", "        pass\n"),
@@ -465,7 +557,7 @@ BROKEN = [
     ("a code in a check", "{one_line(e['check'])}", "{e['check']}"),
     ("a state of another shape", "all(isinstance(r.get(k), t) for k, t in needs.items())", "True"),
     ("a state that is no list", " if isinstance(rows, list) else []", ""),
-    ("a state cut short", "except (OSError, ValueError):\n        return []", "except OSError:\n        return []"),
+    ("a state cut short", "except (OSError, ValueError, RecursionError):\n        return []", "except (OSError, RecursionError):\n        return []"),
     ("a byte that is no text", 'errors="replace"', 'errors="strict"'),
     ("a put-off with no end", '            if p["until"] > today() and p["gone"] < RUNS:', '            if p["gone"] < RUNS:'),
     ("a put-off past its trouble", '            if p["until"] > today() and p["gone"] < RUNS:', '            if p["until"] > today():'),
@@ -485,12 +577,23 @@ BROKEN = [
     ("the log line counts", "and call.func.id == LOGS", "and False", B),
     ("what nothing uses counts", 'whole=name != "fleet_guard.py"', "whole=True", B),
     ("the library by its use", 'whole=name != "fleet_guard.py"', "whole=False", B),
-    ("what is always run does not count", '*(ast.dump(n) for n in always), ', "", B),
+    ("what is always run does not count", "if not own or kept & set(own)", "if kept & set(own)", B),
     ("only what main names itself", "        while todo:", "        if todo:", B),
-    ("record() counts", 'text, found = re.subn(r"(?ms)^record\\(\\) \\{.*?^\\}\\n", "", text)', "found = 0", B),
-    ("two record()s", "    if found > 1:", "    if False:", B),
-    ("a shell comment counts", 'not x.lstrip().startswith("#") or', "True or", B),
-    ("the shell it runs in", ' or x.startswith("#!")', "", B),
+    ("record() counts", 'text = text.replace(body, "")', "pass", B),
+    ("two record()s", "    if len(logs) > 1:", "    if False:", B),
+    ("a shell comment counts", 'not line.lstrip().startswith("#") or', "True or", B),
+    ("the shell it runs in", ' or line.startswith("#!")', "", B),
+    ("a comment inside a command", ' or before.endswith("\\\\")', "", B),
+    ("what the log code brings in", "was != now or bool(can - could)", "was != now", B),
+    ("a halt in the log's own arguments", "            self.said.append(call)\n", "", B),
+    ("a halt in a refusal's words", "            self.said += said\n", "", B),
+    ("a halt in what only the words use", "*(n for own, n in order if only_said & set(own))", "", B),
+    ("a global or a raise", "isinstance(x, ast.Raise | ast.Global | ast.Nonlocal) or", "", B),
+    ("a field set", " or (isinstance(x, ast.Attribute) and not isinstance(x.ctx, ast.Load))", "", B),
+    ("a name set in record()", "if x not in own)", "if False)", B),
+    ("its own names", "if x not in own)", "if True)", B),
+    ("a shell halt", 'risks = Counter(" ".join(x.split()) for x in re.findall(SHELL_HALTS, bare))', "pass", B),
+    ("a CRLF is a newline", 'text.split("\\n"):', "text.splitlines():", B),
     ("an unreadable one is harmless", "        except (SyntaxError, ValueError, RecursionError):\n            return True", "        except (SyntaxError, ValueError, RecursionError):\n            return False", B),
     ("files of another commit", "!= file_at(root, commit, name):", "is None:", B),
     ("nothing is behind", "    if not commits:", "    if False:", B),
@@ -507,7 +610,10 @@ def broken(top: str, i: int, name: str, old: str, new: str) -> subprocess.Comple
     text = (HERE / name).read_text()
     (at / name).write_text(text.replace(old, new) if old else text)
     cmd = [sys.executable, "-I", __file__, "-f"]
-    return subprocess.run(cmd, env=os.environ | {"TELL_CODE": str(at)}, capture_output=True, text=True, timeout=120)
+    try:
+        return subprocess.run(cmd, env=os.environ | {"TELL_CODE": str(at)}, capture_output=True, text=True, timeout=30)
+    except subprocess.TimeoutExpired:  # one that waits for ever is caught too
+        return subprocess.CompletedProcess(cmd, 1, "", "timed out")
 
 
 def mutate() -> int:

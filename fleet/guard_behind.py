@@ -9,7 +9,8 @@ the reason on stderr, when that cannot be told; the caller then warns as for any
 A commit changes no verdict when what decides is the same before and after it. What decides is the parsed code
 without its comments and docstrings, without what a refusal says after its kind (ctx.deny's further arguments),
 without the line it writes to the log (log_refusal), and without every function and constant that only those
-used. Any other change counts as one that can, so a mistake here warns too often, never too seldom."""
+used. A change there counts only when it brings in what could stop the guard, print or change what it holds.
+Any other change counts as one that can, so a mistake here warns too often, never too seldom."""
 
 import ast
 import contextlib
@@ -17,6 +18,8 @@ import hashlib
 import re
 import subprocess
 import sys
+from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 
 LIB_FILES = ("fleet-guard.sh", "fleet_guard.py", "shellpath.py")
@@ -25,14 +28,25 @@ ENTRY = "main"  # what fleet-guard.sh runs
 LOGS = "log_refusal"
 
 
+# What the logging code may not newly do: a verdict is printed after it, on the same output.
+HALTS = {"exit", "_exit", "quit", "abort", "kill", "killpg", "raise_signal", "alarm", "SystemExit", "BaseException", "KeyboardInterrupt"}
+HALTS |= {"execv", "execve", "execvp", "print", "stdout", "stdin", "dup2", "setattr", "delattr", "globals", "chdir", "putenv", "settrace"}
+SHELL_HALTS = r"(?<![\w.$/-])(?:exit|exec|kill|trap|eval|source|unset|return|shopt|cd|echo|printf|set\s+-[^o\s])(?![\w.=-])"
+SHELL_SETS = r"(?:^|[;&|{(]|\bdo|\bthen|\belse)\s*([A-Za-z_]\w*)(?:\[[^]]*\])?\+?="
+
+
 class Unsaid(ast.NodeTransformer):
-    """The code without what it only says."""
+    """The code without what it only says, which is kept in `said`."""
+
+    def __init__(self) -> None:
+        self.said: list[ast.AST] = []
 
     def visit_Expr(self, node: ast.Expr) -> ast.AST | None:
         call = node.value
         if isinstance(call, ast.Constant):
             return ast.Pass()  # a docstring
         if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == LOGS:
+            self.said.append(call)
             return ast.Pass()
         return self.generic_visit(node)
 
@@ -40,6 +54,7 @@ class Unsaid(ast.NodeTransformer):
         said = [*node.args[1:], *(k.value for k in node.keywords)]
         # An argument that sets a name decides more than the words.
         if isinstance(node.func, ast.Attribute) and node.func.attr == "deny" and not any(isinstance(x, ast.NamedExpr) for a in said for x in ast.walk(a)):
+            self.said += said
             node.args, node.keywords = node.args[:1], []
         return self.generic_visit(node)
 
@@ -48,49 +63,86 @@ def names(node: ast.AST) -> set[str]:
     return {x.id if isinstance(x, ast.Name) else x.attr for x in ast.walk(node) if isinstance(x, ast.Name | ast.Attribute)}
 
 
-def python_decides(text: str, whole: bool) -> str:
-    """The parts of TEXT that decide: with WHOLE every top-level one, else what ENTRY reaches."""
-    parts: dict[str, list[ast.stmt]] = {}
-    always: list[ast.stmt] = []
-    for node in Unsaid().visit(ast.parse(text)).body:
+def halts(node: ast.AST) -> Iterator[str]:
+    """What in NODE could stop the guard, print, or change what it holds."""
+    for x in ast.walk(node):
+        if isinstance(x, ast.Raise | ast.Global | ast.Nonlocal) or (isinstance(x, ast.Attribute) and not isinstance(x.ctx, ast.Load)):
+            yield type(x).__name__
+        elif (name := x.id if isinstance(x, ast.Name) else x.attr if isinstance(x, ast.Attribute) else "") in HALTS:
+            yield name
+
+
+def python_decides(text: str, whole: bool) -> tuple[str, Counter[str]]:
+    """The parts of TEXT that decide, in their order (with WHOLE every one, else what ENTRY reaches), and what
+    in the others could stop them."""
+    code, parts, order = Unsaid(), {}, []
+    for node in code.visit(ast.parse(text)).body:
+        own = []
         if isinstance(node, ast.FunctionDef | ast.ClassDef):
             own = [node.name]
         elif isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) for t in node.targets):
             own = [t.id for t in node.targets if isinstance(t, ast.Name)]
-        else:
-            always.append(node)
-            continue
+        order.append((own, node))
         for name in own:
             parts.setdefault(name, []).append(node)
-    if whole:
-        kept = set(parts)
-    else:
-        if ENTRY not in parts:
-            raise ValueError(f"the guard has no {ENTRY}()")
-        kept, todo = set(), {ENTRY}.union(*(names(n) for n in always)) & set(parts)
+
+    def reached(start: set[str]) -> set[str]:
+        got, todo = set(), start & set(parts)
         while todo:
-            kept |= todo
-            todo = (set().union(*(names(n) for name in todo for n in parts[name])) & set(parts)) - kept
-    return "\n".join([*(ast.dump(n) for n in always), *(ast.dump(n) for name in sorted(kept) for n in parts[name])])
+            got |= todo
+            todo = (set().union(*(names(n) for name in todo for n in parts[name])) & set(parts)) - got
+        return got
+
+    if not whole and ENTRY not in parts:
+        raise ValueError(f"the guard has no {ENTRY}()")
+    kept = set(parts) if whole else reached({ENTRY}.union(*(names(n) for own, n in order if not own)))
+    only_said = reached({LOGS}.union(*(names(n) for n in code.said))) - kept
+    risks = Counter(x for n in (*code.said, *(n for own, n in order if only_said & set(own))) for x in halts(n))
+    return "\n".join(ast.dump(n) for own, n in order if not own or kept & set(own)), risks
 
 
-def shell_decides(text: str) -> str:
-    """The entry script without its comment lines and record(), which only writes the log."""
-    text, found = re.subn(r"(?ms)^record\(\) \{.*?^\}\n", "", text)
-    if found > 1:
+def shell_decides(text: str) -> tuple[str, Counter[str]]:
+    """The entry script without its comment lines and record(), which only writes the log, and what in record()
+    could stop the script, print, or set what is not its own."""
+    logs = re.findall(r"(?ms)^record\(\) \{.*?^\}\n", text)
+    if len(logs) > 1:
         raise ValueError("the entry script has more than one record()")
-    return "\n".join(x for x in text.splitlines() if x.strip() and (not x.lstrip().startswith("#") or x.startswith("#!")))
+    risks: Counter[str] = Counter()
+    kept, before = [], ""
+    for body in logs:
+        text = text.replace(body, "")
+        bare = "\n".join(x for x in body.split("\n") if not x.lstrip().startswith("#"))
+        own = {w.split("=")[0] for line in re.findall(r"(?m)^\s*local (.*)$", bare) for w in line.split("#")[0].split()}
+        risks = Counter(" ".join(x.split()) for x in re.findall(SHELL_HALTS, bare))
+        risks.update(f"{x}=" for x in re.findall(SHELL_SETS, bare, re.MULTILINE) if x not in own)
+    for line in text.split("\n"):
+        # After a \ a # line ends the command, so it is no mere comment.
+        if line.strip() and (not line.lstrip().startswith("#") or line.startswith("#!") or before.endswith("\\")):
+            kept.append(line)
+        before = line
+    return "\n".join(kept), risks
 
 
-def decides(name: str, text: str) -> str:
+def decides(name: str, text: str) -> tuple[str, Counter[str]]:
     if name.endswith(".py"):
         # shellpath.py is a library: all of it counts, as only fleet_guard.py knows what it uses.
         return python_decides(text, whole=name != "fleet_guard.py")
-    return shell_decides(text) if name.endswith(".sh") else text
+    return shell_decides(text) if name.endswith(".sh") else (text, Counter())
+
+
+def differs(name: str, before: str, after: str) -> bool:
+    """Whether AFTER can give another verdict than BEFORE."""
+    if before == after:
+        return False
+    if not before or not after:
+        return True
+    (was, could), (now, can) = decides(name, before), decides(name, after)
+    return was != now or bool(can - could)
 
 
 def git(root: str, *args: str) -> str:
-    return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, check=True, timeout=20).stdout
+    # Bytes, as text would turn a CRLF into a newline, and a shell does not.
+    return subprocess.run(["git", "-C", root, *args], capture_output=True, check=True, timeout=20).stdout.decode()
 
 
 def file_at(root: str, commit: str, name: str) -> str:
@@ -103,7 +155,7 @@ def changes_verdict(root: str, commit: str) -> bool:
     for name in (*LIB_FILES, *MANAGED_FILES):
         before, after = (file_at(root, c, name) for c in (f"{commit}^", commit))
         try:
-            if before != after and (not before or not after or decides(name, before) != decides(name, after)):
+            if differs(name, before, after):
                 return True
         except (SyntaxError, ValueError, RecursionError):
             return True
@@ -113,7 +165,7 @@ def changes_verdict(root: str, commit: str) -> bool:
 def behind(root: str, commit: str, lib: str, managed: str, cache: Path) -> str:
     for folder, files in ((lib, LIB_FILES), (managed, MANAGED_FILES)):
         for name in files:
-            if (Path(folder) / name).read_text(encoding="utf-8") != file_at(root, commit, name):
+            if (Path(folder) / name).read_bytes().decode() != file_at(root, commit, name):
                 raise ValueError(f"the installed {name} is not the one of commit {commit[:12]}")
     paths = [f"fleet/guard/{name}" for name in (*LIB_FILES, *MANAGED_FILES)]
     commits = git(root, "log", "--first-parent", "--format=%H", f"{commit}..HEAD", "--", *paths).split()

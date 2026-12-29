@@ -7,6 +7,7 @@
   A put-off covers what the check found when it was set, never a failure.
 - **Not changed**: any `fleet install` sizes the slices to the week's highest peak (`fleet_slice_caps`), so one before 01-02 takes about a fifth from the workers.
 - **Verify**: `python3 -I fleet/test_doctor_tell.py --mutate`; `make test-fleet FLEET_SHARD=doctor`, and `misc` for the sync's alert; `make test-slice`; `bash fleet/test_review_cap.sh`.
+- **Reviewed**: r1 (fresh Opus, on the first commits): 7 Should-fix (a guard commit whose logging code stops the guard, moves a line or turns to CRLF read as harmless; a put-off engine read as well by the keepalive; a check that could not look ended what it had found; a second failure of one subject untold; a unit that runs again counted as recovered; secrets in a unit's last line; three subjects that moved), 7 nits; fixed but for two: `schedule` names its first overdue job alone, and further commits behind on the guard are not told again.
 - **Next**: review rounds, then the PR. The orchestrator merges and installs.
 
 ## Branch feat/effort-1053 (#1053, #1075): a + with a one-click list, Model and Effort in Settings

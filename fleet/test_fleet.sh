@@ -2050,6 +2050,9 @@ case $* in
   # DOC_FAILED (#963): the user units that failed, one a line; "none answers" when systemctl cannot say.
   *--state=failed*) [[ ${DOC_FAILED:-} != "none answers" ]] || exit 1
     [[ -z ${DOC_FAILED:-} ]] || awk '{ print $1 " loaded failed failed x" }' <<<"$DOC_FAILED"; exit 0 ;;
+  # DOC_SHOW (#963): what backup.service, which had failed, does now; any other unit succeeded.
+  *TriggeredBy*) [[ $* == *" backup.service" ]] || DOC_SHOW=""
+    printf '%b' "${DOC_SHOW:-ActiveState=inactive\nLoadState=loaded\nTriggeredBy=x.timer\nExecMainStartTimestampMonotonic=5\n}"; exit 0 ;;
   *list-units*) [[ -n ${DOC_SCOPES:-} ]] && awk '{ print $1 " loaded active running x" }' "$DOC_SCOPES"; exit 0 ;;
   *" show "*)
     [[ -n ${DOC_SHOW_FAILS:-} ]] && exit 1
@@ -3065,10 +3068,12 @@ rm -rf -- "${work:?}/gk"
 fu() { doctor | grep 'failed units'; }
 check "#963: no failed unit is ok" "$(fu)" "ok   failed units: no user unit has failed"
 check "#963: a failed one is a warning with its name and its own last line; the briefing sync has its own check" \
-  "$(DOC_FAILED=$'backup.service\nfleet-sync-briefing.service' DOC_SAID=$'disk \e[31mfull' fu)" "warn failed units: backup.service (for 0 s: disk full)"
-check "#963: one that printed nothing shows systemd's line" "$(DOC_FAILED=backup.timer fu)" "warn failed units: backup.timer (for 0 s: Failed with result 'exit-code'.)"
-check "#963: a line that may hold a secret is not shown" "$(DOC_FAILED=backup.service DOC_SAID="token ghp_abc" fu)" \
-  "warn failed units: backup.service (for 0 s: its last line may hold a secret, so it is not shown)"
+  "$(DOC_FAILED=$'backup.service\nfleet-sync-briefing.service' DOC_SAID=$'[Errno 28] disk \e[31mfull' fu)" "warn failed units: backup.service (for 0 s: \"[Errno 28] disk full\")"
+check "#963: one that printed nothing shows systemd's line" "$(DOC_FAILED=backup.timer fu)" "warn failed units: backup.timer (for 0 s: \"Failed with result 'exit-code'.\")"
+for said in "token ghp_abc" "fatal: https://aj:hunter2@example.org/x" "db password=hunter2" "Authorization: Basic x" "HF_TOKEN=hf_x" "sent 0123456789abcdefghijABCDEFGHIJ-_01"; do
+  check "#963: a line that may hold a secret is not shown (${said%% *})" "$(DOC_FAILED=backup.service DOC_SAID=$said fu)" \
+    "warn failed units: backup.service (for 0 s: its last line may hold a secret, so it is not shown)"
+done
 check "#963: a systemctl that does not answer is unknown, never ok" "$(DOC_FAILED="none answers" fu)" "warn failed units: unknown: systemctl --user did not answer"
 
 # The timer's run tells the orchestrator of each new problem once (#1247); doctor_tell.py's own tests hold the
@@ -3085,7 +3090,7 @@ timed backup.service
 check "#1247: the first run after an install tells nothing" "$(told)" "0"
 timed backup.service
 check "#1247: the second tells what still stands, in one message, with who can act and the command" \
-  "$(told) $(last_told | grep 'failed units' | sed -E 's/for [0-9]+ (s|min)/for N/')" "1 - warning, failed units: backup.service (for N: disk full). For you: journalctl --user -n 20 -u backup.service"
+  "$(told) $(last_told | grep 'failed units' | sed -E 's/for [0-9]+ (s|min)/for N/')" "1 - warning, failed units: backup.service (for N: \"disk full\"). For you: journalctl --user -n 20 -u backup.service"
 check "#1247: a handoff reads it as the fleet's words, not AJ's" \
   "$(bash -c '. "$1/lib.sh"; [[ $2 =~ $FLEET_PROMPT_RE ]] && echo fleet || echo aj' _ "$here" "$(last_told)")" "fleet"
 timed backup.service
@@ -3107,32 +3112,45 @@ check "#1247: the log says when he was told, and why not before" \
   "$(jq -r 'select(.event == "fleet.doctor.told" or .event == "fleet.doctor.not_told") | "\(.event | sub("fleet.doctor."; "")) \(.result)"' "$FLEET_LOG" | paste -sd'|')" \
   "told sent|not_told not-pasted|not_told no-orchestrator-pane|told sent"
 # More than a day is a failure, and its end is told.
-jq --argjson at "$(( $(date +%s) - 90000 ))" 'map(if .check == "failed units" then .since = $at else . end)' "$FLEET_STATE/doctor-told.json" >"$work/told.new" && mv -f -- "$work/told.new" "$FLEET_STATE/doctor-told.json"
-timed backup.service; timed backup.service
+jq --argjson at "$(( $(date +%s) - 90000 ))" 'map(if .about == "backup.service" then .since = $at else . end)' "$FLEET_STATE/doctor-told.json" >"$work/told.new" && mv -f -- "$work/told.new" "$FLEET_STATE/doctor-told.json"
+timed $'backup.service\nmail.service'
+check "#963: one that failed today is no failure beside it" \
+  "$(jq -r '.checks[] | select(.check == "failed units") | "\(.status) \(.detail | split(" ")[0])"' "$KLEPSYDRA_DIR/fleet-health.json" | paste -sd'|')" "FAIL backup.service|warn mail.service"
+timed backup.service
 check "#963: a unit failed for over a day is a failure, and that is told anew" \
-  "$(told) $(last_told | grep 'failed units')" "3 - failure, failed units: backup.service (for 25 h: disk full). For you: journalctl --user -n 20 -u backup.service"
+  "$(told) $(last_told | grep 'failed units')" "3 - failure, failed units: backup.service (for 25 h: \"disk full\"). For you: journalctl --user -n 20 -u backup.service"
+# It leaves systemd's list while it runs again, and when the PC starts anew: neither is a success.
+DOC_SHOW='ActiveState=activating\nLoadState=loaded\n' timed
+DOC_SHOW='ActiveState=inactive\nLoadState=loaded\nTriggeredBy=backup.timer\nExecMainStartTimestampMonotonic=0\n' timed
+check "#963: one that runs again, or has not since the PC started, has not recovered" \
+  "$(told) $(jq -r '.checks[] | select(.check == "failed units") | "\(.status) \(.detail)"' "$KLEPSYDRA_DIR/fleet-health.json")" \
+  "3 FAIL backup.service (for 25 h: it has not run since this PC started)"
+timed "none answers"; timed "none answers"; timed backup.service
+check "#1247: a systemctl that does not answer is no end, and says so once" "$(told) $(last_told)" \
+  "4 fleet-watch: the fleet doctor found 1 new problem:
+- warning, failed units: unknown: systemctl --user did not answer. For you."
 timed; timed
-check "#1247: its end is one line, once" "$(told) $(last_told)" "4 fleet-watch: fleet doctor: no longer failing: failed units"
+check "#1247: its end is one line, once" "$(told) $(last_told)" "5 fleet-watch: fleet doctor: no longer failing: failed units"
 timed
-check "#1247: and nothing after it" "$(told)" "4"
+check "#1247: and nothing after it" "$(told)" "5"
 # Put off (#1223): quiet, still on the list, and a new subject of the same check shows.
 day=$(date -d "$(date +%F) 12:00 3 days" +%F)
 timed backup.service
 check "#1223: a warning is put off until a day, with a reason" "$(bash "$here/doctor.sh" put-off 'failed units' "$day" 'after the talk')" "failed units: put off until $day: after the talk"
 timed backup.service
 check "#1223: its line then passes and says until when and why; nothing is told" \
-  "$(told) $(jq -r '.checks[] | select(.check == "failed units") | "\(.status) \(.detail)"' "$KLEPSYDRA_DIR/fleet-health.json" | sed 's/for .*: d/for N: d/')" \
-  "4 ok put off until $day (after the talk): backup.service (for N: disk full)"
+  "$(told) $(jq -r '.checks[] | select(.check == "failed units") | "\(.status) \(.detail)"' "$KLEPSYDRA_DIR/fleet-health.json" | sed 's/for .*: "d/for N: "d/')" \
+  "5 ok put off until $day (after the talk): backup.service (for N: \"disk full\")"
 check "#1223: the log says it is put off, not that it recovered" \
   "$(jq -r 'select(.check == "failed units") | .event' "$FLEET_LOG" | tail -1)" "fleet.doctor.check_put_off"
 timed $'backup.service\nmail.service'; timed $'backup.service\nmail.service'
 check "#1223: another unit that fails is not covered by it" \
-  "$(told) $(jq -r '.checks[] | select(.check == "failed units") | .status' "$KLEPSYDRA_DIR/fleet-health.json")" "5 warn"
+  "$(told) $(jq -r '.checks[] | select(.check == "failed units") | .status' "$KLEPSYDRA_DIR/fleet-health.json")" "6 warn"
 # Over a day failed is a failure, which nothing puts off.
 jq --argjson at "$(( $(date +%s) - 90000 ))" 'map(if .about == "backup.service" then .since = $at else . end)' "$FLEET_STATE/doctor-told.json" >"$work/told.new" && mv -f -- "$work/told.new" "$FLEET_STATE/doctor-told.json"
 timed backup.service
 check "#1223: a warning put off that becomes a failure shows" \
-  "$(jq -r '.checks[] | select(.check == "failed units") | "\(.status) \(.detail)"' "$KLEPSYDRA_DIR/fleet-health.json")" "FAIL backup.service (for 25 h: disk full)"
+  "$(jq -r '.checks[] | select(.check == "failed units") | "\(.status) \(.detail)"' "$KLEPSYDRA_DIR/fleet-health.json")" "FAIL backup.service (for 25 h: \"disk full\")"
 check "#1223: ended by hand" "$(bash "$here/doctor.sh" put-off --end 'failed units' | cut -d: -f1-2 | cut -d';' -f1) $(bash "$here/doctor.sh" put-off)" "failed units: no longer put off nothing is put off"
 # The commands it names are the ones that end the trouble.
 cp "$REGISTRY" "$work/reg.tell"
@@ -3143,7 +3161,7 @@ printf '%s\tfin\t%s\tsent\tall done\n%s\tfin2\t%s\tsent\tdone too\n%s\tlost\t%s\
 grep -v lost "$work/reports.both" >"$DONE_REPORTS"
 timed
 do_of() { jq -r --arg c "$1" '[.[] | select(.check == $c and .gone == 0)][0].do' "$FLEET_STATE/doctor-told.json"; }
-check "#1247: finished panes left open name the way to the reports and each close" "$(do_of 'done reports')" "fleet inbox --all; fleet close fin; fleet close fin2"
+check "#1247: finished panes left open name the way to the reports and each close" "$(do_of 'done reports')" "fleet inbox --all, and once read fleet close fin; fleet close fin2"
 cp "$work/reports.both" "$DONE_REPORTS"; timed
 check "#1247: a report that never arrived names the inbox" "$(do_of 'done reports')" "fleet inbox"
 refresh=$(do_of briefs)
@@ -3151,6 +3169,17 @@ check "#1247: a stale brief names its refresh, which takes the file" "$refresh" 
 bash "$here/brief.sh" --refresh "$FLEET_STATE/task-tell.src" >/dev/null 2>&1; timed
 check "#1247: and which ends it" "$(jq -r '.checks[] | select(.check == "briefs") | .status' "$KLEPSYDRA_DIR/fleet-health.json")" "ok"
 check "#1247: who can act is one of three words at every check" "$(grep -oE ' who=[a-z]+( |$)' "$here/doctor.sh" | tr -d ' ' | sort -u | paste -sd'|')" "who=nobody|who=orchestrator|who=user"
+# What a line is about holds nothing that moves, and tells two troubles apart.
+about_of() { jq -r --arg c "$1" '[.[] | select(.check == $c and .gone == 0) | .about] | join("|")' "$FLEET_STATE/doctor-told.json"; }
+mkdir -p "$FLEET_STATE/tidy" "${FLEET_NEEDS_YOU%/*}"; echo '{' >"$FLEET_STATE/tidy/2026-12-01-054500.json"
+mv "$work/active" "$work/active.away"
+printf -- '- Answer yes or no: is the first right?\n- Answer yes or no: is the second?\n' >"$FLEET_NEEDS_YOU"
+timed
+check "#1247: the cleanup report is about what is wrong, not its counts" "$(about_of 'cleanup report')" "do not count|no report yet"
+check "#1247: each line of the needs-you list by its own text" \
+  "$(about_of 'needs-you list' | grep -cE '^[0-9a-f]{12}[|][0-9a-f]{12}$') $(about_of 'needs-you list' | tr '|' '\n' | sort -u | grep -c .)" "1 2"
+check "#1247: a schedule with no timer is about that, not how many jobs wait" "$(about_of schedule)" "timer"
+rm -rf -- "${FLEET_STATE:?}/tidy" "${FLEET_NEEDS_YOU:?}"; mv "$work/active.away" "$work/active"
 # A pull request with no engine label (Athena, 12-29: hestia#110) is the orchestrator's to fix, and told once.
 prs1='{"prs": [{"repo": "hestia", "slug": "ajbarea/hestia", "number": 110}]}'
 labels() { DOC_PRS=$1 FLEET_PRS=1 PATH="$work/bin-behind:$PATH" timed; }

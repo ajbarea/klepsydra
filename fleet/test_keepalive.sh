@@ -136,7 +136,8 @@ M = [
     ("doctor: a forgotten pause shows ok", "(( now - $(stat -c %Y -- \"$OFF_F\") > 43200 )) && [[ $st == ok ]] && st=warn", ":"),
     ("recover: interop failure holds off the next try", "    fi\n    prev_recover=$(num recover_at)\n    S[recover_at]=$now", "    fi\n    prev_recover=$(num recover_at)"),
     ("all spent: dead engines unnamed", '  [[ -n $dead ]] && resets+="; dead: $dead"\n', ""),
-    ("dead: a signed-out warning missed", '.status != "ok" and (.detail | test($re))', '.status == "FAIL"'),
+    ("dead: a signed-out warning missed", '(.status != "ok" or', '(.status == "FAIL" or'),
+    ("dead: one put off reads as well", ' or (.detail | startswith("put off until "))', ""),
     ("dead: reported with no fleet on record", 'if [[ $ORCH == none ]]; then save "no orchestrator on record"; exit 0; fi\nengine_events', 'engine_events\nif [[ $ORCH == none ]]; then save "no orchestrator on record"; exit 0; fi'),
     ("working: a finished agent counts", '    grep -qxF -- "$sid" <<<"$done_sids" && continue\n', ""),
     ("work: a failed search reads as none", '[[ $i =~ ^[0-9]+$ ]] || { echo "? ?"; return; }', '[[ $i =~ ^[0-9]+$ ]] || i=0'),
@@ -1017,6 +1018,8 @@ check "an engine the doctor finds dead: one line under Needs you, and its room i
   "$(grep -c 'agy is dead.*<!-- keepalive:agy -->' "$FLEET_NEEDS_YOU") $(has "$(cat "$work/sent")" "room on Copilot, Personal, nothing")" "1 yes"
 ka $((T0 + 600)) >/dev/null
 check "told once" "$(grep -c 'keepalive:agy' "$FLEET_NEEDS_YOU") $(jq -r 'select(.message == "keepalive: an engine is dead; AJ told") | .engine' "$FLEET_LOG" | grep -c .)" "1 1"
+health "put off until 2027-01-04 (after the talk): gemini-x is gone: agy delegates fail" ok; ka $((T0 + 900)) >/dev/null
+check "its warning put off is no recovery: the line stays" "$(grep -c 'keepalive:agy' "$FLEET_NEEDS_YOU") $(state dead_told)" "1 agy"
 health "gemini-4-hydrogen-high" ok; ka $((T0 + 1200)) >/dev/null
 check "well again: the line goes, the engine is room again" "$(grep -c 'keepalive:agy' "$FLEET_NEEDS_YOU") $(state dead_told)" "0 "
 fresh; health "gemini-x is gone: delegates run on gemini-y, unmeasured" ; ka $T0 >/dev/null

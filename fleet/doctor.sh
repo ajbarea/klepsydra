@@ -108,7 +108,7 @@ if [[ -e $FLEET_STATE/doctor-told.json || -e $FLEET_STATE/doctor-put-off.json ]]
       put) off_day[$c$SEP$a]=$d off_why[$c$SEP$a]=$w ;;
       since) stood[$c$SEP$a]=$d ;;
     esac
-  done < <(FLEET_STATE=$FLEET_STATE python3 -I "$here/doctor_tell.py" given 2>/dev/null)
+  done < <(FLEET_STATE=$FLEET_STATE timeout 15 python3 -I "$here/doctor_tell.py" given 2>/dev/null)
 fi
 
 # steady TEXT: TEXT without the numbers that move by themselves (an age, a size, a time of day, a count of
@@ -130,7 +130,8 @@ steady() {
 #   who=user    only AJ can act; who=nobody: it passes by itself, or is told elsewhere (else the orchestrator acts)
 #   do=COMMAND  what ends it
 #   about=WHAT  what it is about, several with SEP between, when that is not DETAIL without its moving numbers:
-#               one problem is told once, so nothing that changes from run to run belongs in it
+#               one problem is told once, so nothing that changes from run to run belongs in it.
+#               about=unread: the check could not look, so what it found before still stands
 report() {
   local st=$1 check detail kv who=orchestrator how="" about="" left="" put="" STEADY
   check=$(tilde "$2") detail=$(tilde "$3")
@@ -299,14 +300,17 @@ report "${ka_st:-FAIL}" "keepalive" "${ka_d:-fleet keepalive --doctor gave no an
 IFS=$'\t' read -r sc_st sc_d < <(python3 -I "$here/schedule.py" --doctor 2>/dev/null)
 sc_about="" sc_do=""
 [[ $sc_st == warn ]] && sc_about=${sc_d%% *} sc_do="fleet schedule list"
+[[ $sc_d == "timer not active"* ]] && sc_about=timer sc_do="fleet install, then fleet cutover" # it ends with a count of jobs
 report "${sc_st:-FAIL}" "schedule" "${sc_d:-fleet schedule --doctor gave no answer}" about="$sc_about" do="$sc_do"
 
 # The cleanup's daily report (fleet tidy report --save): how much is finished, how much room the
 # Windows build folders take, and whether it still runs. No timer and no report: no line.
 if [[ -e $FLEET_UNIT_DIR/fleet-tidy.timer || -d $FLEET_STATE/tidy ]]; then
   IFS=$'\t' read -r ti_st ti_d < <(FLEET_STATE=$FLEET_STATE timeout 20 python3 -I "$here/week.py" 2>/dev/null)
-  # What is wrong comes last; the counts of finished work before it change every day.
-  report "${ti_st:-warn}" "cleanup report" "${ti_d:-the saved reports in $FLEET_STATE/tidy could not be read}" about="${ti_d##*; }" do="fleet tidy report --save"
+  # What is wrong stands among counts that change every day.
+  ti_about=""
+  for ti in "do not count" "no report yet" "not looked at" "none since"; do [[ ${ti_d-} != *"$ti"* ]] || ti_about+="$ti$SEP"; done
+  report "${ti_st:-warn}" "cleanup report" "${ti_d:-the saved reports in $FLEET_STATE/tidy could not be read}" about="$ti_about" do="fleet tidy report --save"
 fi
 
 # The briefing sync: its failing streak, if any, from sync-briefing.state.
@@ -350,27 +354,28 @@ briefing_sync_check
 # and are left out: they go when what they report ends. The warning names the line and the
 # first words that make it a choice, not the rest: its detail goes to the log and the wall.
 needs_you_check() {
-  local f=${FLEET_NEEDS_YOU:-${FLEET_BRIEFING%/}/needs-you.md} out="" asks
+  local f=${FLEET_NEEDS_YOU:-${FLEET_BRIEFING%/}/needs-you.md} out="" n keys asks
   [[ -e $f || -L $f ]] || return 0
   [[ ! -f $f ]] || out=$(timeout 20 /usr/bin/python3 -I -c '
-import re, sys
+import hashlib, re, sys
 sys.path.insert(0, sys.argv[1])
 import fleet_guard
 with open(sys.argv[2], encoding="utf-8") as f:
-    asks = [(n, fleet_guard.choice_ask(line)) for n, line in enumerate(f, 1)
+    asks = [(n, fleet_guard.choice_ask(line), hashlib.sha256(line.strip().encode()).hexdigest()[:12]) for n, line in enumerate(f, 1)
             if not re.search("<!-- (ci:|keepalive|login-expired:|orchestrator-rotation)", line)]
-asks = [(n, " ".join("".join(c if c.isprintable() else " " for c in why).split())) for n, why in asks if why]
-asks = [f"line {n} (\"{why if len(why) <= 40 else why[:40] + chr(8230)}\")" for n, why in asks]
-print(len(asks), ", ".join(asks[:5]) + (", ..." if len(asks) > 5 else ""), sep="\t")
+asks = [(n, " ".join("".join(c if c.isprintable() else " " for c in why).split()), key) for n, why, key in asks if why]
+keys = [key for _, _, key in asks]
+asks = [f"line {n} (\"{why if len(why) <= 40 else why[:40] + chr(8230)}\")" for n, why, _ in asks]
+print(len(asks), " ".join(keys), ", ".join(asks[:5]) + (", ..." if len(asks) > 5 else ""), sep="\t")
 ' "$here/guard" "$f" 2>/dev/null)
   if [[ ! $out =~ ^[0-9]+$'\t' ]]; then
-    report warn "needs-you list" "$(tilde "$f") could not be checked"
+    report warn "needs-you list" "$(tilde "$f") could not be checked" about=unread
   elif [[ $out == 0$'\t'* ]]; then
     report ok "needs-you list" "no line reads as a choice the fleet can settle"
   else
-    # Each line by its words: its number moves with every edit above it.
-    asks=$(sed -E "s/(^|, )line [0-9]+ /$SEP/g" <<<"${out#*$'\t'}")
-    report warn "needs-you list" "a choice the fleet can settle: ${out#*$'\t'}: settle it, or word it as the step only AJ can take ($(tilde "$f"))" count="${out%%$'\t'*}" about="$asks"
+    # Each line by its own text: its number moves with every edit above it.
+    IFS=$'\t' read -r n keys asks <<<"$out"
+    report warn "needs-you list" "a choice the fleet can settle: $asks: settle it, or word it as the step only AJ can take ($(tilde "$f"))" count="$n" about="${keys// /$SEP}"
   fi
 }
 needs_you_check
@@ -624,7 +629,7 @@ for dir in $FLEET_ACCOUNTS; do
   case $(guard_reach "$dir") in
     managed) ;;
     own) report ok "fleet guard $dir" "its organization's settings replace the managed entry; the folder's own settings run the guard" ;;
-    unread) report warn "fleet guard $dir" "remote-settings.json cannot be read; the folder's own settings run the guard, unless its organization stops them" ;;
+    unread) report warn "fleet guard $dir" "remote-settings.json cannot be read; the folder's own settings run the guard, unless its organization stops them" about=unread ;;
     stopped) report FAIL "fleet guard $dir" "its organization's settings stop the guard's hook, so no session there is guarded: only the organization's admin can change that (docs/fleet-guard.md)" who=user ;;
     *) report FAIL "fleet guard $dir" "its organization's settings replace the managed entry and the folder's own do not run the guard, so no session there is guarded: $guard_fix" do="$guard_fix" ;;
   esac
@@ -754,22 +759,22 @@ paused=$(awk -F'\t' '$1 != "" && $1 !~ /^#/ { printf "%s, ", $1 }' "${FLEET_PAUS
 [[ -n $paused ]] && report ok "paused agents" "${paused%, }: fleet unpause NAME brings one back" paused="${paused%, }"
 # Reports `fleet done` could not deliver, and finished panes left open and
 # unread (done-reports.tsv; `fleet close NAME` clears a row).
-undelivered="" unread="" names="" closes="" panes_now=$(fleet_panes)
+undelivered="" unread="" lost="" closes="" panes_now=$(fleet_panes)
 # shellcheck disable=SC2034 # _ absorbs the optional 5th column (the report text)
 while IFS=$'\t' read -r at rname rpane rresult _; do
   [[ $at =~ ^[0-9]+$ ]] || continue
   if [[ $rresult == pending ]] && (( now - at <= 300 )); then
     : # its send is still running
   elif [[ $rresult != sent && $rresult != queued && $rresult != delivered && $rresult != acked ]]; then
-    undelivered+="$rname ($rresult), " names+="$rname$SEP"
+    undelivered+="$rname ($rresult), " lost+="$rname$SEP"
   elif (( now - at > ${FLEET_UNREAD_S:-1800} )) && grep -qx -- "$rpane" <<<"$panes_now"; then
-    unread+="$rname ($rpane, $(( (now - at) / 60 )) min), " closes+="$SEP$rname"
+    unread+="$rname ($rpane, $(( (now - at) / 60 )) min), " closes+="${closes:+$SEP}$rname"
   fi
 done < <(cat "$DONE_REPORTS" 2>/dev/null)
 if [[ -n $undelivered ]]; then
-  report warn "done reports" "not delivered to the orchestrator: ${undelivered%, }: fleet inbox (or queue file's Running now); fleet close NAME once read" undelivered="${undelivered%, }" about="$names" do="fleet inbox"
+  report warn "done reports" "not delivered to the orchestrator: ${undelivered%, }: fleet inbox (or queue file's Running now); fleet close NAME once read" undelivered="${undelivered%, }" about="$lost" do="fleet inbox"
 elif [[ -n $unread ]]; then
-  report warn "done reports" "finished and left open, report unread for over $(( ${FLEET_UNREAD_S:-1800} / 60 )) min: ${unread%, }: fleet close NAME" unread="${unread%, }" about="$closes" do="fleet inbox --all${closes//$SEP/; fleet close }"
+  report warn "done reports" "finished and left open, report unread for over $(( ${FLEET_UNREAD_S:-1800} / 60 )) min: ${unread%, }: fleet close NAME" unread="${unread%, }" about="$closes" do="fleet inbox --all, and once read fleet close ${closes//$SEP/; fleet close }"
 else
   report ok "done reports" "no finished agent's report waits, undelivered or unread"
 fi
@@ -826,11 +831,11 @@ if (( ! ${#briefs[@]} )); then
 elif stale=$(bash "$here/brief.sh" --check "${briefs[@]}" 2>/dev/null); then
   report ok "briefs" "no registered brief carries shared rules (launch.sh puts them in the system prompt)"
 else
-  names="" files=""
+  olds="" files=""
   for f in "${briefs[@]}"; do
-    grep -qxF -- "stale: ${f##*/}" <<<"$stale" && names+="${f##*/}$SEP" files+=" $f"
+    grep -qxF -- "stale: ${f##*/}" <<<"$stale" && olds+="${f##*/}$SEP" files+=" $f"
   done
-  report warn "briefs" "$(tr '\n' ' ' <<<"$stale")(fleet brief --check)" about="$names" do="fleet brief --refresh$files"
+  report warn "briefs" "$(tr '\n' ' ' <<<"$stale")(fleet brief --check)" about="$olds" do="fleet brief --refresh$files"
 fi
 
 # The heavy lock: who holds it, since when, and from which scope
@@ -1152,7 +1157,7 @@ if [[ -z $nocap$shape && -n $heph_peak ]] && (( heph_peak > fleet_cap - worker_c
   fi
 fi
 if [[ -z ${mem_cap[$FLEET_SLICE]+x} && -z ${mem_cap[$FLEET_WORKER_SLICE]+x} ]]; then
-  report warn "memory cap" "could not read the slices: systemctl --user did not answer"
+  report warn "memory cap" "could not read the slices: systemctl --user did not answer" about=unread
 elif [[ -n $nocap || -n $shape || -n $astray ]]; then
   mem_do=""
   [[ -z $nocap$shape ]] || mem_do="fleet install"
@@ -1205,29 +1210,62 @@ elif (( units )); then
   report ok "service paths" "$units services on the newest Node, with no folder of one session"
 fi
 # User units that failed, each with its own last line (#963); the briefing sync has a check
-# of its own. More than a day is a failure: what the unit did has not been done.
+# of its own. More than a day is a failure: what the unit did has not been done. A unit that runs
+# again, or has not run since the PC started, leaves systemd's list without having succeeded: it stays.
+SECRET_RE='://[^/[:space:]]*@|bearer|authorization|(token|secret|passw|passphrase|pwd|api[_-]?key|credential|cookie)[a-z0-9_-]*["'"'"']?[[:space:]]*[=:]|[a-z0-9_+=-]{32,}'
+# shellcheck disable=SC2086 # a test's command may hold its arguments
+unit_unsettled() { # UNIT: why a unit that had failed has not succeeded yet, in UNSETTLED; 1 when it has, or is gone
+  local k v act="" load="" by="" ran=""
+  while IFS='=' read -r k v; do
+    case $k in ActiveState) act=$v ;; LoadState) load=$v ;; TriggeredBy) by=$v ;; ExecMainStartTimestampMonotonic) ran=$v ;; esac
+  done < <(timeout 5 $SYSTEMCTL --user show -p ActiveState -p LoadState -p TriggeredBy -p ExecMainStartTimestampMonotonic -- "$1" 2>/dev/null)
+  if [[ $act == activating ]]; then UNSETTLED="it runs again now"
+  elif [[ $act == inactive && $load == loaded && -n $by && $ran == 0 ]]; then UNSETTLED="it has not run since this PC started"
+  else return 1; fi
+}
+# shellcheck disable=SC2086
 failed_units_check() {
-  local all unit said since day="" list="" units="" st=warn n=0
-  if ! all=$($SYSTEMCTL --user list-units --state=failed --type=service,timer,path,socket --no-legend --plain 2>/dev/null); then
-    report warn "failed units" "unknown: systemctl --user did not answer"
+  local all unit said raw since st n=0 UNSETTLED
+  local -a every=()
+  local -A state_of=() list=() units=() more=()
+  if ! all=$(timeout 10 $SYSTEMCTL --user list-units --state=failed --type=service,timer,path,socket --no-legend --plain 2>/dev/null); then
+    report warn "failed units" "unknown: systemctl --user did not answer" about=unread
     return
   fi
-  while read -r unit _; do
+  while read -r unit _; do state_of[$unit]=failed; done < <(printf '%s\n' "${all:--}")
+  for unit in "${!stood[@]}"; do
+    [[ $unit == "failed units$SEP"?* ]] || continue
+    unit=${unit#*"$SEP"}
+    [[ -n ${state_of[$unit]-} || $unit != *.service ]] || ! unit_unsettled "$unit" || state_of[$unit]=$UNSETTLED
+  done
+  mapfile -t every < <(printf '%s\n' "${!state_of[@]}" | sort)
+  for unit in "${every[@]}"; do
     [[ $unit =~ ^[A-Za-z0-9:_.@\\-]+[.](service|timer|path|socket)$ && $unit != fleet-sync-briefing.service ]] || continue
-    n=$((n + 1)) units+="$unit$SEP"
     since=${stood["failed units$SEP$unit"]-}
     [[ $since =~ ^[0-9]{1,12}$ ]] || since=$now
-    (( now - since > 86400 )) && st=FAIL
-    (( n <= 5 )) || continue
-    said=$($JOURNALCTL --user "_SYSTEMD_USER_UNIT=$unit" -n 1 -o cat --no-pager 2>/dev/null </dev/null)
-    [[ -n ${said//[[:space:]]/} ]] || said=$($JOURNALCTL --user -u "$unit" -n 1 -o cat --no-pager 2>/dev/null </dev/null)
-    said=$(briefing_clean "${said:-it said nothing}" 120)
-    [[ ! $said =~ $FLOG_MASKED_RE ]] || said="its last line may hold a secret, so it is not shown"
-    list+="$unit (for $(briefing_fmt_dur $((now - since))): $said); "
-  done <<<"$all"
+    st=warn
+    (( now - since <= 86400 )) || st=FAIL
+    n=$((n + 1)) units[$st]+="$unit$SEP"
+    (( n <= 5 )) || { more[$st]=$(( ${more[$st]:-0} + 1 )); continue; }
+    said=${state_of[$unit]}
+    if [[ $said == failed ]]; then
+      raw=$(timeout 3 $JOURNALCTL --user "_SYSTEMD_USER_UNIT=$unit" -n 1 -o cat --no-pager 2>/dev/null </dev/null)
+      [[ -n ${raw//[[:space:]]/} ]] || raw=$(timeout 3 $JOURNALCTL --user -u "$unit" -n 1 -o cat --no-pager 2>/dev/null </dev/null)
+      raw=${raw:0:4000} said=$(briefing_clean "$raw" 120)
+      # Read whole: a cut can leave half a token, and a code inside one hides it. The log's own pattern,
+      # but for its last part: any bracket, as in [Errno 28].
+      if [[ "$raw $said" =~ ${FLOG_MASKED_RE%'|[{[]'} || "${raw,,} ${said,,}" =~ $SECRET_RE ]]; then said="its last line may hold a secret, so it is not shown"
+      elif [[ -n ${said//[[:space:]]/} ]]; then said="\"$said\""
+      else said="it said nothing"; fi
+    fi
+    list[$st]+="$unit (for $(briefing_fmt_dur $((now - since))): $said); "
+  done
   if (( ! n )); then report ok "failed units" "no user unit has failed"; return; fi
-  (( n <= 5 )) || list+="and $((n - 5)) more; "
-  report "$st" "failed units" "${list%; }" about="$units" do="journalctl --user -n 20 -u ${units%%"$SEP"*}"
+  for st in FAIL warn; do # one that failed today is no failure for standing beside one that is
+    [[ -n ${units[$st]-} ]] || continue
+    said="${list[$st]-}${more[$st]:+and ${more[$st]} more; }"
+    report "$st" "failed units" "${said%; }" about="${units[$st]}" do="journalctl --user -n 20 -u ${units[$st]%%"$SEP"*}"
+  done
 }
 failed_units_check
 # A hook or cast copy older than the checkout gives every session old behaviour.
@@ -1350,12 +1388,12 @@ guard_check() {
   elif [[ -n $missing ]]; then
     report warn "fleet guard" "not installed (${missing% }): $guard_update" missing="${missing% }" who=user do="$guard_update"
   elif [[ -n $unread ]]; then
-    report warn "fleet guard" "cannot read the owner and mode of $(tilde "${unread% }") to check them" unread="${unread% }"
+    report warn "fleet guard" "cannot read the owner and mode of $(tilde "${unread% }") to check them" unread="${unread% }" about=unread
   elif [[ -n $stale ]] && from=$(cat -- "$lib/COMMIT" 2>/dev/null) && [[ $from =~ ^[0-9a-f]{40}$ ]] &&
     ! git -C "$root" merge-base --is-ancestor "$from" HEAD 2>/dev/null; then
     # The update takes GitHub's main, so it can be ahead of a checkout nobody has pulled.
     report warn "fleet guard" "the installed copy is main's ${from:0:12}, which $(tilde "$root") does not hold yet: git pull --ff-only origin main there" stale="${stale% }" about=ahead do="git -C $root pull --ff-only origin main"
-  elif [[ -n $stale && -n $from ]] && since=$(python3 -I "$here/guard_behind.py" "$root" "$from" "$lib" "$managed" "$FLEET_STATE/guard-behind" 2>/dev/null); then
+  elif [[ -n $stale && -n $from ]] && since=$(timeout 30 python3 -I "$here/guard_behind.py" "$root" "$from" "$lib" "$managed" "$FLEET_STATE/guard-behind" 2>/dev/null); then
     IFS=$'\t' read -r n deciding newest <<<"$since"
     since="$n commit$( ((n > 1)) && echo s) behind $(tilde "$root")"
     if (( deciding )); then
@@ -1401,7 +1439,7 @@ helpers_check() {
   elif [[ -n $missing ]]; then
     report warn "root helpers" "not installed (${missing% }): the guard's short update and the memory timer (docs/wsl-memory.md): $new_paste" missing="${missing% }" who=user do="$new_paste"
   elif [[ -n $unread ]]; then
-    report warn "root helpers" "cannot read the owner and mode of $(tilde "${unread% }") to check them" unread="${unread% }"
+    report warn "root helpers" "cannot read the owner and mode of $(tilde "${unread% }") to check them" unread="${unread% }" about=unread
   elif [[ -n $stale ]]; then
     report warn "root helpers" "the code root runs differs from $(tilde "$root"): ${stale% }: $new_paste" stale="${stale% }" who=user do="$new_paste" about=behind
   elif [[ -n $newer ]]; then
@@ -1479,7 +1517,7 @@ else
   credit_login=1
   command -v "${FLEET_ANT:-ant}" >/dev/null && { credit_login=0; headless_login || credit_login=$?; }
   if (( credit_login == 124 )); then
-    report warn "auth mode" "subscription only for now: ant did not answer within ${FLEET_ANT_TIMEOUT:-15} s for profile $FLEET_HEADLESS_PROFILE (network?)" about="no answer"
+    report warn "auth mode" "subscription only for now: ant did not answer within ${FLEET_ANT_TIMEOUT:-15} s for profile $FLEET_HEADLESS_PROFILE (network?)" about=unread
   elif (( credit_login )); then
     report warn "auth mode" "subscription only: the headless credit has no ant login (ant --profile $FLEET_HEADLESS_PROFILE auth login)" who=user do="ant --profile $FLEET_HEADLESS_PROFILE auth login"
   else
@@ -1605,7 +1643,7 @@ elif (( $? == 124 )); then
   report warn "ci gate hook" "the sweep of the repos under ${FLEET_DIR:-$HOME/ajsoftworks} took over 30 s and was stopped; run fleet ci-gate doctor" about=slow do="fleet ci-gate doctor"
 else
   gate_bad=$(grep -vc '^ci-gate hook:' <<<"$gate_out")
-  report warn "ci gate hook" "$(tail -n 1 <<<"$gate_out"): $(head -n 3 <<<"$gate_out" | tr '\n' ' ')(run fleet ci-gate ensure, or fleet ci-gate doctor for the full list)" count="$gate_bad" about=hooks do="fleet ci-gate ensure ${FLEET_DIR:-$HOME/ajsoftworks}"
+  report warn "ci gate hook" "$(tail -n 1 <<<"$gate_out"): $(head -n 3 <<<"$gate_out" | tr '\n' ' ')(run fleet ci-gate ensure, or fleet ci-gate doctor for the full list)" count="$gate_bad" about="$(grep -v '^ci-gate hook:' <<<"$gate_out" | tr '\n' "$SEP")" do="fleet ci-gate ensure ${FLEET_DIR:-$HOME/ajsoftworks}"
 fi
 # A trouble this run did not find is over: some checks say nothing when all is well, and one that found
 # two may find one. Closed now, so that one that returns within the hour is logged again.
@@ -1626,7 +1664,7 @@ flog_change_sweep
 tell_orchestrator() {
   local msg
   local -x FLEET_STATE=$FLEET_STATE FLEET_SEND_WAIT=${FLEET_SEND_WAIT:-20} # the unit's time limit covers the checks too
-  if ! msg=$(printf '%s\n' "${tell_rows[@]}" | python3 -I "$here/doctor_tell.py" plan 2>&1); then
+  if ! msg=$(printf '%s\n' "${tell_rows[@]}" | timeout 15 python3 -I "$here/doctor_tell.py" plan 2>&1); then
     flog_change tell-plan failed ERROR "doctor: could not work out what is new for the orchestrator" event=fleet.doctor.tell_failed state="$FLEET_STATE" said="${msg##*$'\n'}"
     return
   fi
@@ -1638,7 +1676,7 @@ tell_orchestrator() {
   fi
   flog_change_end tell-doctor
   flog INFO "doctor: told the orchestrator what is new" event=fleet.doctor.told pane="$TOLD_PANE" result="$TOLD" said="${msg:0:1000}"
-  python3 -I "$here/doctor_tell.py" sent 2>/dev/null ||
+  timeout 15 python3 -I "$here/doctor_tell.py" sent 2>/dev/null ||
     flog ERROR "doctor: could not keep what the orchestrator was told, so he may hear it twice" event=fleet.doctor.tell_failed state="$FLEET_STATE"
 }
 if [[ -n $json ]]; then
