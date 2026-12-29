@@ -156,6 +156,12 @@ def laid(page):
     page.evaluate("() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))))")
 
 
+def soon(page, expression):
+    """Give `expression` up to 15 s to come true, in place of one look after a fixed wait: the check that follows says what is there."""
+    with contextlib.suppress(PlaywrightTimeout):
+        page.wait_for_function(expression, timeout=15000)
+
+
 def at_last(page, read):
     """What the expression `read` gives once it has left nought and stood still for 200 ms: a key's or a wheel's scroll
     glides, and a look on the way gives a place it only passes."""
@@ -9769,7 +9775,9 @@ def theme_file_that_never_answers(wall):
     from the app's saved choice and from ?theme=; the gauge strip draws in
     Kourai and turns too. A theme picked before the app names one, which
     then fails, still lets the wall paint."""
-    slack = 2.5
+    # The file is never sent, so a wall that waits for it never paints: the slack is only for a busy PC, which
+    # took 5.4 s of the 5.5 a slack of 2.5 s allowed.
+    slack = 15
     for how in ("app", "page"):
         held = []
         t0 = time.monotonic()
@@ -9787,7 +9795,7 @@ def theme_file_that_never_answers(wall):
                    f"{how}: a theme file that never answers: the wall paints in {took:.1f} s, in Kourai, and says it is loading", [took, got])
         for r in held:
             r.continue_()
-        page.wait_for_timeout(600)
+        soon(page, "document.querySelector('#wall .card .face')?.getAttribute('src')?.startsWith('fleet/faces/professions/') && !document.getElementById('theme-note').textContent")
         got = page.evaluate("[document.documentElement.dataset.theme, document.querySelector('#wall .card .face').getAttribute('src'), document.getElementById('theme-note').textContent]")
         wall.check(got[0] == "professions" and got[1].startswith("fleet/faces/professions/") and got[2] == "",
                    f"{how}: when the file comes, the theme takes over and the note goes", got)
@@ -9838,7 +9846,7 @@ def theme_file_that_never_answers(wall):
                f"a theme picked before the app's word whose file never answers: the wall paints in {took:.1f} s and says it is loading", [cards, note])
     for r in held:
         r.continue_()
-    page.wait_for_timeout(600)
+    soon(page, "document.documentElement.dataset.theme === 'dicebear' && !document.getElementById('theme-note').textContent")
     got = page.evaluate("[document.documentElement.dataset.theme, document.getElementById('theme-note').textContent]")
     wall.check(got == ["dicebear", ""], "and wears it when the file comes", got)
     page.close()
@@ -9857,7 +9865,7 @@ def theme_file_that_never_answers(wall):
     wall.check(held and first and first.startswith("fleet/faces/kourai/"), f"the strip draws in {took:.1f} s, in Kourai, while its theme's file never answers", first)
     for r in held:
         r.continue_()
-    page.wait_for_timeout(600)
+    soon(page, "document.querySelector('#strip .face img')?.getAttribute('src')?.startsWith('fleet/faces/professions/')")
     now = page.evaluate("document.querySelector('#strip .face img')?.getAttribute('src')")
     wall.check(bool(now) and now.startswith("fleet/faces/professions/"), "and turns when the file comes", now)
     page.close()
