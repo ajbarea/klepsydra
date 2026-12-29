@@ -51,7 +51,7 @@ export const FIX_STEPS = {
 
 /** A short name for an account from its label: "RIT-CS-DQL" gives "RIT". */
 export function accountBadge(label) {
-  const first = String(label ?? "").split(/[^A-Za-z0-9]+/).find(Boolean) ?? "";
+  const first = String(label ?? "").split(/[^\p{L}\p{M}\p{N}]+/u).find(Boolean) ?? "";
   return first.slice(0, 10);
 }
 
@@ -175,7 +175,7 @@ export function buildEntries({ rows = [], engines = null, enginesError = null, a
     if (!multi) return "Claude";
     const short = accountBadge(label);
     const shared = [...accounts.values()].some((l) => l && l !== label && accountBadge(l) === short);
-    const on = label ? (shared ? label : short) : folders.get(id);
+    const on = label ? (shared || !short ? label : short) : folders.get(id);
     return `Claude${on ? ` on ${on}` : ""}${numbers.get(id) ?? ""}`;
   };
   // By label, then id: the gauge lists the account used last first, which would move the default.

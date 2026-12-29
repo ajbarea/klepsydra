@@ -214,10 +214,10 @@ function paintNewSession() {
     const items = [...newMenu.children];
     const fresh = readLines().filter((l) => !items.some((i) => i.dataset.key === l.id));
     for (const item of items) {
-      const { key, state } = item.dataset;
+      const { key } = item.dataset;
       let line = newLines.get(key);
       // The line that stood for whichever accounts there are becomes the first of them. One that named an account becomes no other.
-      if (!line && key === "claude" && state === "wait" && (line = fresh.shift())) item.dataset.key = line.id;
+      if (!line && key === "claude" && (line = fresh.shift())) item.dataset.key = line.id;
       fillLine(item, line ?? { state: "gone", name: item.querySelector(".new-name").textContent, why: "No longer here" });
     }
     for (const line of fresh) {
@@ -3204,7 +3204,7 @@ const nsView = () => {
   const name = here?.name ?? "The engine picked before";
   return {
     value: saved,
-    options: [{ value: "", label: "Last used" }, ...entries.filter((e) => offered.has(e.id)).map((e) => ({ value: e.id, label: e.name })), ...(saved && !here ? [{ value: saved, label: "No longer here" }] : [])],
+    options: [{ value: "", label: "Last used" }, ...entries.filter((e) => offered.has(e.id) && e.id !== "claude").map((e) => ({ value: e.id, label: e.name })), ...(saved && !here ? [{ value: saved, label: "No longer here" }] : [])],
     disabled: !ns.ready,
     note: off && ns.ready ? `${name} cannot start now${lines[0].state === "go" ? `, so ${lines[0].name} comes first` : ""}.` : "",
     starts: lines[0].name,

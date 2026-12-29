@@ -9248,6 +9248,24 @@ def new_session_list(wall):
     wall.check(starts(page) == [["launch_session", {"engine": "claude", "account": max(PERSONAL, RIT)}]], "and a click there starts that very account", starts(page))
     page.close()
 
+    # The same where the launcher could not be asked and the plain line could start: it becomes the first account that a reading names.
+    page = open_app(wall, init=(f"window.__agy = {json.dumps(AGY)}; window.__answers = {{ engines_status: () => Promise.reject('WSL did not answer.') }};"), before=lambda p: p.clock.install())
+    page.wait_for_timeout(300)
+    page.click("#new-session")
+    early = [r[:2] for r in page.evaluate(NEW_LINES)]
+    page.evaluate("(r) => { window.__usage = r; }", readings())
+    page.clock.fast_forward(61_000)
+    page.wait_for_function("document.querySelectorAll('#new-menu [role=menuitem]').length === 4")
+    got = [r[:2] for r in page.evaluate(NEW_LINES)]
+    at = early.index(["go", "Claude"])
+    wall.check(got[at] == ["go", "Claude on Personal"] and got[-1] == ["go", "Claude on RIT"], "an account that is named becomes the plain line, never 'No longer here' beside it", [early, got])
+    page.close()
+    # Settings offers no engine without an account as the first one: the app would refuse it.
+    page = open_settings(wall, init=f"window.__engines = {json.dumps({**ENGINES, 'claude': []})}; window.__agy = {json.dumps(AGY)};")
+    got = page.evaluate("[...document.querySelectorAll('#row-new_session_default option')].map((o) => o.value)")
+    wall.check(got == ["", "agy", "copilot"], "with no Claude account, First in the + list offers the engines that can be saved", got)
+    page.close()
+
     # Typing a + in a field types it.
     page = open_settings(wall, init=f"window.__engines = {json.dumps(ENGINES)};")
     page.focus("#settings-search-input")
