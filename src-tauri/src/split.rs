@@ -418,6 +418,8 @@ const STEADY_AFTER: Duration = Duration::from_millis(if cfg!(test) { 2000 } else
 struct Steady<T> {
     seen: T,
     changed: Option<Instant>,
+    /// That change has not been seen to settle yet.
+    due: bool,
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -429,6 +431,7 @@ impl<T: PartialEq> Steady<T> {
         if news {
             self.seen = seen;
             self.changed = Some(at);
+            self.due = true;
         }
         news
     }
@@ -575,10 +578,10 @@ mod win {
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClassNameW, GetForegroundWindow,
         GetGUIThreadInfo, GetMessageW, GetWindowPlacement, GetWindowRect, IsIconic, IsWindow,
-        IsZoomed, RegisterClassW, SendMessageTimeoutW, SetForegroundWindow, SetWindowPlacement,
-        SetWindowPos, GUITHREADINFO, GUI_INMOVESIZE, MSG, SET_WINDOW_POS_FLAGS, SMTO_ABORTIFHUNG,
-        WINDOWPLACEMENT, WINDOWPLACEMENT_FLAGS, WM_DISPLAYCHANGE, WM_NULL, WM_SETTINGCHANGE,
-        WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+        IsZoomed, KillTimer, RegisterClassW, SendMessageTimeoutW, SetForegroundWindow, SetTimer,
+        SetWindowPlacement, SetWindowPos, GUITHREADINFO, GUI_INMOVESIZE, MSG, SET_WINDOW_POS_FLAGS,
+        SMTO_ABORTIFHUNG, WINDOWPLACEMENT, WINDOWPLACEMENT_FLAGS, WM_DISPLAYCHANGE, WM_NULL,
+        WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
     };
 
     const HUNG: &str = "The fleet terminal is not responding, so nothing moved.";
@@ -703,25 +706,26 @@ mod win {
     /// ends there, and the next must know the second for Windows' too.
     static SCREENS: Mutex<Option<Steady<Screens>>> = Mutex::new(None);
 
-    /// Read the screens; whether their last change has settled. After a change
-    /// only the windows the user has put away are still [`KNOWN`]: Windows may
-    /// put the others away.
+    /// Read the screens; whether their last change has settled. The first to
+    /// find it so looks at the [`KNOWN`] windows: one put away by now that the
+    /// user had not put away before the change was put away by Windows, and is
+    /// known no more. `KNOWN` is taken inside `SCREENS`, never around it.
     fn read_screens(announced: bool) -> bool {
         let was =
             unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
         let seen = screens();
         unsafe { SetThreadDpiAwarenessContext(was) };
         let at = std::time::Instant::now();
-        let (news, settled) = {
-            let mut known = SCREENS.lock().unwrap_or_else(|e| e.into_inner());
-            let known = known.get_or_insert_with(|| Steady {
-                seen: seen.clone(),
-                changed: None,
-            });
-            (known.note(seen, announced, at), known.settled(at))
-        };
-        if news {
-            known().retain(|k| k.1);
+        let mut last = SCREENS.lock().unwrap_or_else(|e| e.into_inner());
+        let last = last.get_or_insert_with(|| Steady {
+            seen: seen.clone(),
+            changed: None,
+            due: false,
+        });
+        last.note(seen, announced, at);
+        let settled = last.settled(at);
+        if settled && std::mem::take(&mut last.due) {
+            known().retain(|k| k.1 || !sized(hwnd(k.0)));
         }
         settled
     }
@@ -750,11 +754,16 @@ mod win {
     /// (WM_DISPLAYCHANGE) or of a work area (WM_SETTINGCHANGE), and
     /// message-only ones not.
     fn hear_screens() {
+        const SETTLED: usize = 1;
         unsafe extern "system" fn heard(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-            match m {
-                WM_DISPLAYCHANGE => drop(read_screens(true)),
-                WM_SETTINGCHANGE => drop(read_screens(false)),
-                _ => {}
+            if m == WM_DISPLAYCHANGE || m == WM_SETTINGCHANGE {
+                read_screens(m == WM_DISPLAYCHANGE);
+                // And once it has settled, before the user does anything more.
+                let after = super::STEADY_AFTER.as_millis() as u32 + 50;
+                unsafe { SetTimer(Some(h), SETTLED, after, None) };
+            } else if m == WM_TIMER {
+                let _ = unsafe { KillTimer(Some(h), SETTLED) };
+                read_screens(false);
             }
             unsafe { DefWindowProcW(h, m, w, l) }
         }
@@ -825,8 +834,9 @@ mod win {
         s.exists && s.visible && !s.iconic && !s.zoomed
     }
 
-    /// Whether the user minimized or maximized `h` since then. Asked only while
-    /// the screens are settled: else Windows may have done it.
+    /// Whether the user minimized or maximized `h` since then. For a window put
+    /// away, asked only once the screens have settled: else Windows may have
+    /// done it.
     fn put_away(h: isize) -> bool {
         let is_normal = normal(&seen(hwnd(h)));
         let is_sized = sized(hwnd(h));
@@ -847,11 +857,9 @@ mod win {
 
     /// Split was chosen or taken apart: from now on, see [`KNOWN`].
     fn chosen_anew(wall: isize) {
-        let settled = same_screens();
-        known().retain(|k| settled && normal(&seen(hwnd(k.0))));
-        if settled {
-            put_away(wall);
-        }
+        known().retain(|k| normal(&seen(hwnd(k.0))));
+        put_away(wall);
+        same_screens(); // listening from the first choice on
     }
 
     /// What a try finds. It leaves a closed wall closed, and see [`KNOWN`].
@@ -2277,7 +2285,26 @@ mod win {
                 // Back to the real ones, and settled, for the next test.
                 Self::announce();
                 std::thread::sleep(super::super::STEADY_AFTER);
+                std::thread::sleep(std::time::Duration::from_millis(300)); // the timer
             }
+        }
+
+        #[test]
+        fn a_split_windows_makes_again_while_it_waits_is_told_and_can_be_left() {
+            let _one = alone();
+            let (wall, terminal) = (throwaway(100), throwaway(520));
+            let t = terminal.0 .0 as isize;
+            assert!(same_screens());
+            let find = Box::new(move || Some(t));
+            watch::arm_snap(watch::disarm(), wall.0 .0 as isize, true, find);
+            std::thread::sleep(std::time::Duration::from_millis(1200));
+            let _more = Pretend::one_more();
+            into_halves(wall.0, terminal.0);
+            assert_eq!(told_within(1900), [Event::Back], "taken up, nothing saved");
+            std::thread::sleep(super::super::STEADY_AFTER);
+            nudge(terminal.0, 60, 0);
+            assert_eq!(told_within(3000), [BY_USER], "taken out of it");
+            watch::disarm();
         }
 
         #[test]
@@ -2350,11 +2377,18 @@ mod win {
             assert!(away(), "still the user's");
             chosen_anew(w);
             assert!(!away(), "until a click");
-            // Windows', as the screens change.
             place(own[0].0, Rect::new(100, 120, 400, 300), None).unwrap();
             assert!(!away(), "both known again");
+            // Theirs too when no one has looked since the change was over.
             drop(more);
             show(t, SW_MINIMIZE);
+            assert!(away(), "long after a change");
+            place(own[1].0, Rect::new(520, 120, 400, 300), None).unwrap();
+            assert!(!away(), "both known again");
+            // Windows', as the screens change.
+            let _more = Pretend::one_more();
+            show(t, SW_MINIMIZE);
+            std::thread::sleep(super::super::STEADY_AFTER);
             assert!(!away(), "not the user's");
         }
 
@@ -2835,6 +2869,7 @@ mod tests {
         let mut s = Steady {
             seen: 1,
             changed: None,
+            due: false,
         };
         assert!(!s.note(1, false, at(0)) && s.settled(at(0)));
         assert!(s.note(2, false, at(1)));
