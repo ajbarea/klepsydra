@@ -359,4 +359,31 @@ mod tests {
         assert_eq!(f.look(&file, 64).unwrap().unwrap(), "bbccdd", "still held");
         drop(w);
     }
+
+    /// A program that shares its file with no one: its stamp still shows, its
+    /// text is refused at every look, and is handed over once it lets go.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_for_one_program_alone_is_tried_until_it_lets_go() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = Scratch::new("follow-locked");
+        let file = dir.0.join("q.md");
+        dir.write("q.md", "aaaa");
+        aged(&file);
+        let free = Stamp::at(&file);
+        assert!(free.is_some());
+        let mut f = Follow::default();
+        let held = OpenOptions::new().read(true).share_mode(0).open(&file);
+        let held = held.unwrap();
+        assert_eq!(Stamp::at(&file), free);
+        for _ in 0..2 {
+            assert!(matches!(
+                f.look(&file, 8),
+                Some(Err(Refused::Unreadable(_)))
+            ));
+        }
+        drop(held);
+        assert_eq!(f.look(&file, 8).unwrap().unwrap(), "aaaa");
+        assert!(f.look(&file, 8).is_none());
+    }
 }

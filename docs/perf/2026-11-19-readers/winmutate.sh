@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mutations of the Windows listing, run natively on an NTFS stage that
+# Mutations of the Windows listing and stamps, run natively on an NTFS stage that
 # scripts/build-windows.sh --check has mirrored. Each must fail the suite.
 # usage: winmutate.sh <stage-name>
 set -uo pipefail
@@ -19,6 +19,9 @@ muts=(
   "listing file id dropped|id: e.FileId as u64,|id: 0,"
   "listing length dropped|len: e.EndOfFile as u64,|len: 0,"
   "junction read as the folder it names|tag & 0x2000_0000 != 0|tag & 0 != 0"
+  "one file's stamp dropped|.then(|| stamp_of(&file))?|.then(|| None)?"
+  "one file's stamp asked with read access|.access_mode(0)|.read(true)"
+  "handle length dropped|len: (u64::from(by.nFileSizeHigh) << 32) \| u64::from(by.nFileSizeLow),|len: 0,"
 )
 orig=$(cat "$memo")
 # Put the file back however the script ends (a timeout included).
@@ -27,7 +30,8 @@ trap "exit 143" TERM INT
 run || { echo "baseline fails"; exit 1; }
 echo "baseline: pass"
 for m in "${muts[@]}"; do
-  IFS='|' read -r what old new <<<"$m"
+  IFS='|' read -r what old new <<<"${m//\\|/$'\x01'}" # \| is a bar in the code
+  old=${old//$'\x01'/|}
   n=$(grep -cF -- "$old" "$memo")
   [[ $n == 1 ]] || { echo "anchor x$n: $what"; continue; }
   python3 -c 'import sys; p,o,n=sys.argv[1:]; s=open(p).read(); open(p,"w").write(s.replace(o,n))' "$memo" "$old" "$new"

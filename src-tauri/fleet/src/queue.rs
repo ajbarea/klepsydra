@@ -865,6 +865,13 @@ mod tests {
         tx.send(()).unwrap();
         let got = f.step(&path, Duration::ZERO).and_then(|v| v.text);
         assert_eq!(got.as_deref(), Some("cccc\n"), "the watch said so");
+        // Its word alone is enough: a file held open on NTFS can show its old times.
+        let reads = f.follow.reads();
+        assert_eq!(f.step(&path, Duration::ZERO), None);
+        assert_eq!(f.follow.reads(), reads, "still, and no word");
+        tx.send(()).unwrap();
+        assert_eq!(f.step(&path, Duration::from_secs(5)), None);
+        assert_eq!(f.follow.reads(), reads + 1, "read at the watch's word");
     }
 
     #[cfg(unix)]
