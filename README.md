@@ -961,7 +961,7 @@ left half of its monitor and the `fleet` Windows Terminal window (the one
 holding the "klepsydra sessions" tab) on the right half. The halves are of
 the work area, so the taskbar stays clear. The windows' visible edges meet
 on the split line, and the terminal is stacked right under the wall so no
-other window covers its half. The fleet tab is selected in it. A maximized
+other window covers its half. Pressing it also selects the fleet tab there. A maximized
 or minimized window is first shown at its normal size without taking the
 focus; a terminal maximized and then minimized comes back at its normal size
 on the right, not maximized.
@@ -980,8 +980,8 @@ else changes the saved choice:
 | The terminal is not open, or does not answer, as after a start | tries again every 3 seconds for a minute, then shows **Waiting** |
 | You are moving or typing in one of the two windows | holds off until you have paused for 2 seconds |
 | Either window closes | the same, and again when that window comes back |
-| You minimize or maximize a window while it still tries | leaves that window so |
-| A screen comes, goes or changes size, and Windows moves the windows | splits them again |
+| You minimize or maximize a window while it still tries | leaves that window so until you restore it |
+| A screen comes, goes or changes size, and Windows moves the windows | splits them again once the screens have been the same for 8 seconds |
 
 While it tries, the toggle has a dashed edge, and a click turns it off. While
 it shows **Waiting** nothing moves by itself: a click tries again, and so does
@@ -992,7 +992,8 @@ own, so the wall's UI thread does not wake for it.
 
 The other way round, while split is off: snap the wall into the left half
 and the fleet terminal into the right half of one monitor yourself (Windows
-11 snapping, Snap Layouts or dragging, within 8 px), and once both have sat
+11 snapping, Snap Layouts or dragging, within 8 px), or restore the one you
+minimized or maximized out of the split, and once both have sat
 still for a second Split checks itself and saves on, moving nothing. A
 reversed or uneven snap does not count, nor a layout already in place when
 split went off. Turning it off then leaves both windows where they are.

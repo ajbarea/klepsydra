@@ -44,7 +44,8 @@ impl Mode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
     Toggled(bool),
-    /// Both windows snapped into the split by hand.
+    /// Both windows brought into the split by hand: snapped, or the one taken
+    /// out of it restored.
     Snapped,
     /// A window dragged, resized, maximized or minimized out of it.
     MovedOut,
@@ -68,9 +69,9 @@ pub type Pair = (isize, isize);
 pub enum Look {
     /// They stand in the split already.
     InPlace(Pair),
-    /// They can be placed now.
-    Free,
-    /// The user is moving or typing in one of them.
+    /// These can be placed now.
+    Free(Pair),
+    /// The user is moving or typing in one of them, or the screens are changing.
     Busy,
     /// Not now, and why.
     Not(String),
@@ -79,8 +80,9 @@ pub enum Look {
 /// The windows, prefs.json and the page.
 pub trait Host {
     fn look(&self) -> Look;
-    /// Place both windows and watch them there; on an error neither moved.
-    fn place(&self) -> Result<(), String>;
+    /// Place both windows, the two a look found or else the ones there are, and
+    /// watch them there; on an error neither moved.
+    fn place(&self, windows: Option<Pair>) -> Result<(), String>;
     /// Watch two windows that stand in the split already.
     fn hold(&self, windows: Pair);
     /// Put both windows back where they were before the split.
@@ -219,7 +221,7 @@ impl<H: Host> Keeper<H> {
             self.host.watch(false);
             return (kept, None);
         }
-        let Err(why) = self.host.place() else {
+        let Err(why) = self.host.place(None) else {
             self.land(turn, "toggle");
             return (kept, None);
         };
@@ -263,7 +265,10 @@ impl<H: Host> Keeper<H> {
                         self.host.hold(pair);
                         Ok(())
                     }
-                    Look::Free => self.host.place().inspect_err(|_| self.host.watch(true)),
+                    Look::Free(pair) => {
+                        let placed = self.host.place(Some(pair));
+                        placed.inspect_err(|_| self.host.watch(true))
+                    }
                     Look::Busy => Err(String::new()),
                     Look::Not(why) => Err(why),
                 };
@@ -395,7 +400,7 @@ mod tests {
         fn look(&self) -> Look {
             (self.windows)(self.secs())
         }
-        fn place(&self) -> Result<(), String> {
+        fn place(&self, _: Option<Pair>) -> Result<(), String> {
             match (self.windows)(self.secs()) {
                 Look::Not(why) => Err(why),
                 _ => {
@@ -473,13 +478,93 @@ mod tests {
         Look::Not(HUNG.into())
     }
 
+    const FREE: Look = Look::Free(PAIR);
+
     fn free(_: u64) -> Look {
-        Look::Free
+        FREE
+    }
+
+    /// A host for more threads than one: what was done, in order, and what
+    /// `place` does first.
+    struct Shared(Mutex<Vec<&'static str>>, Box<dyn Fn() + Send + Sync>);
+
+    impl Host for Shared {
+        fn look(&self) -> Look {
+            FREE
+        }
+        fn place(&self, _: Option<Pair>) -> Result<(), String> {
+            (self.1)();
+            locked(&self.0).push("place");
+            Ok(())
+        }
+        fn hold(&self, _: Pair) {
+            locked(&self.0).push("hold");
+        }
+        fn put_back(&self) {
+            locked(&self.0).push("put back");
+        }
+        fn watch(&self, chosen: bool) {
+            locked(&self.0).push(if chosen { "watch chosen" } else { "watch" });
+        }
+        fn save(&self, act: Act) -> bool {
+            locked(&self.0).push(if act.on() { "save on" } else { "save off" });
+            true
+        }
+        fn tell(&self, mode: Mode, _: &str) {
+            locked(&self.0).push(mode.word());
+        }
+        fn failed(&self, _: &str) {}
+        fn now(&self) -> Instant {
+            Instant::now()
+        }
+        fn pause(&self, how_long: Duration) {
+            std::thread::sleep(how_long);
+        }
+    }
+
+    #[test]
+    fn what_the_windows_do_as_the_user_clicks_off_changes_nothing_after_it() {
+        type Tell = fn(&Keeper<Shared>);
+        let events: [Tell; 2] = [|k| assert_eq!(k.left(false), None), |k| k.snapped(PAIR)];
+        for event in events {
+            let k = Keeper::new(Shared(Mutex::default(), Box::new(|| ())));
+            assert_eq!(k.toggled(true), (true, None));
+            let before = locked(&k.state).turn;
+            std::thread::scope(|s| {
+                // The click has the windows as the event comes.
+                let windows = locked(&k.windows);
+                s.spawn(|| event(&k));
+                while locked(&k.state).turn == before {
+                    std::thread::yield_now();
+                }
+                k.turn_to(&mut locked(&k.state), Mode::Off, "toggle");
+                drop(windows);
+            });
+            assert_eq!(k.mode(), Mode::Off);
+            assert_eq!(locked(&k.host().0).last(), Some(&"off"), "nothing after it");
+        }
+    }
+
+    #[test]
+    fn a_split_that_fails_as_it_is_placed_is_watched_for_again() {
+        // The look finds the windows free, and then the terminal hangs.
+        let asked = Cell::new(0);
+        let (d, k) = desk(true, move |_| {
+            asked.set(asked.get() + 1);
+            if asked.get() == 2 {
+                hung(0)
+            } else {
+                FREE
+            }
+        });
+        start(&d, &k);
+        assert_eq!(k.mode(), Mode::On);
+        assert_eq!(*d.did.borrow(), ["watch chosen", "watch chosen", "place"]);
     }
 
     #[test]
     fn a_terminal_slow_at_the_start_gets_its_split_and_the_choice_stays() {
-        let (d, k) = desk(true, |s| if s < 13 { hung(s) } else { Look::Free });
+        let (d, k) = desk(true, |s| if s < 13 { hung(s) } else { FREE });
         start(&d, &k);
         assert_eq!(k.mode(), Mode::On);
         assert!(d.saved.get(), "still saved on");
@@ -505,7 +590,7 @@ mod tests {
 
     #[test]
     fn the_user_turning_it_off_ends_the_tries_and_is_what_is_saved() {
-        let (d, k) = desk(true, |s| if s < 30 { hung(s) } else { Look::Free });
+        let (d, k) = desk(true, |s| if s < 30 { hung(s) } else { FREE });
         *d.then.borrow_mut() = Some((
             9,
             Box::new(|k| {
@@ -547,7 +632,7 @@ mod tests {
         // It is gone from 100 s to 120 s.
         let (d, k) = desk(true, |s| match s {
             100..120 => Look::Not("not open".into()),
-            _ => Look::Free,
+            _ => FREE,
         });
         start(&d, &k);
         d.passed.set(Duration::from_secs(100));
@@ -565,7 +650,7 @@ mod tests {
             if s < 500 {
                 Look::Not("not open".into())
             } else {
-                Look::Free
+                FREE
             }
         });
         start(&d, &k);
@@ -576,7 +661,7 @@ mod tests {
         assert_eq!(k.back(), None, "nothing to do for a split that stands");
 
         // While it is tried already, the minute only starts again.
-        let (d, k) = desk(true, |s| if s < 90 { hung(s) } else { Look::Free });
+        let (d, k) = desk(true, |s| if s < 90 { hung(s) } else { FREE });
         *d.then.borrow_mut() = Some((45, Box::new(|k| assert_eq!(k.back(), None))));
         start(&d, &k);
         assert_eq!((k.mode(), d.secs()), (Mode::On, 90));
@@ -584,7 +669,7 @@ mod tests {
 
     #[test]
     fn nothing_moves_while_the_user_is_busy_in_a_window() {
-        let (d, k) = desk(true, |s| if s < 20 { Look::Busy } else { Look::Free });
+        let (d, k) = desk(true, |s| if s < 20 { Look::Busy } else { FREE });
         start(&d, &k);
         assert_eq!((k.mode(), d.placed(), d.secs()), (Mode::On, 1, 20));
         assert!(d.whys.borrow().is_empty(), "no failure");
@@ -605,12 +690,13 @@ mod tests {
 
     #[test]
     fn a_click_that_cannot_split_says_why_at_once_and_keeps_the_choice() {
-        let (d, k) = desk(false, |s| if s < 5 { hung(s) } else { Look::Free });
+        let (d, k) = desk(false, |s| if s < 5 { hung(s) } else { FREE });
         start(&d, &k);
         let (kept, again) = k.toggled(true);
         let (why, turn) = again.expect("tried again");
         assert_eq!((kept, why.as_str()), (true, HUNG));
         assert_eq!((k.mode(), d.saved.get()), (Mode::Trying, true));
+        assert_eq!(*d.did.borrow(), ["watch", "watch chosen"]);
         k.run(turn);
         assert_eq!((k.mode(), d.saved.get()), (Mode::On, true));
         assert_eq!(*d.acts.borrow(), [Act::Toggled(true)]);
@@ -618,7 +704,7 @@ mod tests {
 
     #[test]
     fn a_click_while_it_waits_tries_at_once() {
-        let (d, k) = desk(true, |s| if s < 60 { hung(s) } else { Look::Free });
+        let (d, k) = desk(true, |s| if s < 60 { hung(s) } else { FREE });
         start(&d, &k);
         assert_eq!(k.mode(), Mode::Waiting);
         assert_eq!(k.toggled(true), (true, None));
@@ -675,7 +761,7 @@ mod tests {
                     let mut s = locked(&k.state);
                     k.turn_to(&mut s, Mode::Off, "a window leaving it");
                 }
-                Look::Free
+                FREE
             });
             *me.borrow_mut() = Rc::downgrade(&k);
             start(&d, &k);
@@ -726,41 +812,13 @@ mod tests {
 
     #[test]
     fn an_off_during_a_try_puts_back_what_that_try_placed() {
-        // The click lands while the windows are being placed: as `place` runs,
-        // from another thread.
-        struct Slow(std::sync::mpsc::Sender<()>, Mutex<Vec<&'static str>>);
-        impl Host for Slow {
-            fn look(&self) -> Look {
-                Look::Free
-            }
-            fn place(&self) -> Result<(), String> {
-                self.0.send(()).unwrap();
-                std::thread::sleep(Duration::from_millis(150));
-                locked(&self.1).push("place");
-                Ok(())
-            }
-            fn hold(&self, _: Pair) {}
-            fn put_back(&self) {
-                locked(&self.1).push("put back");
-            }
-            fn watch(&self, _: bool) {}
-            fn save(&self, act: Act) -> bool {
-                locked(&self.1).push(if act.on() { "save on" } else { "save off" });
-                true
-            }
-            fn tell(&self, mode: Mode, _: &str) {
-                locked(&self.1).push(mode.word());
-            }
-            fn failed(&self, _: &str) {}
-            fn now(&self) -> Instant {
-                Instant::now()
-            }
-            fn pause(&self, how_long: Duration) {
-                std::thread::sleep(how_long);
-            }
-        }
+        // The click lands while the windows are being placed, from another thread.
         let (placing, begun) = std::sync::mpsc::channel();
-        let k = Keeper::new(Slow(placing, Mutex::default()));
+        let slowly = move || {
+            placing.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(150));
+        };
+        let k = Keeper::new(Shared(Mutex::default(), Box::new(slowly)));
         let turn = k.loaded(true).unwrap();
         std::thread::scope(|s| {
             s.spawn(|| k.run(turn));
@@ -769,8 +827,16 @@ mod tests {
         });
         assert_eq!(k.mode(), Mode::Off);
         assert_eq!(
-            *locked(&k.host().1),
-            ["trying", "save off", "place", "put back", "off"],
+            *locked(&k.host().0),
+            [
+                "trying",
+                "watch chosen",
+                "save off",
+                "place",
+                "put back",
+                "off",
+                "watch"
+            ],
             "it never says on"
         );
     }

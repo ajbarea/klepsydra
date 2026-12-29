@@ -166,8 +166,11 @@ impl Host for Desktop {
     fn look(&self) -> Look {
         self.wall().map_or_else(Look::Not, win::look)
     }
-    fn place(&self) -> Result<(), String> {
-        win::split(self.wall()?)
+    fn place(&self, windows: Option<Pair>) -> Result<(), String> {
+        match windows {
+            Some((wall, terminal)) => win::split_these(wall, terminal),
+            None => win::split(self.wall()?),
+        }
     }
     fn hold(&self, (wall, terminal): Pair) {
         win::watch_split(wall, terminal);
@@ -397,18 +400,24 @@ fn in_split(work: Rect, wall: Rect, terminal: Rect) -> bool {
 /// split with the wall `now` was not at the last look (`was`), so a layout
 /// already there when watching began (or put back by turning split off) never
 /// counts. Nor does one that came back with the wall `reopened`, or that
-/// Windows made as the screens changed: the user did not snap those.
+/// Windows made as the screens changed: the user did not snap those. A window
+/// the user minimized or maximized out of the split and now restores does.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn snapped(was: Option<isize>, now: Option<isize>, reopened: bool, same_screens: bool) -> bool {
     now.is_some() && now != was && !reopened && same_screens
 }
 
-/// What the screens are taken to be: a change counts as such until it has been
-/// there for two ticks, by when Windows has moved what it moves for it.
+/// How long after a change of the screens Windows may still move, minimize or
+/// maximize windows for it. The tests have their own screens, and wait less.
+#[cfg_attr(not(windows), allow(dead_code))]
+const STEADY_AFTER: Duration = Duration::from_millis(if cfg!(test) { 2000 } else { 8000 });
+
+/// What the screens are taken to be: a change is one until it has been seen for
+/// [`STEADY_AFTER`].
 #[cfg_attr(not(windows), allow(dead_code))]
 struct Steady<T> {
     now: T,
-    next: Option<T>,
+    next: Option<(T, Instant)>,
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -417,15 +426,23 @@ impl<T: PartialEq> Steady<T> {
         Steady { now, next: None }
     }
 
-    fn tick(&mut self, seen: T) {
-        if seen == self.now {
-            self.next = None;
-        } else if self.next.as_ref() == Some(&seen) {
-            self.now = seen;
-            self.next = None;
-        } else {
-            self.next = Some(seen);
+    /// Whether `seen` at `at` is no change, or one that has settled.
+    fn same(&mut self, seen: T, at: Instant) -> bool {
+        match &self.next {
+            _ if seen == self.now => self.next = None,
+            Some((next, since)) if *next == seen => {
+                if at.saturating_duration_since(*since) < STEADY_AFTER {
+                    return false;
+                }
+                self.now = seen;
+                self.next = None;
+            }
+            _ => {
+                self.next = Some((seen, at));
+                return false;
+            }
         }
+        true
     }
 }
 
@@ -666,7 +683,15 @@ mod win {
     /// Every monitor's bounds and work area now.
     type Screens = Vec<(Rect, Rect)>;
 
+    /// What a test takes the screens to be.
+    #[cfg(test)]
+    static PRETEND: Mutex<Option<Screens>> = Mutex::new(None);
+
     fn screens() -> Screens {
+        #[cfg(test)]
+        if let Some(all) = PRETEND.lock().unwrap().clone() {
+            return all;
+        }
         unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, to: LPARAM) -> BOOL {
             let all = unsafe { &mut *(to.0 as *mut Screens) };
             all.extend(monitor(m));
@@ -676,6 +701,21 @@ mod win {
         let to = LPARAM(&mut all as *mut Screens as isize);
         let _ = unsafe { EnumDisplayMonitors(None, None, Some(each), to) };
         all
+    }
+
+    /// The screens are those of the last look, or the change has settled. One
+    /// for all threads: the watcher that sees the first window Windows moves
+    /// ends there, and the next must know the second for Windows' too.
+    fn same_screens() -> bool {
+        static SCREENS: Mutex<Option<Steady<Screens>>> = Mutex::new(None);
+        let was =
+            unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let seen = screens();
+        unsafe { SetThreadDpiAwarenessContext(was) };
+        let mut known = SCREENS.lock().unwrap_or_else(|e| e.into_inner());
+        known
+            .get_or_insert_with(|| Steady::new(seen.clone()))
+            .same(seen, std::time::Instant::now())
     }
 
     /// The window being dragged or resized on `thread` (0: the foreground's).
@@ -731,6 +771,9 @@ mod win {
     /// Split was chosen or taken apart: from now on, see [`NORMAL`].
     fn chosen_anew(wall: isize) {
         let mut known = NORMAL.lock().unwrap_or_else(|e| e.into_inner());
+        if !same_screens() {
+            return known.clear(); // Windows may put them away yet
+        }
         known.retain(|h| normal(&seen(hwnd(*h))));
         drop(known);
         put_away(wall);
@@ -753,6 +796,11 @@ mod win {
     }
 
     fn look_at(wall: isize, terminal: isize) -> Look {
+        if !same_screens() {
+            // Windows is moving them, or may be: neither placed nor known.
+            NORMAL.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            return Look::Busy;
+        }
         let away = [wall, terminal].map(put_away).contains(&true);
         if in_split_now(wall, terminal) {
             Look::InPlace((wall, terminal))
@@ -763,7 +811,7 @@ mod win {
         } else if in_use([wall, terminal], dragged(0), foreground(), idle_ms()) {
             Look::Busy
         } else {
-            Look::Free
+            Look::Free((wall, terminal))
         }
     }
 
@@ -944,6 +992,13 @@ mod win {
         place_both(generation, wall, terminal)
     }
 
+    /// Split the two windows a look found, leaving the terminal's tab as it is.
+    pub fn split_these(wall: isize, terminal: isize) -> Result<(), String> {
+        let generation = watch::disarm();
+        per_monitor_aware()?;
+        place_both(generation, wall, terminal)
+    }
+
     fn place_both(generation: u64, wall: isize, terminal: isize) -> Result<(), String> {
         let (w, t) = (hwnd(wall), hwnd(terminal));
         let work = work_area(w)?;
@@ -1045,8 +1100,8 @@ mod win {
     mod watch {
         use super::{
             by_user, dragged, exists, halves, hwnd, idle_ms, in_split_now, is_terminal, left,
-            normal, on_half, per_monitor_aware, physical_pixels, saved, screens, seen, snapped,
-            work_area, Left, Pair, Rect, Screens, Steady,
+            normal, on_half, per_monitor_aware, physical_pixels, same_screens, saved, seen,
+            snapped, work_area, Left, Pair, Rect,
         };
         use std::cell::{Cell, RefCell};
         use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -1076,7 +1131,7 @@ mod win {
 
         /// How often (ms) the screens are read while a watcher runs, so a change
         /// that moved neither window is not taken for the cause of a later move.
-        const SCREENS_MS: u32 = 5000;
+        const SCREENS_MS: u32 = if cfg!(test) { 300 } else { 5000 };
 
         fn screens_timer() -> usize {
             unsafe { SetTimer(None, 0, SCREENS_MS, None) }
@@ -1134,7 +1189,8 @@ mod win {
         /// out of it, and what could come back to it.
         struct Chosen {
             stood: Stood,
-            /// The wall or the terminal was gone at the last look.
+            /// The wall or the terminal was closed, minimized or maximized at the
+            /// last look.
             missing: bool,
             /// A terminal window showed since then. Its fleet tab may get its
             /// title only later, so it is not asked for one.
@@ -1175,7 +1231,8 @@ mod win {
         }
 
         fn missing(wall: isize, terminal: Option<isize>) -> bool {
-            terminal.is_none() || !seen(hwnd(wall)).visible
+            let shows = |h| normal(&seen(hwnd(h)));
+            !(shows(wall) && terminal.is_some_and(shows))
         }
 
         fn stood(wall: isize, terminal: Option<isize>) -> Stood {
@@ -1214,12 +1271,11 @@ mod win {
             /// thread only: on every thread they fire for each cursor move.
             any: Vec<HWINEVENTHOOK>,
             /// The terminal in the split with the wall when both were last seen
-            /// at their normal size: a window minimized or hidden and shown again
-            /// was not snapped.
+            /// at their normal size since the watch began: one minimized or closed
+            /// after the split was turned off, and shown again, was not snapped.
             was: Option<isize>,
             /// The wall showed at the last look.
             open: bool,
-            screens: Steady<Screens>,
             /// None while split is off.
             chosen: Option<Chosen>,
         }
@@ -1377,7 +1433,6 @@ mod win {
                 any: Vec::new(),
                 was: terminal.filter(|t| in_split_now(wall, *t)),
                 open: seen(hwnd(wall)).visible,
-                screens: Steady::new(screens()),
                 chosen: chosen.then(|| Chosen::new(wall, terminal)),
             };
             let mut msg = MSG::default();
@@ -1407,11 +1462,7 @@ mod win {
                         settled(&find);
                         continue;
                     }
-                    SNAP.with(|s| {
-                        if let Some(snap) = s.borrow_mut().as_mut() {
-                            snap.screens.tick(screens());
-                        }
-                    });
+                    same_screens();
                 }
                 let _ = unsafe { KillTimer(None, every) };
             }
@@ -1481,7 +1532,7 @@ mod win {
                 }
                 let now = snap.terminal.filter(|t| in_split_now(snap.wall, *t));
                 let wall = seen(hwnd(snap.wall));
-                let same = snap.screens.now == screens();
+                let same = same_screens();
                 let reopened = wall.visible && !std::mem::replace(&mut snap.open, wall.visible);
                 let was = snap.was;
                 if normal(&wall) && snap.terminal.is_some_and(|t| normal(&seen(hwnd(t)))) {
@@ -1492,6 +1543,8 @@ mod win {
                     Some(t) if snapped(was, now, reopened, same) => {
                         Some(Found::Snapped((snap.wall, t)))
                     }
+                    // Windows put them back, or the wall opened there.
+                    Some(_) if now != was && chosen.is_some() => Some(Found::Back),
                     _ => chosen.and_then(|c| c.settled(snap.wall, snap.terminal, same)),
                 };
                 found.map(|f| (snap.generation, f))
@@ -1547,8 +1600,6 @@ mod win {
         struct Held {
             generation: u64,
             windows: [(&'static str, isize, Rect); 2],
-            /// The monitors: another set means Windows may move windows.
-            screens: Steady<Screens>,
         }
 
         thread_local! {
@@ -1606,7 +1657,6 @@ mod win {
                 *held.borrow_mut() = Some(Held {
                     generation,
                     windows: [(WALL, wall, w), (TERMINAL, terminal, t)],
-                    screens: Steady::new(screens()),
                 })
             });
             // A queue for WM_QUIT before this thread is named as the watcher.
@@ -1655,11 +1705,7 @@ mod win {
                 let every = screens_timer();
                 while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
                     if msg.message == WM_TIMER && msg.hwnd.is_invalid() {
-                        HELD.with(|held| {
-                            if let Some(held) = held.borrow_mut().as_mut() {
-                                held.screens.tick(screens());
-                            }
-                        });
+                        same_screens();
                     }
                 }
                 let _ = unsafe { KillTimer(None, every) };
@@ -1714,7 +1760,7 @@ mod win {
                     left(*at, now).map(|how| {
                         let thread = unsafe { GetWindowThreadProcessId(hwnd(*w), None) };
                         let dragged = thread != 0 && dragged(thread) == *w;
-                        let user = by_user(how, held.screens.now == screens(), dragged);
+                        let user = by_user(how, same_screens(), dragged);
                         (held.generation, *who, how, user)
                     })
                 })
@@ -2119,6 +2165,99 @@ mod win {
         }
 
         #[test]
+        fn restoring_the_window_that_was_minimized_out_of_the_split_makes_it_again() {
+            use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE;
+            let minimized = |w, t| {
+                into_halves(w, t);
+                let _ = unsafe { ShowWindow(t, SW_MINIMIZE) };
+            };
+            let got = snap_watched(minimized, |_, t| {
+                let _ = unsafe { ShowWindow(t, SW_SHOWNOACTIVATE) };
+            });
+            assert!(matches!(got[..], [Event::Snapped(_)]), "{got:?}");
+        }
+
+        /// The screens as they are, or with one more.
+        struct Pretend;
+        impl Pretend {
+            fn one_more() -> Self {
+                let mut all = screens();
+                all.push((Rect::new(9000, 0, 800, 600), Rect::new(9000, 0, 800, 560)));
+                *PRETEND.lock().unwrap() = Some(all);
+                Pretend
+            }
+        }
+        impl Drop for Pretend {
+            fn drop(&mut self) {
+                *PRETEND.lock().unwrap() = None;
+                // Back to the real ones for the next test.
+                same_screens();
+                std::thread::sleep(super::super::STEADY_AFTER);
+                same_screens();
+            }
+        }
+
+        #[test]
+        fn what_windows_does_to_both_windows_as_the_screens_change_is_not_the_users() {
+            let _one = alone();
+            let (wall, terminal) = (throwaway(100), throwaway(520));
+            let [w, t] = [&wall, &terminal].map(|o| o.0 .0 as isize);
+            let ms = std::time::Duration::from_millis;
+            assert!(same_screens());
+            chosen_anew(w);
+            watch::arm(watch::disarm(), w, t);
+            std::thread::sleep(ms(1200));
+            let more = Pretend::one_more();
+            nudge(wall.0, 60, 0);
+            assert_eq!(told_within(1000), [NOT_BY_USER], "the first window");
+            chosen_anew(w);
+            assert_eq!(look_at(w, t), Look::Busy, "no try until that is over");
+            // Another watcher, and the second window.
+            watch::arm(watch::disarm(), w, t);
+            std::thread::sleep(ms(700));
+            let _ = unsafe { ShowWindow(terminal.0, SW_MINIMIZE) };
+            assert_eq!(told_within(1000), [NOT_BY_USER], "the second window");
+            std::thread::sleep(super::super::STEADY_AFTER);
+            let after = look_at(w, t);
+            assert!(
+                !matches!(after, Look::Not(_)),
+                "a try may place it: {after:?}"
+            );
+            // The change is an old one now: the watcher itself saw it settle.
+            drop(more);
+            place(terminal.0, Rect::new(520, 120, 400, 300), None).unwrap();
+            watch::arm(watch::disarm(), w, t);
+            std::thread::sleep(ms(1200));
+            let _more = Pretend::one_more();
+            std::thread::sleep(super::super::STEADY_AFTER + ms(1000));
+            assert_eq!(told_within(0), [], "it moved neither");
+            let _ = unsafe { ShowWindow(terminal.0, SW_MINIMIZE) };
+            assert_eq!(told_within(1000), [BY_USER], "so this is the user's");
+            watch::disarm();
+        }
+
+        #[test]
+        fn a_snap_counts_once_a_screen_change_is_over_and_not_as_it_comes() {
+            use std::time::Duration;
+            let more = std::cell::Cell::new(None);
+            for (wait, counts) in [
+                (super::super::STEADY_AFTER * 2, true),
+                (Duration::ZERO, false),
+            ] {
+                let got = snap_watched(
+                    |_, _| assert!(same_screens()),
+                    |w, t| {
+                        more.set(Some(Pretend::one_more()));
+                        std::thread::sleep(wait);
+                        into_halves(w, t);
+                    },
+                );
+                drop(more.take()); // the real screens again, and settled
+                assert_eq!(!got.is_empty(), counts, "{wait:?} after: {got:?}");
+            }
+        }
+
+        #[test]
         fn a_terminal_that_closes_as_the_split_lands_is_told_too() {
             let _one = alone();
             let (wall, terminal) = (throwaway(100), throwaway(520));
@@ -2279,8 +2418,8 @@ mod win {
             fn look(&self) -> Look {
                 look_at(self.wall, self.terminal)
             }
-            fn place(&self) -> Result<(), String> {
-                place_both(watch::disarm(), self.wall, self.terminal)
+            fn place(&self, _: Option<Pair>) -> Result<(), String> {
+                split_these(self.wall, self.terminal)
             }
             fn hold(&self, (w, t): Pair) {
                 watch_split(w, t);
@@ -2552,22 +2691,22 @@ mod tests {
     #[test]
     fn a_change_of_the_screens_is_one_until_it_has_been_there_a_while() {
         let mut s = Steady::new(1);
-        s.tick(2);
-        assert_eq!(s.now, 1, "just changed: Windows may still move windows");
-        s.tick(2);
-        assert_eq!(
-            s.now, 2,
-            "both windows stayed: what moves next is the user's"
+        let start = Instant::now();
+        let at = |n: u32| start + STEADY_AFTER * n / 4;
+        assert!(s.same(1, at(0)));
+        assert!(
+            !s.same(2, at(1)),
+            "just changed: Windows may still move windows"
         );
-        s.tick(1);
-        s.tick(2);
-        s.tick(1);
-        assert_eq!(s.now, 2, "a screen that blinks is no new state");
-        s.tick(3);
-        s.tick(1);
-        assert_eq!(s.now, 2, "nor is one still changing");
-        s.tick(1);
-        assert_eq!(s.now, 1);
+        assert!(!s.same(2, at(4)));
+        assert!(s.same(2, at(5)), "settled: what moves next is the user's");
+        assert!(s.same(2, at(6)));
+        assert!(!s.same(1, at(7)));
+        assert!(s.same(2, at(8)), "a screen that blinked is as it was");
+        assert!(!s.same(1, at(12)), "and starts anew");
+        assert!(!s.same(3, at(16)), "still changing");
+        assert!(!s.same(3, at(19)));
+        assert!(s.same(3, at(20)));
     }
 
     fn prefs(v: Value) -> Map<String, Value> {

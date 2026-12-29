@@ -6,11 +6,14 @@
   Minimizing or maximizing a window is the user's, closing or hiding one is not. A move with the screens changed since the split is Windows', unless the window is in a drag.
   In use: the window in front is one of the two and had input in the last 2 s, or one is being dragged (`GetLastInputInfo`, `GetGUIThreadInfo`). No keyboard hook.
   A try leaves a window minimized or maximized that it has seen at its normal size since the choice (`NORMAL`): the user did that. One that was so all along is placed.
-  A screen change counts as the cause of a move until two 5 s ticks have seen it (`Steady`), then the next move is the user's.
+  A screen change counts as the cause of a move for 8 s after it was first seen (`Steady`, one for all watchers, read every 5 s and at each move). Nothing is tried in that time.
+  Restoring the window that was minimized or maximized out of the split makes it again, as on main: an act of the user (`Act::Snapped`).
+  A click selects the fleet tab; a try leaves the tab as it is.
   A terminal that opens later gives another minute, however late. A split taken apart within 10 s of landing goes on with the same minute, so a program that moves windows is not fought for longer.
 - **Not in it**: the meter's saved place has a like fault (#1254).
 - **Verify**: `(cd src-tauri && cargo test -p klepsydra-fleet --lib splitkeep)`; `node --test src/fleet-split.test.js`; `KLEPSYDRA_STAGE=klepsydra-build-split_stays fleet heavy bash scripts/build-windows.sh --check` (its windows are the tests' own); `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py split_toggle`.
 - **Reviewed**: r1 (fresh Opus, 3db0ae6d): 5 Should-fix (a minimize long after a screen change was undone; a try restored a window just minimized; the wall reopened in its half saved on; a click with the wall maximized never recovered; a terminal closing as the split landed went untold), 7 nits; all fixed.
+  r2 (fresh Opus, 2031d529): 2 Should-fix (the second window Windows moves for a screen change counted as the user's, r1's own fix; restoring a minimized window turns Split on, now said and tested), 5 nits, fixed but one: a terminal that opens by itself in the right half beside the wall counts as snapped.
 - **Next**: more review rounds, `make pre-push`, the PR; the orchestrator installs and looks.
 
 ## Branch feat/doctor-tells (#1223, #1247, #963): the orchestrator hears of a new warning by itself
