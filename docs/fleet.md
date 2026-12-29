@@ -81,10 +81,10 @@ subagents review and look things up, and a worker or a free engine writes the co
 
 | Call | Goes on | Refused |
 |---|---|---|
-| A subagent's edit or write | in its scratch folder; in a review worktree | anywhere else |
-| A subagent's `git commit` | in a repo of its own in scratch; in a review worktree | on any branch of a real repo |
-| A subagent's `git push` | from a repo of its own in scratch to one on this disk; `--dry-run` | everything else |
-| His Agent call | a review; a plugin's own agent; `web-fetch` | one that writes code |
+| A subagent's edit or write | in its scratch folder; in a review worktree; in no repo (a report); a plugin's own agent | anywhere else in a repo |
+| A subagent's `git commit`, `merge`, `rebase`, `cherry-pick`, `revert`, `am`, `pull` | in a repo of its own in scratch; in a review worktree; `--abort`, `--ff-only` | on any branch of a real repo |
+| A subagent's `git push` | from a repo of its own in scratch to another there; `--dry-run` | everything else |
+| His Agent call | a review; a plugin's own agent; `web-fetch` | one that writes code, by how its description or its prompt opens |
 | His Agent call for a lookup, research or a draft | when no free engine has room (`fleet route`), or the prompt holds a line `Not free: WHY` | while one has room |
 
 A review worktree is a linked worktree with no branch (`git worktree add --detach`):
@@ -92,7 +92,8 @@ a reviewer breaks code there to see a test fail, and no branch moves. The refusa
 names the way that works and the rooms at that moment.
 
 It stops a habit, not an evasion. A script that commits, a file written from the
-shell, or a folder named only at run time goes through; each subagent is told the
+shell, a folder named only at run time, or a branch checked out in the same
+command goes through; each subagent is told the
 rule at its start, and its commit and push are where code would leave. A check that
 fails, hangs or cannot read its input lets the call through and logs
 `fleet.orch_guard.skipped` or `fleet.orch_guard.unread`. Refusals are

@@ -34,7 +34,9 @@ pool() { # NAME TEXT ROOM(1 when it has some) FREE
   if [[ -z $pick && $3 == 1 ]]; then pick=$1 free=$4; fi
 }
 
-if reading_of agy-primary >/dev/null; then
+if spent=$(spent_until agy "$now"); then
+  pool agy "spent until $(date -u -d "@${spent%% *}" '+%b %-d')" "" true
+elif f=$(reading_of agy-primary) && jq -e '[.windows.five_hour, .windows.seven_day] | all(.used_percentage | type == "number")' "$f" >/dev/null 2>&1; then
   read -r five seven <<<"$(headroom agy-primary "$now")"
   pool agy "5h $five%, week $seven%" "$(id_has_room agy-primary "$now" && echo 1)" true
 else
@@ -52,6 +54,8 @@ fi
 
 for dir in $FLEET_ACCOUNTS; do
   id=$(account_of "$dir") || { pool "$(basename "$dir")" "signed out" "" false; continue; }
+  # headroom takes an account with no reading for one with full room; a worker may try it, a pick may not.
+  reading_of "$id" >/dev/null || { pool "$(account_label "$id")" "unknown (no reading)" "" false; continue; }
   read -r five seven <<<"$(headroom "$id" "$now")"
   pool "$(account_label "$id")" "5h $five%, week $seven%" "$(id_has_room "$id" "$now" && echo 1)" false
 done

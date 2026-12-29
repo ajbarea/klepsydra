@@ -115,6 +115,7 @@ git -C "$repo" worktree add -q --detach "$repo/.claude/worktrees/rev"
 git -C "$repo" worktree add -q -b other "$scratch/onbranch"
 git init -q -b main "$scratch/toy" && git -C "$scratch/toy" commit -q --allow-empty -m base
 git init -q -b main "$scratch/clone" && git -C "$scratch/clone" remote add origin https://github.com/o/r.git
+git init -q -b main "$scratch/local" && git -C "$scratch/local" remote add origin "$repo"
 fix=$repo/.claude/worktrees/fix rev=$repo/.claude/worktrees/rev
 route() { # JSON: what the stand-in for fleet route answers
   printf '%s\n' "$1" >"$work/route.json"
@@ -127,9 +128,9 @@ route "$FREE"
 # ev TOOL INPUT-JSON [AGENT-ID] [SESSION] [CWD]: sets GOT (deny, pass, or other words) and REASON
 ev() {
   local out
-  out=$(jq -cn --arg t "$1" --argjson i "$2" --arg a "${3-ag1}" --arg s "${4:-$ORCH}" --arg c "${5:-$work/home}" \
+  out=$(jq -cn --arg t "$1" --argjson i "$2" --arg a "${3-ag1}" --arg s "${4:-$ORCH}" --arg c "${5:-$work/home}" --arg ty "${TYPE:-general-purpose}" \
     '{session_id: $s, cwd: $c, hook_event_name: "PreToolUse", tool_name: $t, tool_input: $i, tool_use_id: "toolu_1"}
-     + (if $a == "" then {} else {agent_id: $a, agent_type: "general-purpose"} end)' | bash "$hook")
+     + (if $a == "" then {} else {agent_id: $a, agent_type: $ty} end)' | bash "$hook")
   REASON=$(jq -r '.hookSpecificOutput.permissionDecisionReason // empty' <<<"$out" 2>/dev/null)
   if [[ -z $out ]]; then GOT=pass; else GOT=$(jq -r '.hookSpecificOutput.permissionDecision' <<<"$out" 2>&1); fi
 }
@@ -148,21 +149,35 @@ check "and says what to do instead, with the rooms" "$(says 'worktree add --deta
 ev NotebookEdit "$(jq -cn --arg p "$fix/a.ipynb" '{notebook_path: $p}')"; check "a NotebookEdit too" "$GOT" deny
 ev Edit "$(file "$repo/a.py")"; check "in the main checkout too" "$GOT" deny
 ev Edit "$(file "$fix/new/dir/a.py")"; check "in a folder not made yet too" "$GOT" deny
-ev Write "$(file "$work/home/notes/a.md")"; check "and in a folder outside any repo" "$GOT" deny
+ev Write "$(file "$work/home/notes/a.md")"; check "a report in no repo is no code" "$GOT" pass
+ln -s "$repo/a.py" "$work/home/notes/link.py"
+ev Write "$(file "$work/home/notes/link.py")"; check "but a link there to a repo's file is that file" "$GOT" deny
+TYPE=techne:seele-seat ev Write "$(file "$repo/runs/vote.md")"; check "a skill's own agent writes where its skill says" "$GOT" pass
+TYPE=heuresis:judge ev Bash "$(sh "git -C $fix commit -m x")"; check "but does not commit" "$GOT" deny
+mkdir -p "$repo/.git/modules/sub" "$fix/sub"; echo "gitdir: $repo/.git/modules/sub" >"$fix/sub/.git"; echo 0000 >"$repo/.git/modules/sub/HEAD"
+ev Edit "$(file "$fix/sub/a.py")"; check "a submodule is no review worktree" "$GOT" deny
+rm -rf -- "${fix:?}/sub"
+for d in /tmp /var/tmp /dev/shm; do
+  FLEET_ORCH_SCRATCH="" ev Bash "$(sh "git commit -m x")" ag1 "$ORCH" "$repo"; a=$GOT
+  [[ $repo == "$d"/* ]] && check "with no scratch named, $d is scratch" "$a" pass
+done
 ev Edit "$(file a.py)" ag1 "$ORCH" "$fix"; check "a relative path is read from the call's folder" "$GOT" deny
 ev Edit "$(file a.py)" ag1 "$ORCH" "$rev"; check "a review worktree's too" "$GOT" pass
 ln -s "$fix" "$scratch/link"
 ev Edit "$(file "$scratch/link/a.py")"; check "a link in scratch to a worktree is that worktree" "$GOT" deny
 ev Write "$(file "$scratch/r1/mut.py")"; check "its scratch folder is its own" "$GOT" pass
 ev Write "$(file "$scratch/../home/repo/a.py")"; check "a path that climbs out of scratch is not in it" "$GOT" deny
+git init -q "$scratch-2"
 ev Write "$(file "$scratch-2/a.py")"; check "nor is a folder whose name only starts the same" "$GOT" deny
 ev Edit "$(file "$rev/a.py")"; check "a reviewer breaks code in a detached review worktree" "$GOT" pass
 git -C "$repo" checkout -q --detach
 ev Edit "$(file "$repo/a.py")"; check "a detached main checkout is no review worktree" "$GOT" deny
 git -C "$repo" checkout -q main
-mkdir "$repo/.git/worktrees/rev/rebase-merge"
-ev Edit "$(file "$rev/a.py")"; check "nor is a worktree in the middle of a rebase" "$GOT" deny
-rmdir "$repo/.git/worktrees/rev/rebase-merge"
+mkdir "$repo/.git/worktrees/rev/rebase-merge"; echo "detached HEAD" >"$repo/.git/worktrees/rev/rebase-merge/head-name"
+ev Bash "$(sh "git rebase --continue")" ag1 "$ORCH" "$rev"; check "a reviewer may rebase a detached one" "$GOT" pass
+echo refs/heads/fix >"$repo/.git/worktrees/rev/rebase-merge/head-name"
+ev Edit "$(file "$rev/a.py")"; check "nor is a worktree in the middle of a branch's rebase" "$GOT" deny
+rm -rf -- "${repo:?}/.git/worktrees/rev/rebase-merge"
 
 ev Edit "$(file "$fix/a.py")" ""; check "the orchestrator's own edit goes on" "$GOT" pass
 ev Edit "$(file "$fix/a.py")" ag1 "$OTHER"; check "a worker's subagent's edit goes on" "$GOT" pass
@@ -184,6 +199,21 @@ deny_sh "bash -c 'cd $fix && git push'"
 deny_sh "git push --force-with-lease origin HEAD:fix" "$rev"
 deny_sh "git push https://github.com/o/r.git HEAD:x" "$scratch/toy"
 deny_sh "git push origin main" "$scratch/clone"
+deny_sh "git push" "$scratch/clone"
+deny_sh "git push -q origin HEAD:refs/heads/fix" "$scratch/local"
+deny_sh "git push $repo HEAD:fix" "$scratch/toy"
+deny_sh "git push file://$repo HEAD:fix" "$scratch/toy"
+deny_sh "git push -o ci.skip origin main" "$scratch/clone"
+pass_sh "git push ../up.git main" "$scratch/clone"
+for c in "merge --no-edit origin/main" "rebase origin/main" "cherry-pick abc" "revert HEAD" "am /tmp/p" "pull --no-rebase"; do
+  deny_sh "git $c" "$fix"
+done
+pass_sh "git merge --no-edit origin/main" "$rev"
+pass_sh "git merge --abort" "$fix"
+pass_sh "git pull --ff-only" "$fix"
+pass_sh "git merge-base origin/main HEAD" "$fix"
+pass_sh "git commit --dry-run" "$fix"
+deny_sh "git commit -n -m x" "$fix"
 pass_sh "git commit -qam 'mutant'" "$rev"
 pass_sh "git commit -qm x && git push ../up.git main" "$scratch/toy"
 pass_sh "D=\$(mktemp -d); cd \"\$D\" && git init -q && git commit -qm x"
@@ -204,17 +234,29 @@ check "and names the lane and the rooms" "$(says 'fleet delegate' '--engine agy'
 ag deny "a lookup too" "Find where the port is set" "Do it." Explore
 ag deny "a draft too" "Draft the outreach letters"
 for d in "Fresh review round 2" "Verify the last small commit" "Elenchus reader r3 for techne #555" "Security round 2, PR 1193" \
-  "Last check of the refused-loop fix" "Re-read Raman's ICML draft" "Check ariadne#116's last commit"; do ag pass "a review goes on" "$d"; done
+  "Last check of the refused-loop fix" "Independent read of techne PR 648" "Fact-check the Forge docs changes" "Third pass on sed fixes" \
+  "Check the last small sed delta" "Last narrow check of the watcher" "Patch review of #12, read only" "Re-read Raman's ICML draft" "Check ariadne#116's last commit"; do ag pass "a review goes on" "$d"; done
 ag pass "a tool's own agent goes on" "Read Astral uv docs" "Do it." web-fetch
 ag pass "a skill's own agent goes on" "SEELE chair ruling" "Do it." techne:seele-seat
 ag pass "a stated reason goes on" "Scheduled Duet sync" "$(printf 'Sync both.\nNot free: it needs the signed-in browser, which agy has not.')"
 check "and is on record" "$(jq -r 'select(.event == "fleet.orch_guard.not_free") | .reason' "$FLEET_LOG")" "it needs the signed-in browser, which agy has not."
+ag pass "a short reason is one" "Scheduled Duet sync" "Not free: private"
 ag deny "an empty reason is none" "Scheduled Duet sync" "$(printf 'Not free:\nSync both accounts now.')"
 route "$SPENT"
 ag pass "with every free engine spent, a lookup goes on" "Find where the port is set"
 ag deny "but never one that writes code" "Fix the open Dependabot alerts"
-ag deny "nor one that fixes what a review found" "Fix techne#716 round 6 findings"
-check "which goes to a worker" "$(says 'fleet brief NAME FILE' 'launch.sh NAME' 'agy 5h 0%')" yes
+for d in "Fix techne#716 round 6 findings" "Address review comments on PR 12" "Resolve the review findings on techne 704" \
+  "Harden fleet send and launch" "Speed up klepsydra's PR checks" "Finish pharos 138's last two fixes"; do ag deny "nor" "$d"; done
+ag deny "nor one whose prompt opens as an author's" "Guard: fewer wrong refusals" "Fix two wrong refusals of the guard."
+ag deny "nor one told it is the author" "klepsydra 1187" "Read #1187. You are the author: work up to an open pull request."
+ag deny "nor one whose prompt says it writes code" "Bring klepsydra's logs to standard" "You write code in https://github.com/ajbarea/klepsydra."
+route "$FREE"
+ag pass "a review goes on by how its prompt opens" "Read the pharos sweep PR" "Independent, read-only review of pharos#123."
+ag deny "a word on a review further down makes it none" "Compare the cluster setups" "$(printf 'Goal: find out which job setup is faster, from the logs of the last month and the notes beside them.\nAn independent review follows.')"
+route "$SPENT"
+ag pass "a review whose prompt says so goes on" "Fresh review r2" "You are not the author. Fix nothing."
+ag deny "nor one with a reason why it is not free" "Fix the alerts" "Not free: agy has no login there"
+check "which goes to a worker" "$(says 'fleet brief NAME FILE' "$(readlink -f "$here/../fleet")/launch.sh NAME" 'task-NAME.src' 'agy 5h 0%')" yes
 ag deny "nor one given a worktree to write in" "Sweep techne" "Do it." general-purpose worktree
 ag pass "a reviewer given one goes on" "Review techne 555" "Do it." general-purpose worktree
 ev Agent "$(agent "Research x")" "" "$OTHER"; check "a worker's Agent call is its own" "$GOT" pass
@@ -222,7 +264,7 @@ ev Agent "$(agent "Research x")" "" "$OTHER"; check "a worker's Agent call is it
 ev Agent "$(agent "Review x")" ""; check "a review reads no rooms" "$(wc -l <"$work/route.calls")" 0
 check "each refusal is on record, with who and what" \
   "$(jq -c 'select(.event == "fleet.orch_guard.refused") | [.tool, .agent_id, .rule]' "$FLEET_LOG" | sort -u | tr '\n' ' ')" \
-  '["Agent",null,"code"] ["Agent",null,"free-engine"] ["Bash","ag1","commit"] ["Bash","ag1","push"] ["Edit","ag1","write"] ["MultiEdit","ag1","write"] ["NotebookEdit","ag1","write"] ["Write","ag1","write"] '
+  '["Agent",null,"code"] ["Agent",null,"free-engine"] ["Bash","ag1","am"] ["Bash","ag1","cherry-pick"] ["Bash","ag1","commit"] ["Bash","ag1","merge"] ["Bash","ag1","pull"] ["Bash","ag1","push"] ["Bash","ag1","rebase"] ["Bash","ag1","revert"] ["Edit","ag1","write"] ["MultiEdit","ag1","write"] ["NotebookEdit","ag1","write"] ["Write","ag1","write"] '
 
 # It must never stop the orchestrator: what fails lets the call through and says so.
 rm -f "$work/route"

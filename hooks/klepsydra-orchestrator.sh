@@ -100,7 +100,7 @@ case $event in
       CronCreate) ;;
       Agent) guard; exit 0 ;;
       Edit | Write | MultiEdit | NotebookEdit) [[ -z $agent ]] || guard; exit 0 ;;
-      Bash) [[ -z $agent || $input != *@(commit|push)* ]] || guard; exit 0 ;; # most git calls only read
+      Bash) [[ -z $agent || $input != *@(commit|push|merge|rebase|cherry-pick|revert|pull| am )* ]] || guard; exit 0 ;; # most git calls only read
       *) exit 0 ;;
     esac
     jq -cn --arg r "The orchestrator keeps no session crons: they die with this session at the next rotation. Use \`fleet schedule add ID --cron \"M H DOM MON DOW\" --prompt TEXT\` (or --at \"YYYY-MM-DD HH:MM\" / --in 20m for a one-shot); \`fleet schedule list\` shows them." \

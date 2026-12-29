@@ -405,7 +405,14 @@ reading "$rt/accounts/id-a/s.json" "RIT" 0 100
 reading "$rt/accounts/id-b/s.json" "Personal" 12 17
 check "nothing read of the free engines: both unknown, neither picked" "$(route research)" "Personal
 agy unknown (no reading); Copilot unknown (no reading within the hour); RIT 5h 100%, week 0%; Personal 5h 88%, week 83%"
-reading "$agy" "Google" 53 83; credits 20 60
+echo '{"label": "Google", "windows": {"five_h' >"$agy"
+check "nor is a reading of agy that is cut off" "$(route research | tr '\n' '|' | cut -d';' -f1)" "Personal|agy unknown (no reading)"
+jq -cn --argjson at "$((FLEET_NOW + 3600))" '{label: "Google", windows: {seven_day: {used_percentage: 5, resets_at: $at}}}' >"$agy"
+check "nor is one with a window missing" "$(route research | tr '\n' '|' | cut -d';' -f1)" "Personal|agy unknown (no reading)"
+mkdir -p "$work/r-spent"; reading "$agy" "Google" 53 83; echo "$((FLEET_NOW + 86400)) $FLEET_NOW delegate" >"$work/r-spent/agy"
+check "nor agy after a refusal, which names its reset" "$(route research | tr '\n' '|' | cut -d';' -f1)" "Personal|agy spent until Dec 1"
+rm -f -- "$work/r-spent/agy"
+credits 20 60
 check "agy with room goes first" "$(route code)" "agy
 agy 5h 47%, week 17%; Copilot month 80%; RIT 5h 100%, week 0%; Personal 5h 88%, week 83%"
 check "--json says it is free" "$(route research --json | jq -c '[.pick, .free, (.rooms | startswith("agy 5h 47%"))]')" '["agy",true,true]'
@@ -417,9 +424,12 @@ credits 20 7200
 check "an old Copilot reading is no room" "$(route research --json | jq -c '[.pick, .free]')" '["Personal",false]'
 credits 100 60
 check "nor are spent credits" "$(route research | head -1)" "Personal"
-credits 20 60; mkdir -p "$work/r-spent"; echo "$((FLEET_NOW + 86400)) $FLEET_NOW delegate" >"$work/r-spent/copilot"
+credits 20 60; echo "$((FLEET_NOW + 86400)) $FLEET_NOW delegate" >"$work/r-spent/copilot"
 check "nor a reading after a refusal, which names its reset" "$(route research | tr '\n' '|' | cut -d';' -f1,2)" "Personal|agy 5h 90%, week 3%; Copilot spent until Dec 1"
 reading "$rt/accounts/id-b/s.json" "Personal" 99 17
+mv "$rt/accounts/id-b/s.json" "$work/r-b.json"
+check "a Claude account with no reading is not picked" "$(route research | tr '\n' '|' | sed 's/.*; //; s/^/none? /') $(route research | head -1)" "none? id-b unknown (no reading)| none has room"
+mv "$work/r-b.json" "$rt/accounts/id-b/s.json"
 check "no room anywhere: no pick" "$(route draft --json | jq -c '[.pick, .free]') $(route draft | head -1)" '[null,false] none has room'
 check "no KIND, an unknown one and an unknown flag are refused" "$(for a in "" chores "code --x"; do route $a >/dev/null; printf '%s ' $?; done)" "2 2 2 "
 

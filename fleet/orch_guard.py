@@ -4,9 +4,10 @@ hooks/klepsydra-orchestrator.sh runs it on a PreToolUse event of the orchestrato
 session, never on a worker's. A subagent of his reviews, or looks something up; code is
 written by a worker or a free engine, which count toward the worker cap and show in Streams.
 
-  a subagent's Edit or Write   refused, but in its scratch folder or a review worktree
-  a subagent's git commit      refused, but in a repo of its own in scratch or a review worktree
-  a subagent's git push        refused, but from a repo of its own in scratch to one on this disk
+  a subagent's Edit or Write   refused in a repo, but for one in scratch or a review worktree
+  a subagent's git commit      refused, but in a repo of its own in scratch or a review worktree;
+                               so is what else moves a branch (merge, rebase, cherry-pick, ...)
+  a subagent's git push        refused, but from a repo of its own in scratch to another there
   his Agent call               refused when it starts a subagent that writes code; any other but a
                                review is refused while `fleet route` names a free engine with room,
                                unless the prompt holds a line "Not free: WHY"
@@ -36,15 +37,30 @@ WRITES = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 OWN_PART = {"web-fetch", "statusline-setup"}
 # A review as his calls name one: "Fresh review round 2", "Elenchus reader r3", "Last check of ...".
 REVIEW = re.compile(
-    r"\b(re-?)?review|\bverif|\belenchus\b|\breader\b|\bround \d|\bre-?read\b|\b(last|final|second|fresh) (check|look|read)\b"
-    r"|\bcheck\b.*\b(commits?|fix(es)?|diff|edits?|PR)\b",
+    r"\b(re-?)?review|\bverif|\belenchus\b|\breader\b|\bround \d|\bre-?read\b|\bfact-?check|\baudit\b|\bpass on\b"
+    r"|\b(last|final|second|third|fresh|independent|adversarial|blind)\b.{0,20}\b(check|look|read|pass)\b"
+    r"|\bcheck\b.*\b(commits?|fix(es)?|diff|delta|edits?|PR)\b",
     re.I,
 )
-CODE = re.compile(r"^\W*(fix|implement|build|add|refactor|port|rebase|migrate|patch|redesign|split)\b", re.I)
-NOT_FREE = re.compile(r"^[ \t>*-]*not free:[ \t]*(\S.{9,})$", re.I | re.M)
+# One that writes code: how its title or its prompt opens, or what the prompt says of its part.
+VERB = (
+    r"\A\W*(fix|implement|build|add|refactor|port|rebase|migrate|patch|redesign|split|harden|finish|address|resolve"
+    r"|speed up|rewrite|rename|remove|repair|upgrade|bump|wire|merge)\b"
+)
+CODE = re.compile(VERB, re.I)
+AUTHOR = re.compile(VERB + r"|\A\W*you (build|write (code|one pull request))\b|\byou are the (sole |only )?author\b|\bup to an open (pull request|PR)\b", re.I)
+REVIEWER = re.compile(r"\A.{0,80}\b(review(er)?|verify pass|auditor)\b", re.I | re.S)  # how a review's prompt opens
+READ_ONLY = re.compile(r"\bread[- ]only\b", re.I)
+NOT_FREE = re.compile(r"^[ \t>*-]*not free:[ \t]*(\S.*)$", re.I | re.M)
 NETWORK = re.compile(r"^(https?|ssh|git)://|^[\w.-]+@[\w.-]+:")
 
-WORKER = "`fleet brief NAME FILE`, then `launch.sh NAME`"
+# What moves a branch, and the flags with which it does not.
+MOVES = {"commit", "merge", "rebase", "cherry-pick", "revert", "am", "pull"}
+HARMLESS = {"--abort", "--quit", "--ff-only", "--dry-run", "--help", "-h"}
+PUSH_VALUES = {"-o", "--push-option", "--receive-pack", "--exec"}  # each takes the next word
+
+STATE = os.environ.get("FLEET_STATE") or os.path.expanduser("~/.local/state/fleet-orchestrator")
+WORKER = f"`fleet brief NAME FILE`, then `{HERE}/launch.sh NAME {STATE}/task-NAME.src`"
 REVIEW_TREE = "git -C REPO worktree add --detach SCRATCH/rev-NAME origin/BRANCH"
 
 
@@ -54,8 +70,7 @@ def event(level, name, message, /, **fields):
         import applog
         from fleet_version import fleet_version
 
-        state = os.environ.get("FLEET_STATE") or os.path.expanduser("~/.local/state/fleet-orchestrator")
-        applog.setup("fleet", fleet_version(), file=os.environ.get("FLEET_LOG") or f"{state}/log/fleet.log", stderr=False, max_bytes=1 << 40)
+        applog.setup("fleet", fleet_version(), file=os.environ.get("FLEET_LOG") or f"{STATE}/log/fleet.log", stderr=False, max_bytes=1 << 40)
         applog.event(logging.getLogger("fleet::orch-guard"), level, name, message, **fields)
     except Exception as e:
         print(f"orch_guard: not in the fleet log ({name}): {type(e).__name__}: {e}", file=sys.stderr)
@@ -95,8 +110,11 @@ def repo_of(path):
 def review_tree(repo):
     """Whether REPO is a linked worktree with no branch: not checked out, nor held by a rebase."""
     git, common = repo
-    if git == common or any(os.path.exists(f"{git}/{x}") for x in ("rebase-merge", "rebase-apply")):
+    if git == common:
         return False
+    for x in ("rebase-merge", "rebase-apply"):
+        if os.path.exists(f"{git}/{x}") and Path(git, x, "head-name").read_text(encoding="utf-8").strip() != "detached HEAD":
+            return False
     return not Path(git, "HEAD").read_text(encoding="utf-8").startswith("ref:")
 
 
@@ -105,33 +123,40 @@ def may_write(path, roots):
     if within(path, roots):
         return True
     repo = repo_of(os.path.dirname(path))
-    return repo is not None and review_tree(repo)
+    return repo is None or review_tree(repo)  # in no repo: a report, a note, a skill's answer
 
 
-def to_network(folder, args):
-    """Whether a push of ARGS from FOLDER may leave this disk: a URL named, or any remote's."""
-    if any(NETWORK.match(a) for a in args):
-        return True
+def leaves_scratch(folder, args, roots):
+    """Whether a push of ARGS from FOLDER may reach a repo outside scratch: where the remote or URL
+    it names leads, or with none named, any remote's."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    got = subprocess.run(
-        ["git", "-C", folder, "config", "--get-regexp", r"^remote\..*\.(push)?url$"], capture_output=True, text=True, timeout=3, env=env
-    )
-    return any(NETWORK.match(line.partition(" ")[2]) for line in got.stdout.splitlines())
+
+    def remote(*words):
+        got = subprocess.run(["git", "-C", folder, "remote", *words], capture_output=True, text=True, timeout=3, env=env)
+        return got.stdout.split("\n")[:-1]
+
+    named = next((a for n, a in enumerate(args) if not a.startswith("-") and (n == 0 or args[n - 1] not in PUSH_VALUES)), None)
+    remotes = remote()
+    if named is None or named in remotes:
+        urls = [u for r in ([named] if named else remotes) for u in remote("get-url", "--push", "--all", r)]
+    else:
+        urls = [named]
+    return any(NETWORK.match(u) or not within(os.path.realpath(os.path.join(folder, u.removeprefix("file://"))), roots) for u in urls)
 
 
 def refused(sub, folder, args, roots):
-    """Whether git SUB (commit or push) in FOLDER is refused. In no repo git itself fails."""
+    """Whether git SUB (push, or one of MOVES) in FOLDER is refused. In no repo git itself fails."""
     repo = repo_of(folder)
     if repo is None:
         return False
     own = within(repo[1], roots)
-    if sub == "commit":
-        return not own and not review_tree(repo)
-    return not own or to_network(folder, args)
+    if sub == "push":
+        return not own or leaves_scratch(folder, args, roots)
+    return not own and not review_tree(repo)
 
 
 def git_writes(command, cwd, home, depth=0):
-    """Each git commit and push COMMAND runs, as (subcommand, its arguments, the folders it may run in)."""
+    """Each git push and each of MOVES that COMMAND runs, as (subcommand, its arguments, the folders it may run in)."""
     import fleet_guard as fg
     import shellpath as sp
 
@@ -151,7 +176,7 @@ def git_writes(command, cwd, home, depth=0):
             continue
         rest = s.words[i + 1 :]
         k = fg.git_split(rest)
-        if k is None or k >= len(rest) or rest[k] not in ("commit", "push"):
+        if k is None or k >= len(rest) or rest[k] not in MOVES | {"push"}:
             continue
         for n, w in enumerate(rest[:k]):
             if w == "-C" and n + 1 < k:
@@ -160,11 +185,11 @@ def git_writes(command, cwd, home, depth=0):
 
 
 def git_refusal(command, cwd, roots):
-    """(subcommand, folder) of the first commit or push COMMAND may not run, or None."""
+    """(subcommand, folder) of the first git call COMMAND may not run, or None."""
     import shellpath as sp
 
     for sub, args, folders in git_writes(command, cwd, os.path.expanduser("~")):
-        if sub == "push" and {"-n", "--dry-run"} & set(args):
+        if HARMLESS & set(args) or (sub == "push" and "-n" in args):  # (commit -n skips the hooks)
             continue
         # After `test -d X && cd X; git commit` the reader gives both folders, the last the one where every
         # cd worked: the one meant. One the command alone does not tell ($1, $(...)) is no evidence.
@@ -201,13 +226,15 @@ def to_worker(answer):
 def judge_agent(call, given):
     """(rule, reason) when the orchestrator's Agent call may not start, else None."""
     kind, title, prompt = (str(given.get(k) or "") for k in ("subagent_type", "description", "prompt"))
+    read_only = READ_ONLY.search(title)
+    writes = not read_only and (CODE.match(title) or (AUTHOR.search(prompt) and not REVIEW.search(title)))
     # ("Fix the round 6 findings" is no review.)
-    if kind in OWN_PART or ":" in kind or (REVIEW.search(title) and not CODE.match(title)):
+    if kind in OWN_PART or ":" in kind or (not writes and (REVIEW.search(title) or REVIEWER.search(prompt))):
         return None
-    if CODE.match(title) or given.get("isolation"):
+    if writes or given.get("isolation"):
         return "code", (
             f'"{title}" starts a subagent that writes code, which the orchestrator\'s may not. {to_worker(route("code"))} '
-            "If it only reads, say so in its description (and give it no isolation)."
+            'If it only reads, put "read only" in its description and give it no isolation; start a review\'s with "Review".'
         )
     why = NOT_FREE.search(prompt)
     if why:
@@ -238,6 +265,8 @@ def judge(call):
         path = given.get("notebook_path" if tool == "NotebookEdit" else "file_path")
         if not isinstance(path, str) or not path:
             raise ValueError("the event names no file")
+        if ":" in str(call.get("agent_type")):  # a plugin's agent: its answer goes where its skill says
+            return None
         path = os.path.join(cwd, os.path.expanduser(path))
         if may_write(path, roots):
             return None
