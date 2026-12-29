@@ -188,9 +188,17 @@ impl<H: Host> Keeper<H> {
         turn.map(Turn)
     }
 
-    /// The user's click: `Ok` with whether prefs.json took the choice, or why
-    /// the split could not be made now, with the turn that tries it again.
-    pub fn toggled(&self, on: bool) -> Result<bool, (String, Turn)> {
+    /// Say what a click made of Split, unless a later change has said more.
+    fn say(&self, turn: u64, mode: Mode) {
+        let s = locked(&self.state);
+        if s.turn == turn && !s.over {
+            self.host.tell(mode, "toggle");
+        }
+    }
+
+    /// The user's click: whether prefs.json took the choice, and when the
+    /// split could not be made now, why, with the turn that tries it again.
+    pub fn toggled(&self, on: bool) -> (bool, Option<(String, Turn)>) {
         // Before the windows' lock: a try under way sees at its end that it is
         // void, and what it placed goes back below.
         let (turn, kept) = {
@@ -203,26 +211,22 @@ impl<H: Host> Keeper<H> {
         };
         let _windows = locked(&self.windows);
         if !self.is(turn) {
-            return Ok(kept);
+            return (kept, None);
         }
         if !on {
             self.host.put_back();
-            self.host.tell(Mode::Off, "toggle");
+            self.say(turn, Mode::Off);
             self.host.watch(false);
-            return Ok(kept);
+            return (kept, None);
         }
-        match self.host.place() {
-            Ok(()) => {
-                self.land(turn, "toggle");
-                Ok(kept)
-            }
-            Err(why) => {
-                self.host.failed(&why);
-                self.host.watch(true);
-                self.host.tell(Mode::Trying, "toggle");
-                Err((why, Turn(turn)))
-            }
-        }
+        let Err(why) = self.host.place() else {
+            self.land(turn, "toggle");
+            return (kept, None);
+        };
+        self.host.failed(&why);
+        self.host.watch(true);
+        self.say(turn, Mode::Trying);
+        (kept, Some((why, Turn(turn))))
     }
 
     fn land(&self, turn: u64, by: &str) {
@@ -250,7 +254,11 @@ impl<H: Host> Keeper<H> {
                         return;
                     }
                 }
-                let tried = match self.host.look() {
+                let found = self.host.look();
+                if !self.is(turn) {
+                    return; // turned off, snapped or quitting meanwhile
+                }
+                let tried = match found {
                     Look::InPlace(pair) => {
                         self.host.hold(pair);
                         Ok(())
@@ -286,6 +294,7 @@ impl<H: Host> Keeper<H> {
                 return;
             }
             self.host.save(Act::Snapped);
+            s.until = self.host.now() + TRY_FOR;
             self.turn_to(&mut s, Mode::On, "snapping both windows")
         };
         let _windows = locked(&self.windows);
@@ -299,7 +308,8 @@ impl<H: Host> Keeper<H> {
     pub fn left(&self, by_user: bool) -> Option<Turn> {
         let turn = {
             let mut s = locked(&self.state);
-            if s.over {
+            // Turned off meanwhile: a window that left then left nothing.
+            if s.over || s.mode == Mode::Off {
                 return None;
             }
             if by_user {
@@ -311,7 +321,7 @@ impl<H: Host> Keeper<H> {
                 if lasted {
                     s.until = now + TRY_FOR;
                 }
-                self.turn_to(&mut s, Mode::Trying, "a window closing")
+                self.turn_to(&mut s, Mode::Trying, "a window closing or a changed screen")
             }
         };
         let _windows = locked(&self.windows);
@@ -500,7 +510,7 @@ mod tests {
             9,
             Box::new(|k| {
                 assert_eq!(k.mode(), Mode::Trying, "it was still trying");
-                assert_eq!(k.toggled(false), Ok(true));
+                assert_eq!(k.toggled(false), (true, None));
             }),
         ));
         start(&d, &k);
@@ -524,6 +534,12 @@ mod tests {
         start(&d, &k);
         assert_eq!((k.mode(), d.saved.get()), (Mode::Off, false));
         assert_eq!(d.secs(), 6, "and ends the tries");
+
+        // As the minute ends: off is the last word.
+        let (d, k) = desk(true, hung);
+        *d.then.borrow_mut() = Some((60, Box::new(|k| assert_eq!(k.left(true), None))));
+        start(&d, &k);
+        assert_eq!((k.mode(), d.saved.get()), (Mode::Off, false));
     }
 
     #[test]
@@ -591,8 +607,9 @@ mod tests {
     fn a_click_that_cannot_split_says_why_at_once_and_keeps_the_choice() {
         let (d, k) = desk(false, |s| if s < 5 { hung(s) } else { Look::Free });
         start(&d, &k);
-        let (why, turn) = k.toggled(true).unwrap_err();
-        assert_eq!(why, HUNG);
+        let (kept, again) = k.toggled(true);
+        let (why, turn) = again.expect("tried again");
+        assert_eq!((kept, why.as_str()), (true, HUNG));
         assert_eq!((k.mode(), d.saved.get()), (Mode::Trying, true));
         k.run(turn);
         assert_eq!((k.mode(), d.saved.get()), (Mode::On, true));
@@ -604,7 +621,7 @@ mod tests {
         let (d, k) = desk(true, |s| if s < 60 { hung(s) } else { Look::Free });
         start(&d, &k);
         assert_eq!(k.mode(), Mode::Waiting);
-        assert_eq!(k.toggled(true), Ok(true));
+        assert_eq!(k.toggled(true), (true, None));
         assert_eq!((k.mode(), d.placed()), (Mode::On, 1));
     }
 
@@ -619,6 +636,51 @@ mod tests {
         start(&d, &k);
         k.snapped(PAIR);
         assert_eq!((k.mode(), d.saved.get(), d.placed()), (Mode::On, true, 0));
+    }
+
+    #[test]
+    fn a_screen_that_changes_right_after_a_hand_made_split_gets_its_minute() {
+        let (d, k) = desk(false, free);
+        start(&d, &k);
+        d.passed.set(Duration::from_secs(500));
+        k.snapped(PAIR);
+        d.passed.set(Duration::from_secs(503));
+        k.run(k.left(false).expect("tried again"));
+        assert_eq!((k.mode(), d.placed()), (Mode::On, 1));
+    }
+
+    #[test]
+    fn a_window_that_closes_as_the_user_turns_split_off_brings_nothing_back() {
+        let (d, k) = desk(true, free);
+        start(&d, &k);
+        assert_eq!(k.toggled(false), (true, None));
+        assert_eq!((k.left(false), k.left(true)), (None, None));
+        assert_eq!((k.mode(), d.saved.get()), (Mode::Off, false));
+        assert_eq!(*d.acts.borrow(), [Act::Toggled(false)]);
+    }
+
+    #[test]
+    fn a_window_taken_out_while_the_windows_are_looked_at_is_not_placed() {
+        // The look takes a while: the user's act comes in the middle of it.
+        type Weak = std::rc::Weak<Keeper<Rc<Desk>>>;
+        let me: Rc<RefCell<Weak>> = Rc::default();
+        for quit in [false, true] {
+            let to = me.clone();
+            let (d, k) = desk(true, move |_| {
+                let k = to.borrow().upgrade().unwrap();
+                if quit {
+                    k.stop();
+                } else {
+                    // As `left(true)` until it waits for the windows.
+                    let mut s = locked(&k.state);
+                    k.turn_to(&mut s, Mode::Off, "a window leaving it");
+                }
+                Look::Free
+            });
+            *me.borrow_mut() = Rc::downgrade(&k);
+            start(&d, &k);
+            assert_eq!(d.placed(), 0);
+        }
     }
 
     #[test]
@@ -703,7 +765,7 @@ mod tests {
         std::thread::scope(|s| {
             s.spawn(|| k.run(turn));
             begun.recv().unwrap();
-            assert_eq!(k.toggled(false), Ok(true));
+            assert_eq!(k.toggled(false), (true, None));
         });
         assert_eq!(k.mode(), Mode::Off);
         assert_eq!(

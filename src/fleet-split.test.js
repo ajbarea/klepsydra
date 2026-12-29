@@ -136,7 +136,7 @@ test("#1249: a waiting split says so in words on its control, and in More, which
 });
 
 test("a click with the fleet terminal not open says so, and the split stays chosen", async () => {
-  const notOpen = "The fleet terminal is not open, so nothing moved. Open it with + (New session) and Split follows.";
+  const notOpen = "The fleet terminal is not open, so nothing moved. Open it with + (New session): Split tries again for a minute.";
   const { button, note } = await wired({ answer: async () => { throw notOpen; } });
   button.click();
   await settle();

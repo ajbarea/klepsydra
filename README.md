@@ -980,6 +980,7 @@ else changes the saved choice:
 | The terminal is not open, or does not answer, as after a start | tries again every 3 seconds for a minute, then shows **Waiting** |
 | You are moving or typing in one of the two windows | holds off until you have paused for 2 seconds |
 | Either window closes | the same, and again when that window comes back |
+| You minimize or maximize a window while it still tries | leaves that window so |
 | A screen comes, goes or changes size, and Windows moves the windows | splits them again |
 
 While it tries, the toggle has a dashed edge, and a click turns it off. While
