@@ -263,12 +263,20 @@ export function repaint(root, draw, { doc = root.ownerDocument, fallback = null 
   }
 }
 
+function showPlain(target, raw, doc, fallback) {
+  const p = doc.createElement("p");
+  p.className = "q-plain";
+  p.textContent = raw;
+  repaint(target, () => target.replaceChildren(p), { doc, fallback });
+}
+
 const rendered = new WeakMap();
 
 /**
  * Render markdown `text` into `target` as elements and text nodes only, never markup or href.
  * Skips redrawing when `text` and options match what `target` already shows; keeps unchanged
- * leading blocks in place and restores focus and table scroll across redraws. Returns whether it redrew.
+ * leading blocks in place, falls back to plain text on draw failure, and remembers the source
+ * only after a draw succeeds. Returns whether it redrew.
  * @part Markdown: renders markdown text as DOM elements using text nodes only. Not: one-line card previews, which use plainText.
  */
 export function renderMarkdown(target, text, { copy = () => {}, linkButtons = true, comments = false, doc = target.ownerDocument } = {}) {
@@ -283,26 +291,31 @@ export function renderMarkdown(target, text, { copy = () => {}, linkButtons = tr
     rendered.set(target, { key, optsKey, nodes: [], els: [] });
     return true;
   }
-  const nodes = toTree(parse(raw), { comments });
-  let same = 0;
-  if (prev && prev.optsKey === optsKey && !prev.plain) {
-    const kids = target.children;
-    if (kids.length === prev.els.length && prev.els.every((el, i) => kids[i] === el)) {
-      while (same < prev.nodes.length && same < nodes.length && sameNode(prev.nodes[same], nodes[same])) same++;
+  try {
+    const nodes = toTree(parse(raw), { comments });
+    let same = 0;
+    if (prev && prev.optsKey === optsKey && !prev.plain) {
+      const kids = target.children;
+      if (kids.length === prev.els.length && prev.els.every((el, i) => kids[i] === el)) {
+        while (same < prev.nodes.length && same < nodes.length && sameNode(prev.nodes[same], nodes[same])) same++;
+      }
     }
-  }
-  let els;
-  repaint(target, () => {
     const tail = build(nodes.slice(same), doc, { copy, linkButtons });
-    if (same > 0) {
-      for (const el of [...target.children].slice(same)) el.remove();
-      target.append(...tail);
-      els = [...prev.els.slice(0, same), ...tail];
-    } else {
-      target.replaceChildren(...tail);
-      els = tail;
-    }
-  }, { doc, fallback });
-  rendered.set(target, { key, optsKey, nodes, els });
+    let els;
+    repaint(target, () => {
+      if (same > 0) {
+        for (const el of [...target.children].slice(same)) el.remove();
+        target.append(...tail);
+        els = [...prev.els.slice(0, same), ...tail];
+      } else {
+        target.replaceChildren(...tail);
+        els = tail;
+      }
+    }, { doc, fallback });
+    rendered.set(target, { key, optsKey, nodes, els });
+  } catch {
+    showPlain(target, raw, doc, fallback);
+    rendered.set(target, { key, optsKey, plain: true, nodes: [], els: [] });
+  }
   return true;
 }

@@ -11,6 +11,7 @@
 .md pre code { background: none; padding: 0; }
 .md .q-code > .q-copy { grid-area: copy; justify-self: end; }
 .md .q-html { white-space: pre-wrap; color: var(--text-dim); }
+.md .q-plain { white-space: pre-wrap; }
 .md button.q-copy { padding: 3px 8px; min-height: 24px; font-size: 12px; }
 .md .q-link { text-decoration: underline dotted; text-underline-offset: 3px; }
 .md .q-link + .q-copy { margin-left: var(--space-2); vertical-align: baseline; }

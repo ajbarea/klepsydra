@@ -444,3 +444,30 @@ test("when a focused wide table itself grows, repaint restores its scrollLeft an
   assert.equal(nextWrap.scrollLeft, 75, "table sideways scroll restored across redraw");
   assert.equal(h.msg.ownerDocument.activeElement, nextWrap, "focus restored to redrawn table");
 });
+
+test("deeply nested input that throws RangeError falls back to plain text and keeps chat history", async () => {
+  const deep = "*a ".repeat(8000) + "b* ".repeat(8000);
+  const h = await openChat(
+    [{ kind: "agent", text: "Earlier reply.", at: null }, { kind: "agent", text: deep, at: null }],
+    { ...baseCard, message: deep },
+  );
+  const agents = h.list.querySelectorAll(".chat-agent");
+  assert.equal(agents.length, 2, "chat history is not left empty when one reply throws");
+  assert.equal(agents[0].querySelector(".chat-words").textContent, "Earlier reply.");
+  assert.equal(agents[1].querySelector(".chat-words").textContent, deep);
+  assert.equal(h.msg.textContent, deep);
+
+  // If a draw fails before the DOM updates (e.g. target throws), source is not remembered as drawn
+  const { renderMarkdown } = await import("./fleet/markdown.js");
+  const target = h.msg.ownerDocument.createElement("div");
+  let failReplace = true;
+  const origReplace = target.replaceChildren.bind(target);
+  target.replaceChildren = (...nodes) => {
+    if (failReplace) throw new RangeError("boom");
+    origReplace(...nodes);
+  };
+  assert.throws(() => renderMarkdown(target, "Hello **world**"));
+  failReplace = false;
+  assert.equal(renderMarkdown(target, "Hello **world**"), true, "failed draw was not cached");
+  assert.equal(target.querySelector("strong")?.textContent, "world");
+});
