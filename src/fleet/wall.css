@@ -1932,6 +1932,7 @@ button.link:hover:not([aria-disabled="true"]) { background: none; }
 .list-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
 .list-head { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .list-head h2 { font: 650 22px/1.2 var(--display); letter-spacing: -0.01em; }
+.queue-content.md { --md-bg: var(--wall-bg); }
 .queue-content { font-size: 13.5px; }
 .queue-content details { border-top: 1px solid var(--card-line); padding-top: var(--space-4); }
 .queue-content details > * + * { margin-top: var(--space-4); }

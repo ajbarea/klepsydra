@@ -12159,6 +12159,63 @@ def queue_file_renders_as_text_and_copies(wall):
     wall.check(ok, "the queue file is folded, renders as text only, opens Running now, and Copy copies code and links", [got, bad, code[:30], link, said])
     page.close()
 
+    # At 350 px, a five-column table in the Queue panel keeps whole words, scrolls in its box, shows edge shadows only on overflowing sides, and drops scroll attributes when widened
+    wide_q = (
+        "# Queue\n\n## Running now\n\n"
+        "| Pane | Work | PR | State | Next step for whoever picks this up |\n"
+        "|---|---|---|:-:|--:|\n"
+        "| %12 | feat/chat-tables | [#1229](https://example.org/1229) | review | read src/fleet/markdown.js and scripts/test_wall_browser.py |\n"
+    )
+    page = wall.browser.new_page(viewport={"width": 350, "height": 900})
+    page.route("**/queue-demo.md", lambda r: r.fulfill(status=200, content_type="text/markdown", body=wide_q))
+    page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=4")
+    page.wait_for_selector(f"{QF} .queue-content table", state="attached")
+    page.evaluate(OPEN_ALL)
+    laid(page)
+    narrow_q = page.evaluate("""() => {
+      const w = document.querySelector('#queue-file .q-table');
+      const td = w.querySelector('td');
+      const cs = getComputedStyle(w);
+      return {
+        scrolls: w.scrollWidth > w.clientWidth + 1,
+        attr: w.dataset.scrolls,
+        tab: w.getAttribute('tabindex'),
+        role: w.getAttribute('role'),
+        wrap: getComputedStyle(td).overflowWrap,
+        valign: getComputedStyle(td).verticalAlign,
+        bgAttach: cs.backgroundAttachment,
+        bgImg: cs.backgroundImage,
+        wallBg: getComputedStyle(document.body).backgroundColor,
+      };
+    }""")
+    # Check rendered pixel edge shadow: at scrollLeft=0 right edge is darker than left edge; scrolled to end left edge is darker than right edge
+    def edge_luma(img_bytes):
+        width, _, rows = png_rgb(img_bytes)
+        row = rows[2]  # inside th top padding, clear of text glyphs
+        luma = lambda c: 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+        return round(sum(luma(row[x]) for x in range(1, 5)) / 4, 1), round(sum(luma(row[width - 1 - x]) for x in range(1, 5)) / 4, 1)
+    at_left = edge_luma(page.locator(f"{QF} .q-table").screenshot())
+    page.evaluate("() => { const w = document.querySelector('#queue-file .q-table'); w.scrollLeft = w.scrollWidth; }")
+    laid(page)
+    at_right = edge_luma(page.locator(f"{QF} .q-table").screenshot())
+    page.set_viewport_size({"width": 1200, "height": 900})
+    page.wait_for_function("!document.querySelector('#queue-file .q-table').hasAttribute('tabindex')")
+    wide_attrs = page.evaluate("""() => {
+      const w = document.querySelector('#queue-file .q-table');
+      return [w.dataset.scrolls ?? null, w.getAttribute('tabindex'), w.getAttribute('role')];
+    }""")
+    wall.check(
+        narrow_q["scrolls"] and narrow_q["attr"] == "true" and narrow_q["tab"] == "0" and narrow_q["role"] == "region"
+        and narrow_q["wrap"] == "break-word" and narrow_q["valign"] == "top"
+        and "local" in narrow_q["bgAttach"] and "linear-gradient" in narrow_q["bgImg"]
+        and narrow_q["wallBg"] in narrow_q["bgImg"]
+        and abs(at_left[1] - at_left[0]) > 10 and abs(at_right[0] - at_right[1]) > 10
+        and wide_attrs == [None, None, None],
+        "queue file: wide table keeps whole words, watches resize, and shows edge shadow only on overflowing sides",
+        [narrow_q, at_left, at_right, wide_attrs],
+    )
+    page.close()
+
 
 def queue_file_copy_labels_and_failures(wall):
     """Two Copy clicks within the label's 2 s leave it reading Copy again; a
