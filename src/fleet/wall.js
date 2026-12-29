@@ -158,7 +158,8 @@ async function startSession(args) {
 
 /** Fill one line of the list. Its words are its name for a screen reader: engine, what it starts on, room. */
 function fillLine(item, line) {
-  const words = line.fix ? { bold: "", detail: line.fix } : line.state === "wait" ? { bold: "", detail: "" } : roomWords(line.room);
+  const mute = line.state === "wait" || line.state === "gone";
+  const words = line.fix ? { bold: "", detail: line.fix } : mute ? { bold: "", detail: "" } : roomWords(line.room);
   const say = (part, text) => {
     const el = item.querySelector(part);
     if (el.textContent !== text) el.textContent = text;
@@ -168,7 +169,7 @@ function fillLine(item, line) {
   say(".new-on", line.why || line.on);
   say(".new-room b", words.bold);
   say(".new-room span", words.detail);
-  setOff(item, line.state === "out" || line.state === "wait");
+  setOff(item, mute || line.state === "out");
 }
 
 /** The list's lines now, by id: a click acts on what its line says. */
@@ -185,8 +186,7 @@ const newList = createMenuButton({
   pick(item, close) {
     const line = newLines.get(item.dataset.key);
     if (line.state === "retry") {
-      (line.engine === "agy" ? readAgy() : readEngines()).then(paintNewSession);
-      paintNewSession(); // "Asking…", in its place
+      askAgain(line.engine === "agy" ? readAgy : readEngines);
       return;
     }
     close(true);
@@ -207,17 +207,18 @@ function openFix(line) {
   else openSettings(engineRow(line).id);
 }
 
-/** Something the list or its rows in Settings show has changed. An open list keeps its lines where they are and takes new ones at its end, so a click never lands on another. */
+/** Something the list or its rows in Settings show has changed. An open list keeps its lines where they are and takes new ones at its end, so a click never lands on another; a line whose engine went says so. */
 function paintNewSession() {
   setWaiting(newButton, !ns.saved);
   if (newList.shown) {
     const items = [...newMenu.children];
     const fresh = readLines().filter((l) => !items.some((i) => i.dataset.key === l.id));
     for (const item of items) {
-      let line = newLines.get(item.dataset.key);
-      if (!line && item.dataset.state === "wait" && (line = fresh.shift())) item.dataset.key = line.id; // "Checking which accounts…" becomes the first
-      if (line) fillLine(item, line);
-      else setOff(item, true); // gone since the list opened
+      const { key, state } = item.dataset;
+      let line = newLines.get(key);
+      // The line that stood for whichever accounts there are becomes the first of them. One that named an account becomes no other.
+      if (!line && key === "claude" && state === "wait" && (line = fresh.shift())) item.dataset.key = line.id;
+      fillLine(item, line ?? { state: "gone", name: item.querySelector(".new-name").textContent, why: "No longer here" });
     }
     for (const line of fresh) {
       const item = makeLine(line);
@@ -296,6 +297,12 @@ async function setChoice(entry, value) {
     paintNewSession();
   }
 }
+/** Ask with `read` once more: the list says so meanwhile, never the last failure with its Try again. */
+function askAgain(read) {
+  const asked = read().then(paintNewSession);
+  paintNewSession();
+  return asked;
+}
 let signinStates = ""; // of the last check that had any: the app sends an empty one while the first is on its way
 /** The sign-in check answered: an engine set up or signed in to since is asked for again. The first answer is no change, unless the engines could not be asked at the start. */
 async function takeSignins(rows) {
@@ -309,13 +316,9 @@ async function takeSignins(rows) {
   // One on its way is waited for: a second would throw its models away.
   const agy = async () => {
     await agyAsked;
-    if (ns.agy.state === "ok") return;
-    const again = readAgy();
-    paintNewSession(); // "Asking…", never the last failure with its Try again
-    await again;
+    if (ns.agy.state !== "ok") await askAgain(readAgy);
   };
-  await Promise.all([readEngines(), agyIn ? agy() : null]);
-  paintNewSession();
+  await Promise.all([askAgain(readEngines), agyIn ? agy() : null]);
 }
 
 if (inTauri) {
@@ -3197,10 +3200,11 @@ const nsView = () => {
   const saved = ns.prefs.default ?? "";
   const offered = new Set([saved, ...lines.filter((l) => l.state === "go" || l.state === "out").map((l) => l.id)]);
   const off = saved && !lines.some((l) => l.id === saved && l.state === "go");
-  const name = lines.find((l) => l.id === saved)?.name ?? saved;
+  const here = lines.find((l) => l.id === saved);
+  const name = here?.name ?? "The engine picked before";
   return {
     value: saved,
-    options: [{ value: "", label: "Last used" }, ...entries.filter((e) => offered.has(e.id)).map((e) => ({ value: e.id, label: e.name }))],
+    options: [{ value: "", label: "Last used" }, ...entries.filter((e) => offered.has(e.id)).map((e) => ({ value: e.id, label: e.name })), ...(saved && !here ? [{ value: saved, label: "No longer here" }] : [])],
     disabled: !ns.ready,
     note: off && ns.ready ? `${name} cannot start now${lines[0].state === "go" ? `, so ${lines[0].name} comes first` : ""}.` : "",
     starts: lines[0].name,

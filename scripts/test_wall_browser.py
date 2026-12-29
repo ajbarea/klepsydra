@@ -9208,6 +9208,30 @@ def new_session_list(wall):
                "a default account with no reading waits in its place, then Enter starts that one", [early, sent, starts(page)])
     page.close()
 
+    # The saved account turns out to be gone while the list is open: its line says so, no other account takes it, and Settings names no id.
+    third = "00000000-0000-4000-8000-0000000000c3"
+    page = open_app(wall, init=(f"window.__engines = {json.dumps({**ENGINES, 'claude': [third, RIT]})}; window.__nsprefs = {json.dumps({'default': f'claude:{PERSONAL}', 'last': f'claude:{RIT}'})};"
+                                "window.__enginesHold = new Promise((r) => (window.__enginesCome = r));"))
+    page.wait_for_function("!document.getElementById('new-session').hasAttribute('aria-disabled')")
+    page.click("#new-session")
+    early = [r[:3] for r in page.evaluate(NEW_LINES)][:2]
+    page.evaluate("window.__enginesCome()")
+    page.wait_for_function("document.querySelector('#new-menu [data-state=gone]')")
+    page.keyboard.press("Enter")
+    got, keys = [r[:3] for r in page.evaluate(NEW_LINES)], page.evaluate("[...document.querySelectorAll('#new-menu [role=menuitem]')].map((e) => e.dataset.key)")
+    wall.check([r[0] for r in early] == ["wait", "wait"] and got[0][0] == "gone" and got[0][2] == "No longer here" and starts(page) == [] and keys[0] == f"claude:{PERSONAL}" and keys[-1] == f"claude:{third}",
+               "a saved account that is gone says so in its place, starts nothing and becomes no other", [early, got, keys, starts(page)])
+    page.keyboard.press("Escape")
+    page.click("#new-session")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(100)
+    wall.check(starts(page) == [["launch_session", {"engine": "claude", "account": RIT}]], "opened again, the last used is first", starts(page))
+    page.evaluate("location.hash = '#settings'")
+    page.wait_for_selector("#row-new_session_default select")
+    got = [page.evaluate("document.querySelector('#row-new_session_default select').selectedOptions[0].textContent"), page.inner_text("#note-new_session_default")]
+    wall.check(got[0] == "No longer here" and got[1].startswith("The engine picked before cannot start now, so Claude"), "Settings says the saved one is gone, in words", got)
+    page.close()
+
     # Opened before anything of Claude's is known: the first account takes the waiting line's place, the rest come last.
     page = open_app(wall, init=(f"window.__engines = {json.dumps(ENGINES)}; window.__answers = {{ agy_models: () => new Promise(() => {{}}) }}; window.__enginesHold = new Promise((r) => (window.__enginesCome = r));"))
     page.wait_for_function("!document.getElementById('new-session').hasAttribute('aria-disabled')")
@@ -9264,6 +9288,28 @@ def new_session_fixes(wall):
     wall.check(len(calls(page, "agy_models")) == asked + 1 and page.evaluate(NEW_LINES)[-1][:3] == ["go", "Antigravity", "Gemini 3.8 Flash, High effort"] and page.evaluate(NEW_AT) == "Antigravity",
                "Try again asks once, in the open list, and the line is then ready", page.evaluate(NEW_LINES))
     page.close()
+
+
+def new_session_retries(wall):
+    """Try again on a line asks what that line could not say, once: the launcher for Claude and Copilot, never Antigravity (#1075)."""
+    one = [r for r in readings() if r["account"] != RIT]
+    for name, key in (("Claude", f"claude:{RIT}"), ("Copilot", "copilot")):
+        page = open_app(wall, init=(f"window.__usage = {json.dumps(one)}; window.__agy = {json.dumps(AGY)}; window.__nsprefs = {json.dumps({'default': f'claude:{RIT}', 'last': None})};"
+                                    "window.__answers = { engines_status: () => Promise.reject('WSL did not answer.') };"))
+        page.wait_for_timeout(300)
+        page.click("#new-session")
+        at = f"#new-menu [data-key='{key}']"
+        state = f"(() => {{ const l = document.querySelector(\"{at}\"); return [l.dataset.state, l.querySelector('.new-room').textContent.trim()]; }})()"
+        early = page.evaluate(state)
+        page.evaluate("() => { window.__calls.length = 0; window.__answers.engines_status = () => new Promise((r) => (window.__enginesCome = r)); }")
+        page.click(at)
+        page.wait_for_timeout(100)
+        asking = page.evaluate(state)
+        page.evaluate("(e) => window.__enginesCome(e)", ENGINES)
+        page.wait_for_function(f"document.querySelector(\"{at}\").dataset.state === 'go'")
+        sent = [len(calls(page, c)) for c in ("engines_status", "agy_models", "launch_session")]
+        wall.check([early, asking, sent] == [["retry", "Try again"], ["wait", ""], [1, 0, 0]], f"{name}: Try again asks the launcher once, says so meanwhile, and the line is then ready", [early, asking, sent])
+        page.close()
 
 
 def new_session_fits(wall):
@@ -15427,6 +15473,7 @@ def main() -> int:
             one_line_toolbar,
             new_session_list,
             new_session_fixes,
+            new_session_retries,
             new_session_fits,
             engine_rows,
             ended_only,

@@ -325,6 +325,18 @@ def the_list_leads_to_a_sign_in(wall):
     wall.check(got == ["wait", "Asking Antigravity for its models…", ""], "asked again after a sign-in, the line says it is being asked", got)
     page.close()
 
+    # The engines could not be asked at the start: the first check asks again, and the lines say so.
+    page = wall_suite.open_app(wall, init=wall_suite.SETTINGS_ANSWERS + init(book([], checking=True)) + "window.__answers.engines_status = () => Promise.reject('WSL did not answer.');")
+    page.wait_for_timeout(300)
+    page.click("#new-session")
+    early = page.evaluate(line, "copilot")
+    page.evaluate("() => { window.__answers.engines_status = () => new Promise(() => {}); }")
+    tell(page, book(rows(agy={"state": "out"})))  # so the engines alone are asked
+    page.wait_for_timeout(200)
+    got = [early, page.evaluate(line, "copilot"), len(calls(page, "engines_status"))]
+    wall.check(got == [["retry", "klepsydra could not ask which engines are here: WSL did not answer.", "Try again"], ["wait", "Checking whether Copilot is installed…", ""], 2], "the engines asked again: the old failure is not shown meanwhile", got)
+    page.close()
+
     # An account with no reading yet has its sign-in button in a row of another id.
     unread = [r for r in accounts_suite.usage() if r["account"] != HOME]
     page = wall_suite.open_app(wall, init=wall_suite.SETTINGS_ANSWERS + init(book(rows(home={"state": "expired"}))) + here_all + f"window.__usage = {json.dumps(unread)};")
