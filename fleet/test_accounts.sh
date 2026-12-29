@@ -110,6 +110,15 @@ cat >"$work/bin/ant" <<'EOF'
 #!/usr/bin/env bash
 eval "$HANG"
 echo "$*" >>"$REC/ant-calls"
+if [[ " $* " == *" messages create "* ]]; then
+  case $(cat "$REC/ant-credit" 2>/dev/null) in
+    ok) echo '{"type":"message","stop_reason":"max_tokens"}'; exit 0 ;;
+    empty) echo 'POST "https://api.anthropic.com/v1/messages": 400 Bad Request' >&2; echo '{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}'; exit 1 ;;
+    limit) echo 'POST "https://api.anthropic.com/v1/messages": 400 Bad Request' >&2; printf '{\n  "error": {\n    "message": "You have reached your specified workspace API usage limits. You will regain access on 2026-12-15 at 00:00 UTC."\n  }\n}\n'; exit 1 ;;
+    hang) hang ;;
+  esac
+  printf 'POST "https://api.anthropic.com/v1/messages": 529\n{\n  "error": {\n    "message": "Overloaded"\n  }\n}\n'; exit 1
+fi
 if [[ " $* " == *" print-credentials "* ]]; then [[ -f $REC/ant-notoken ]] && exit 1; echo sk-ant-oat01-SECRETSECRET; exit 0; fi
 [[ -f $REC/ant-hang ]] && hang
 if [[ -f $REC/ant-admin ]]; then sed 's/scope: *user:developer /&org:admin /' "$FX/ant-2.9.0-auth-status-ldqis.txt"
@@ -291,10 +300,42 @@ out=$(FLEET_ALLOWANCE_TIMEOUT=5 acc)
 check "a hung fallback is cut off in the billing API's share and the billing still reads" "$(outlived) $(grep -c 'copilot (ajbarea): 200 AI credits used.*allowance unknown' <<<"$out")" "none 1"
 rm -f "$REC/gh-internal"
 
+echo "fleet accounts: the API credit answers a one-token request, or does not (#781)"
+probe() { # CREDIT: what ant answers; prints the line, the state kept, and the requests sent
+  : >"$REC/ant-calls"; echo "$1" >"$REC/ant-credit"
+  acc | grep '^  API credit' | cut -d';' -f1
+  echo "$(jq -r .state "$FLEET_STATE/api-credit.json" 2>/dev/null || echo none) $(grep -c 'messages create' "$REC/ant-calls")"
+}
+check "no answer about the credit: unknown, and nothing is kept" "$(probe overloaded)" "  API credit (LDQIS): unknown: Overloaded
+none 1"
+check "it answers" "$(probe ok)" "  API credit (LDQIS): answers a one-token request (2026-11-30 12:00 UTC)
+ok 1"
+check "a reading within the hour stands, and no request is sent" "$(probe empty)" "  API credit (LDQIS): answers a one-token request (2026-11-30 12:00 UTC)
+ok 0"
+rm -f -- "$FLEET_STATE/api-credit.json"
+check "a balance too low is empty" "$(probe empty)" "  API credit (LDQIS): empty: a one-token request was refused (2026-11-30 12:00 UTC)
+empty 1"
+rm -f -- "$FLEET_STATE/api-credit.json"
+check "so is a spend limit, with its end" "$(probe limit)" "  API credit (LDQIS): empty until 2026-12-15 00:00 UTC: a one-token request was refused (2026-11-30 12:00 UTC)
+empty 1"
+rm -f -- "$FLEET_STATE/api-credit.json"
+check "one that hangs is cut off, and the other sources still read" "$(FLEET_ALLOWANCE_TIMEOUT=4 probe hang | tail -1) $(outlived)" "none 1 none"
+check "one token of the small model, on the headless profile" "$(grep 'messages create' "$REC/ant-calls" | grep -c -- '--profile ldqis .*--model claude-haiku-5-5 --max-tokens 1 ')" 1
+rm -f -- "$REC/ant-credit"
+
+echo "fleet accounts: Duet's credit (#781)"
+printf 'account\tused_usd\tweekly_usd\tresets\tday_used_usd\tday_cap_usd\tday_resets\tends\tread_at\tsource\n%b%b' \
+  'personal\t100\t500\t2026-12-02T13:00-05:00\t\t\t\t2027-01-08T23:59-08:00\t2026-11-30T05:00:00-05:00\tx\n' \
+  'rit\t1\t500\t2026-12-02T13:00-05:00\t5\t75\t2026-12-01T13:00-05:00\t2027-01-08T23:59-08:00\t2026-11-28T05:00:00-05:00\tx\n' >"$FLEET_STATE/duet-credit.tsv"
+check "each account's credit, with its age" "$(acc | grep Duet)" "  Duet Personal: \$400 of \$500 (read 2 h ago)
+  Duet RIT: unknown (read 2 d ago)"
+check "and as records" "$(acc --json | jq -c '[.[] | select(.source == "duet") | [.name, .room]]')" '[["Personal",true],["RIT",false]]'
+rm -f -- "$FLEET_STATE/duet-credit.tsv"
+
 echo "fleet accounts: the API credit (#588)"
 out=$(acc)
 check "without org:admin: the balance has no API, the spend needs an admin login" "$(grep API <<<"$out")" \
-"  API credit (LDQIS): unknown: no Admin API endpoint returns the credit balance or its expiry; the Console's Billing page shows them
+"  API credit (LDQIS): unknown: Overloaded; balance unknown: no Admin API endpoint returns the credit balance or its expiry; the Console's Billing page shows them
   API spend (LDQIS): unknown: needs ant auth login --admin --profile ldqis"
 check "and no token is asked for or sent" "$(grep -c print-credentials "$REC/ant-calls") $([[ -e $REC/curl-calls ]] && echo sent || echo none)" "0 none"
 touch "$REC/ant-admin"
@@ -391,10 +432,10 @@ rc 0"
 echo "fleet route"
 rt=$work/route-kd agy=$work/route-kd/accounts/agy-primary/s.json cop=$work/route-kd/accounts/copilot-primary/fleet-accounts.json
 mkdir -p "${agy%/*}" "${cop%/*}" "$rt/accounts/id-a" "$rt/accounts/id-b" "$work/r-a" "$work/r-b"
-route() { KLEPSYDRA_DIR=$rt FLEET_ACCOUNTS="$work/r-a $work/r-b" FLEET_SPENT_DIR="$work/r-spent" bash "$here/fleet" route "$@" 2>&1; }
+route() { FLEET_PS="${FLEET_PS:-true}" KLEPSYDRA_DIR=$rt FLEET_ACCOUNTS="$work/r-a $work/r-b" FLEET_SPENT_DIR="$work/r-spent" bash "$here/fleet" route "$@" 2>&1; }
 reading() { # FILE LABEL FIVE-USED WEEK-USED
   jq -cn --arg l "$2" --argjson f "$3" --argjson w "$4" --argjson at "$((FLEET_NOW + 3600))" \
-    '{label: $l, windows: {five_hour: {used_percentage: $f, resets_at: $at}, seven_day: {used_percentage: $w, resets_at: $at}}}' >"$1"
+    '{label: $l, observed_at: ($at - 3600), windows: {five_hour: {used_percentage: $f, resets_at: $at}, seven_day: {used_percentage: $w, resets_at: $at}}}' >"$1"
 }
 credits() { jq -cn --argjson u "$1" --argjson at "$((FLEET_NOW - $2))" '{observed_at: $at, windows: {ai_credits: {used_percentage: $u}}}' >"$cop"; } # USED AGE
 for x in a b; do
@@ -404,18 +445,18 @@ done
 reading "$rt/accounts/id-a/s.json" "RIT" 0 100
 reading "$rt/accounts/id-b/s.json" "Personal" 12 17
 check "nothing read of the free engines: both unknown, neither picked" "$(route research)" "Personal
-agy unknown (no reading); Copilot unknown (no reading within the hour); RIT 5h 100%, week 0%; Personal 5h 88%, week 83%"
+Duet unknown (no reading); agy unknown (no reading); Copilot unknown (no reading within the hour); LDQIS unknown (no reading); RIT 5h 100%, week 0%; Personal 5h 88%, week 83%"
 echo '{"label": "Google", "windows": {"five_h' >"$agy"
-check "nor is a reading of agy that is cut off" "$(route research | tr '\n' '|' | cut -d';' -f1)" "Personal|agy unknown (no reading)"
-jq -cn --argjson at "$((FLEET_NOW + 3600))" '{label: "Google", windows: {seven_day: {used_percentage: 5, resets_at: $at}}}' >"$agy"
-check "nor is one with a window missing" "$(route research | tr '\n' '|' | cut -d';' -f1)" "Personal|agy unknown (no reading)"
+check "nor is a reading of agy that is cut off" "$(route research | tr '\n' '|' | cut -d';' -f1,2)" "Personal|Duet unknown (no reading); agy unknown (no reading)"
+jq -cn --argjson at "$((FLEET_NOW + 3600))" '{label: "Google", observed_at: 1, windows: {seven_day: {used_percentage: 5, resets_at: $at}}}' >"$agy"
+check "nor is one with a window missing" "$(route research | tr '\n' '|' | cut -d';' -f1,2)" "Personal|Duet unknown (no reading); agy unknown (no reading)"
 mkdir -p "$work/r-spent"; reading "$agy" "Google" 53 83; echo "$((FLEET_NOW + 86400)) $FLEET_NOW delegate" >"$work/r-spent/agy"
-check "nor agy after a refusal, which names its reset" "$(route research | tr '\n' '|' | cut -d';' -f1)" "Personal|agy spent until Dec 1"
+check "nor agy after a refusal, which names its reset" "$(route research | tr '\n' '|' | cut -d';' -f1,2)" "Personal|Duet unknown (no reading); agy spent until Dec 1"
 rm -f -- "$work/r-spent/agy"
 credits 20 60
 check "agy with room goes first" "$(route code)" "agy
-agy 5h 47%, week 17%; Copilot month 80%; RIT 5h 100%, week 0%; Personal 5h 88%, week 83%"
-check "--json says it is free" "$(route research --json | jq -c '[.pick, .free, (.rooms | startswith("agy 5h 47%"))]')" '["agy",true,true]'
+agy 5h 47%, week 17%, about 1 job (read 0 min ago); Copilot month 80% (read 1 min ago); LDQIS unknown (no reading); RIT 5h 100%, week 0%; Personal 5h 88%, week 83%"
+check "--json says it is free" "$(route research --json | jq -c '[.pick, .free, (.rooms | contains("; agy 5h 47%"))]')" '["agy",true,true]'
 reading "$agy" "Google" 95 10
 check "agy's five hours all but gone: Copilot" "$(route research | head -1)" "Copilot"
 reading "$agy" "Google" 10 97
@@ -425,13 +466,66 @@ check "an old Copilot reading is no room" "$(route research --json | jq -c '[.pi
 credits 100 60
 check "nor are spent credits" "$(route research | head -1)" "Personal"
 credits 20 60; echo "$((FLEET_NOW + 86400)) $FLEET_NOW delegate" >"$work/r-spent/copilot"
-check "nor a reading after a refusal, which names its reset" "$(route research | tr '\n' '|' | cut -d';' -f1,2)" "Personal|agy 5h 90%, week 3%; Copilot spent until Dec 1"
+check "nor a reading after a refusal, which names its reset" "$(route research | tr '\n' '|' | cut -d';' -f2,3)" " agy 5h 90%, week 3%, about 0 jobs (read 0 min ago); Copilot spent until Dec 1"
 reading "$rt/accounts/id-b/s.json" "Personal" 99 17
 mv "$rt/accounts/id-b/s.json" "$work/r-b.json"
 check "a Claude account with no reading is not picked" "$(route research | tr '\n' '|' | sed 's/.*; //; s/^/none? /') $(route research | head -1)" "none? id-b unknown (no reading)| none has room"
 mv "$work/r-b.json" "$rt/accounts/id-b/s.json"
 check "no room anywhere: no pick" "$(route draft --json | jq -c '[.pick, .free]') $(route draft | head -1)" '[null,false] none has room'
 check "no KIND, an unknown one and an unknown flag are refused" "$(for a in "" chores "code --x"; do read -ra w <<<"$a"; route "${w[@]}" >/dev/null; printf '%s ' $?; done)" "2 2 2 "
+
+echo "fleet route: Duet, the API credit, jobs and ages (#781)"
+rm -rf -- "${work:?}/r-spent"
+reading "$agy" "Google" 53 83; credits 20 60
+duet() { # PERSONAL-USED RESETS READ-AT [DAY-USED]
+  { printf 'account\tused_usd\tweekly_usd\tresets\tday_used_usd\tday_cap_usd\tday_resets\tends\tread_at\tsource\n'
+    printf 'personal\t%s\t500\t%s\t%s\t%s\t%s\t2027-01-08T23:59-08:00\t%s\tx\n' "$1" "$2" "${4:-}" "${4:+75}" "${4:+2026-12-01T13:00-05:00}" "$3"
+  } >"$FLEET_STATE/duet-credit.tsv"
+}
+credit() { jq -cn --arg s "$1" --argjson at "$((FLEET_NOW - $2))" '{state: $s, observed_at: $at}' >"$FLEET_STATE/api-credit.json"; } # STATE AGE
+part() { route "$1" --json | jq -r '.rooms' | tr ';' '\n' | sed 's/^ //' | grep "^$2"; } # KIND POOL
+duet 100.40 2026-12-02T13:00-05:00 2026-11-30T05:00:00-05:00
+check "Duet with a reading of today goes first for research" "$(route research --json | jq -c '[.pick, .free]') $(part research Duet)" '["Duet Personal",true] Duet Personal $399 of $500 (read 2 h ago)'
+check "it is never picked for code or CI" "$(route code | head -1) $(route ci | head -1)" "agy agy"
+check "and the way to hand it work is named" "$(route research --json | jq -r .how)" 'a request in the Google Doc "Duet requests (Personal)"'
+duet 100 2026-12-02T13:00-05:00 2026-11-29T06:59:00-05:00
+check "a reading older than a day is unknown" "$(route research | head -1) $(part research Duet)" "agy Duet Personal unknown (read 1 d ago)"
+duet 499.99 2026-12-02T13:00-05:00 2026-11-30T05:00:00-05:00
+check "a spent week is no room" "$(route research | head -1)" "agy"
+duet 499.99 2026-11-30T06:00-05:00 2026-11-30T05:00:00-05:00
+check "until it has reset since" "$(route research | head -1)" "Duet Personal"
+duet 10 2026-12-02T13:00-05:00 2026-11-30T05:00:00-05:00 75
+check "a spent day is no room either" "$(route research | head -1)" "agy"
+duet x 2026-12-02T13:00-05:00 2026-11-30T05:00:00-05:00
+check "a row that cannot be read is unknown" "$(part research Duet)" "Duet Personal unknown (its row cannot be read)"
+FLEET_NOW=1799500000 duet 10 2027-01-11T13:00-05:00 2027-01-09T12:00:00-05:00
+check "once the credit has ended there is no such pool" "$(FLEET_NOW=1799500000 part research Duet || echo none)" "none"
+rm -f -- "$FLEET_STATE/duet-credit.tsv"
+check "with no file, Duet is unknown" "$(part research Duet)" "Duet unknown (no reading)"
+
+check "agy's room in jobs of the measured size, and its age" "$(part code agy)" "agy 5h 47%, week 17%, about 1 job (read 0 min ago)"
+check "one job fits, two do not" "$(route code --jobs 1 | head -1) $(route code --jobs 2 | head -1)" "agy Copilot"
+reading "$agy" "Google" 53 20
+check "the five hours bound it too" "$(part code agy)" "agy 5h 47%, week 80%, about 3 jobs (read 0 min ago)"
+check "--jobs wants a number" "$(for a in 0 x ""; do route code --jobs $a >/dev/null; printf '%s ' $?; done)" "2 2 2 "
+reading "$agy" "Google" 95 10; credits 100 60; credit ok 600; reading "$rt/accounts/id-b/s.json" "Personal" 12 17
+check "the API credit that answers comes after them" "$(route research --json | jq -c '[.pick, .free, .how]') $(part research LDQIS)" \
+  '["LDQIS",true,"fleet headless NAME BRIEF"] LDQIS answers (read 10 min ago)'
+credit empty 600
+check "an empty one is no room" "$(route research | head -1) $(part research LDQIS)" "Personal LDQIS empty (read 10 min ago)"
+credit ok 600; mkdir -p "$FLEET_STATE/headless"
+jq -cn --argjson n "$FLEET_NOW" '{state: "empty", observed_at: ($n - 90000), resets_at: ($n + 86400)}' >"$FLEET_STATE/api-credit.json"
+check "a spend limit holds to its end, however old the answer" "$(part research LDQIS)" "LDQIS at its spend limit until Dec 1"
+credit ok 600
+limit_hit() { jq -cn --argjson n "$FLEET_NOW" --argjson s "$1" '{name: "j", result: "credit-exhausted", started_at: ($n - $s - 60 | todate), ended_at: ($n - $s | todate), credit_reset: ($n + 86400 | todate), credit_reset_known: true}' >"$FLEET_STATE/headless/ledger.jsonl"; }
+limit_hit 900; check "an answer since a headless job hit the spend limit stands" "$(route research | head -1)" "LDQIS"
+limit_hit 60
+check "nor one whose spend limit a headless job hit since" "$(route research | head -1) $(part research LDQIS)" "Personal LDQIS at its spend limit until Dec 1"
+rm -f -- "$FLEET_STATE/headless/ledger.jsonl"
+credit ok 90000
+check "nor is an old answer" "$(route research | head -1) $(part research LDQIS)" "Personal LDQIS unknown (read 1 d ago)"
+printf '#!/bin/sh\necho "  12 agy\n  13 agy\n  14 bash"\n' >"$work/bin/ps-stub"; chmod +x "$work/bin/ps-stub"
+check "what runs on an engine is counted" "$(FLEET_PS="$work/bin/ps-stub" part code agy)" "agy 5h 5%, week 90%, about 0 jobs, 2 running (read 0 min ago)"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))

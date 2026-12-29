@@ -123,7 +123,7 @@ route() { # JSON: what the stand-in for fleet route answers
   printf '#!/usr/bin/env bash\necho "$*" >>"%s/route.calls"\ncat "%s/route.json"\n' "$work" "$work" >"$work/route"
   chmod +x "$work/route"
 }
-FREE='{"pick":"agy","free":true,"rooms":"agy 5h 47%, week 17%; Personal 5h 88%, week 83%"}'
+FREE='{"pick":"agy","free":true,"how":"fleet delegate --engine agy --kind research TASK-FILE","rooms":"agy 5h 47%, week 17%; Personal 5h 88%, week 83%"}'
 SPENT='{"pick":"Personal","free":false,"rooms":"agy 5h 0%, week 17%; Personal 5h 88%, week 83%"}'
 route "$FREE"
 # ev TOOL INPUT-JSON [AGENT-ID] [SESSION] [CWD]: sets GOT (deny, pass, or other words) and REASON
@@ -255,6 +255,9 @@ ag pass "a stated reason goes on" "Scheduled Duet sync" "$(printf 'Sync both.\nN
 check "and is on record" "$(jq -r 'select(.event == "fleet.orch_guard.not_free") | .reason' "$FLEET_LOG")" "it needs the signed-in browser, which agy has not."
 ag pass "a short reason is one" "Scheduled Duet sync" "Not free: private"
 ag deny "an empty reason is none" "Scheduled Duet sync" "$(printf 'Not free:\nSync both accounts now.')"
+route '{"pick":"Duet Personal","free":true,"how":"a request in the Google Doc \"Duet requests (Personal)\"","rooms":"Duet Personal $399 of $500"}'
+ag deny "Duet's credit is a free pool" "Research ocean data portal QC practice"
+check "with its own way in" "$(says 'while Duet Personal has room' 'Google Doc "Duet requests (Personal)"')" yes
 route "$SPENT"
 ag pass "with every free engine spent, a lookup goes on" "Find where the port is set"
 ag deny "but never one that writes code" "Fix the open Dependabot alerts"

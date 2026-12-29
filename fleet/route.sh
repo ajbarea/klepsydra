@@ -1,67 +1,130 @@
 #!/usr/bin/env bash
-# route.sh KIND [--json] (`fleet route KIND`): the first pool with room for a KIND of task
-# (research, draft, review, ci or code), in the order AJ set: the free engines, then the
-# Claude accounts as workers prefer them. The first line is the pool, the second
-# every pool's room.
+# route.sh KIND [--jobs N] [--json] (`fleet route KIND`): the first pool with room for a KIND
+# of task (research, draft, review, ci or code), in the order AJ set: the free pools (agy,
+# Copilot, Duet's promo credit, the LDQIS API credit), then the Claude accounts as workers
+# prefer them. Duet goes first for research, drafts and first-pass reviews and takes no other
+# work (AJ 12-16). The first line is the pool, the second every pool's room.
 # It reads only what is on this machine (klepsydra's readings, the limits and refusals
-# seen), so the orchestrator's hook can ask it before a call; `fleet accounts` asks the
-# network. A pool whose reading is missing is "unknown" and is never picked.
-# --json: {"pick": POOL or null, "free": whether it is a free engine, "rooms": the second line}
+# seen, what `fleet accounts` last found), so the orchestrator's hook can ask it before a
+# call; `fleet accounts` asks the network. A pool whose reading is missing or too old is
+# "unknown" and is never picked.
+# --jobs N asks for room for N jobs (1). Only agy's cost of a job is measured, so the
+# other pools are judged by any room at all, and their rooms say what is left.
+# --json: {"pick": POOL or null, "free": whether it costs no Claude usage, "how": the way to
+# hand it work, "rooms": the second line}
 set -u
 here=$(dirname "$(readlink -f "$0")")
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
-usage="usage: fleet route research|draft|review|ci|code [--json]"
-json=0 kind=""
-for a in "$@"; do
-  case $a in
+usage="usage: fleet route research|draft|review|ci|code [--jobs N] [--json]"
+json=0 kind="" jobs=1
+while (($#)); do
+  case $1 in
     -h | --help) echo "$usage"; exit 0 ;;
     --json) json=1 ;;
-    research | draft | review | ci | code) kind=$a ;;
-    -*) fleet_unknown_opt "$a" "$usage" ;;
+    --jobs) [[ ${2:-} =~ ^[1-9][0-9]{0,3}$ ]] || { err "$usage"; exit 2; }; jobs=$2; shift ;;
+    research | draft | review | ci | code) kind=$1 ;;
+    -*) fleet_unknown_opt "$1" "$usage" ;;
     *) err "$usage"; exit 2 ;;
   esac
+  shift
 done
 [[ -n $kind ]] || { err "$usage"; exit 2; }
 now=${FLEET_NOW:-$(date +%s)}
 COPILOT_READING=${FLEET_COPILOT_READING:-$KLEPSYDRA_DIR/accounts/copilot-primary/fleet-accounts.json}
 COPILOT_OLD_S=3600 # fleet accounts writes it every 10 minutes; an older one says nothing of now
+OLD_S=86400        # Duet's credit and the API credit: a reading older than a day is unknown (#781)
+# The dearest agy job measured on 12-29: 10% of the five hours, 8% of the week.
+JOB_FIVE=${FLEET_AGY_JOB_FIVE:-10} JOB_WEEK=${FLEET_AGY_JOB_WEEK:-8}
 
-pick="" free=false rooms=""
+pick="" free=false how="" rooms=""
 # One pool: its text joins the rooms, and the first with room is the pick.
-pool() { # NAME TEXT ROOM(1 when it has some) FREE
+pool() { # NAME TEXT ROOM(1 when it has some) FREE HOW
   rooms+="${rooms:+; }$1 $2"
-  if [[ -z $pick && $3 == 1 ]]; then pick=$1 free=$4; fi
+  if [[ -z $pick && $3 == 1 ]]; then pick=$1 free=$4 how=$5; fi
+}
+ago() { # EPOCH
+  local s=$((now - $1))
+  if ((s < 3600)); then echo "read $((s < 0 ? 0 : s / 60)) min ago"
+  elif ((s < 86400)); then echo "read $((s / 3600)) h ago"
+  else echo "read $((s / 86400)) d ago"; fi
+}
+# How many processes named ENGINE run, as ", N running"; nothing with none.
+RUNNING=$("${FLEET_PS:-ps}" -eo pid=,comm= 2>/dev/null)
+running() { awk -v e="$1" '$2 == e { n++ } END { if (n) printf ", %d running", n }' <<<"$RUNNING"; } # ENGINE
+delegate() { local k=$kind; [[ $k != code ]] || { echo "an $1 worker in a worktree of its own"; return; }; echo "fleet delegate --engine $1 --kind $k TASK-FILE"; } # ENGINE
+
+agy() {
+  local spent f five seven n at room=""
+  if spent=$(spent_until agy "$now"); then
+    pool agy "spent until $(date -u -d "@${spent%% *}" '+%b %-d')$(running agy)" "" true ""
+  elif f=$(reading_of agy-primary) && at=$(jq -er 'select([.windows.five_hour, .windows.seven_day] | all(.used_percentage | type == "number")) | .observed_at // .written_at | floor' "$f" 2>/dev/null); then
+    # An old reading still counts: a pool nobody works on gets no new one. Its age shows.
+    read -r five seven <<<"$(headroom agy-primary "$now")"
+    n=$(((five - 100 + FLEET_ROOM_PCT) / JOB_FIVE))
+    (((seven - FLEET_WEEK_RESERVE_PCT) / JOB_WEEK < n)) && n=$(((seven - FLEET_WEEK_RESERVE_PCT) / JOB_WEEK))
+    ((n >= 0)) || n=0
+    ((n < jobs)) || room=1
+    pool agy "5h $five%, week $seven%, about $n job$( ((n == 1)) || echo s)$(running agy) ($(ago "$at"))" "$room" true "$(delegate agy)"
+  else
+    pool agy "unknown (no reading)" "" true ""
+  fi
 }
 
-if spent=$(spent_until agy "$now"); then
-  pool agy "spent until $(date -u -d "@${spent%% *}" '+%b %-d')" "" true
-elif f=$(reading_of agy-primary) && jq -e '[.windows.five_hour, .windows.seven_day] | all(.used_percentage | type == "number")' "$f" >/dev/null 2>&1; then
-  read -r five seven <<<"$(headroom agy-primary "$now")"
-  pool agy "5h $five%, week $seven%" "$(id_has_room agy-primary "$now" && echo 1)" true
-else
-  pool agy "unknown (no reading)" "" true
-fi
+copilot() {
+  local spent left at
+  if spent=$(spent_until copilot "$now"); then
+    pool Copilot "spent until $(date -u -d "@${spent%% *}" '+%b %-d')$(running copilot)" "" true ""
+  elif read -r left at < <(jq -er --argjson old "$((now - COPILOT_OLD_S))" \
+    'select(.observed_at >= $old) | "\(100 - .windows.ai_credits.used_percentage | floor) \(.observed_at | floor)"' "$COPILOT_READING" 2>/dev/null); then
+    pool Copilot "month $left%$(running copilot) ($(ago "$at"))" "$((left > 0))" true "$(delegate copilot)"
+  else
+    pool Copilot "unknown (no reading within the hour)" "" true ""
+  fi
+}
 
-if spent=$(spent_until copilot "$now"); then
-  pool Copilot "spent until $(date -u -d "@${spent%% *}" '+%b %-d')" "" true
-elif left=$(jq -er --argjson old "$((now - COPILOT_OLD_S))" \
-  'select(.observed_at >= $old) | 100 - .windows.ai_credits.used_percentage | floor' "$COPILOT_READING" 2>/dev/null); then
-  pool Copilot "month $left%" "$((left > 0))" true
-else
-  pool Copilot "unknown (no reading within the hour)" "" true
-fi
+# Duet's promo credit, one row an account in duet-credit.tsv: no API returns it, so whoever
+# reads the usage page writes the row. "NAME<TAB>TEXT<TAB>ROOM" for each that has not ended.
+duet() {
+  local out name text room
+  if ! out=$(python3 -I "$here/duet_credit.py" "$FLEET_STATE/duet-credit.tsv" "$now" "$OLD_S" 2>/dev/null); then
+    pool Duet "unknown (no reading)" "" true ""
+    return
+  fi
+  while IFS=$'\t' read -r name text room; do
+    [[ -z $name ]] || pool "Duet $name" "$text" "$room" true "a request in the Google Doc \"Duet requests ($name)\""
+  done <<<"$out"
+}
 
+# The LDQIS API credit, as the one-token probe of `fleet accounts` last found it.
+ldqis() {
+  local state at out reset ended
+  if ! read -r state at reset < <(jq -er '"\(.state) \(.observed_at | floor) \(.resets_at // 0)"' "$FLEET_STATE/api-credit.json" 2>/dev/null); then
+    pool LDQIS "unknown (no reading)" "" true ""
+  elif [[ $state == empty ]] && ((reset > now)); then
+    pool LDQIS "at its spend limit until $(date -u -d "@$reset" '+%b %-d')" "" true ""
+  elif ((now - at > OLD_S)); then pool LDQIS "unknown ($(ago "$at"))" "" true ""
+  elif out=$(credit_out "$now") && read -r reset _ _ ended <<<"$out" && (($(date -u -d "$ended" +%s 2>/dev/null || echo 0) >= at)); then
+    pool LDQIS "at its spend limit until $(date -u -d "@$reset" '+%b %-d')" "" true ""
+  elif [[ $state == ok ]]; then pool LDQIS "answers ($(ago "$at"))" 1 true "fleet headless NAME BRIEF"
+  else pool LDQIS "empty ($(ago "$at"))" "" true ""; fi
+}
+
+case $kind in
+  research | draft | review) duet; agy; copilot; ldqis ;;
+  *) agy; copilot; ldqis ;;
+esac
 for dir in $FLEET_ACCOUNTS; do
-  id=$(account_of "$dir") || { pool "$(basename "$dir")" "signed out" "" false; continue; }
+  id=$(account_of "$dir") || { pool "$(basename "$dir")" "signed out" "" false ""; continue; }
   # headroom takes an account with no reading for one with full room; a worker may try it, a pick may not.
-  reading_of "$id" >/dev/null || { pool "$(account_label "$id")" "unknown (no reading)" "" false; continue; }
+  reading_of "$id" >/dev/null || { pool "$(account_label "$id")" "unknown (no reading)" "" false ""; continue; }
   read -r five seven <<<"$(headroom "$id" "$now")"
-  pool "$(account_label "$id")" "5h $five%, week $seven%" "$(id_has_room "$id" "$now" && echo 1)" false
+  pool "$(account_label "$id")" "5h $five%, week $seven%" "$(id_has_room "$id" "$now" && echo 1)" false "fleet brief NAME FILE, then fleet/launch.sh NAME"
 done
 
 if ((json)); then
-  jq -cn --arg p "$pick" --argjson f "$free" --arg r "$rooms" '{pick: (if $p == "" then null else $p end), free: $f, rooms: $r}'
+  jq -cn --arg p "$pick" --argjson f "$free" --arg h "$how" --arg r "$rooms" \
+    '{pick: (if $p == "" then null else $p end), free: $f, how: (if $h == "" then null else $h end), rooms: $r}'
 else
   printf '%s\n%s\n' "${pick:-none has room}" "$rooms"
 fi

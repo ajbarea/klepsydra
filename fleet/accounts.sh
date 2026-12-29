@@ -5,9 +5,9 @@
 # One line per source: each config folder in FLEET_ACCOUNTS with its Claude
 # account and room (* where a new worker starts; workers prefer the first, Heph
 # the last), each other account klepsydra holds a reading of (agy's statusLine),
-# Copilot's AI credits this month, and the API credit of the ant profile
-# FLEET_HEADLESS_PROFILE (ldqis) with this month's spend against each workspace
-# cap, then the review queue: the free-engine PRs waiting for review against
+# Duet's promo credit as its usage page was last read, Copilot's AI credits this month,
+# and the API credit of the ant profile FLEET_HEADLESS_PROFILE (ldqis): whether it answers
+# a one-token request, with this month's spend against each workspace cap, then the review queue: the free-engine PRs waiting for review against
 # FLEET_REVIEW_CAP. A source that cannot be read says `unknown: <why>`. The network sources
 # run side by side, each bounded to FLEET_ALLOWANCE_TIMEOUT seconds (10, at most
 # 10), and never hold back the Claude and agy lines. --json prints the same as
@@ -143,6 +143,40 @@ copilot() {
          unknown_allowance: (if $kind != "ai_credit" then "FLEET_COPILOT_ALLOWANCE counts AI credits, not premium requests"
            else "GitHub reports use, not the plan'"'"'s size (set FLEET_COPILOT_ALLOWANCE)" end)}
       end'
+}
+
+# Whether the API credit answers: one token of the small model on FLEET_HEADLESS_PROFILE,
+# the only reading there is (#648: under $0.001; "credit balance is too low" with none
+# left). Asked at most once an hour; ok or empty is kept in api-credit.json, where `fleet
+# route` reads it, and any other answer (no network, an overload) is unknown and not kept.
+CREDIT=$FLEET_STATE/api-credit.json
+credit_probe() {
+  local -a unsets=()
+  local e rc=0 state until=null
+  if jq -e --argjson now "$now" '.observed_at > $now - 3600 and (.state | IN("ok", "empty"))' "$CREDIT" >/dev/null 2>&1; then
+    cat "$CREDIT"; return
+  fi
+  command -v "${FLEET_ANT:-ant}" >/dev/null 2>&1 || { jq -cn '{unknown: "ant not found"}'; return; }
+  credential_unsets unsets
+  e=$(timeout $((secs > 3 ? secs - 2 : 1)) env "${unsets[@]}" "${FLEET_ANT:-ant}" --profile "$FLEET_HEADLESS_PROFILE" messages create \
+    --model claude-haiku-5-5 --max-tokens 1 --message '{role: user, content: hi}' 2>&1 </dev/null) || rc=$? # its reason is on stdout
+  if ((rc == 0)); then state=ok
+  elif ((rc == 124)); then jq -cn '{unknown: "no answer in time"}'; return
+  elif [[ ${e,,} == *"credit balance is too low"* ]]; then state=empty
+  elif [[ $e =~ $CREDIT_RE ]]; then state=empty until=$(credit_reset "$e" "$now") until=${until%% *}
+  else jq -cn --arg w "$(grep -m1 '"message"' <<<"$e" | sed -E 's/^.*"message": *"([^"]*)".*/\1/' | grep . || echo "$e")" '{unknown: (if $w == "" then "ant failed" else $w end)}'; return; fi
+  e=$(jq -cn --arg s "$state" --argjson at "$now" --argjson u "$until" '{state: $s, observed_at: $at, resets_at: $u}')
+  printf '%s\n' "$e" >"$CREDIT.$$" && mv -f -- "$CREDIT.$$" "$CREDIT"
+  printf '%s\n' "$e"
+}
+# The credit's answer beside what the Admin API says of the spend.
+api() {
+  local p
+  credit_probe >"$tmp/probe.json" 2>/dev/null &
+  p=$!
+  api_credit >"$tmp/spend.json" 2>/dev/null
+  wait "$p"
+  jq -c --slurpfile p "$tmp/probe.json" '. + {answers: ($p[0] // {unknown: "its reader failed"})}' "$tmp/spend.json"
 }
 
 # The API credit of org FLEET_HEADLESS_PROFILE.
@@ -283,7 +317,7 @@ deadline=$(( $(usec) + secs * 1000000 ))
 # The network sources start first and run while the local ones are read.
 copilot >"$tmp/copilot.json" 2>/dev/null &
 cop=$!
-api_credit >"$tmp/api.json" 2>/dev/null &
+api >"$tmp/api.json" 2>/dev/null &
 apid=$!
 review >"$tmp/review.json" 2>/dev/null &
 rvid=$!
@@ -326,6 +360,10 @@ for acct_dir in "$KLEPSYDRA_DIR"/accounts/*; do
     | select(.windows != {})' "$f" 2>/dev/null
 done >>"$tmp/local.jsonl"
 
+# Duet's promo credit: the rows `fleet route` reads, with their age.
+python3 -I "$here/duet_credit.py" "$FLEET_STATE/duet-credit.tsv" "$now" 86400 2>/dev/null |
+  jq -Rc 'split("\t") | {source: "duet", name: .[0], text: .[1], room: (.[2] == "1")}' >>"$tmp/local.jsonl"
+
 # The text, one line per record, as each source reads.
 # shellcheck disable=SC2016 # jq's own $ and \(), not the shell's
 TEXT_JQ='
@@ -337,6 +375,7 @@ elif .source == "claude" then
   "\(if .best then "*" else " " end) \(.dir): \(.label), five-hour room \(.five_hour_room)%, weekly room \(.weekly_room)%\(if .workers_prefer then " (workers prefer)" else "" end)\(if .heph_prefers then " (Heph prefers)" else "" end)"
 elif .source == "reading" then
   "  \(.account): \(.label), \(.windows | to_entries | map("\(.key) room \(.value)%") | join(", "))"
+elif .source == "duet" then "  Duet \(.name): \(.text)"
 elif .source == "copilot" and .unknown then "  copilot: unknown: \(.unknown)"
 elif .source == "copilot" then
   "  copilot (\(.user)): "
@@ -351,7 +390,11 @@ elif .source == "copilot" then
   + "; resets \(.resets_at | when)"
 elif .source == "api" and .unknown then "  API credit: unknown: \(.unknown)"
 elif .source == "api" then
-  "  API credit (\(.org)): unknown: \(.credit.unknown)\n"
+  "  API credit (\(.org)): "
+  + (.answers | if .state == "ok" then "answers a one-token request (\(.observed_at | todate | when))"
+      elif .state == "empty" then "empty\(if .resets_at then " until " + (.resets_at | todate | when) else "" end): a one-token request was refused (\(.observed_at | todate | when))"
+      else "unknown: \(.unknown)" end)
+  + "; balance unknown: \(.credit.unknown)\n"
   + if .spend.unknown then "  API spend (\(.org)): unknown: \(.spend.unknown)" else
     "  API spend (\(.org)) in \(.spend.month)\(if .spend.partial then " (first 31 days only)" else "" end): "
     + ((.spend.unknown_caps != null) as $cu | .spend.workspaces | map("\(.name) \(.spent_usd | usd)"
