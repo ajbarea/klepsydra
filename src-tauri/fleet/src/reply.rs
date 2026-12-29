@@ -2,11 +2,13 @@
 //! `<klepsydra dir>/replies/<session id>.wav` (keryx `docs/reply-clips.md`).
 //! keryx writes them; klepsydra only reads.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+use crate::memo::{self, Kind, Listed, Stamp};
 use crate::session::is_session_id;
 
 pub const FOLDER: &str = "replies";
@@ -17,29 +19,51 @@ pub const MAX_BYTES: u64 = 8 * 1024 * 1024;
 /// A RIFF/WAVE header alone, with no sound after it.
 const HEADER_BYTES: u64 = 44;
 
-/// The clip's path for `session`, or None for an id that is not a session's.
-fn path(dir: &Path, session: &str) -> Option<PathBuf> {
+/// The clips' folder; None for a symlinked one, which is not keryx's (it makes
+/// `replies/` itself).
+fn folder(dir: &Path) -> Option<PathBuf> {
     let folder = dir.join(FOLDER);
-    // A symlinked folder is not keryx's (it makes `replies/` itself).
-    if !std::fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir()) {
-        return None;
-    }
-    is_session_id(session).then(|| folder.join(format!("{session}.wav")))
+    std::fs::symlink_metadata(&folder)
+        .is_ok_and(|m| m.is_dir())
+        .then_some(folder)
 }
 
-/// When `session`'s clip was last written, in epoch seconds; None without a
-/// clip, or for a symlink, an empty clip or one over `MAX_BYTES`.
-pub fn written_at(dir: &Path, session: &str) -> Option<i64> {
-    let meta = std::fs::symlink_metadata(path(dir, session)?).ok()?;
-    if !meta.is_file() || meta.len() <= HEADER_BYTES || meta.len() > MAX_BYTES {
-        return None;
-    }
-    let at = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
-    i64::try_from(at.as_secs()).ok()
+/// The clip's path for `session`, or None for an id that is not a session's.
+fn path(dir: &Path, session: &str) -> Option<PathBuf> {
+    is_session_id(session).then_some(folder(dir)?.join(format!("{session}.wav")))
+}
+
+/// When each session's clip was last written, in epoch seconds, by session id,
+/// from one listing of the clips' folder. Not in it: a symlink, an empty clip
+/// or one over `MAX_BYTES`. keryx writes a clip whole and renames it, so its
+/// entry shows its length and time at once.
+pub fn written(dir: &Path) -> HashMap<String, i64> {
+    let Some(folder) = folder(dir) else {
+        return HashMap::new();
+    };
+    let clip = |e: Listed| {
+        let session = e.name.to_str()?.strip_suffix(".wav")?;
+        if !is_session_id(session) {
+            return None;
+        }
+        // A file system whose listing gives no stamp is asked per clip.
+        let stamp = (e.kind == Kind::File)
+            .then(|| e.stamp.or_else(|| Stamp::at(&folder.join(&e.name))))??;
+        if stamp.len <= HEADER_BYTES || stamp.len > MAX_BYTES {
+            return None;
+        }
+        let at = stamp.modified.duration_since(UNIX_EPOCH).ok()?;
+        Some((session.to_owned(), i64::try_from(at.as_secs()).ok()?))
+    };
+    memo::list(&folder)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(clip)
+        .collect()
 }
 
 /// `session`'s clip, read through one handle and held to `MAX_BYTES`; None
-/// where `written_at` would be.
+/// where `written` has none.
 pub fn read(dir: &Path, session: &str) -> Option<Vec<u8>> {
     let path = path(dir, session)?;
     if !std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
@@ -110,6 +134,10 @@ mod tests {
         b.extend_from_slice(&data.to_le_bytes());
         b.resize(b.len() + samples * 2, 0);
         b
+    }
+
+    fn written_at(dir: &Path, session: &str) -> Option<i64> {
+        written(dir).get(session).copied()
     }
 
     #[test]

@@ -1,0 +1,42 @@
+== before run 1
+scan: reads/call=126 other/call=385 bytes/call=213282 median_us=6442 min_us=5510 max_us=8334
+usage: reads/call=558 other/call=775 bytes/call=29064 median_us=11986 min_us=11159 max_us=15214
+list paths: reads/call=12 other/call=24 bytes/call=255 median_us=340 min_us=299 max_us=568
+reports: reads/call=0 other/call=20 bytes/call=0 median_us=176 min_us=162 max_us=319
+reader step: reads/call=126 other/call=419 bytes/call=213282 median_us=6437 min_us=5790 max_us=8067
+reader step in a wrap-up: reads/call=151 other/call=457 bytes/call=216631 median_us=6983 min_us=6124 max_us=10892
+== after run 1
+scan: reads/call=0 other/call=4 bytes/call=0 median_us=462 min_us=380 max_us=689
+usage: reads/call=0 other/call=24 bytes/call=0 median_us=765 min_us=688 max_us=1184
+list paths: reads/call=0 other/call=18 bytes/call=0 median_us=143 min_us=120 max_us=239
+reports: reads/call=0 other/call=30 bytes/call=0 median_us=250 min_us=199 max_us=378
+reader step: reads/call=0 other/call=33 bytes/call=0 median_us=864 min_us=737 max_us=1470
+reader step in a wrap-up: reads/call=0 other/call=33 bytes/call=0 median_us=866 min_us=787 max_us=1422
+== before run 2
+scan: reads/call=126 other/call=385 bytes/call=213282 median_us=6588 min_us=5538 max_us=9746
+usage: reads/call=558 other/call=775 bytes/call=29064 median_us=14018 min_us=12021 max_us=17693
+list paths: reads/call=12 other/call=24 bytes/call=255 median_us=417 min_us=307 max_us=4526
+reports: reads/call=0 other/call=20 bytes/call=0 median_us=211 min_us=165 max_us=715
+reader step: reads/call=126 other/call=419 bytes/call=213282 median_us=7270 min_us=5952 max_us=9886
+reader step in a wrap-up: reads/call=151 other/call=457 bytes/call=216631 median_us=7426 min_us=6375 max_us=10229
+== after run 2
+scan: reads/call=0 other/call=4 bytes/call=0 median_us=456 min_us=394 max_us=827
+usage: reads/call=0 other/call=24 bytes/call=0 median_us=728 min_us=690 max_us=1663
+list paths: reads/call=0 other/call=18 bytes/call=0 median_us=124 min_us=118 max_us=193
+reports: reads/call=0 other/call=30 bytes/call=0 median_us=205 min_us=197 max_us=369
+reader step: reads/call=0 other/call=33 bytes/call=0 median_us=832 min_us=751 max_us=1339
+reader step in a wrap-up: reads/call=0 other/call=33 bytes/call=0 median_us=1015 min_us=809 max_us=1527
+== before run 3
+scan: reads/call=126 other/call=385 bytes/call=213282 median_us=6680 min_us=5405 max_us=8294
+usage: reads/call=558 other/call=775 bytes/call=29064 median_us=13749 min_us=11480 max_us=19093
+list paths: reads/call=12 other/call=24 bytes/call=255 median_us=307 min_us=294 max_us=375
+reports: reads/call=0 other/call=20 bytes/call=0 median_us=173 min_us=162 max_us=350
+reader step: reads/call=126 other/call=419 bytes/call=213282 median_us=6328 min_us=5650 max_us=8960
+reader step in a wrap-up: reads/call=151 other/call=457 bytes/call=216631 median_us=7708 min_us=6020 max_us=10401
+== after run 3
+scan: reads/call=0 other/call=4 bytes/call=0 median_us=542 min_us=484 max_us=692
+usage: reads/call=0 other/call=24 bytes/call=0 median_us=955 min_us=849 max_us=1282
+list paths: reads/call=0 other/call=18 bytes/call=0 median_us=148 min_us=126 max_us=286
+reports: reads/call=0 other/call=30 bytes/call=0 median_us=260 min_us=197 max_us=405
+reader step: reads/call=0 other/call=33 bytes/call=0 median_us=803 min_us=727 max_us=1182
+reader step in a wrap-up: reads/call=0 other/call=33 bytes/call=0 median_us=915 min_us=804 max_us=1772
