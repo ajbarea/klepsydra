@@ -22,19 +22,25 @@ Image 3 is a framing guide only: eyes on its light line, chin at its lower tip. 
 Tall portrait, 9:16, transparent background, nothing behind or under her. Clear empty space at both sides. Her body and clothing run straight off the bottom edge.
 ````
 
-## aletheia (aletheia-4)
+## aletheia (aletheia-5)
 
 ````text
+Attached: hephaestus_neutral.png, hermes-4.png, her portrait before #1085 (aletheia-full.webp at e371f20b^), framing.png. Aspect 9:16.
+
 Create this image now.
 
-Redraw image 1 with these small changes and keep everything else the same: the woman, her face, braid, silver streak, blue robe, brooch, raised hand, hand on her chest, light, line work, shading and size.
+Paint a new portrait of the young woman in image 3, by the artist of images 1 and 2. Images 1 and 2 are the art style: match that hand exactly, with a brown-black painted outline, visible brush strokes on skin and cloth, soft warm light from the upper front and deep soft shadows. Copy no face, clothes, hat, beard or tools from images 1 and 2. Image 3 is the character: keep who she is, and ignore its line work, finish and grey background.
 
-1. The pale cloak on the right side of the picture is shorter and closer to her: its wind-blown edge curls and ends well before the right side of the picture, with a wide strip of clear empty space beyond it. The whole edge of the cloth is visible.
-2. The blue flame is a little shorter and fuller, so there is clear empty space above its tip.
+She is Aletheia, Witness to Truth: a woman of about twenty-five with fair, warm, freckled skin and rosy cheeks, a lively, curious face with natural-sized green eyes, and a warm open smile, as if she has just read something wonderful.
 
-Image 2 is a framing guide only: eyes on its light line, chin at its lower tip. Do not draw the guide.
+Her colours, all bright and clear:
+1. Hair: long, thick, loose, windswept bright emerald-green hair with golden-yellow streaks, falling past her shoulders. A long olive-green feather is tucked behind her ear on the left side of the picture and points up and outward.
+2. Clothes: a bright emerald-green handwoven wool robe with wide sleeves and broad golden-ochre borders, open over a golden-ochre tunic with a wrapped sash. Rolled cream paper scrolls stick out of the robe's large pockets at her hips.
+3. Book: one large, thick, old brown leather book, held wide open on the raised palm of her hand on the right side of the picture, beside her shoulder and outside her outline, clear against the empty background. Soft green-gold light rises from its open pages and lights her cheek, hair and sleeve on that side. Her other hand rests one finger on the edge of the page.
 
-Tall portrait, 9:16, transparent background, nothing behind or under her. Her body and clothing run straight off the bottom edge.
+Image 4 is a framing guide only: eyes on its light line, chin at its lower tip, her face turned nearly straight to us. Do not draw the guide.
+
+Tall portrait, 9:16, transparent background, nothing behind or under her. Clear empty space at both sides: the feather, the book and the sleeves all stay inside the frame. Two hands, five natural fingers on each. One person. Her body and clothing run straight off the bottom edge. The book's pages and the scrolls are plain, without letters or words.
 ````
 
 ## argos (argos-3)
