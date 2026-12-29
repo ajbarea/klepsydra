@@ -121,9 +121,10 @@ fn start_or_stop(app: &AppHandle, on: bool) -> Result<(), String> {
     let messages: Messages =
         Arc::new(move |id: &str| klepsydra_fleet::reply::message(of_message.as_deref()?, id));
     let dirs = crate::usage_dirs(app);
+    let reader = app.state::<crate::UsageReader>().inner().clone();
     let of = app.clone();
     let usage: Usage = Arc::new(move || {
-        let mut readings = klepsydra_fleet::usage::read(&dirs);
+        let mut readings = reader.read(&dirs);
         klepsydra_fleet::hidden::mark(&mut readings, &crate::accounts::now(&of));
         readings
     });

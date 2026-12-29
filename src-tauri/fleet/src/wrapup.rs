@@ -3,12 +3,14 @@
 //! `hooks/klepsydra-wrapup.sh` writes `<session>.json` when it asks a session
 //! and when the session reports.
 
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use crate::ledger::write_atomic;
+use crate::memo::{self, Memo, Stamp};
 use crate::speaking::{read_small, Found};
 use crate::view::Status;
 
@@ -71,7 +73,7 @@ pub struct Answer {
     pub settled_at: Option<i64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 struct File {
     request: String,
     state: State,
@@ -98,6 +100,11 @@ fn text(path: &Path) -> Option<String> {
 /// A regular file's text and its mtime in seconds by this machine's clock,
 /// both from one handle; none for anything else, or more than `MAX_BYTES`.
 fn stamped(path: &Path) -> Option<(String, i64)> {
+    handled(path).map(|(text, secs, _)| (text, secs))
+}
+
+/// `stamped`, with the handle's own stamp for the memo.
+fn handled(path: &Path) -> Option<(String, i64, Option<Stamp>)> {
     let meta = std::fs::symlink_metadata(path).ok()?;
     if !meta.is_file() || meta.len() > MAX_BYTES {
         return None;
@@ -107,7 +114,7 @@ fn stamped(path: &Path) -> Option<(String, i64)> {
     (&mut f).take(MAX_BYTES).read_to_string(&mut text).ok()?;
     let m = f.metadata().ok()?.modified().ok()?;
     let secs = m.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-    Some((text, i64::try_from(secs).ok()?))
+    Some((text, i64::try_from(secs).ok()?, Stamp::of_file(&f)))
 }
 
 fn answer_path(klepsydra_dir: &Path, id: &str) -> std::path::PathBuf {
@@ -116,7 +123,12 @@ fn answer_path(klepsydra_dir: &Path, id: &str) -> std::path::PathBuf {
 
 /// The request in `klepsydra_dir`, while the wall still shows it at `now`.
 pub fn request(klepsydra_dir: &Path, now: i64) -> Option<Request> {
-    let r: Request = serde_json::from_str(&text(&klepsydra_dir.join(DIR).join(REQUEST))?).ok()?;
+    let r = serde_json::from_str(&text(&klepsydra_dir.join(DIR).join(REQUEST))?).ok()?;
+    shown(r, now)
+}
+
+/// `r` when it is one the app could have written and the wall still shows it.
+fn shown(r: Request, now: i64) -> Option<Request> {
     let sane = !r.id.is_empty()
         && r.id.len() <= 20
         && r.id.bytes().all(|b| b.is_ascii_digit())
@@ -126,14 +138,89 @@ pub fn request(klepsydra_dir: &Path, now: i64) -> Option<Request> {
     (sane && now <= r.until.saturating_add(SHOWN_AFTER)).then_some(r)
 }
 
-/// Session `id`'s answer to `request`, if it has one. An answer to an older
-/// request is none. `id` must already be a session id the scan accepted.
-/// Its times are put on this machine's clock as a session file's are: the
-/// script stamps them by the session's clock, which a Linux guest lets drift,
-/// and the last of them (`settled`, else `at`) is the stamp of the last write.
-pub fn answer(klepsydra_dir: &Path, request: &Request, id: &str) -> Option<Answer> {
+/// The wrap-up as the wall reads it every step: the folder listed once, and
+/// only the files that changed opened.
+#[derive(Debug, Default)]
+pub struct Reader {
+    /// `request.json` as parsed; None for text that is no request.
+    request: Memo<Option<Request>>,
+    /// Each answer as parsed, with its time of writing.
+    answers: Memo<Option<(File, i64)>>,
+}
+
+impl Reader {
+    /// The request the wall shows at `now`, and the answers to it of the
+    /// sessions `ids`, which must be session ids the scan accepted. A request
+    /// past the wall's hour is removed (`SHOWN_AFTER` past its window), so a
+    /// Stop hook reads nothing; its answers go at the next start.
+    pub fn step<'a>(
+        &mut self,
+        klepsydra_dir: &Path,
+        now: i64,
+        ids: impl Iterator<Item = &'a str>,
+    ) -> Option<(Request, HashMap<String, Answer>)> {
+        let dir = klepsydra_dir.join(DIR);
+        // A folder that will not list is read by name, as if each file had changed.
+        let listed: Option<HashMap<_, _>> = memo::list(&dir)
+            .ok()
+            .map(|l| l.into_iter().map(|e| (e.name, e.stamp)).collect());
+        let stamp = |name: &str| match &listed {
+            Some(l) => l.get(std::ffi::OsStr::new(name)).copied(),
+            None => Some(None),
+        };
+        let clock = memo::now();
+        let path = dir.join(REQUEST);
+        let r = self
+            .request
+            .pass()
+            .get(&path, stamp(REQUEST)?, clock, || {
+                let (text, _, held) = handled(&path).ok_or(())?;
+                Ok::<_, ()>((serde_json::from_str(&text).ok(), held))
+            })
+            .ok()??;
+        if now > r.until.saturating_add(SHOWN_AFTER) {
+            let _ = std::fs::remove_file(path);
+            return None;
+        }
+        let r = shown(r, now)?;
+        let mut pass = self.answers.pass();
+        let answers = ids
+            .filter_map(|id| {
+                let path = answer_path(klepsydra_dir, id);
+                let (file, modified) = pass
+                    .get(&path, stamp(&format!("{id}.json"))?, clock, || {
+                        let (text, modified, held) = handled(&path).ok_or(())?;
+                        let file = serde_json::from_str(&text).ok();
+                        Ok::<_, ()>((file.map(|f| (f, modified)), held))
+                    })
+                    .ok()??;
+                Some((id.to_owned(), answer_of(file, modified, &r)?))
+            })
+            .collect();
+        drop(pass);
+        Some((r, answers))
+    }
+
+    /// Files read since this reader was made.
+    #[cfg(test)]
+    fn reads(&self) -> u64 {
+        self.request.reads() + self.answers.reads()
+    }
+}
+
+/// Session `id`'s answer to `request`, read now; `id` must be a session id the
+/// scan accepted.
+fn answer(klepsydra_dir: &Path, request: &Request, id: &str) -> Option<Answer> {
     let (text, modified) = stamped(&answer_path(klepsydra_dir, id))?;
-    let f: File = serde_json::from_str(&text).ok()?;
+    answer_of(serde_json::from_str(&text).ok()?, modified, request)
+}
+
+/// The answer `f`, written at `modified`, gives to `request`; an answer to an
+/// older request is none. Its times are put on this machine's clock as a session
+/// file's are: the script stamps them by the session's clock, which a Linux guest
+/// lets drift, and the last of them (`settled`, else `at`) is the stamp of the last
+/// write.
+fn answer_of(f: File, modified: i64, request: &Request) -> Option<Answer> {
     if f.request != request.id {
         return None;
     }
@@ -269,21 +356,6 @@ fn prune(dir: &Path, r: &Request, previous: Option<&Request>, now: i64) {
             }
         }
         let _ = std::fs::remove_file(e.path());
-    }
-}
-
-/// Remove the request once the wall no longer shows it (`SHOWN_AFTER` past
-/// its window), so a Stop hook reads nothing; its answers go at the next start.
-pub fn forget_expired(klepsydra_dir: &Path, now: i64) {
-    let path = klepsydra_dir.join(DIR).join(REQUEST);
-    let Some(text) = text(&path) else {
-        return;
-    };
-    let Ok(r) = serde_json::from_str::<Request>(&text) else {
-        return;
-    };
-    if now > r.until.saturating_add(SHOWN_AFTER) {
-        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -502,14 +574,22 @@ mod tests {
     const C: &str = "9a9a9a9a-2222-4c66-87eb-4ab36e451dc5";
     const NOW: i64 = 1_792_600_000;
 
+    fn forget_expired(dir: &Path, now: i64) {
+        Reader::default().step(dir, now, std::iter::empty());
+    }
+
     fn dir() -> Scratch {
         let d = Scratch::new("wrapup");
         std::fs::create_dir(d.0.join(DIR)).unwrap();
         d
     }
 
+    /// As the hook writes: a finished file renamed into place. Two texts of one length
+    /// written in place within one clock tick would leave the stamp as it was.
     fn put(d: &Scratch, name: &str, text: &str) {
-        d.write(&format!("{DIR}/{name}"), text);
+        d.write(&format!("{DIR}/{name}.tmp"), text);
+        let dir = d.0.join(DIR);
+        std::fs::rename(dir.join(format!("{name}.tmp")), dir.join(name)).unwrap();
     }
 
     /// Set `name`'s modified time to `secs`, the reader's clock for it.
@@ -1216,5 +1296,39 @@ mod tests {
         put(&d, REQUEST, "not json");
         forget_expired(&d.0, i64::MAX);
         assert!(path.exists(), "not ours to judge: left alone");
+    }
+
+    #[test]
+    fn a_step_over_an_unchanged_wrap_up_opens_no_file() {
+        const B: &str = "22222222-2222-4222-8222-222222222222";
+        let d = dir();
+        let mut w = Reader::default();
+        assert!(w.step(&d.0, NOW, [A, B].into_iter()).is_none());
+        assert_eq!(w.reads(), 0, "nothing asked, nothing opened");
+        let r = start(&d.0, NOW * 1000, &[A.to_owned(), B.to_owned()]).unwrap();
+        let answer = |state: &str| format!(r#"{{"request":"{}","state":"{state}","at":1}}"#, r.id);
+        put(&d, &format!("{A}.json"), &answer("asked"));
+        let mut step = || {
+            let (got, answers) = w.step(&d.0, NOW, [A, B].into_iter()).unwrap();
+            assert_eq!(got, r);
+            assert!(!answers.contains_key(B), "no answer yet");
+            (answers[A].state, w.reads())
+        };
+        assert_eq!(step(), (State::Asked, 2));
+        assert_eq!(step(), (State::Asked, 2), "unchanged: not opened again");
+        put(&d, &format!("{A}.json"), &answer("ready"));
+        assert_eq!(step(), (State::Ready, 3), "the answer alone");
+        // Another request: the old answer is kept but answers nothing.
+        put(
+            &d,
+            REQUEST,
+            &serde_json::to_string(&Request {
+                id: "7".into(),
+                ..r.clone()
+            })
+            .unwrap(),
+        );
+        let (got, answers) = w.step(&d.0, NOW, [A, B].into_iter()).unwrap();
+        assert_eq!((got.id.as_str(), answers.len(), w.reads()), ("7", 0, 4));
     }
 }

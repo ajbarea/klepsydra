@@ -20,6 +20,7 @@ pub mod ledger;
 pub mod logfmt;
 pub mod lookup;
 mod mask;
+pub mod memo;
 pub mod needs;
 pub mod opacity;
 pub mod otel;

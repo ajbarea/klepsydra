@@ -301,36 +301,41 @@ pub fn needs_subscribe(
 
 /// The queue file's path: the `queue_path` pref, else the Desktop known
 /// folder's `claude-queue.md`; a prefs.json that will not read is an error,
-/// not the default. Read again on every step, so an edited pref takes effect
+/// not the default. Looked at on every step, so an edited pref takes effect
 /// within a poll.
-fn queue_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let pref = queue::pref(crate::prefs_path(app).as_deref())?;
+fn queue_path(app: &AppHandle, files: &mut queue::Sources) -> Result<PathBuf, String> {
+    let pref = files.pref(crate::prefs_path(app).as_deref())?;
     queue::resolve(pref.as_ref(), app.path().desktop_dir().ok())
 }
 
+/// A list's file, who keeps it and their voice.
+type Source = (Result<PathBuf, String>, Option<String>, Option<String>);
+
 /// The queue file, who keeps it and their voice: `queue.json`'s in the data
 /// folder, else the pref's or the Desktop's, kept by no one.
-fn queue_source(app: &AppHandle) -> (Result<PathBuf, String>, Option<String>, Option<String>) {
-    match queue::kept(crate::klepsydra_dir(app).as_deref()) {
+fn queue_source(app: &AppHandle, files: &mut queue::Sources) -> Source {
+    match files.kept(crate::klepsydra_dir(app).as_deref(), queue::List::Queue) {
         Some(kept) => (kept.path, kept.by, kept.voice),
-        None => (queue_path(app), None, None),
+        None => (queue_path(app, files), None, None),
     }
 }
 
 /// The Needs you file, who keeps it and their voice: `needs.json`'s in the
 /// data folder, else `needs-you.md` beside the queue file, kept by no one;
 /// never the queue file itself.
-fn needs_source(app: &AppHandle) -> (Result<PathBuf, String>, Option<String>, Option<String>) {
-    needs_beside(app, queue_source(app).0)
+fn needs_source(app: &AppHandle, files: &mut queue::Sources) -> Source {
+    let queue = queue_source(app, files).0;
+    needs_beside(app, files, queue)
 }
 
 /// [`needs_source`] for the queue file `queue` already read.
 fn needs_beside(
     app: &AppHandle,
+    files: &mut queue::Sources,
     queue: Result<PathBuf, String>,
-) -> (Result<PathBuf, String>, Option<String>, Option<String>) {
+) -> Source {
     let (path, by, voice) =
-        match queue::kept_in(crate::klepsydra_dir(app).as_deref(), queue::List::Needs) {
+        match files.kept(crate::klepsydra_dir(app).as_deref(), queue::List::Needs) {
             Some(kept) => (kept.path, kept.by, kept.voice),
             None => (queue::needs_beside(&queue), None, None),
         };
@@ -354,8 +359,9 @@ fn fleet_files(app: &AppHandle) -> FleetFiles {
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default()
     };
-    let queue = queue_source(app).0;
-    let needs = needs_beside(app, queue.clone()).0;
+    let mut files = queue::Sources::default();
+    let queue = queue_source(app, &mut files).0;
+    let needs = needs_beside(app, &mut files, queue.clone()).0;
     FleetFiles {
         queue: path(&queue),
         needs: path(&needs),
@@ -395,9 +401,10 @@ async fn choose_list(app: AppHandle, list: queue::List) -> Result<FleetFiles, St
             queue::List::Needs => "Choose the Needs you file",
         })
         .add_filter("Markdown", &["md", "markdown"]);
+    let mut files = queue::Sources::default();
     let source = match list {
-        queue::List::Queue => queue_source(&app),
-        queue::List::Needs => needs_source(&app),
+        queue::List::Queue => queue_source(&app, &mut files),
+        queue::List::Needs => needs_source(&app, &mut files),
     };
     if let Some(folder) = source.0.ok().and_then(|p| Some(p.parent()?.to_path_buf())) {
         pick = pick.set_directory(folder);
@@ -438,11 +445,12 @@ fn follow_list(app: &AppHandle, list: queue::List) {
     let app = app.clone();
     std::thread::spawn(move || {
         let mut follower = queue::Follower::new(list);
+        let mut files = queue::Sources::default();
         let mut wait = Duration::ZERO;
         loop {
             let (path, by, voice) = match list {
-                queue::List::Queue => queue_source(&app),
-                queue::List::Needs => needs_source(&app),
+                queue::List::Queue => queue_source(&app, &mut files),
+                queue::List::Needs => needs_source(&app, &mut files),
             };
             follower.keep(by, voice);
             let view = follower.step(&path, wait);
@@ -1070,7 +1078,7 @@ pub fn set_drawer_width(app: AppHandle, width: u32) -> Result<(), String> {
 
 /// The Needs you file's path, as its panel follows it.
 fn needs_file(app: &AppHandle) -> Result<PathBuf, String> {
-    needs_source(app).0
+    needs_source(app, &mut queue::Sources::default()).0
 }
 
 /// The Needs you item's title alone, never its detail or nested lines: the
