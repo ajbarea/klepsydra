@@ -512,3 +512,36 @@ test("deep blockquotes and nested lists past parser limit render as plain text w
   assert.ok(histText.includes("L299"), "list items past nesting limit are not dropped");
   assert.equal(histText, list);
 });
+
+test("chat Copy button label excludes code Copy buttons and separates blocks", async () => {
+  const md = "## Done\n\nMerged [#1](https://example.org/1) and [#2](https://example.org/2).\n\n```sh\nls\n```";
+  const h = await openChat([{ kind: "agent", text: md, at: null }], baseCard);
+  const label = h.list.querySelector(".chat-copy").getAttribute("aria-label");
+  assert.equal(label, "Copy the answer: Done Merged #1 and #2. ls");
+  assert.ok(!label.includes("Copy link") && !label.includes("DoneMerged"));
+});
+
+test("refused link copy names the link in note; wide table region is named by its first headings", async () => {
+  const md = "| Repo | Metric | Before | After |\n|---|---|---|---|\n| klepsydra | Render | 165 | 163 |\n\nSee [guide](https://example.org/docs).";
+  const h = setupHarness([], { ...baseCard, message: md });
+  const failChat = createChat({
+    view: h.msg.parent.parent.parent,
+    read: async () => ({ said: [{ kind: "you", text: "q", at: null }, { kind: "agent", text: md, at: null }], older: null, newer: 2, more: false, anew: false }),
+    copy: async () => { throw new Error("denied"); },
+  });
+  failChat.open(h.c);
+  await new Promise((r) => setTimeout(r, 0));
+  failChat.follow(h.c, (told, copy) => fillTold(h.msg.parent.parent.parent, told, null, copy));
+
+  const link = h.msg.querySelector(".q-link");
+  link.click();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(h.note.textContent, "Could not copy. The link is https://example.org/docs");
+
+  const wrap = h.msg.querySelector(".q-table");
+  wrap.scrollWidth = 900;
+  wrap.clientWidth = 300;
+  const { watchTables } = await import("./fleet/markdown.js");
+  watchTables(h.msg);
+  assert.equal(wrap.getAttribute("aria-label"), "Table: Repo, Metric, Before");
+});

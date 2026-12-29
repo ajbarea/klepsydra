@@ -3,7 +3,7 @@
 
 import { above, after, EMPTY, quiet, reached, shows, withPage } from "./chat.js";
 import { say, syncChildren } from "./dom.js";
-import { renderMarkdown } from "./markdown.js";
+import { createCopier, renderMarkdown } from "./markdown.js";
 import { shownCut, shownSource } from "./sessionview.js";
 
 /** How near the top of what is read the next older piece is asked for, in heights of the view. */
@@ -12,8 +12,22 @@ const AHEAD = 1.5;
 /** How far under the pinned head the current message opens. */
 const GAP = 8;
 
-const COPIED_MS = 2000;
 const UNSEEN = { last: -1, words: [], at: -Infinity };
+
+function previewOf(el) {
+  const parts = [];
+  const walk = (n) => {
+    if (!n) return;
+    if (n.text !== undefined && n.tag === undefined) { parts.push(n.text); return; }
+    if (n.nodeType === 3) { parts.push(n.nodeValue); return; }
+    if (n.className?.split?.(/\s+/).includes("q-copy")) return;
+    const block = /^(?:P|H[1-6]|LI|PRE|BLOCKQUOTE|TR|DIV|TD|TH)$/.test(n.tagName ?? "");
+    if (block && parts.length) parts.push(" ");
+    for (const k of n.kids ?? n.childNodes ?? []) walk(k);
+  };
+  walk(el);
+  return parts.join("").replace(/\s+/g, " ").trim().slice(0, 60);
+}
 
 /**
  * `view` is the dialog; `read(id, { before, after })` asks the app for a piece (null: the session has no file to
@@ -23,7 +37,6 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
   const $ = (q) => view.querySelector(q);
   const [text, list, now, newest] = [$(".view-text"), $(".view-chat"), $(".view-now"), $(".view-newest")];
   const head = $(".view-head");
-  const relabel = new WeakMap();
   let opening = 0; // which opening of the view it is: a read that ends after its own is dropped
   let id = null; // whose conversation it is
   let card = null; // its card, as last filled
@@ -53,24 +66,14 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
   const atNow = () => tops()(firstNow()) < 40;
   const shape = () => [text.clientWidth, text.clientHeight, head.offsetHeight, shown()].join();
 
-  async function copyNote(value, button = null, label = null) {
-    const line = $(".view-acts .note");
-    try {
-      await copy(value);
-      if (button && label) button.textContent = "Copied";
-      say(line, "Copied.");
-    } catch (err) {
+  const copyNote = createCopier({
+    write: copy,
+    onDone: (msg) => say($(".view-acts .note"), msg),
+    onFail: (err, msg) => {
       failed(err);
-      const pre = button?.closest(".q-code")?.querySelector("pre");
-      if (pre) globalThis.getSelection?.()?.selectAllChildren(pre);
-      if (button && label) button.textContent = "Not copied";
-      say(line, pre ? "Could not copy. The code is selected: press Ctrl+C." : "The answer was not copied.");
-    }
-    if (button && label) {
-      clearTimeout(relabel.get(button));
-      relabel.set(button, setTimeout(() => { button.textContent = label; }, COPIED_MS));
-    }
-  }
+      say($(".view-acts .note"), msg);
+    },
+  });
 
   /** Take down what is being read. */
   function note() {
@@ -186,7 +189,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
       if (item.kind === "agent") {
         const src = item.md ?? item.text ?? "";
         if (!renderMarkdown(line, src, { copy: copyNote, comments: true })) return;
-        const preview = (line.textContent || src).trim().slice(0, 60);
+        const preview = previewOf(line) || src.trim().slice(0, 60);
         el.querySelector(".chat-copy")?.setAttribute("aria-label", `Copy the answer: ${preview}`);
         return;
       }

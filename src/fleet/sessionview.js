@@ -3,7 +3,7 @@
 // model.js's card; wall.js owns the dialog, its figure and its buttons.
 
 import { say } from "./dom.js";
-import { renderMarkdown } from "./markdown.js";
+import { createCopier, renderMarkdown } from "./markdown.js";
 
 /** The hook keeps this much of a prompt or message on the card, and this much for the view (klepsydra-fleet.sh). */
 export const CARD_CHARS = 300;
@@ -48,19 +48,6 @@ export const shownSource = (el) => shownSources.get(el) ?? "";
 /** Whether the source last rendered in `el` by `fillTold` was cut. */
 export const shownCut = (el) => Boolean(shownCuts.get(el));
 
-const defaultCopy = (view) => async (text, button, label) => {
-  const note = view.querySelector(".view-acts .note");
-  try {
-    await navigator.clipboard.writeText(text);
-    if (button) button.textContent = "Copied";
-    say(note, "Copied.");
-  } catch {
-    if (button) button.textContent = "Not copied";
-    say(note, "The answer was not copied.");
-  }
-  if (button && label) setTimeout(() => { button.textContent = label; }, 2000);
-};
-
 /** Fill the view's right side with card `c`; `read` is its whole message once read. */
 export function fillTold(view, c, read, copy) {
   const $ = (q) => view.querySelector(q);
@@ -82,7 +69,11 @@ export function fillTold(view, c, read, copy) {
   msg.hidden = !src;
   const cutEl = $(".view-cut");
   if (cutEl) cutEl.hidden = !cut;
-  renderMarkdown(msg, src, { copy: copy ?? defaultCopy(view), comments: true });
+  const fallbackCopy = copy ?? createCopier({
+    onDone: (text) => say($(".view-acts .note"), text),
+    onFail: (_err, text) => say($(".view-acts .note"), text),
+  });
+  renderMarkdown(msg, src, { copy: fallbackCopy, comments: true });
   put($(".view-wrapup"), c.wrapup?.text);
   put($(".view-prompt"), c.promptCut ? `${c.prompt}…` : c.prompt);
   $(".view-yours").hidden = !c.prompt;

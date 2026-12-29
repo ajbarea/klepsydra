@@ -2736,7 +2736,7 @@ def chat_markdown_350(wall):
         note_text = page.evaluate("document.querySelector('#portrait .view-acts .note').textContent")
 
         wall.check(
-            got["paneScroll"] and got["docScroll"] and got["wrapScrolls"] and got["wrapAttrs"] == [0, "region", "Table"] and scrolled > 0 and after_grow == {"same": True, "scrollLeft": scrolled, "focused": True},
+            got["paneScroll"] and got["docScroll"] and got["wrapScrolls"] and got["wrapAttrs"] == [0, "region", "Table: Repo, Metric, Before"] and scrolled > 0 and after_grow == {"same": True, "scrollLeft": scrolled, "focused": True},
             f"350 {scheme}: wide table scrolls inside its own box by keyboard and keeps focus and scroll when reply grows",
             [got["paneScroll"], got["docScroll"], got["wrapScrolls"], got["wrapAttrs"], scrolled, after_grow],
         )

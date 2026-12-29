@@ -232,12 +232,51 @@ function copyButton(doc, label, name, text, copy) {
   return b;
 }
 
+const COPIED_MS = 2000;
+const relabel = new WeakMap();
+
+/**
+ * One clipboard copy handler shared across markdown views (chat, session view,
+ * and Queue panel). Updates `.q-copy` buttons in place for `COPIED_MS`, leaves
+ * inline `.q-link` text intact, selects failed `.q-code` blocks for Ctrl+C,
+ * and calls `onDone(msg, label)` / `onFail(err, msg, label)`.
+ */
+export function createCopier({ write = (t) => navigator.clipboard.writeText(t), onDone = () => {}, onFail = () => {} } = {}) {
+  return async (value, button = null, label = null) => {
+    try {
+      await write(value);
+      if (button && label) button.textContent = "Copied";
+      onDone("Copied.", label);
+    } catch (err) {
+      const pre = button?.closest?.(".q-code")?.querySelector?.("pre");
+      if (pre) globalThis.getSelection?.()?.selectAllChildren(pre);
+      if (button && label) button.textContent = "Not copied";
+      const isLink = button?.className?.split?.(/\s+/).includes("q-link");
+      const msg = pre
+        ? "Could not copy. The code is selected: press Ctrl+C."
+        : isLink
+          ? `Could not copy. The link is ${value}`
+          : "The answer was not copied.";
+      onFail(err, msg, label);
+    }
+    if (button && label) {
+      clearTimeout(relabel.get(button));
+      relabel.set(button, setTimeout(() => { button.textContent = label; }, COPIED_MS));
+    }
+  };
+}
+
+const tableRegionName = (wrap) => {
+  const heads = [...wrap.querySelectorAll("th")].map((th) => th.textContent.trim()).filter(Boolean).slice(0, 3);
+  return heads.length ? `Table: ${heads.join(", ").slice(0, 60)}` : "Table";
+};
+
 const syncTable = (wrap) => {
   const scrolls = (wrap.scrollWidth ?? 0) > (wrap.clientWidth ?? 0) + 1;
   if (scrolls) {
     wrap.dataset.scrolls = "true";
     wrap.setAttribute("role", "region");
-    wrap.setAttribute("aria-label", "Table");
+    wrap.setAttribute("aria-label", tableRegionName(wrap));
     wrap.tabIndex = wrap.closest?.("[data-chat-inert]") ? -1 : 0;
   } else {
     delete wrap.dataset.scrolls;

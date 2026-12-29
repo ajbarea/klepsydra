@@ -4,10 +4,10 @@
 import { keeperName } from "./theme.js";
 import { follow } from "../ipc.js";
 import { inTauri } from "./feed.js";
+import { createCopier } from "./markdown.js";
 import { EMPTY, present, render, repaint } from "./queue.js";
 import { setTip } from "./tips.js";
 
-const COPIED_MS = 2000;
 /** Where a viewer's open or folded queue file is kept. */
 export const FOLD_KEY = "klepsydra.queuefile.open";
 
@@ -86,33 +86,19 @@ export function createQueueFile({ section, cast = () => null, holder = () => nul
     onToggle();
   });
   const opened = new Map(); // section title -> open, as the viewer left it
-  const relabel = new WeakMap();
   let keptBy = null;
   let keptVoice = null;
 
-  async function copy(text, from, label) {
-    try {
-      await navigator.clipboard.writeText(text);
-      if (label) from.textContent = "Copied";
-      else toast?.show("Copied.", { key: "copy" });
+  const copy = createCopier({
+    onDone: (msg, label) => {
+      if (!label) toast?.show(msg, { key: "copy" });
       live.textContent = "Copied";
-    } catch {
-      const pre = from.closest(".q-code")?.querySelector("pre");
-      if (pre) getSelection()?.selectAllChildren(pre);
-      if (label) from.textContent = "Not copied";
-      else toast?.show(`Could not copy. The link is ${text}`, { key: "copy", error: true });
-      live.textContent = pre ? "Could not copy. The code is selected: press Ctrl+C." : `Could not copy. The link is ${text}`;
-    }
-    if (label) {
-      clearTimeout(relabel.get(from));
-      relabel.set(
-        from,
-        setTimeout(() => {
-          from.textContent = label;
-        }, COPIED_MS),
-      );
-    }
-  }
+    },
+    onFail: (_err, msg, label) => {
+      if (!label) toast?.show(msg, { key: "copy", error: true });
+      live.textContent = msg;
+    },
+  });
 
   const paintKeeper = () => {
     const name = keeperName(keptBy, keptVoice, cast(), holder());
