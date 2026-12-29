@@ -14706,12 +14706,13 @@ CUT = """() => { let n = 0; return [...document.querySelectorAll('body *')].flat
 def cut_texts(page):
     """Rest the pointer on each text that is cut now: how many there are, and those not said whole, in a box inside the window."""
     found, bad = page.evaluate(CUT), []
-    for n, name, words, x, y in found:
+    for _, name, words, x, y in found:
         page.mouse.move(1, 1)
         page.wait_for_timeout(160)
         page.mouse.move(x, y)
         with contextlib.suppress(PlaywrightTimeout):
-            page.wait_for_function("(n) => document.querySelector(`[data-cut='${n}']`).closest('[data-tip-on]') !== null", arg=str(n), timeout=1500)
+            # Asked at the pointer: a paint meanwhile may have put a new element where the marked one was.
+            page.wait_for_function("([x, y]) => Boolean(document.elementFromPoint(x, y)?.closest('[data-tip-on]'))", arg=[x, y], timeout=1500)
         tip = page.evaluate(browser_suite.TIP)
         if not tip or not tip["whole"] or " ".join(tip["says"].split()) != " ".join(words.split()):
             bad.append([name, words, tip])
