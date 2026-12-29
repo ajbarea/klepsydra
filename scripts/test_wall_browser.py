@@ -14984,11 +14984,14 @@ STRIP_INK = """() => {
   const els = new Set();
   for (let n = walk.nextNode(); n; n = walk.nextNode()) if (n.textContent.trim()) els.add(n.parentElement);
   const faded = [];
-  let drawn = 0, readings = 0; // only a word that is drawn counts as checked
+  let drawn = 0; // only a word that is drawn counts as checked
+  const unseen = []; // the others by name: the case knows which may be
   for (const e of els) {
-    if (!e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    if (!e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) {
+      unseen.push(e.closest('[id]').id);
+      continue;
+    }
     drawn++;
-    if (e.matches('.val, .cell b')) readings++;
     const name = `${e.getAttribute('class') || e.tagName} '${e.textContent.trim().slice(0, 20)}'`;
     // The fill colour paints the glyphs; it computes to `color` unless set. SVG text (a badge's "!") is painted by `fill`.
     const own = getComputedStyle(e);
@@ -15007,10 +15010,10 @@ STRIP_INK = """() => {
     }
     if (a < 0.999) faded.push(`${name} ${a.toFixed(2)}`);
   }
-  return { words: drawn, readings, faded };
+  return { words: drawn, unseen: [...new Set(unseen)], faded };
 }"""
 # The speaking ring's gap as rendered, and the panel's solid colour where the face is, which must itself be solid
-# (Chromium writes a colour with no alpha as rgb(), any other as rgba()).
+# (Chromium writes a plain colour with no alpha as rgb()).
 SPEAKING_RING = """() => {
   const faces = [...document.querySelectorAll('#panel .face.speaking')];
   if (!faces.length) return null;
@@ -15064,7 +15067,8 @@ def strip_words_keep_their_ink(wall):
                 ink = page.evaluate(STRIP_INK)
                 states = page.evaluate("[...document.querySelectorAll('#chips > .chip')].map((c) => Object.keys(c.dataset).filter((k) => !['harness', 'key'].includes(k)).join('+') || 'fresh')")
                 at_ = f"{layout}, {scheme}, {op}%"
-                wall.check(ink["words"] > 8 and ink["readings"] >= 3 and not ink["faded"] and any("stale" in x for x in states) and any("placeholder" in x for x in states),
+                # Only the empty meter's words, its button and the zoom readout may be out of sight.
+                wall.check(ink["words"] > 8 and set(ink["unseen"]) <= {"empty", "stub", "zoom"} and not ink["faded"] and any("stale" in x for x in states) and any("placeholder" in x for x in states),
                            f"every word on the strip at full alpha ({at_})", {"states": states, **ink})
                 ring = page.evaluate(SPEAKING_RING)
                 wall.check(ring and ring["ok"], f"the speaking ring's gap is the panel's solid colour ({at_})", ring)
