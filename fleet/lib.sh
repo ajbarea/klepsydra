@@ -1670,7 +1670,9 @@ running_sessions() { # PANE
 # first, session fourth). Matched by the live session id, even when the session
 # was resumed in another pane. Returns 2 when finished.tsv exists but cannot be
 # read. Sets FINISHED_SID and FINISHED_NAME on match.
-finished_here() { # PANE
+# With "running", only a session whose process runs counts (new work needs one). Without it, one that was
+# killed is still finished, so the resume service and recover leave it alone.
+finished_here() { # PANE [running]
   local fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} sid name run
   # shellcheck disable=SC2034 # read by send.sh
   FINISHED_SID="" FINISHED_NAME=""
@@ -1678,8 +1680,9 @@ finished_here() { # PANE
   [[ -r $fin && ! -d $fin ]] || return 2
   [[ -s $fin ]] || return 1
   mapfile -t run < <(running_sessions "$1")
-  (( ${#run[@]} == 1 )) || return 1
-  sid=${run[0]}
+  if (( ${#run[@]} == 1 )); then sid=${run[0]}
+  elif [[ ${2:-} == running ]]; then return 1
+  else sid=$(live_session "$1") && pane_runs "$1" "$sid" || return 1; fi
   name=$(S=$sid awk -F'\t' 'BEGIN { s = ENVIRON["S"] } $4 == s { n = $2; f = 1 } END { if (!f) exit 1; printf "%s", n }' "$fin" 2>/dev/null) || return 1
   # shellcheck disable=SC2034 # read by send.sh
   FINISHED_SID=$sid FINISHED_NAME=$name

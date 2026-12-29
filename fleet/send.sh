@@ -52,7 +52,7 @@ shift
 [[ $(t display-message -p -t "$p" '#{pane_id}' 2>/dev/null) == "$p" ]] || { err "no pane $p on the fleet's tmux server ($FLEET_SOCK)"; exit 2; }
 check_retask_conflict() {
   local conflict rc=0
-  finished_here "$p" || rc=$?
+  finished_here "$p" running || rc=$?
   if (( rc == 2 )); then
     err "finished.tsv (${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}) cannot be read"
     return 1
@@ -105,7 +105,7 @@ run_retask() { # [DELIVERED_STATUS]
 
 if (( task && $# == 0 )); then
   fin_rc=0
-  finished_here "$p" || fin_rc=$?
+  finished_here "$p" running || fin_rc=$?
   if (( fin_rc == 0 )); then
     check_retask_conflict || exit 1
     run_retask || exit 1
@@ -164,7 +164,7 @@ if [[ $got == sent || $got == queued ]]; then
   flog INFO "message sent" event=fleet.send.sent pane="$p" chars="${#text}" result="$got"
   if (( task )); then
     fin_rc=0
-    finished_here "$p" || fin_rc=$?
+    finished_here "$p" running || fin_rc=$?
     if (( fin_rc == 0 )); then
       run_retask "$got" || exit 1
     elif (( fin_rc == 2 )); then
@@ -183,7 +183,7 @@ else
 fi
 if (( ! task )); then
   fin_rc=0
-  finished_here "$p" || fin_rc=$?
+  finished_here "$p" running || fin_rc=$?
   if (( fin_rc == 0 )); then
     echo "note: ${FINISHED_NAME:-the worker} in $p is marked finished; pass --task to give the worker new work" >&2
   elif (( fin_rc == 2 )); then

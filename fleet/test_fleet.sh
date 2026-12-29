@@ -9607,6 +9607,18 @@ check "#1206 (r4): a dead session's file brings no row back" \
   "$rc|$out|$(grep -c 'still marked finished (no live session' "$rt/r4.err")|$rc2|$out2|$(rt_tables rt9)" "0|sent|1|1||0|1|0"
 ( with_registry retask_finished "$w_r4" "$RT_R4" ) >/dev/null 2>&1; rc=$?
 check "#1206 (r4): a session that ends before the lock is taken stays finished" "$rc|$(rt_tables rt9)" "3|0|1|0"
+rt_r4 "$w_r4" 4999
+finished_here "$w_r4"; rc=$?
+finished_here "$w_r4" running; rc2=$?
+jq -c '.tmux.socket = "/tmp/tmux-1000/default"' "$rt_r4card" >"$rt/card"; cp "$rt/card" "$rt_r4card"
+finished_here "$w_r4"; rc3=$?
+check "#1206 (r4): a finished session that was killed is still finished for the resume service and recover, not for --task, and never from AJ's own tmux" \
+  "$rc|$rc2|$rc3" "0|1|1"
+rt_r4 "$w_r4" 4242
+rt_sfile "$RT_R4B" "$w_r4" claude "done" 4242 777
+( with_registry retask_finished "$w_r4" "$RT_R4" ) >/dev/null 2>&1; rc=$?
+check "#1206 (r4): two sessions running in one pane under the lock leave the finish" "$rc|$(rt_tables rt9)" "3|0|1|0"
+rm -f -- "$KLEPSYDRA_DIR/fleet/$RT_R4B.json"
 rt_r4 "$w_r4" 4242
 rt_sfile "$RT_R4" %975 claude "done" 4242 777
 ( with_registry retask_finished "$w_r4" "$RT_R4" ) >/dev/null 2>&1; rc=$?
