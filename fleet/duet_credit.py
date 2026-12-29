@@ -1,12 +1,15 @@
-"""duet_credit.py FILE NOW OLD_S: each Duet promo credit row as "NAME<TAB>TEXT<TAB>ROOM".
+"""duet_credit.py FILE NOW OLD_S: each Duet promo credit row as "Duet NAME<TAB>TEXT<TAB>ROOM".
 
 ROOM is 1 with money left this week and today, else empty. A row read over OLD_S
-seconds ago, or one that cannot be read, is unknown. A credit that has ended prints nothing.
+seconds ago, or one that cannot be read, is unknown. A credit that has ended prints nothing;
+a file that is missing or holds no row is one unknown "Duet".
 """
 
 import csv
 import sys
 from datetime import datetime
+
+FUTURE_S = 300  # how far two clocks may differ: a reading later than that is none
 
 
 def epoch(text):
@@ -20,33 +23,46 @@ def ago(seconds):
 
 
 def left(used, cap, resets, now):
-    """What is left of CAP: all of it once the window has reset since the reading."""
-    return cap if epoch(resets) <= now else cap - used
+    """What is left of CAP in whole dollars: all of it once the window has reset since the reading."""
+    return max(0, int(cap if epoch(resets) <= now else cap - used))  # (nan raises ValueError)
+
+
+def judge(row, now, old):
+    """(text, room) of ROW; None when its credit has ended."""
+    if epoch(row["ends"]) <= now:
+        return None
+    read = epoch(row["read_at"])
+    if read > now + FUTURE_S:
+        return "unknown (read in the future)", ""
+    if epoch(row["resets"]) <= read:
+        raise ValueError("the reset is older than the reading")
+    cap = float(row["weekly_usd"])
+    week, day = left(float(row["used_usd"]), cap, row["resets"], now), None
+    if row["day_cap_usd"]:
+        day = left(float(row["day_used_usd"] or 0), float(row["day_cap_usd"]), row["day_resets"], now)
+    if now - read > old:
+        return f"unknown ({ago(now - read)})", ""
+    today = "" if day is None else f", ${day} today"
+    return f"${week} of ${int(cap)}{today} ({ago(now - read)})", "1" if week >= 1 and (day is None or day >= 1) else ""
 
 
 def main():
     path, now, old = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
-    with open(path, encoding="utf-8", newline="") as f:
-        for row in csv.DictReader(f, delimiter="\t"):
-            name = {"personal": "Personal", "rit": "RIT"}.get(row["account"], row["account"])
-            try:
-                if epoch(row["ends"]) <= now:
-                    continue
-                age = now - epoch(row["read_at"])
-                cap = float(row["weekly_usd"])
-                week = left(float(row["used_usd"]), cap, row["resets"], now)
-                day = None
-                if row["day_cap_usd"]:
-                    day = left(float(row["day_used_usd"] or 0), float(row["day_cap_usd"]), row["day_resets"], now)
-            except (TypeError, ValueError):
-                print(f"{name}\tunknown (its row cannot be read)\t")
-                continue
-            if age > old:
-                print(f"{name}\tunknown ({ago(age)})\t")
-                continue
-            today = "" if day is None else f", ${max(0, int(day))} today"
-            room = "1" if week >= 1 and (day is None or day >= 1) else ""
-            print(f"{name}\t${max(0, int(week))} of ${int(cap)}{today} ({ago(age)})\t{room}")
+    try:
+        with open(path, encoding="utf-8", newline="") as f:
+            rows = list(csv.DictReader(f, delimiter="\t"))
+    except (OSError, ValueError, csv.Error):
+        rows = []
+    if not rows:
+        print("Duet\tunknown (no reading)\t")
+    for row in rows:
+        name = {"personal": "Personal", "rit": "RIT"}.get(row.get("account"), row.get("account"))
+        try:
+            got = judge(row, now, old)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            got = "unknown (its row cannot be read)", ""
+        if got:
+            print(f"Duet {name}", *got, sep="\t")
 
 
 main()

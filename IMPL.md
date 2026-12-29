@@ -18,6 +18,7 @@
 - **Decided**: only agy's cost of a job is measured, so only its room is in jobs. agy's `claude_gpt` group is not shown: its model list has had no third-party model since 12-01 (docs/engines.md). `keepalive` still ignores the API credit and Duet, as nothing starts work there by itself.
 - **Found live** (12-29): the API credit is at its workspace spend limit until Jan 1; `ant` prints the reason on stdout. Both Duet rows are three days old, so unknown.
 - **Verify**: `make test-accounts`, `bash hooks/test_orchestrator.sh`, `make test-fleet FLEET_SHARD=brief`.
+- **Reviewed**: r1 (fresh Opus, 49e47db0): 5 Should-fix (a future reading counted as fresh, the probe's reason was unfiltered and asked again on every failure, an unreadable Claude reading was full room, a missing Duet file was silent), 5 nits; all fixed.
 - **Next**: a clean review round, then a PR once the guard's is merged.
 
 ## Branch free-pools-guard (#781, first of two): the orchestrator's subagents write no code, and free engines go first
@@ -28,7 +29,7 @@
 - **Replayed**: 19,069 real git calls of subagents and 1,055 real Agent calls, no error.
 - **Reviewed**: r1 (fresh Opus, ea5088c1): 1 Blocking (a plugin's own agent could not write its answer), 7 Should-fix, 5 nits. Fixed but for two: an old reading of agy still counts as room (its readings come only from a running agy, so an idle pool would never be picked again), and a branch checked out in the same command is not seen (documented). r2 (fresh Opus, 18e5f072): no Blocking, 3 Should-fix (a throwaway repo made in the same command refused, reports into the briefing folder refused, the start message said more than the rule), 7 nits; fixed but for one: a review titled with a verb first ("Patch review") is refused, as the same rule catches "Address review comments". r3 (fresh Opus, 0b7fbcc8): clean, 5 nits; a stopped `git am` in a detached worktree and the docs' list of what is not seen fixed.
 - **Verify**: `bash hooks/test_orchestrator.sh`, `make test-accounts`, `make test-fleet FLEET_SHARD=doctor`.
-- **Next**: a clean review round, green CI, the orchestrator merges and installs, then one live look at a refused subagent commit (the `if` filter runs only in Claude Code itself). Then the second PR: every free pool in `fleet accounts` and `fleet route` (Duet credit, agy's second group, the API credit probe), and room for a day's work told apart from room for a lookup.
+- **Next**: PR #1240: green CI, the orchestrator merges and installs, then one live look at a refused subagent commit (the `if` filter runs only in Claude Code itself). Then the second PR: every free pool in `fleet accounts` and `fleet route` (Duet credit, agy's second group, the API credit probe), and room for a day's work told apart from room for a lookup.
 
 ## Branch feat/streams-compact (#1187): Compact in Streams is one line a stream
 - **Slice**: `SIZES.compact`, `lineSeat`, `emptyParts`, `endWord` and `busyTimes` in `calm.js` (pure, `fleet-calm.test.js`); `seatLines`, `speak`, `saysOf` and `addUnsaid` in `clock.js`; `.says` and `.is-lines` in `clock.css`. The picture AJ approved is the spec; its prototype and script are gone.

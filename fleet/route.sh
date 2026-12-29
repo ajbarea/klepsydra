@@ -33,6 +33,7 @@ done
 now=${FLEET_NOW:-$(date +%s)}
 COPILOT_READING=${FLEET_COPILOT_READING:-$KLEPSYDRA_DIR/accounts/copilot-primary/fleet-accounts.json}
 COPILOT_OLD_S=3600 # fleet accounts writes it every 10 minutes; an older one says nothing of now
+FUTURE_S=300       # two clocks may differ by this much; a reading from later says nothing
 OLD_S=86400        # Duet's credit and the API credit: a reading older than a day is unknown (#781)
 # The dearest agy job measured on 12-29: 10% of the five hours, 8% of the week.
 JOB_FIVE=${FLEET_AGY_JOB_FIVE:-10} JOB_WEEK=${FLEET_AGY_JOB_WEEK:-8}
@@ -75,8 +76,8 @@ copilot() {
   local spent left at
   if spent=$(spent_until copilot "$now"); then
     pool Copilot "spent until $(date -u -d "@${spent%% *}" '+%b %-d')$(running copilot)" "" true ""
-  elif read -r left at < <(jq -er --argjson old "$((now - COPILOT_OLD_S))" \
-    'select(.observed_at >= $old) | "\(100 - .windows.ai_credits.used_percentage | floor) \(.observed_at | floor)"' "$COPILOT_READING" 2>/dev/null); then
+  elif read -r left at < <(jq -er --argjson old "$((now - COPILOT_OLD_S))" --argjson new "$((now + FUTURE_S))" \
+    'select(.observed_at >= $old and .observed_at <= $new) | "\(100 - .windows.ai_credits.used_percentage | floor) \(.observed_at | floor)"' "$COPILOT_READING" 2>/dev/null); then
     pool Copilot "month $left%$(running copilot) ($(ago "$at"))" "$((left > 0))" true "$(delegate copilot)"
   else
     pool Copilot "unknown (no reading within the hour)" "" true ""
@@ -87,12 +88,9 @@ copilot() {
 # reads the usage page writes the row. "NAME<TAB>TEXT<TAB>ROOM" for each that has not ended.
 duet() {
   local out name text room
-  if ! out=$(python3 -I "$here/duet_credit.py" "$FLEET_STATE/duet-credit.tsv" "$now" "$OLD_S" 2>/dev/null); then
-    pool Duet "unknown (no reading)" "" true ""
-    return
-  fi
+  out=$(python3 -I "$here/duet_credit.py" "$FLEET_STATE/duet-credit.tsv" "$now" "$OLD_S" 2>/dev/null) || out=$'Duet\tunknown (its reader failed)\t'
   while IFS=$'\t' read -r name text room; do
-    [[ -z $name ]] || pool "Duet $name" "$text" "$room" true "a request in the Google Doc \"Duet requests ($name)\""
+    [[ -z $name ]] || pool "$name" "$text" "$room" true "a request in the Google Doc \"Duet requests (${name#Duet })\""
   done <<<"$out"
 }
 
@@ -101,6 +99,7 @@ ldqis() {
   local state at out reset ended
   if ! read -r state at reset < <(jq -er '"\(.state) \(.observed_at | floor) \(.resets_at // 0)"' "$FLEET_STATE/api-credit.json" 2>/dev/null); then
     pool LDQIS "unknown (no reading)" "" true ""
+  elif ((at > now + FUTURE_S)); then pool LDQIS "unknown (read in the future)" "" true ""
   elif [[ $state == empty ]] && ((reset > now)); then
     pool LDQIS "at its spend limit until $(date -u -d "@$reset" '+%b %-d')" "" true ""
   elif ((now - at > OLD_S)); then pool LDQIS "unknown ($(ago "$at"))" "" true ""
@@ -117,9 +116,11 @@ esac
 for dir in $FLEET_ACCOUNTS; do
   id=$(account_of "$dir") || { pool "$(basename "$dir")" "signed out" "" false ""; continue; }
   # headroom takes an account with no reading for one with full room; a worker may try it, a pick may not.
-  reading_of "$id" >/dev/null || { pool "$(account_label "$id")" "unknown (no reading)" "" false ""; continue; }
+  # (A Team seat has no weekly window, so one window is a reading.)
+  f=$(reading_of "$id") && at=$(jq -er 'select([.windows[]? | .used_percentage | numbers] | length > 0) | .observed_at // .written_at | floor' "$f" 2>/dev/null) ||
+    { pool "$(account_label "$id")" "unknown (no reading)" "" false ""; continue; }
   read -r five seven <<<"$(headroom "$id" "$now")"
-  pool "$(account_label "$id")" "5h $five%, week $seven%" "$(id_has_room "$id" "$now" && echo 1)" false "fleet brief NAME FILE, then fleet/launch.sh NAME"
+  pool "$(account_label "$id")" "5h $five%, week $seven% ($(ago "$at"))" "$(id_has_room "$id" "$now" && echo 1)" false "fleet brief NAME FILE, then fleet/launch.sh NAME"
 done
 
 if ((json)); then

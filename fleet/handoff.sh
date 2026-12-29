@@ -193,7 +193,7 @@ capacity_json() {
       note: (if .answers.state == "ok" then "answers a request"
         elif .answers.state == "empty" then "empty" + (if .answers.resets_at then " until \(.answers.resets_at | todate | .[0:10])" else "" end)
         else "unknown: the Console Billing page shows it" end)}
-    elif .source == "duet" then {label: "Duet credit (\(.name))", five_hour_room: null, weekly_room: null, note: .text}
+    elif .source == "duet" then {label: "\(.name) credit", five_hour_room: null, weekly_room: null, note: .text}
     else {label: (.label // .source // "?"), five_hour_room: null, weekly_room: null} end
     | with_entries(select(.value != null and .value != "")) | .label //= "?" | .five_hour_room //= null | .weekly_room //= null]'
 }

@@ -147,28 +147,49 @@ copilot() {
 
 # Whether the API credit answers: one token of the small model on FLEET_HEADLESS_PROFILE,
 # the only reading there is (#648: under $0.001; "credit balance is too low" with none
-# left). Asked at most once an hour; ok or empty is kept in api-credit.json, where `fleet
-# route` reads it, and any other answer (no network, an overload) is unknown and not kept.
+# left). Asked at most once an hour, whatever the answer and however many runs there are
+# (ant itself tries an overloaded API twice more). ok or empty is kept in api-credit.json,
+# where `fleet route` reads it; any other answer (no network, an overload) is unknown, and
+# only that it was asked, and why it failed, is kept (api-credit.asked).
 CREDIT=$FLEET_STATE/api-credit.json
-credit_probe() {
-  local -a unsets=()
-  local e rc=0 state until=null
-  if jq -e --argjson now "$now" '.observed_at > $now - 3600 and (.state | IN("ok", "empty"))' "$CREDIT" >/dev/null 2>&1; then
-    cat "$CREDIT"; return
-  fi
-  command -v "${FLEET_ANT:-ant}" >/dev/null 2>&1 || { jq -cn '{unknown: "ant not found"}'; return; }
+credit_probe() (
+  asked=${CREDIT%.json}.asked
+  # A kept answer that still stands: of the last hour, not from the future, its reset ahead.
+  # shellcheck disable=SC2016 # jq's own $now
+  hour='def hour: type == "number" and . > $now - 3600 and . <= $now + 300;'
+  kept() {
+    jq -ce --argjson now "$now" "$hour"' select((.observed_at | hour) and (.state | IN("ok", "empty")) and (.resets_at == null or .resets_at > $now))' "$CREDIT" 2>/dev/null
+  }
+  keep() { printf '%s\n' "$2" >"$1.$BASHPID" && mv -f -- "$1.$BASHPID" "$1"; } # FILE JSON
+  unknown_for() { # WHY, on one line with no token in it; kept with the time
+    jq -cn --arg w "$(first_err <<<"$1")" '{unknown: (if $w == "" then "ant failed" else $w end)}'
+  }
+  kept && exit
+  command -v "${FLEET_ANT:-ant}" >/dev/null 2>&1 || { unknown_for "ant not found"; exit; }
+  exec 9>"${CREDIT%.json}.lock" && flock -w "$secs" 9 || { unknown_for "another run is asking"; exit; }
+  kept && exit
+  jq -ce --argjson now "$now" "$hour"' select(.asked_at | hour) | {unknown}' "$asked" 2>/dev/null && exit
+  ask() { jq -c --argjson at "$now" '. + {asked_at: $at}' <<<"$1"; }
+  keep "$asked" "$(ask "$(unknown_for "the last request was cut off")")"
+  unsets=() rc=0 until=null
   credential_unsets unsets
   e=$(timeout $((secs > 3 ? secs - 2 : 1)) env "${unsets[@]}" "${FLEET_ANT:-ant}" --profile "$FLEET_HEADLESS_PROFILE" messages create \
-    --model claude-haiku-5-5 --max-tokens 1 --message '{role: user, content: hi}' 2>&1 </dev/null) || rc=$? # its reason is on stdout
+    --model claude-haiku-5-5 --max-tokens 1 --message '{role: user, content: hi}' 2>&1 </dev/null 9>&-) || rc=$? # its reason is on stdout
   if ((rc == 0)); then state=ok
-  elif ((rc == 124)); then jq -cn '{unknown: "no answer in time"}'; return
   elif [[ ${e,,} == *"credit balance is too low"* ]]; then state=empty
   elif [[ $e =~ $CREDIT_RE ]]; then state=empty until=$(credit_reset "$e" "$now") until=${until%% *}
-  else jq -cn --arg w "$(grep -m1 '"message"' <<<"$e" | sed -E 's/^.*"message": *"([^"]*)".*/\1/' | grep . || echo "$e")" '{unknown: (if $w == "" then "ant failed" else $w end)}'; return; fi
+  else
+    if ((rc == 124)); then why="no answer in time"
+    else why=$(grep -m1 '"message"' <<<"$e" | sed -E 's/^.*"message": *"([^"]*)".*/\1/' | grep .) || why=$e; fi
+    e=$(unknown_for "$why")
+    keep "$asked" "$(ask "$e")"
+    printf '%s\n' "$e"
+    exit
+  fi
   e=$(jq -cn --arg s "$state" --argjson at "$now" --argjson u "$until" '{state: $s, observed_at: $at, resets_at: $u}')
-  printf '%s\n' "$e" >"$CREDIT.$$" && mv -f -- "$CREDIT.$$" "$CREDIT"
+  keep "$CREDIT" "$e" && rm -f -- "${asked:?}"
   printf '%s\n' "$e"
-}
+)
 # The credit's answer beside what the Admin API says of the spend.
 api() {
   local p
@@ -375,7 +396,7 @@ elif .source == "claude" then
   "\(if .best then "*" else " " end) \(.dir): \(.label), five-hour room \(.five_hour_room)%, weekly room \(.weekly_room)%\(if .workers_prefer then " (workers prefer)" else "" end)\(if .heph_prefers then " (Heph prefers)" else "" end)"
 elif .source == "reading" then
   "  \(.account): \(.label), \(.windows | to_entries | map("\(.key) room \(.value)%") | join(", "))"
-elif .source == "duet" then "  Duet \(.name): \(.text)"
+elif .source == "duet" then "  \(.name): \(.text)"
 elif .source == "copilot" and .unknown then "  copilot: unknown: \(.unknown)"
 elif .source == "copilot" then
   "  copilot (\(.user)): "
