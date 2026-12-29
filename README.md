@@ -1304,8 +1304,8 @@ beat file with no session file, and leftover temp files, go when their own
 modification time is more than a day old.
 
 To read the sessions the overlay starts no process and asks WSL for nothing: it
-watches the folder and re-reads it every 5 seconds. A file it cannot read is skipped and logged
-once to the [log](#logs), and the rest of the fleet still shows.
+watches the folder and looks at it every 5 seconds, opening only the files that changed. A file it
+cannot read is skipped and logged once to the [log](#logs), and the rest of the fleet still shows.
 
 ### Ping
 
@@ -1766,7 +1766,7 @@ publishes whenever a render carries a new reading. `refreshInterval: 30` also
 re-runs it every 30 seconds, idle or not. The usage reading ignores those
 re-runs, since each repeats the session's last API response, but each writes
 the session's heartbeat for the fleet strip, at most once per 10 seconds. The
-overlay re-reads the files every 5 seconds (the phone wall's server too), and
+overlay looks for changed files every 5 seconds (the phone wall's server too), and
 the countdown ticks every 15 seconds off `resets_at`, so it stays right even
 when nothing is publishing.
 

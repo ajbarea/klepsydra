@@ -68,7 +68,8 @@ pub type Clips = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
 /// The whole of a session's latest message, by session id, when its card cuts it.
 pub type Messages = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
-/// Every usage reading, as `read_usage` gives the gauge (`usage::read`).
+/// Every usage reading, as `read_usage` gives the gauge (the app's one
+/// `usage::Reader`).
 pub type Usage = Arc<dyn Fn() -> Vec<Value> + Send + Sync>;
 
 /// `resolve` held to the paths in `known`, the bundle's own (with or
