@@ -1650,6 +1650,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
         for cmd in list(dict.fromkeys(x for x in [y for y in strs if re.search(r"\s", y.strip()) and len(y) < 400] + lists if x.strip()))[:200]:
             analyze(cmd, ctx, depth + 1, bases, env, real=True)
     lits = [re.sub(r"^[+<>|]+\s*", "", x) for y in strs if not re.search(r"\s", y) for x in re.split(r"(?<!\\)\\n", y) if x]  # (each line of "a\nb\n")
+    lits = [x for x in lits if x or {y[:6] for y in langs} != {"python"}]  # (python's "|" or ">" on its own is text; perl's ">" opens a file to write)
     # A writer started with its argv built elsewhere (a = ["rm", "-rf", X]; run(a)):
     # any string naming a protected path, or a folder holding one, is its target.
     spawned = procs and any(base(x) in SPAWN_WRITERS for x in lits)
@@ -2208,6 +2209,13 @@ def tmux_resolve(word):
     return hits[0] if len(hits) == 1 else None
 
 
+def t_assigned(words, pi, real):
+    """Whether the t at PI of WORDS, text read as a command only in case, is another language's
+    variable (t = p.read_text()): tmux has no command named =, and runs none of a line that
+    holds one it does not know."""
+    return not real and words[pi + 1 : pi + 2] == ["="] and not any(w.endswith(";") for w in words[pi + 2 :])
+
+
 def check_tmux(seg, pi, ctx, real=True):
     """The tmux commands of SEG. REAL: something runs it (see analyze). fleet/lib.sh's t is
     tmux on the fleet's server only where the command read that file, or nothing else
@@ -2217,7 +2225,7 @@ def check_tmux(seg, pi, ctx, real=True):
     # fleet/lib.sh's t is tmux on the fleet's server; a program named by an
     # expansion ($(echo tmux), $T) may be tmux.
     if pi < len(words) and (
-        (words[pi] == "t" and (ctx.sources or (real and "t" not in ctx.functions))) or pi in seg.subst_words or "$" in words[pi]
+        (words[pi] == "t" and (ctx.sources or (real and "t" not in ctx.functions)) and not t_assigned(words, pi, real)) or pi in seg.subst_words or "$" in words[pi]
     ):
         starts.append(pi)
     for j in starts:
