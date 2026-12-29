@@ -12192,7 +12192,8 @@ def queue_file_renders_as_text_and_copies(wall):
     def edge_luma(img_bytes):
         width, _, rows = png_rgb(img_bytes)
         row = rows[2]  # inside th top padding, clear of text glyphs
-        luma = lambda c: 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+        def luma(c):
+            return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
         return round(sum(luma(row[x]) for x in range(1, 5)) / 4, 1), round(sum(luma(row[width - 1 - x]) for x in range(1, 5)) / 4, 1)
     at_left = edge_luma(page.locator(f"{QF} .q-table").screenshot())
     page.evaluate("() => { const w = document.querySelector('#queue-file .q-table'); w.scrollLeft = w.scrollWidth; }")
