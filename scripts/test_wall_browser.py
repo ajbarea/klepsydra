@@ -10089,7 +10089,7 @@ def theme_file_that_never_answers(wall):
     the gauge (5 s), which would paint a theme that forgot to."""
     limit = THEME_WAIT_MS + 300
     cards = "document.querySelectorAll('#wall > .card').length"
-    look = "[document.documentElement.dataset.theme, document.querySelector('#wall .card .face').getAttribute('src'), document.getElementById('theme-note').textContent]"
+    look = "[document.documentElement.dataset.theme, document.querySelector('#wall .card .face')?.getAttribute('src'), document.getElementById('theme-note').textContent]"
 
     def within(page, read, wait=0):
         """The page's ms until `read`: `wait` ms, then 300 more in steps of 2, which leave the files still loading
@@ -10133,7 +10133,7 @@ def theme_file_that_never_answers(wall):
             wall.check(took is not None and note == "Loading the DiceBear theme…", f"a theme picked before the app's word whose file never answers: the wall paints within {limit} ms and says it is loading", [took, note])
             for r in held:
                 r.continue_()
-            worn = within(page, "document.documentElement.dataset.theme === 'dicebear' && !document.getElementById('theme-note').textContent")
+            worn = within(page, "document.documentElement.dataset.theme === 'dicebear' && document.querySelector('#wall .card .face')?.getAttribute('src')?.startsWith('fleet/faces/dicebear/') && !document.getElementById('theme-note').textContent")
             wall.check(worn is not None, "and wears it when the file comes", [worn, page.evaluate(look)])
         page.close()
     # The gauge strip.
