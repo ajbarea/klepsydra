@@ -82,10 +82,10 @@ export function wireTips(doc = document, win = doc.defaultView) {
     const how = cuts(p);
     return how === "lines" || (how === "end" && wide > 0);
   });
-  /** What `el`'s tip says: its own words, else its text while that is cut, or the first text cut in a button. */
+  /** What `el`'s tip says: its own words, else its text while that is cut, or the first text cut in a button that opens no card of its own. */
   function wordsOf(el) {
     if (el.dataset.tip) return el.dataset.tip;
-    const cut = [el, ...(el.matches(PRESSED) ? el.querySelectorAll("*") : [])].find(isCut);
+    const cut = [el, ...(el.matches(PRESSED) && el.dataset.ownCard === undefined ? el.querySelectorAll("*") : [])].find(isCut);
     return cut ? textOf(cut).textContent.trim() : "";
   }
   /** What at `node` may have a tip: what has words, else the text there that the page's style would cut. */

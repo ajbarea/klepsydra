@@ -9,11 +9,21 @@ import { resolveDensity } from "./density.js";
  * the letters. `still` is a finished session's row. At its usual size its
  * water keeps 24 px: Heer, Kong and Agrawala (CHI 2009) found small charts
  * read about as well down to there, and worse below. `base` is the strip's
- * line of text, down from the row's top.
+ * line of text, down from the row's top. `grow` is how far a row grows past
+ * its usual height to fill a window: a finished stream stays thin, and live
+ * ones take the rest.
+ *
+ * Compact is one line a stream (#1187): one height, never stretched. The names
+ * stand in a column of their own, `names` px with the faces, and the words in
+ * an empty part of the row; only a row with none that holds them has its
+ * strip, over what is left of its height: 8 px on a finished one.
  */
 export const SIZES = {
-  compact: { strip: 16, base: 12, orchestrator: [104, 52], river: [84, 44], still: [42, 30], headless: [48, 36] },
-  comfortable: { strip: 21, base: 15, orchestrator: [128, 78], river: [106, 68], still: [50, 38], headless: [60, 46] },
+  compact: { strip: 16, base: 12, names: 152, orchestrator: [56, 56], river: [40, 40], still: [24, 24], headless: [24, 24] },
+  comfortable: {
+    strip: 21, base: 15, orchestrator: [128, 78], river: [106, 68], still: [50, 38], headless: [60, 46],
+    grow: { orchestrator: 2.2, river: 2.6, still: 1.3, headless: 1.6 },
+  },
 };
 /** The hours along the top, and the gaps: under the pinned rows and after the last one. */
 const AXIS_H = 30;
@@ -49,13 +59,14 @@ export function axisLabels(ticks, width, now, wide) {
 const RISE_H = 5; // the flood's room with nobody queued: a past queue still shows as a ripple
 const LEVEL_H = 9; // and a level more for each agent queued now
 const LEVELS = 4;
+const LEAST_TARGET = 24; // px a pointer needs (WCAG 2.2, 2.5.8)
 /**
  * The lock row's height under a name strip of `strip` px: slim, and higher by a
  * level for each of the first few queued now. Where it takes a finger it is
  * `least` px and stays so, the flood drawn to fit: a phone on its side has no
  * room to spare.
  */
-export const gateSize = (strip, queued, least = 0) => least || strip + RISE_H + Math.min(LEVELS, queued) * LEVEL_H + CANAL.top;
+export const gateSize = (strip, queued, least = 0) => least || Math.max(LEAST_TARGET, strip + RISE_H + Math.min(LEVELS, queued) * LEVEL_H + CANAL.top);
 
 /**
  * The rows a day of `counts` takes at `density`, top to bottom: orchestrator
@@ -77,10 +88,8 @@ export function streamRows({ orch, open, ended, queued }, density, least = 0) {
   ];
 }
 
-/** How far a row grows past its usual height to fill a window: a finished stream stays thin, and live ones take the rest. */
-const GROW = { orchestrator: 2.2, river: 2.6, still: 1.3, headless: 1.6 };
-/** The most a `kind` of row grows to from `h`. */
-export const mostOf = (kind, h) => h * (GROW[kind] ?? 1.45);
+/** The most a `kind` of row grows to from `h` at `density`. */
+export const mostOf = (kind, h, density) => h * (SIZES[density].grow?.[kind] ?? 1);
 
 /**
  * Share `room` px among `rows` by one scale: a row with a `min` shrinks to it
@@ -119,17 +128,78 @@ export const streamsDensity = (choice, shown, room, counts, least = 0) =>
   resolveDensity(choice, shown, (extra) =>
     streamRows({ ...counts, open: counts.open + extra }, "comfortable", least).reduce((a, r) => a + (r.min ?? r.h), 0) <= room);
 
+/** Clear of a stream's water and marks on each side of a row's words, px. */
+const WORDS_PAD = 18;
+/** The least room, px, that holds a live stream's words beside its water when they are longer; with less they stand over it, in a strip. */
+export const LEAST_WORDS = 240;
+/** The least of a cut task that still reads, px. */
+const LEAST_TASK = 70;
+/**
+ * When a row has something drawn on it, as [[from, to]] in epoch seconds, left
+ * to right: its live spans, touching ones as one, and what it shipped outside
+ * them. Worked out once a day's data, so a view that moves only scales a few numbers.
+ */
+export function busyTimes(segs, ship) {
+  const out = [];
+  const spans = segs.filter((s) => s.state !== "ended").map((s) => [s.start, s.end]);
+  for (const [a, b] of [...spans, ...ship.filter((e) => e.kind !== "push").map((e) => [e.at, e.at])].sort((p, q) => p[0] - q[0])) {
+    const last = out.at(-1);
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  }
+  return out;
+}
+/** The empty parts of a row between `from` and `to`, [[from, to]] in px, given what is drawn on it: `busy`, by where each span starts. */
+export function emptyParts(busy, from, to) {
+  const out = [];
+  let x = from;
+  for (const [a, b] of busy) {
+    const end = Math.min(a - WORDS_PAD, to);
+    if (end > x) out.push([x, end]);
+    x = Math.max(x, b + WORDS_PAD);
+  }
+  if (to > x) out.push([x, to]);
+  return out;
+}
+/**
+ * Where a row's words stand among its empty `parts`: { x, wide, task }, or null
+ * with no room for them. `wide` px is all of them, `state` px how it is or
+ * ended alone. The first part that holds them whole, so they stand by the
+ * name, else the widest; cut there, the task goes before too little of it reads.
+ */
+export function lineSeat(parts, wide, state) {
+  const size = ([a, b]) => b - a;
+  const part = parts.find((p) => size(p) >= wide) ?? parts.reduce((m, p) => (m && size(m) >= size(p) ? m : p), null);
+  if (!part || size(part) < Math.min(state, wide)) return null;
+  const task = size(part) >= Math.min(wide, state + LEAST_TASK);
+  return { x: part[0], wide: task ? Math.min(wide, size(part)) : state, task };
+}
+
+const PR_NEWS = { pr_open: { word: "PR opened", tone: "quiet" }, pr_merge: { word: "PR merged", tone: "done" }, ci_red: { word: "CI red", tone: "red" } };
+/**
+ * How a finished session ended, from its last state before it (`last`), what
+ * it shipped and whether it ever `worked`: { word, tone }, and `at`, the time
+ * of a pull request's own news. Never more than the day log says. A turn
+ * reported done is idle there, and so is a session that got no prompt.
+ */
+export function endWord(last, ship, worked) {
+  if (last === "error") return { ...LOUD.error };
+  if (last === "waiting_you") return { word: "Ended on a question", tone: "quiet" };
+  const pr = ship.findLast((e) => PR_NEWS[e.kind]);
+  if (pr) return { ...PR_NEWS[pr.kind], at: pr.at };
+  return worked && (last === "idle" || last === "done") ? { word: "Done", tone: "done" } : { word: "Ended", tone: "quiet" };
+}
+
 /** A wait on the heavy lock longer than this speaks up. */
 export const LONG_QUEUE_S = 1800;
 const LOUD = { waiting_you: { word: "Asking you", tone: "needs" }, error: { word: "API error", tone: "error" } };
 const QUIET = { working: "Working", tool_wait: "Waiting on a tool", idle: "Idle", lock_wait: "Queued" };
 /**
- * What a stream says at the now edge after `age` s in `state`, or null: an ask,
- * an error or a long queue, always; its own state quietly where there is room
- * for it (`roomy`, the comfortable density) while it is live.
+ * What a live stream says of itself after `age` s in `state`, or null for one
+ * that is over: an ask, an error or a long queue loudly, its own state quietly.
  */
-export function edgeTag(state, age, roomy) {
+export function edgeTag(state, age) {
   if (LOUD[state]) return { ...LOUD[state] };
   if (state === "lock_wait" && age > LONG_QUEUE_S) return { word: "Queued", tone: "queued" };
-  return roomy && QUIET[state] ? { word: QUIET[state], tone: "quiet" } : null;
+  return QUIET[state] ? { word: QUIET[state], tone: "quiet" } : null;
 }
