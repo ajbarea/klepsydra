@@ -7745,10 +7745,11 @@ def stepped(page, read, step=20, most=6000):
     """Wait for `read` on a page whose clock is paused, moving that clock `step` ms at a time: a slow
     machine takes more real time here, and never more than `most` ms of the page's. The page's ms it took."""
     for gone in range(0, most + 1, step):
+        if gone:
+            page.clock.run_for(step)
+            page.wait_for_timeout(100)
         if page.evaluate(f"Boolean({read})"):
             return gone
-        page.clock.run_for(step)
-        page.wait_for_timeout(100)
     raise AssertionError(f"never came in {most} ms of the page's time: {read}")
 
 
@@ -10084,32 +10085,33 @@ def theme_file_that_never_answers(wall):
     from the app's saved choice and from ?theme=; the gauge strip draws in
     Kourai and turns too. A theme picked before the app names one, which
     then fails, still lets the wall paint. All in the page's own time, which a
-    busy PC cannot stretch, and short of the wall's next tick (TICK_MS), which
-    would paint a theme that forgot to."""
+    busy PC cannot stretch, and short of the next tick of the wall (15 s) and of
+    the gauge (5 s), which would paint a theme that forgot to."""
     limit = THEME_WAIT_MS + 300
     cards = "document.querySelectorAll('#wall > .card').length"
     look = "[document.documentElement.dataset.theme, document.querySelector('#wall .card .face').getAttribute('src'), document.getElementById('theme-note').textContent]"
 
-    def within(page, read, most):
-        """The page's ms until `read`, None when it never came."""
-        try:
-            return stepped(page, read, 100 if most == limit else 20, most)
-        except AssertionError:
-            return None
+    def within(page, read, wait=0):
+        """The page's ms until `read`: `wait` ms, then 300 more in steps of 2, which leave the files still loading
+        15 s of real time. None when it never came."""
+        for before, step, most in ((0, 100, wait), (wait, 2, 300)):
+            with contextlib.suppress(AssertionError):
+                return before + stepped(page, read, step, most)
+        return None
 
     fixture = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
     at = fixture.pop("at")
     stub = TAURI_STUB % json.dumps(shifted(fixture, int(time.time()) - at))
-    for how, path, scripts in (("app", "src/wall.html", (stub, "window.__savedTheme = 'professions';")), ("page", "src/wall.html?demo=8&theme=professions", ())):
+    for how, path, drawn_all, scripts in (("app", "src/wall.html", "> 0", (stub, "window.__savedTheme = 'professions';")), ("page", "src/wall.html?demo=8&theme=professions", "=== 8", ())):
         page, held = theme_held(wall, "professions", path, scripts=scripts)
         theme_asked(page, held)
-        took = within(page, f"{cards} > 0", limit)
+        took = within(page, f"{cards} {drawn_all}", THEME_WAIT_MS)
         got = page.evaluate(look) if took is not None else None
         wall.check(got and got[0] == "kourai" and got[1].startswith("fleet/faces/kourai/") and got[2] == "Loading the Professions theme…",
                    f"{how}: a theme file that never answers: the wall paints within {limit} ms, in Kourai, and says it is loading", [took, got])
         for r in held:
             r.continue_()
-        turned = within(page, "document.querySelector('#wall .card .face')?.getAttribute('src')?.startsWith('fleet/faces/professions/') && !document.getElementById('theme-note').textContent", 3000)
+        turned = within(page, "document.querySelector('#wall .card .face')?.getAttribute('src')?.startsWith('fleet/faces/professions/') && !document.getElementById('theme-note').textContent")
         got = page.evaluate(look)
         wall.check(turned is not None and got[0] == "professions" and got[2] == "", f"{how}: when the file comes, the theme takes over and the note goes", [turned, got])
         page.close()
@@ -10123,7 +10125,7 @@ def theme_file_that_never_answers(wall):
             page.clock.run_for(900)  # past the app's word
             for r in held:
                 r.abort()
-        took = within(page, f"{cards} > 0", limit)
+        took = within(page, f"{cards} > 0", THEME_WAIT_MS)
         note = page.evaluate("document.getElementById('theme-note').textContent")
         if fails:
             wall.check(took is not None and note == "Not switched: the DiceBear theme could not be loaded.", "a theme picked before the app's word that fails after it: the wall still paints, and says why", [took, note])
@@ -10131,18 +10133,18 @@ def theme_file_that_never_answers(wall):
             wall.check(took is not None and note == "Loading the DiceBear theme…", f"a theme picked before the app's word whose file never answers: the wall paints within {limit} ms and says it is loading", [took, note])
             for r in held:
                 r.continue_()
-            worn = within(page, "document.documentElement.dataset.theme === 'dicebear' && !document.getElementById('theme-note').textContent", 3000)
+            worn = within(page, "document.documentElement.dataset.theme === 'dicebear' && !document.getElementById('theme-note').textContent")
             wall.check(worn is not None, "and wears it when the file comes", [worn, page.evaluate(look)])
         page.close()
     # The gauge strip.
     page, held = theme_held(wall, "professions", "src/index.html?demo&theme=professions", size=(1200, 400))
     theme_asked(page, held)
-    took = within(page, "document.querySelector('#strip .face img[src]')", limit)
+    took = within(page, "document.querySelector('#strip .face img[src]')", THEME_WAIT_MS)
     first = page.evaluate("document.querySelector('#strip .face img')?.getAttribute('src')")
     wall.check(took is not None and first.startswith("fleet/faces/kourai/"), f"the strip draws within {limit} ms, in Kourai, while its theme's file never answers", [took, first])
     for r in held:
         r.continue_()
-    turned = within(page, "document.querySelector('#strip .face img')?.getAttribute('src')?.startsWith('fleet/faces/professions/')", 3000)
+    turned = within(page, "document.querySelector('#strip .face img')?.getAttribute('src')?.startsWith('fleet/faces/professions/')")
     wall.check(turned is not None, "and turns when the file comes", [turned, page.evaluate("document.querySelector('#strip .face img')?.getAttribute('src')")])
     page.close()
 
