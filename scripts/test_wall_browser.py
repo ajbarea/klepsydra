@@ -9356,6 +9356,16 @@ def new_session_fits(wall):
             wall.check(got == {"gap": 6, "left": True, "right": True, "foot": True, "side": False, "over": False, "cut": [], "small": False} and least >= 4.5,
                        f"{width} {scheme}: the list stands under the +, on screen, every word whole and readable, the + too", [got, least])
             page.close()
+    # Two long names that start alike stand whole: they wrap, clear of the room beside them.
+    long = {PERSONAL: "Acme Engineering Platform Reliability and Observability Team", RIT: "Acme-Incomprehensibilities-Counterrevolutionaries-Department"}
+    for width in (1920, 390):
+        page = ns_open(wall, width=width, height=900, agy=HELIUM, usage=[{**r, "label": long.get(r["account"], r["label"])} for r in readings()])
+        page.click("#new-session")
+        got = page.evaluate("""() => { const m = document.getElementById('new-menu').getBoundingClientRect();
+          return [...document.querySelectorAll('#new-menu [role=menuitem]')].slice(0, 2).map((e) => { const n = e.querySelector('.new-name'), r = document.createRange(); r.selectNodeContents(n);
+            const a = r.getBoundingClientRect(), b = e.querySelector('.new-room b').getBoundingClientRect(), on = e.querySelector('.new-on').getBoundingClientRect(); return [n.textContent, a.right <= b.left && a.right <= m.right && a.bottom <= on.top + 1]; }); }""")
+        wall.check(got == [[f"Claude on {v}", True] for v in long.values()], f"{width}: a long account name wraps, whole and clear of its room", got)
+        page.close()
     # A list taller than its window scrolls inside itself, and that scroll does not shut it.
     page = ns_open(wall, width=450, height=230, agy=HELIUM, engines=out)
     page.click("#new-session")

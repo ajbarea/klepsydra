@@ -49,10 +49,12 @@ export const FIX_STEPS = {
   copilot: { install: "npm install -g @github/copilot", signin: "copilot login" },
 };
 
-/** A short name for an account from its label: "RIT-CS-DQL" gives "RIT". */
+// A word in any script: it starts on a letter or a digit, and may hold marks and the joiners some scripts write inside one.
+const WORD = /[\p{L}\p{N}][\p{L}\p{M}\p{N}\u200c\u200d]*/u;
+/** A short name for an account, its label's first word: "RIT-CS-DQL" gives "RIT". "" for a label with none. */
 export function accountBadge(label) {
-  const first = String(label ?? "").split(/[^\p{L}\p{M}\p{N}]+/u).find(Boolean) ?? "";
-  return first.slice(0, 10);
+  const [word = ""] = WORD.exec(label ?? "") ?? [];
+  return [...word].slice(0, 10).join("");
 }
 
 /** Room left in a row, a whole percent. */
@@ -170,11 +172,12 @@ export function buildEntries({ rows = [], engines = null, enginesError = null, a
   // short form is the same, its folder before its first reading, and the meter's number where even that is shared.
   const multi = accounts.size > 1;
   const folders = new Map(signins.filter((r) => r.tool === "claude" && r.folder).map((r) => [r.account, r.folder]));
-  const numbers = numbersOf(new Map([...accounts].map(([id, label]) => [id, chipName("claude", label ?? folders.get(id))])));
-  const nameOf = (id, label) => {
+  const numbers = numbersOf(new Map([...accounts].map(([id, label]) => [id, chipName("claude", label?.trim() || folders.get(id))])));
+  const nameOf = (id, given) => {
     if (!multi) return "Claude";
+    const label = given?.trim();
     const short = accountBadge(label);
-    const shared = [...accounts.values()].some((l) => l && l !== label && accountBadge(l) === short);
+    const shared = [...accounts.values()].some((l) => l?.trim() && l.trim() !== label && accountBadge(l) === short);
     const on = label ? (shared || !short ? label : short) : folders.get(id);
     return `Claude${on ? ` on ${on}` : ""}${numbers.get(id) ?? ""}`;
   };
