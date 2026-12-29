@@ -11,7 +11,8 @@
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::Path;
-use std::time::SystemTime;
+
+use crate::bounded::Follow;
 
 /// The list's name in the data folder.
 pub const FILE: &str = "whatsnew.json";
@@ -201,13 +202,13 @@ pub fn phone_part(view: &Value) -> Value {
     })
 }
 
-/// Follows the two files, reading them again only when one's modified time
-/// changes, and what AJ has seen.
+/// Follows the two files, reading each again only when it changed
+/// (`bounded::Follow`), and what AJ has seen.
 pub struct Follower {
     app: Option<i64>,
     seen: Parts,
     mark: bool,
-    stamps: Option<[Option<SystemTime>; 2]>,
+    files: [Follow; 2],
     texts: [Option<String>; 2],
     view: Option<Value>,
 }
@@ -220,7 +221,7 @@ impl Follower {
             app,
             seen,
             mark,
-            stamps: None,
+            files: Default::default(),
             texts: [None, None],
             view: None,
         }
@@ -233,19 +234,18 @@ impl Follower {
     /// The view now, when it changed since it was last given; null once the
     /// list is gone or unreadable after a view was given.
     pub fn step(&mut self, dir: &Path) -> Option<Value> {
-        let paths = [dir.join(FILE), dir.join(INSTALLED)];
-        let stamps = [&paths[0], &paths[1]]
-            .map(|p| std::fs::symlink_metadata(p).and_then(|m| m.modified()).ok());
-        if self.stamps == Some(stamps) {
+        let mut changed = false;
+        for (i, name) in [FILE, INSTALLED].into_iter().enumerate() {
+            let Some(read) = self.files[i].look(&dir.join(name), MAX_BYTES) else {
+                continue;
+            };
+            let text = read.ok();
+            changed |= text != self.texts[i];
+            self.texts[i] = text;
+        }
+        if !changed {
             return None;
         }
-        let read = [&paths[0], &paths[1]].map(|p| crate::bounded::read_text(p, MAX_BYTES));
-        // One that could not be read this time is read again at the next look.
-        let settled = !read
-            .iter()
-            .any(|r| matches!(r, Err(crate::bounded::Refused::Unreadable(_))));
-        self.stamps = settled.then_some(stamps);
-        self.texts = read.map(Result::ok);
         self.again()
     }
 
@@ -281,6 +281,7 @@ impl Follower {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::SystemTime;
 
     fn list() -> String {
         json!({
@@ -514,5 +515,20 @@ mod tests {
         assert_eq!(part["held"], json!({"app": 60, "fleet": 60}));
         assert!(part.get("changes").is_none());
         assert!(phone_part(&Value::Null).is_null());
+    }
+
+    #[test]
+    fn unchanged_lists_are_not_opened_again() {
+        let dir = crate::scan::tests::Scratch::new("whatsnew-reads");
+        dir.write(FILE, &list());
+        dir.write(INSTALLED, &installed(20));
+        let mut f = Follower::new(Some(60), at(20, 20), true);
+        let reads = |f: &Follower| [f.files[0].reads(), f.files[1].reads()];
+        assert!(f.step(&dir.0).is_some());
+        assert_eq!((f.step(&dir.0), reads(&f)), (None, [1, 1]));
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        dir.write(INSTALLED, &installed(60));
+        assert!(f.step(&dir.0).is_some());
+        assert_eq!(reads(&f), [1, 2], "the one that changed, alone");
     }
 }

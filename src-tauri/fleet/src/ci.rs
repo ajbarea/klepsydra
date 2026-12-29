@@ -5,7 +5,8 @@
 
 use serde_json::{json, Map, Value};
 use std::path::Path;
-use std::time::SystemTime;
+
+use crate::bounded::Follow;
 
 /// The file's name in the data folder.
 pub const FILE: &str = "ci.json";
@@ -259,13 +260,12 @@ pub fn open_list(view: &Value, repo: &str, list: &str) -> Option<String> {
 
 /// Follows a report file in the data folder that carries an `observed_at`
 /// (`ci.json` by default, `fleet-health.json` for the fleet's health),
-/// reading it again only when its modified time changes; in between, only its
-/// staleness is worked out again.
+/// reading it again only when it changed (`bounded::Follow`); in between, only
+/// its staleness is worked out again.
 pub struct Follower {
     file: &'static str,
     make: fn(&str, i64) -> Option<Value>,
-    seen: Option<SystemTime>,
-    read_once: bool,
+    follow: Follow,
     view: Option<Value>,
 }
 
@@ -281,8 +281,7 @@ impl Follower {
         Follower {
             file,
             make,
-            seen: None,
-            read_once: false,
+            follow: Follow::default(),
             view: None,
         }
     }
@@ -290,11 +289,7 @@ impl Follower {
     /// The view when the file or its staleness changed since the last step;
     /// null once the file is gone or unreadable after a view was sent.
     pub fn step(&mut self, dir: &Path, now: i64) -> Option<Value> {
-        let path = dir.join(self.file);
-        let modified = std::fs::symlink_metadata(&path)
-            .and_then(|m| m.modified())
-            .ok();
-        if self.read_once && modified == self.seen {
+        let Some(read) = self.follow.look(&dir.join(self.file), MAX_BYTES) else {
             let view = self.view.as_mut()?;
             let observed = view["observed_at"].as_i64().unwrap_or(now);
             let age_s = now.saturating_sub(observed).max(0);
@@ -313,19 +308,13 @@ impl Follower {
                 view["age_minutes"] = Value::from(age_minutes);
             }
             return Some(view.clone());
-        }
-        let first = !self.read_once;
-        self.read_once = true;
-        self.seen = modified;
-        let view = crate::bounded::read_text(&path, MAX_BYTES)
-            .ok()
-            .and_then(|raw| (self.make)(&raw, now));
-        let changed = view != self.view;
-        self.view = view.clone();
+        };
+        let view = read.ok().and_then(|raw| (self.make)(&raw, now));
         // Nothing to say before anything was ever shown.
-        if !changed || (first && view.is_none()) {
+        if view == self.view {
             return None;
         }
+        self.view.clone_from(&view);
         Some(view.unwrap_or(Value::Null))
     }
 }
@@ -333,6 +322,7 @@ impl Follower {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::SystemTime;
 
     fn flow_of(n: u64) -> Value {
         json!({"issues_opened": n, "issues_closed": 1, "prs_opened": 2, "prs_merged": 3, "prs_closed": 0})
@@ -692,5 +682,31 @@ mod tests {
             "the file gone clears the view"
         );
         let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn an_unchanged_report_is_not_opened_again() {
+        let dir = crate::scan::tests::Scratch::new("ci-reads");
+        dir.write(FILE, &sample().to_string());
+        let mut f = Follower::default();
+        assert!(f.step(&dir.0, 1000).is_some());
+        assert_eq!(f.step(&dir.0, 1000 + STALE_S + 1).unwrap()["stale"], true);
+        assert_eq!(f.follow.reads(), 1, "its age is worked out without a read");
+        // Rewritten with the same length and write time: its stamp tells.
+        let path = dir.0.join(FILE);
+        let t = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let other = sample().to_string().replace("pharos", "pharoz");
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        dir.write("ci.tmp", &other);
+        let w = std::fs::File::options()
+            .write(true)
+            .open(dir.0.join("ci.tmp"));
+        w.unwrap().set_modified(t).unwrap();
+        std::fs::rename(dir.0.join("ci.tmp"), &path).unwrap();
+        let v = f.step(&dir.0, 1000).unwrap();
+        assert_eq!(
+            (&v["red"][0]["repo"], f.follow.reads()),
+            (&json!("pharoz"), 2)
+        );
     }
 }
