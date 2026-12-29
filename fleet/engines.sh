@@ -10,7 +10,7 @@
 #   eng_can MODE     print|interactive: whether the engine has that lane
 #   eng_argv MODE MODEL KIND SETTINGS PROMPT   fill ENG_ARGV (the locked command)
 #   eng_settings KIND DIR OUT                  write the engine's locked settings
-#   eng_classify RC STDOUT STDERR   ok|limit|auth|empty|error for a finished print run
+#   eng_classify RC STDOUT STDERR   ok|denied|limit|auth|empty|error for a finished print run
 #   eng_state SCREEN [PROMPT]       busy|idle|limit|auth|trust|unknown for an interactive pane
 #   eng_answer SCREEN [PROMPT]      the reply under the echo of PROMPT (the last echo without one);
 #                                   no echo of PROMPT on screen gives nothing, never another turn's
@@ -41,15 +41,44 @@ eng_bin() {
 }
 eng_has() { command -v "$(eng_bin "$1")" >/dev/null 2>&1; }
 
-# One model per engine until a kind earns another; --model overrides.
+# One model per engine until a kind earns another; --model overrides. agy's is
+# the measured model, ENG_AGY_MODEL, while agy still lists it; agy retires ids
+# (every call then fails), so a retired one falls to eng_pick_model over agy's
+# live list. FLEET_AGY_MODEL overrides both (a shell's: the doctor timer does not see it).
+ENG_AGY_MODEL=gemini-4-hydrogen-high
 eng_model() { # ENGINE KIND
   case $1 in
-    agy) printf 'gemini-3.8-flash-high' ;;
+    agy)
+      if [[ -n ${FLEET_AGY_MODEL-} ]]; then printf '%s' "$FLEET_AGY_MODEL"; return; fi
+      eng_pick_model agy "$(eng_models agy 2>/dev/null)"
+      ;;
     copilot) printf 'auto' ;;
   esac
 }
 
-# Available model IDs for ENGINE, one per line, sorted.
+# The model out of LIST (one id a line): ENG_AGY_MODEL when listed or when no
+# list was read, else the Gemini -high with the highest version number (within
+# one version, the last by name), else a Gemini -high with no version in its id
+# (gemini-helium-high, Google's naming from 12-18; the last by name), else
+# ENG_AGY_MODEL. Never a non-Gemini id: those spend another pool. `fleet doctor`
+# warns whenever ENG_AGY_MODEL is gone.
+# -xhigh is never a -high match (the hyphen is part of the pattern).
+eng_pick_model() { # ENGINE LIST
+  local list=$2 pick=""
+  case $1 in
+    agy)
+      if [[ -n $list ]] && ! grep -qxF -- "$ENG_AGY_MODEL" <<<"$list"; then
+        pick=$(grep -E '^gemini-[0-9][0-9.]*-(.*-)?high$' <<<"$list" | awk -F- '{ print $2 "\t" $0 }' |
+          LC_ALL=C sort -t $'\t' -k1,1V -k2,2 | tail -n 1 | cut -f2)
+        [[ -n $pick ]] ||
+          pick=$(grep -E '^gemini-[a-z][a-z0-9.]*-(.*-)?high$' <<<"$list" | LC_ALL=C sort | tail -n 1)
+      fi
+      printf '%s' "${pick:-$ENG_AGY_MODEL}"
+      ;;
+    copilot) printf 'auto' ;;
+  esac
+}
+
 eng_models() { # ENGINE: the model ids ENGINE offers now, sorted, one a line
   eng_models_raw "$1" | grep -v '^[[:space:]]*$' | LC_ALL=C sort -u
   (( PIPESTATUS[0] == 0 ))
@@ -71,7 +100,7 @@ eng_models_raw() { # ENGINE
     agy)
       # Whole, or not at all: a listing cut short by an error would read as models gone.
       local out
-      out=$(timeout "${FLEET_MODELS_TIMEOUT:-10}" "$(eng_bin agy)" models 2>/dev/null) || return 1
+      out=$(timeout "${FLEET_MODELS_TIMEOUT:-10}" "$(eng_bin agy)" models </dev/null 2>/dev/null) || return 1
       awk -F'\t' 'NF >= 2 && $1 ~ /^[A-Za-z0-9][A-Za-z0-9._-]*$/ { print $1 }' <<<"$out"
       ;;
     copilot)
@@ -119,7 +148,7 @@ eng_argv() { # ENGINE MODE MODEL KIND SETTINGS PROMPT
   bin=$(eng_bin "$1") || return 1
   case $1:$2 in
     agy:print) ENG_ARGV=("$bin" -p "$6" --model "$3" --settings "$5" --sandbox) ;;
-    agy:interactive) ENG_ARGV=("$bin" --model "$3" --settings "$5" --sandbox) ;;
+    agy:interactive) ENG_ARGV=("$bin" --model "$3" --settings "$5" --sandbox --remote-control) ;; # on the phone too, as Claude's panes are (#448)
     copilot:print)
       # Deny beats allow, even with every tool allowed: --allow-all-tools only
       # lets a headless run start, the tool list and the denies do the locking.
@@ -140,7 +169,7 @@ eng_classify() { # RC STDOUT STDERR: a failure is read with its stderr; an exit 
   elif (( ${#out} < 200 )); then both=$out; fi
   # A headless engine that auto-denied a tool it could not prompt for: not the
   # engine's fault, so the caller may try the next one. agy exits 0 with nothing
-  # on stdout then (#358), so an empty answer counts as much as a failure.
+  # on stdout then, so an empty answer counts as much as a failure.
   if [[ $rc != 0 || -z ${out//[[:space:]]/} ]] && grep -Eqi -- "$ENG_DENIED_RE" <<<"$err"; then
     echo denied; return
   fi
@@ -154,10 +183,13 @@ eng_classify() { # RC STDOUT STDERR: a failure is read with its stderr; an exit 
 
 # An interactive pane's state from its screen. agy: the input box sits between
 # two rules and the footer under it reads "esc to cancel" while a turn runs and
-# "? for shortcuts" when idle. Copilot: the footer reads "Working ctrl+c
+# "? for shortcuts" when idle; with a status line (agy 1.5.12+, klepsydra's
+# "... · ctx N% · ..."), that line is the footer instead, and a turn runs while
+# a spinner line (Braille) or a "● [hh:mm:ss] ... running" task line shows
+# (agy_spinning). Copilot: the footer reads "Working ctrl+c
 # interrupt" while a turn runs and "open sidebar ... Manual Approval" when idle,
 # and a folder not yet trusted shows a dialog (state trust; eng_trust_key answers).
-eng_state() { # ENGINE SCREEN [PROMPT: the text last sent]
+eng_state() { # ENGINE SCREEN (plain text, no escapes) [PROMPT: the text last sent]
   local engine=$1 screen=$2 foot recent
   recent=$(grep -v '^[[:space:]]*$' <<<"$screen" | tail -12)
   foot=$(grep -v '^[[:space:]]*$' <<<"$screen" | tail -1)
@@ -166,6 +198,8 @@ eng_state() { # ENGINE SCREEN [PROMPT: the text last sent]
   local footer=unknown
   if [[ $engine == agy && $foot == *"esc to cancel"* ]]; then footer=busy
   elif [[ $engine == agy && $foot == *"? for shortcuts"* ]]; then footer=idle
+  elif [[ $engine == agy && $foot == *" · ctx "[0-9]*"% · "* ]]; then
+    if agy_spinning "$recent"; then footer=busy; else footer=idle; fi
   elif [[ $engine == copilot && $foot == *"ctrl+c interrupt"* ]]; then footer=busy
   elif [[ $engine == copilot && ( $foot == *"open sidebar"* || $foot == *"Manual Approval"* ) ]]; then footer=idle; fi
   # A running turn is busy whatever the screen says. A quota or login message is the
@@ -179,6 +213,18 @@ eng_state() { # ENGINE SCREEN [PROMPT: the text last sent]
     if grep -Eqi -- "$ENG_AUTH_RE" <<<"$reply"; then echo auth; return; fi
   fi
   echo "$footer"
+}
+
+# Whether agy's recent lines show a turn at work: a spinner line (its first
+# character Braille, U+2800 to U+28FF) or a background task still running.
+agy_spinning() { # LINES
+  local LC_ALL=C line lead
+  while IFS= read -r line; do
+    lead=${line#"${line%%[![:space:]]*}"}
+    case ${lead:0:2} in $'\xe2\xa0' | $'\xe2\xa1' | $'\xe2\xa2' | $'\xe2\xa3') return 0 ;; esac
+    [[ $lead =~ ^$'\xe2\x97\x8f'\ \[[0-9]{2}:[0-9]{2}:[0-9]{2}\]\ .*\ running$ ]] && return 0
+  done <<<"$1"
+  return 1
 }
 
 # The key that answers a "trust this folder" dialog (Copilot's first option is Yes).

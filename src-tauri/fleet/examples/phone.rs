@@ -6,18 +6,20 @@
 //! Port 0, the default, picks a free one. Prints the bound address, and logs
 //! to stderr at `KLEPSYDRA_LOG`'s level (info by default). With
 //! `KLEPSYDRA_DIR` set, reply clips come from its `replies/`, the usage
-//! gauges from its `accounts/`, the character theme from its `prefs.json`
-//! and the CI watch from its `ci.json`, read again each time they change, as
-//! the app reads them.
+//! gauges from its `accounts/`, the character theme, palette and density from its `prefs.json`,
+//! the CI watch from its `ci.json`, fleet health from its `fleet-health.json`, what's new from its `whatsnew.json` and
+//! `installed.json` (as an app that holds main as of `KLEPSYDRA_BUILT_AT`) and the Timeline from its `day.json` (the app's
+//! day view, served as is), read again each time they change, as the app
+//! reads them.
 
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use klepsydra_fleet::phone::{asset_type, Assets, Clips, Server, Usage};
-use klepsydra_fleet::theme;
+use klepsydra_fleet::phone::{asset_type, Assets, Clips, Messages, Server, Usage};
 use klepsydra_fleet::watch::unix_now;
+use klepsydra_fleet::{palette, theme};
 use serde_json::Value;
 
 /// The snapshot's times, as the wall's ?demo shifts them (feed.js TIMES).
@@ -83,18 +85,49 @@ fn main() {
         Some(dir) => Arc::new(move |id: &str| klepsydra_fleet::reply::read(&dir, id)),
         None => Arc::new(|_| None),
     };
+    let messages: Messages = match dir.clone() {
+        Some(dir) => Arc::new(move |id: &str| klepsydra_fleet::reply::message(&dir, id)),
+        None => Arc::new(|_| None),
+    };
     let prefs = dir.as_ref().map(|d| d.join("prefs.json"));
+    let day = dir.as_ref().map(|d| d.join("day.json"));
     let ci_dir = dir.clone();
     let mut ci = klepsydra_fleet::ci::Follower::default();
+    let mut health = klepsydra_fleet::ci::Follower::of(
+        klepsydra_fleet::health::FILE,
+        klepsydra_fleet::health::view,
+    );
+    let mut whatsnew = {
+        use klepsydra_fleet::whatsnew::{Follower, Parts};
+        let saved: Value = prefs
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+        let built = std::env::var("KLEPSYDRA_BUILT_AT").ok();
+        Follower::new(
+            built.and_then(|t| t.parse().ok()),
+            Parts::of(&saved["whatsnew_seen"]),
+            saved["whatsnew_mark"] != false,
+        )
+    };
     let usage: Option<Usage> = dir.map(|dir| {
-        let read: Usage = Arc::new(move || klepsydra_fleet::usage::read([&dir]));
+        let read: Usage = Arc::new(move || {
+            let mut readings = klepsydra_fleet::usage::read([&dir]);
+            let saved = klepsydra_fleet::prefs::read_at(&dir.join("prefs.json"));
+            klepsydra_fleet::hidden::mark(
+                &mut readings,
+                &klepsydra_fleet::hidden::of(saved.as_ref()),
+            );
+            readings
+        });
         read
     });
     let addr = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
-    let server = match Server::spawn(addr, assets, clips, usage) {
+    let server = match Server::spawn(addr, assets, clips, messages, usage) {
         Ok(s) => s,
         Err(e) => {
-            log::error!("no phone wall on {addr}: {e}");
+            log::error!(event = "klepsydra.phone.not_started"; "no phone wall on {addr}: {e}");
             return;
         }
     };
@@ -102,6 +135,7 @@ fn main() {
     let snapshot = PathBuf::from(snapshot);
     let mut seen: Option<SystemTime> = None;
     let mut theme_seen: Option<SystemTime> = None;
+    let mut day_seen: Option<SystemTime> = None;
     loop {
         if let Some(prefs) = &prefs {
             let changed = std::fs::metadata(prefs).and_then(|m| m.modified()).ok();
@@ -110,11 +144,35 @@ fn main() {
                 let saved = std::fs::read_to_string(prefs)
                     .ok()
                     .and_then(|t| serde_json::from_str::<Value>(&t).ok());
-                server.set_theme(theme::of(saved.as_ref().and_then(Value::as_object)));
+                let saved = saved.as_ref().and_then(Value::as_object);
+                server.set_theme(theme::of(saved));
+                server.set_palette(Value::from(palette::of(saved)));
+                let density = saved.and_then(|p| p.get("wall_density")?.as_str());
+                server.set_density(density.unwrap_or("auto"));
+                let motion = saved.and_then(|p| p.get("character_motion")?.as_bool());
+                server.set_motion(motion.unwrap_or(true));
+            }
+        }
+        if let Some(day) = &day {
+            let changed = std::fs::metadata(day).and_then(|m| m.modified()).ok();
+            if changed != day_seen {
+                day_seen = changed;
+                let view = std::fs::read_to_string(day)
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<Value>(&t).ok());
+                if let Some(view) = view {
+                    server.set_day(&view);
+                }
             }
         }
         if let Some(view) = ci_dir.as_ref().and_then(|d| ci.step(d, unix_now())) {
             server.set_ci(&view);
+        }
+        if let Some(view) = ci_dir.as_ref().and_then(|d| health.step(d, unix_now())) {
+            server.set_health(&view);
+        }
+        if let Some(view) = ci_dir.as_ref().and_then(|d| whatsnew.step(d)) {
+            server.set_whatsnew(&view);
         }
         let changed = std::fs::metadata(&snapshot).and_then(|m| m.modified()).ok();
         if changed != seen {

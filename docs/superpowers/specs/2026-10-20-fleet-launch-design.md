@@ -167,10 +167,24 @@ event. It loses its start time and touched list. The button's tooltip says so.
 | --- | --- | --- |
 | A tab per session (the 2026-10-19 live-check layout) | Starts a `wsl.exe` and opens interop channels per session (measured above). | `new` never calls `wt.exe` while a client is attached: bash test. |
 | Agent view (`claude --bg`) or a tmux dashboard (recon, ccmonitor, ccmgr) | Agent view runs sessions out of sight; the dashboards duplicate the wall. | None needed. |
-| A resident WSL daemon that takes launch requests | Always running for a once-a-minute action. | The guards test still forbids a spawn in every file but `launch.rs`. |
 | `destroy-unattached on` | Closing the tab would kill every session in it. | Bash test: a session survives losing its client. |
 | `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD` for claude-prefs | `~/claude-prefs/CLAUDE.md` is identical to the global one and would load twice. | Not applicable; settings only. |
 | Marking gone by pid alone | Another distro's live session would be marked gone. | Bash test: a file with another distro on this boot keeps its state. |
+
+### Reversed: a kept-alive helper for Jump (#717, 2026-12-04)
+
+The table above once rejected "a resident WSL daemon that takes launch
+requests" as always running for a once-a-minute action. Jump now has one,
+for a measured reason: across 872 Jumps from 10-29 to 12-04, 96 (11.0%) timed
+out at 15 s because starting a new `wsl.exe` session stalls under load while
+sessions already open keep answering (microsoft/WSL#40795, #42006). The
+helper is narrower than the rejected daemon: one `wsl.exe` per distro running
+the launcher's `serve`, started by the first Jump (never by a snapshot), ended
+once no listed session there has a tmux pane, reached only through the app's
+own pipes, and serving only `jump`. New, End and Interrupt still start a
+`wsl.exe` per click. The guard stands: `launch.rs` still starts every process
+through one `wsl_command`, and `helper.rs` speaks the protocol over the pipes
+it is handed.
 
 ## Testing
 

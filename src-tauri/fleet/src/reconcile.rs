@@ -126,11 +126,16 @@ fn transcript_files(root: &Path) -> Vec<(PathBuf, String)> {
 /// The transcripts under each of `roots`, counting the messages stamped on
 /// `day` (`YYYY-MM-DD`) in `tz`. A message is counted once per session, at
 /// its largest usage; a subagent's belong to the session its file sits under,
-/// unless a line names another.
+/// unless a line names another. A root that is the same folder as an earlier
+/// one (a second config folder's `projects` links to the first's) is read once.
 pub fn read_transcripts(roots: &[PathBuf], day: &str, tz: &TimeZone) -> Transcripts {
     let mut out = Transcripts::default();
     let mut messages: BTreeMap<(String, String), Tokens> = BTreeMap::new();
+    let mut seen = BTreeSet::new();
     for root in roots {
+        if !seen.insert(std::fs::canonicalize(root).unwrap_or_else(|_| root.clone())) {
+            continue;
+        }
         for (path, file_session) in transcript_files(root) {
             let Ok(file) = std::fs::File::open(&path) else {
                 continue;
@@ -492,6 +497,18 @@ mod tests {
     #[test]
     fn a_cut_off_line_is_skipped_and_counted() {
         assert_eq!(recorded().malformed, 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_root_linked_to_another_is_read_once() {
+        let s = Scratch::new("reconcile-linked-root");
+        let link = s.0.join("projects");
+        std::os::unix::fs::symlink(fixtures().join("projects"), &link).unwrap();
+        let t = read_transcripts(&[fixtures().join("projects"), link], DAY, &new_york());
+        let once = recorded();
+        assert_eq!((t.files, t.malformed), (once.files, once.malformed));
+        assert_eq!(t.sessions, once.sessions);
     }
 
     #[test]

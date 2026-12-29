@@ -1,4 +1,4 @@
-// The character themes (#135): each a data file under themes/, shaped like
+// The character themes: each a data file under themes/, shaped like
 // the others and keyed by the same keryx voice ids, so a switch changes how a
 // session looks (name, face, epithet, colour) and never which voice it is.
 // The app keeps the choice in prefs.json (theme_subscribe, set_theme); the
@@ -6,7 +6,7 @@
 // A page loads the default theme with itself and any other the first time it
 // is worn, so opening the wall fetches one theme file, as it fetched one cast.
 import kourai from "./themes/kourai.json" with { type: "json" };
-import { castCharacter, keeperBase, ownValue } from "./cast.js";
+import { ORCHESTRATOR_FACES, castCharacter, keeperBase, ownValue } from "./cast.js";
 
 /** Every theme's id and name, the default first (the fleet crate's theme.rs THEMES). */
 export const THEME_LABELS = { kourai: "Kourai", professions: "Professions", dicebear: "DiceBear" };
@@ -56,17 +56,24 @@ export function loadTheme(id) {
   return loading.get(key);
 }
 
-/** The empty wall's keeper (#83): the full portrait of the theme's keeper voice, or null. */
+/** The empty wall's keeper: the full portrait of the theme's keeper voice, or null. */
 export function keeperOf(theme) {
   const base = keeperBase(theme);
   return base && `${base}-full.webp`;
 }
 
+/** A keeper typed as a role, whoever fills it: "Heph (orchestrator)". */
+const ROLE = /\(orchestrator\)\s*$/i;
+
 /**
  * The Queue's keeper as `theme` names them: the character a recorded `voice`
  * is (the hook names the keeper itself only when none was typed); without
- * one, the name as typed, whatever it says.
+ * one, the name as typed, whatever it says. When the orchestrator keeps it
+ * (one of its two voices, or a typed name ending "(orchestrator)"), `holder`,
+ * the name of whoever holds the role now, stands in: the role passes between
+ * two faces, and the record keeps the one that set the file (#951).
  */
-export function keeperName(label, voice, theme) {
+export function keeperName(label, voice, theme, holder = null) {
+  if (holder && (ORCHESTRATOR_FACES.includes(voice) || ROLE.test(label ?? ""))) return `${holder} (orchestrator)`;
   return castCharacter(voice, theme)?.name ?? label;
 }

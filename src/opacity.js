@@ -1,4 +1,4 @@
-// The gauge's background opacity (#438): 0 to 100 in steps of 5, saved by
+// The gauge's background opacity: 0 to 100 in steps of 5, saved by
 // the app (prefs.json `gauge_opacity`, opacity_subscribe, set_gauge_opacity).
 // As the panel thins, the text takes stronger ink so it stays readable over
 // any desktop: first full ink for the faint words, then light ink with a
@@ -55,8 +55,8 @@ export const REDUCED_TRANSPARENCY = "(prefers-reduced-transparency: reduce), (fo
 /** Whether the system asks for a solid panel (REDUCED_TRANSPARENCY). */
 export const wantsSolid = (win = globalThis) => Boolean(win.matchMedia?.(REDUCED_TRANSPARENCY).matches);
 
-/** The page's colour scheme, as the gauge's CSS reads it. */
-export const schemeOf = (win = globalThis) => (win.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark");
+/** The page's colour scheme, as the gauge's CSS reads it: the palette's (palette.js wear). */
+export const schemeOf = (win = globalThis) => (win.document?.documentElement.dataset.scheme === "light" ? "light" : "dark");
 
 /**
  * Follow the saved opacity: the app's channel in Tauri; in a browser,

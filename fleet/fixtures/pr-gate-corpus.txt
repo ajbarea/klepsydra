@@ -1,0 +1,158 @@
+# One shell command a line (printf %b escapes). fleet/test_review_cap.sh runs each
+# in real bash with a stub gh and checks the PR gate agrees: a PR opened means a
+# create verdict. "!! " marks a command bash runs no PR from but the gate holds
+# anyway (a function defined, not called) or may finish after bash exits (coproc, &,
+# >(...)), so the stub sees nothing in time.
+gh pr create --fill
+git push\ngh pr create --fill
+git push # note\ngh pr create --fill
+git checkout -b fix#12 && gh pr create --fill
+if git push; then gh pr create --fill; fi
+{ gh pr create --fill; }
+for r in a; do gh pr create --fill; done
+! gh pr create --fill
+x=`gh pr create --fill`
+echo "$(gh pr create --fill)"
+url=$(gh pr create --fill)
+nice gh pr create --fill
+while true; do gh pr create --fill; break; done
+case x in x) gh pr create --fill;; esac
+f() { gh pr create --fill; }; f
+gh pr create --fill || echo failed
+true && gh pr create --fill
+gh pr create --fill 2>&1 | cat
+gh pr create --fill >out.txt
+>out.txt gh pr create --fill
+2>/dev/null gh pr create --fill
+GH_REPO=aj/one gh pr create --fill
+command gh pr create --fill
+echo gh pr create --fill
+git commit -m "gh pr create later"
+cat <<'EOF2'\ngh pr create --fill\nEOF2
+cat <<-X\n\tgh pr create\n\tX
+grep -rn "gh pr create" .
+gh pr create --help
+echo '$(gh pr create --fill)'
+# gh pr create --fill
+true # && gh pr create
+gh pr create --fill --label engine:agy
+gh pr create $'--label' engine:agy
+$'gh' pr create --fill
+git commit -m $'fix: don\\'t crash' && gh pr create --fill
+git commit -m $'fix: don\\'t crash'\ngh pr create --fill
+echo "$(echo "a)b")" && gh pr create --fill
+echo $((1+2)) && gh pr create --fill
+x=$(( 1 << 2 )); gh pr create --fill
+(( x = 1 << 2 ))\ngh pr create --fill
+let x=1+2; gh pr create --fill
+cat <(gh pr create --fill)
+cat <(gh pr view 1) && gh pr create --fill
+!! tee >(gh pr create --fill) </dev/null
+!! coproc gh pr create --fill
+!! coproc C { gh pr create --fill; }
+time -p gh pr create --fill
+exec gh pr create --fill
+gh pr create --fill <<< "body"
+cat <<< "$(gh pr create --fill)"
+gh pr create --body-file - --label engine:agy <<"EOF"\nbody with (paren and 'quote\nEOF
+cat <<-EOF\n\tgh pr create\n\tEOF\ngh pr create --fill
+cat <<EOF \nbody\nEOF \nEOF\ngh pr create --fill
+cat <<EOF\nbody\nEOF\ngh pr create --fill
+cat <<EOF\r\nbody\r\nEOF\r\ngh pr create --fill\r
+git push\r\ngh pr create --fill --label engine:agy\r
+gh pr create --title "café ☕ 修正" --label engine:agy
+gh pr create --title 'naïve' --fill
+gh pr create --fill --body "$(cat <<'EOF'\n## Summary\n- doesn't crash\nEOF\n)" --label engine:agy
+gh pr create --title t --body "$(cat <<'EOF'\nfixes (part of #12\nEOF\n)" --label engine:agy
+git commit -m "$(cat <<'EOF'\nfix: don't crash\nEOF\n)" && gh pr create --fill
+git commit -m "$(cat <<'EOF'\nfix: don't crash\nEOF\n)"\ngh pr create --fill
+git commit -m "$(cat <<'EOF'\nfix: handle (edge case\nEOF\n)"\ngh pr create --fill
+git commit -m "$(cat <<EOF\nfix: it's done\nEOF\n)" && git push && gh pr create --fill --label engine:agy
+exec 3>&-\ngh pr create --fill
+echo x 2>&-; gh pr create --fill
+cat <<\\EOF\nbody\nEOF\ngh pr create --fill
+cat <<E"O"F\nbody\nEOF\ngh pr create --fill
+cat <<EOF\n$(gh pr create --fill)\nEOF
+bash <<'EOF'\ngh pr create --fill\nEOF
+echo "gh pr create --fill" | bash
+function f { gh pr create --fill; }; f
+!! function f { gh pr create --fill; }
+!! f() { gh pr create --fill; }
+x=$($($($($(gh pr create --fill)))))
+echo "${x:-a;b}" && gh pr create --fill
+echo ${#x} && gh pr create --fill
+echo $# && gh pr create --fill
+echo a#b; gh pr create --fill
+echo "a\\"b" ; gh pr create --fill
+echo 'a\\' ; gh pr create --fill
+echo "it's" ; gh pr create --fill
+echo `echo a` && gh pr create --fill
+echo "`echo a`" && gh pr create --fill
+[[ -n x ]] && gh pr create --fill
+[ -n x ] && gh pr create --fill
+test -n x && gh pr create --fill
+!! gh pr create --fill &
+gh pr create --fill & wait
+gh pr create --fill &>log.txt
+gh pr create --fill |& cat
+env -C . gh pr create --fill
+env -u X gh pr create --fill
+env -i PATH=$PATH gh pr create --fill
+timeout --signal KILL 30 gh pr create --fill
+timeout -s KILL 30 gh pr create --fill
+timeout -k 5 30 gh pr create --fill
+nice -n 5 gh pr create --fill
+ionice -c 3 gh pr create --fill
+setsid gh pr create --fill
+nohup gh pr create --fill
+stdbuf -oL gh pr create --fill
+builtin command gh pr create --fill
+GH_REPO=a/b GH_TOKEN=x gh pr create --fill
+gh pr create -f --label engine:agy
+gh pr create --fill --label engine:agy --title "x)y"
+gh pr create --fill --label engine:agy --title 'x;y'
+gh pr create --fill --label 'engine:agy' --title "a $(date) b"
+gh pr create --fill --label "engine:agy" -t "\\$HOME"
+gh pr create --fill --label engine:agy 2>&1 | tee pr.txt
+gh pr create --fill --label engine:agy > /dev/null 2>&1 && echo ok
+if gh pr create --fill --label engine:agy; then echo ok; fi
+gh pr create\t--fill
+gh\tpr create --fill
+gh pr create --title "fix(fleet): don't crash" --body "Closes #618" --label engine:agy --assignee ajbarea
+gh pr create --title 'fix: x' --body 'AJ'\\''s repo' --label engine:agy
+gh pr create --title "x" --body "$(cat body.md)" --label engine:agy
+gh pr create --title "x" --body "$(cat <<'EOF'\n## Why\n| a | b |\n|---|---|\n| x | y |\n<details><summary>Depth</summary>\n\nstuff\n</details>\nEOF\n)" --label engine:agy
+gh pr create --title "x" --label engine:agy --body "$(cat <<'EOF'\nAJ's fix (#618)\nEOF\n)"
+gh pr create --title "x" --body "$(cat <<'EOF'\nAJ's fix (#618)\nEOF\n)" --label engine:agy
+gh pr create --title "x" --body "$(cat <<'EOF'\nresult: 3) done\nEOF\n)" --label engine:agy
+gh pr create --title "x" --body "$(printf '%s\\n' "it's (ok")" --label engine:agy
+gh pr create --title x --body "Use \\`make test\\` (it's fine)" --label engine:agy
+gh pr create --title x --body 'Use `make test` here' --label engine:agy
+gh pr create --title x --body "Use `make test` here" --label engine:agy
+cd repo && git add -A && git commit -m "feat: x" && git push -u origin HEAD && gh pr create --fill --label engine:agy --assignee ajbarea
+python3 -c "import sys; print(sys.argv)" && gh pr create --fill --label engine:agy
+awk '{print $1}' f | sort -u; gh pr create --fill --label engine:agy
+find . -name '*.py' -exec grep -l x {} \; ; gh pr create --fill --label engine:agy
+jq '.[] | select(.a == "b")' f.json && gh pr create --fill --label engine:agy
+for f in *.md; do echo "$f"; done; gh pr create --fill --label engine:agy
+make lint 2>&1 | tail -n 20 && gh pr create --fill --label engine:agy
+gh pr create --fill --label engine:agy # open it
+BR=$(git branch --show-current); gh pr create --head "$BR" --fill --label engine:agy
+gh pr create --base main --head feat/x --title "feat: y (#12)" --body-file /tmp/b.md --label "engine:agy" --assignee "ajbarea"
+gh pr create --repo ajbarea/klepsydra --title t --body b --label engine:agy,bug
+gh pr create -R ajbarea/klepsydra -t t -b b -l engine:agy -a ajbarea
+gh pr create --title "a # b" --label engine:agy --fill
+gh pr create --title t --body "line1\nline2" --label engine:agy
+git log --oneline -3 && gh pr list --state open && gh pr view 3 --comments
+gh pr view 653 --json reviews,comments | jq '.reviews[] | .body'
+gh api repos/a/b/pulls/3/comments --paginate | jq length
+gh pr edit 3 --add-label engine:agy
+gh pr merge 3 --squash
+gh pr comment 3 --body "Round 1 at abc: gh pr create looks fine"
+gh pr create --title t --body "$(cat <<EOF\nBranch: $(git branch --show-current)\nIt's done\nEOF\n)" --label engine:agy
+gh pr create --fill --body "$(cat <<'EOF2'\nit's (done\nEOF2)"
+git commit -m "$(cat <<'EOF2'\nfix: don't\nEOF2)" && gh pr create --fill
+bash -euo pipefail <<'EOF2'\ngh pr create --fill\nEOF2
+flock lockf gh pr create --fill
+echo a | xargs -I {} gh pr create --fill
+cat <<EOF2\n`gh pr create --fill`\nEOF2

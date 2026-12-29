@@ -1,8 +1,6 @@
-// The gauge strip's chips as DOM (#421, variant A "Readout"): a mark, a bold
-// value, the reset, a pip per window, and the account's portraits docked
-// beside it. Linear is one row (the tray's Compact); stacked is a line per
-// account with every window (the tray's Full). Shared by the floating strip
-// and, later, the wall header, so both draw the same chip the same way.
+// The gauge strip's chips as DOM: a mark, a bold value, the reset, a pip per
+// window, and the account's portraits docked beside it. Linear is one row (the
+// Compact setting); stacked is a line per account with every window.
 import { rampColor, windowLabel } from "../gauge.js";
 import { STALE_AFTER_MS, ageText, cellWhen, rowAge } from "./chips.js";
 import { syncChildren } from "./dom.js";
@@ -36,7 +34,11 @@ function pip(row, lead, opts, big = lead) {
   return p;
 }
 
-function mark(chip) {
+/**
+ * An account's mark (chips.js markOf): its engine's logo, or its organisation's monogram.
+ * @part Account's mark: the logo or letters that stand for an account. Not: a session, which has a face.
+ */
+export function mark(chip) {
   const m = el("span", "mark");
   m.setAttribute("aria-hidden", "true");
   if (chip.mark.mono) m.append(el("span", "mono", chip.mark.mono));
@@ -55,7 +57,7 @@ function make(chip) {
 }
 
 function linearBody(chip, opts) {
-  const body = [mark(chip), el("b", "val", chip.value), el("span", "when", chip.when)];
+  const body = [mark(chip), ...(chip.who ? [el("span", "who", chip.who)] : []), el("b", "val", chip.value), el("span", "when", chip.when)];
   if (chip.pips.length) {
     const pips = el("span", "pips");
     pips.setAttribute("aria-hidden", "true");
@@ -83,7 +85,7 @@ function stackedBody(chip, opts) {
     const lead = r === chip.lead;
     // A window read longer ago than the lead says so in its own cell.
     const age = rowAge(r, opts.now);
-    const own = !lead && !(age <= chip.ageMs) ? ageText(age) : null;
+    const own = !lead && !(age <= chip.ageMs) ? ageText(age) : null; // its own age: the chip says when the tool last ran
     const when = lead ? chip.when : cellWhen(r, opts.now);
     cell.append(
       el("b", "", lead ? chip.value : r.isCapped ? "out" : `${Math.floor(r.pct ?? 0)}%`),
@@ -99,16 +101,15 @@ const looks = new WeakMap(); // each chip element's last drawn look
 
 /** Draw `chip` on its element: words, pips, state flags, its hover and its spoken line. */
 function paint(c, chip, opts) {
-  // Redrawn only when what it shows changed: the strip redraws every few
-  // seconds, and a chip's words move once a minute at most.
+  // Redrawn only when what it shows changed: the strip redraws every few seconds.
   const look = [opts.layout, opts.mode, opts.stops.low, opts.stops.mid, opts.stops.high, opts.stops.midAt, opts.stops.highAt,
-    chip.value, chip.when, chip.age, chip.ageText, chip.route?.window, chip.stale, chip.detail.join("\n"),
+    chip.value, chip.when, chip.age, chip.ageText, chip.who, chip.route?.window, chip.stale, chip.detail.join("\n"),
     chip.pips.map((r) => `${r.window}:${r.state}:${r.pct}:${rowAge(r, opts.now) > STALE_AFTER_MS}`).join(",")].join("|");
   if (looks.get(c) === look) return;
   looks.set(c, look);
   const body = c.firstChild;
   body.replaceChildren(...(opts.layout === "stacked" ? stackedBody(chip, opts) : linearBody(chip, opts)));
-  c.title = chip.detail.join("\n");
+  c.title = chip.detail.join("\n"); // raw-ok: the meter's window is as small as its row, which would cut a tooltip of the page's own (#481)
   c.setAttribute("aria-label", chip.spoken);
   c.dataset.harness = chip.harness;
   for (const [flag, on] of [["route", chip.route], ["stale", chip.stale], ["placeholder", chip.placeholder]]) {

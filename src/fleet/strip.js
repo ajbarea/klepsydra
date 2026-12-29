@@ -2,7 +2,7 @@
 // with its status badge. A click opens the card wall at that session. With no
 // session the strip is the cast's keeper at rest: one button that opens the wall.
 import { keeperBase } from "./cast.js";
-import { castPicks, statuses, stripItems } from "./model.js";
+import { statuses, stripItems } from "./model.js";
 import { showFace } from "./face.js";
 import { syncChildren } from "./dom.js";
 
@@ -18,10 +18,11 @@ const PLAIN_GLYPH = '<svg class="glyph" viewBox="0 0 16 16" aria-hidden="true"><
  * none before the first snapshot, never does. `speaking` is the snapshot's
  * line: its portrait wears a gold ring.
  *
- * `dock` (#421) docks each portrait beside its account's chip: `slots()` maps
+ * `dock` docks each portrait beside its account's chip: `slots()` maps
  * a chip's key to its faces container, `of(item)` names the key an item
  * belongs to (or null). An item with no slot, and the resting keeper, stay
- * in `el`. `root` takes the clicks (default `el`), as faces sit in chips.
+ * in `el`. `hides(item)`: one of a hidden account, left out with its chip
+ * (the wall still shows it). `root` takes the clicks (default `el`), as faces sit in chips.
  */
 export function mountStrip(el, { open, cast, dock = null, root = el }) {
   let before;
@@ -52,12 +53,12 @@ export function mountStrip(el, { open, cast, dock = null, root = el }) {
   };
 
   let px = 0; // a portrait's drawn size, read once per render
-  return function render(all, nowMs, fromReader = true, speaking = null) {
-    const sessions = castPicks(all, cast());
+  return function render(sessions, nowMs, fromReader = true, speaking = null) {
     if (fromReader) heard = true;
-    const items = sessions.length
+    const all = sessions.length
       ? stripItems(sessions, cast(), nowMs, fromReader ? before : statuses(sessions), speaking)
       : heard ? [resting(cast())] : [];
+    const items = dock?.hides ? all.filter((item) => !dock.hides(item)) : all;
     // Each container gets its own items, every render, so a face that moved
     // leaves the slot it was in and an emptied slot is cleared.
     const slots = dock ? dock.slots() : new Map();
@@ -73,7 +74,7 @@ export function mountStrip(el, { open, cast, dock = null, root = el }) {
   function paint(b, item) {
     b.dataset.id = item.id;
     b.setAttribute("aria-label", item.label);
-    b.title = item.label;
+    b.title = item.label; // raw-ok: the meter's window is as small as its row, which would cut a tooltip of the page's own (#481)
     b.firstChild.hidden = !item.face;
     if (item.face) showFace(b.firstChild, item.face, item.face2x, px);
     else {

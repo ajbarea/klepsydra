@@ -47,6 +47,6 @@ test("Full text changes only what the card shows: its press reaches no session",
   assert.ok(at > 0, "the wall handles the disclosure");
   const handler = wall.slice(at, wall.indexOf("return;", at));
   assert.doesNotMatch(handler, /tauri\(|invoke|fetch|\.click\(\)/, handler);
-  // Before the phone's tap-anywhere link, so a press on it never opens Remote Control.
-  assert.ok(at < wall.indexOf('if (served && !e.target.closest("a, button"))'));
+  // Before the click that opens the session's view, so a press on it opens nothing else.
+  assert.ok(at < wall.indexOf("showPortrait(card.dataset.key)"));
 });

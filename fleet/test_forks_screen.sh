@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The screen helpers read a capture with one process (#492): screen_parse runs
+# The screen helpers read a capture with one process: screen_parse runs
 # one awk per distinct capture and every helper asks its result.
 #   1. Differential: each helper agrees with the sed/awk/grep pipelines it
 #      replaced (copied below as old_*, the oracle) on every screen of a corpus:
@@ -14,6 +14,8 @@ set -u
 
 root=$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)
 work=$(mktemp -d)
+# shellcheck source=fleet/tests/isolate.sh
+. "$root/fleet/tests/isolate.sh" && isolate "$work" SCREEN_CORPUS WATCH_TICK_BUDGET || exit 2 # never this machine's own fleet
 trap 'rm -rf -- "${work:?}"' EXIT
 
 pass=0 fail=0
@@ -26,7 +28,7 @@ check() {
   fi
 }
 
-# --- the oracle: the helpers as they were before #492 ---
+# --- the oracle: the helpers as they were before the one-process parse ---
 old_plain() { sed -E $'s/\e\\][^\a\e]*(\a|\e\\\\)//g; s/\e\\[[0-9;?]*[A-Za-z]//g'; }
 old_input_text() {
   sed -E $'s/\e\\[2m[^\e]*//g' <<<"$1" | old_plain | awk '
@@ -70,7 +72,7 @@ old_limit_menu() {
   local tail
   old_has_input_box "$1" && return 1
   tail=$(old_plain <<<"$1" | grep -v '^[[:space:]]*$' | tail -8)
-  grep -q 'Stop and wait for limit to reset' <<<"$tail" && grep -q 'Enter to confirm' <<<"$tail"
+  grep -q 'Stop and wait for limit to reset' <<<"$tail" && grep -q '[Ee]nter to confirm' <<<"$tail"
 }
 old_armed() {
   old_split_screen "$1"
@@ -79,10 +81,16 @@ old_armed() {
 old_idle_empty() { old_has_input_box "$1" && [[ -z $(old_input_text "$1") ]] && ! old_busy "$1"; }
 old_box_empty() { old_has_input_box "$1" && [[ -z $(old_input_text "$1") ]]; }
 old_holds_input() { [[ -n $(old_input_text "$1") ]]; }
+old_rc_menu() {
+  local tail
+  OLD_RC_CONTINUE=0
+  old_has_input_box "$1" && return 1
+  tail=$(old_plain <<<"$1" | grep -v '^[[:space:]]*$' | tail -4)
+  grep -Eq '❯[[:space:]]+Continue' <<<"$tail" && OLD_RC_CONTINUE=1
+  grep -Eq '^[[:space:]]*(↑/↓ to navigate · )?[Ee]nter to select · [Ee]sc to (continue|close)[[:space:]]*$' <<<"$tail"
+}
 old_rc_settled() {
-  local p
-  p=$(old_plain <<<"$1")
-  grep -q 'Enter to select · Esc to continue' <<<"$p" && return 0
+  old_rc_menu "$1" && return 0
   old_split_screen "$1"
   old_near 4 | grep -q '/remote-control is active' && old_idle_empty "$1"
 }
@@ -137,6 +145,14 @@ $RULE"
   " Stop and wait for limit to reset
  Enter to confirm · Esc to cancel"
   " Enter to select · Esc to continue"
+  " ↑/↓ to navigate · enter to select · esc to close"
+  "   Stop and wait for limit to reset
+   enter to confirm · esc to cancel"
+  "  ❯ Continue
+
+  ${E}[2m↑/↓ to navigate · enter to select · esc to close${E}[0m"
+  "    Continue
+  enter to select · esc to closed"
   ""
 )
 belows=(
@@ -206,6 +222,8 @@ differential() { # AWK-NAME [reverse]
     check "$1 #$i limit_line" "$(limit_line "$s"; echo "rc=$?")" "$(old_limit_line "$s"; echo "rc=$?")"
     limit_menu "$s"; got=$?; old_limit_menu "$s"; want=$?
     check "$1 #$i limit_menu" "$got" "$want"
+    rc_menu "$s"; got="$? $RC_CONTINUE"; old_rc_menu "$s"; want="$? $OLD_RC_CONTINUE"
+    check "$1 #$i rc_menu" "$got" "$want"
     armed_at "$s"
     check "$1 #$i armed" "$ARMED" "$(old_armed "$s")"
     # Each with another screen cached first, so a helper that reads the cache
@@ -221,6 +239,12 @@ differential() { # AWK-NAME [reverse]
   done
 }
 
+one_pass() { # AWK [reverse]: only ever in the background, where PATH and the counts are its own
+  PATH=$work/bin-$1:$PATH pass=0 fail=0
+  differential "$1" "${2:-}" >"$work/diff-$1-${2:-}.out"
+  echo "$pass $fail" >"$work/diff-$1-${2:-}.rc"
+}
+
 awks=()
 for a in awk mawk gawk; do
   p=$(command -v "$a") && p=$(readlink -f "$p") && [[ " ${awks[*]} " != *" $p "* ]] && awks+=("$p")
@@ -228,8 +252,17 @@ done
 for a in "${awks[@]}"; do
   mkdir -p "$work/bin-${a##*/}"
   ln -sf "$a" "$work/bin-${a##*/}/awk"
-  PATH=$work/bin-${a##*/}:$PATH differential "${a##*/}"
-  PATH=$work/bin-${a##*/}:$PATH differential "${a##*/}" reverse
+  # The passes share nothing, so they run at once; each leaves its two counts once it has read every screen.
+  for way in "" reverse; do one_pass "${a##*/}" "$way" & done
+done
+wait # before the timing budget below, which must have the machine to itself
+for a in "${awks[@]}"; do
+  for way in "" reverse; do
+    cat "$work/diff-${a##*/}-$way.out"
+    read -r p f 2>/dev/null <"$work/diff-${a##*/}-$way.rc" || p=0 f=1
+    (( p + f > 1 )) || printf '  FAIL %s %s: the pass ended early\n' "${a##*/}" "$way"
+    pass=$((pass + p)) fail=$((fail + f))
+  done
 done
 printf '  %s screens x %s awks: %s\n' "${#corpus[@]}" "${#awks[@]}" "${awks[*]}"
 if [[ -n ${CI:-} && " ${awks[*]} " != *mawk* ]]; then check "CI has mawk to test against" no yes; fi
@@ -276,6 +309,60 @@ check "cache: a failed parse is not kept" "${SCR_RAW+set}" ""
 screen_parse "${corpus[0]}"
 check "cache: the next call reads the screen" "$SCR_PLAIN" "$(old_plain <<<"${corpus[0]}")"
 
+# What the resume service reads as progress: the plain screen less the
+# lines an engine redraws while nothing moves. Real agy 1.5.17 captures (email
+# and folder replaced) first, then a property test, then a timing budget.
+fx=$root/fleet/fixtures/progress-agy-1.5.17
+progress_of() { unset SCR_RAW; screen_progress "$(<"$1")"; printf '%s' "$PROGRESS"; }
+check "progress: agy's spinner and timer alone (3s, then 9s) are no progress" \
+  "$(progress_of "$fx-busy-3s.txt")" "$(progress_of "$fx-busy-9s.txt")"
+check "progress: a task waited on 20 s longer, nothing redrawn but the clock, is none" \
+  "$(progress_of "$fx-task-wait.txt")" "$(progress_of "$fx-task-wait-later.txt")"
+check "progress: the call launching its task is progress" \
+  "$([[ $(progress_of "$fx-busy-9s.txt") != "$(progress_of "$fx-task-wait.txt")" ]] && echo yes)" yes
+check "progress: the reply is progress" \
+  "$([[ $(progress_of "$fx-task-wait-later.txt") != "$(progress_of "$fx-done.txt")" ]] && echo yes)" yes
+
+# Property: on any screen, a redraw that changes only the spinner glyph, its
+# timer, an "esc to" cue, the usage line or colour reads the same; a change to
+# one content character does not. Seeded, so a failure replays.
+RANDOM=416
+spin=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏ ⡿ ⣟ ⣯ ⣷ ⣾ ⣽ ⣻ ⢿ ✢ ✳ ✶ ✻ ✽)
+timer() { case $((RANDOM % 5)) in 0) echo "$((RANDOM % 60))s" ;; 1) echo "($((RANDOM % 1200))s)" ;; 2) echo "($((RANDOM % 90))m $((RANDOM % 60))s)" ;; 3) echo "(1h $((RANDOM % 60))m · ↓ $((RANDOM % 9)).$((RANDOM % 9))k tokens)" ;; *) echo "($((RANDOM % 99)).$((RANDOM % 9))s)" ;; esac; }
+frame() { # BODY: the body under a random spinner line, cue, usage line and colours
+  local c=$((31 + RANDOM % 7))
+  printf '%s\n\e[%sm%s  Working… %s\e[0m\n  esc to interrupt\n%s\n────\n> \n────\nGemini 4 Hydrogen (High) · ctx %s%% · 5h %s%% · 7d %s%%\n' \
+    "$1" "$c" "${spin[RANDOM % ${#spin[@]}]}" "$(timer)" "$2" $((RANDOM % 100)) $((RANDOM % 100)) $((RANDOM % 100))
+}
+same=0 moved=0 tries=60
+for ((i = 0; i < tries; i++)); do
+  body=$(printf '● Bash(make test-%s)\n  ⎿ %s passed, %s failed\nReading slides %s to %s.' $RANDOM $((RANDOM % 900)) $((RANDOM % 9)) $((RANDOM % 9)) $((RANDOM % 30)))
+  tail="  ● [1$((RANDOM % 9)):0$((RANDOM % 9)):00] sleep 40 running"
+  unset SCR_RAW; screen_progress "$(frame "$body" "$tail")"; a=$PROGRESS
+  unset SCR_RAW; screen_progress "$(frame "$body" "$tail")"; b=$PROGRESS
+  [[ $a == "$b" ]] && same=$((same + 1))
+  k=$((RANDOM % ${#body}))
+  [[ ${body:k:1} == x ]] && n=y || n=x
+  unset SCR_RAW; screen_progress "$(frame "${body:0:k}$n${body:k+1}" "$tail")"
+  [[ $PROGRESS != "$a" ]] && moved=$((moved + 1))
+done
+check "progress property: $tries redraws of spinner, timer, cue, usage and colour read the same" "$same" "$tries"
+check "progress property: $tries one-character content changes each read as progress" "$moved" "$tries"
+
+# Time: the cleaner runs on every pane every pass, so a full-size screen
+# (300 x 80, coloured on every line) stays far under the pass. The extglob
+# squeeze it replaced took 15 to 154 s on 2.5 to 5 KB captures.
+big=""
+for ((i = 0; i < 80; i++)); do
+  big+=$(printf '\e[3%sm%s\e[0m%*s%s' $((i % 7)) "line $i ⠋ (12m 3s)" 200 "" "$(printf 'w %.0s' {1..40})")$'\n'
+done
+# Processor time, not the clock: at a load of 40 the clock read 2286 ms for 50 ms of work (#1019).
+# shellcheck source=scripts/cpu-ms.sh
+. "$root/scripts/cpu-ms.sh"
+clean_big() { unset SCR_RAW; screen_progress "$big"; }
+cpu_least 3 clean_big
+check "progress: a full-size screen (${#big} bytes) cleans in under 500 ms of processor time (took ${REPLY} ms)" "$((REPLY < 500))" 1
+
 # Fork budget: every helper on one capture, one process (strace).
 STRACE=${STRACE:-strace}
 if command -v "$STRACE" >/dev/null; then
@@ -290,7 +377,7 @@ if command -v "$STRACE" >/dev/null; then
   # shellcheck disable=SC2016  # the child bash expands $1, $2, $3 and $s.
   all=$(forks_of env -u FLEET_RUN_ID bash -c '. "$1/fleet/lib.sh"; eval "$3"; s=$(<"$2")
     busy "$s"; has_input_box "$s"; idle_empty "$s"; limit_line "$s" >/dev/null; limit_menu "$s"
-    split_screen "$s"; near 6 >/dev/null; holds_input "$s"; box_empty "$s"; rc_settled "$s"
+    split_screen "$s"; near 6 >/dev/null; holds_input "$s"; box_empty "$s"; rc_settled "$s"; rc_menu "$s"
     armed_at "$s"; : "$(input_text "$s")"' _ "$root" "$work/screen" "$armed_src")
   # input_text prints, so its $(...) is one fork of the caller's: two in all.
   check "every screen helper on one capture: one parse" "$((all - load))" 2
@@ -308,15 +395,23 @@ case "\$*" in
   *capture-pane*%2*) cat "$work/pane-done" ;;
 esac
 STUB
-  chmod +x "$work/stub/tmux"
-  PATH=$work/stub:$PATH FLEET_STATE=$work/wstate KLEPSYDRA_DIR=$work/wk WATCH_TICK=0.2 IDLE_S=99999 \
+  # Its sleep ends the loop at the fifth, so four whole ticks are counted however slow
+  # the machine is (#1019). It starts no process of its own.
+  cat >"$work/stub/sleep" <<STUB
+#!/bin/sh
+echo >>"$work/sleeps"
+n=0; while read -r _; do n=\$((n + 1)); done <"$work/sleeps"
+[ \$n -lt 5 ] || kill \$PPID
+STUB
+  chmod +x "$work/stub/tmux" "$work/stub/sleep"
+  PATH=$work/stub:$PATH FLEET_STATE=$work/wstate KLEPSYDRA_DIR=$work/wk IDLE_S=99999 \
     "$STRACE" -f -qq -e trace=clone,clone3,fork,vfork,execve -e signal=none -o "$work/wtrace" \
-    timeout 6 bash "$root/fleet/watch-panes.sh" %1 %2 >/dev/null 2>&1 </dev/null
+    timeout 120 bash "$root/fleet/watch-panes.sh" %1 %2 >/dev/null 2>&1 </dev/null
   ticks=$(awk '/ (clone|clone3|fork|vfork)\(/ && !/resumed/ { n++ } / execve\("[^"]*\/sleep"/ { if (seen) print n; seen = 1; n = 0 }' "$work/wtrace")
   most=$(sort -n <<<"$ticks" | tail -1)
-  check "the watch loop ran ticks to count" "$(($(grep -c . <<<"$ticks") >= 2))" 1
-  # Counted with the stub's own processes. 23 on every tick here; 82 before
-  # #492's slice 4. A later slice that lowers it lowers WATCH_TICK_BUDGET.
+  check "the watch loop ran four ticks to count" "$(grep -c . <<<"$ticks")" 4
+  # Counted with the stub's own processes: 23 on every tick here. A change that
+  # lowers it lowers WATCH_TICK_BUDGET.
   check "one watch tick, 2 panes: at most ${WATCH_TICK_BUDGET:-23} processes (most was ${most:-none})" \
     "$((${most:-999} <= ${WATCH_TICK_BUDGET:-23}))" 1
 elif [[ -n ${CI:-} ]]; then

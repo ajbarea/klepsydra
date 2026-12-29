@@ -10,6 +10,18 @@ const everyCharacter = () =>
 
 const read = (f) => readFileSync(new URL(f, import.meta.url), "utf8");
 const badgeCss = read("./fleet/badge.css");
+const WALL_CSS = read("./fleet/wall.css");
+/** The body of the rule `sel {` that opens a line of `css` (indented in an at-rule or a nest), its nested rules included. */
+const block = (sel, css = WALL_CSS) => {
+  const at = css.match(new RegExp(`\\n\\s*${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{`));
+  if (!at) return "";
+  const from = at.index + at[0].length;
+  for (let i = from, depth = 1; i < css.length; i++) {
+    if (css[i] === "{") depth++;
+    else if (css[i] === "}" && --depth === 0) return css.slice(from, i);
+  }
+  return "";
+};
 const token = (css, name) => css.match(new RegExp(`${name}:\\s*([^;]+);`))?.[1].trim();
 
 /** Columns that `repeat(auto-fill, minmax(min, 1fr))` makes in a viewport `width` wide. */
@@ -41,9 +53,9 @@ test("every badge meets 3:1 against the strip's backdrop, and its symbol against
   const { ring, tones: all } = tones(badgeCss);
   assert.deepEqual(Object.keys(all).sort(), ["done", "error", "needs", "quiet", "working"]);
   // The ring is the panel's own colour: what every badge sits on.
-  // At the default opacity (#438): the alpha is the setting's token.
+  // At the default opacity: the alpha is the setting's token.
   const style = read("./style.css");
-  const panel = token(style, "--panel-bg").replace("var(--panel-alpha)", token(style, "--panel-alpha"));
+  const panel = token(style, "--panel-bg").replace("var(--panel-rgb)", token(style, "--panel-rgb")).replace("var(--panel-alpha)", token(style, "--panel-alpha"));
   assert.equal(over(panel, ring), ring.toLowerCase(), "ring matches the panel over a dark desktop");
   const onWhite = over(panel, "#ffffff");
   for (const [tone, t] of Object.entries(all)) {
@@ -108,29 +120,34 @@ test("both densities step on one spacing scale, and compact is the 12 px grid th
   assert.equal(tight("--wall-face")[0], 64, "the compact face grew for #44");
 });
 
-test("both densities keep Open terminal, Clear and the density choices at 24x24 px or more", () => {
+test("both densities keep Open terminal and Clear at 24x24 px or more", () => {
   const css = read("./fleet/wall.css");
   const rule = (sel) => css.match(new RegExp(`${sel.replace(/[.[\]"=]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";
   const px = (decl, prop) => parseFloat(decl.match(new RegExp(`(?:^|[\\s;])${prop}:\\s*([\\d.]+)px`))?.[1] ?? "NaN");
   const buttons = rule('[data-density="compact"] .jump,\n[data-density="compact"] .clear');
   assert.ok(px(buttons, "min-height") >= 24 && px(buttons, "min-width") >= 24, "Open terminal and Clear");
-  assert.ok(px(rule(".density label"), "min-height") >= 24, "a density choice");
   assert.ok(px(rule(".actions .jump, .actions .clear, .actions .undo"), "min-height") >= 24, "comfortable Open terminal, Clear and Undo");
   // The needs fill and the accent marker are the base rules', untouched by compact.
   assert.doesNotMatch(buttons, /background|box-shadow|border/);
-  assert.doesNotMatch(css, /\[data-density="compact"\][^{]*\.jump\[data-kind/);
+  assert.doesNotMatch(css, /(?<!:not\()\[data-density="compact"\][^{]*\.jump\[data-kind/);
 });
 
 test("the wall's text meets 4.5:1 on live and quiet cards", () => {
   const css = read("./fleet/wall.css");
   for (const bg of ["--card-bg", "--card-quiet"]) {
-    for (const fg of ["--text", "--text-dim", "--text-error", "--text-quiet"]) {
+    for (const fg of ["--text", "--text-dim", "--text-error", "--text-quiet", "--text-faint", "--pill-age"]) {
+      const r = contrast(token(css, fg), token(css, bg));
+      assert.ok(r >= 4.5, `${fg} on ${bg}: ${r.toFixed(2)}`);
+    }
+  }
+  for (const bg of ["--wall-bg", "--button-bg"]) {
+    for (const fg of ["--text", "--text-dim", "--text-quiet", "--text-faint", "--pill-age"]) {
       const r = contrast(token(css, fg), token(css, bg));
       assert.ok(r >= 4.5, `${fg} on ${bg}: ${r.toFixed(2)}`);
     }
   }
   assert.ok(contrast(token(css, "--tone-working"), token(css, "--card-bg")) >= 3, "working edge");
-  // Fades are entrances (the empty state, an arrival's banner, #373) that end at full opacity; nothing settles dimmed.
+  // Fades are entrances (the empty state, an arrival's banner) that end at full opacity; nothing settles dimmed.
   const settled = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/@keyframes [\w-]+ \{[\s\S]*?\}\s*\}/g, "");
   assert.doesNotMatch(settled, /opacity:/, "dimming is by colour, so dimmed text keeps its contrast");
 });
@@ -281,7 +298,7 @@ test("the drawer's text wears text colours on the card's own surface, and a bar 
     assert.ok(contrast(token(css, fg), surface) >= 4.5, `${fg} on the drawer`);
   }
   assert.equal(token(css, "--card-bg"), token(css, "--card-bg"));
-  assert.match(css, /\.ledger, \.queue \{[^}]*background: var\(--card-bg\)/, "the drawer sits on the card surface, as the Queue does");
+  assert.match(read("./fleet/sidepanel.css"), /\.side-panel \{[^}]*background: var\(--card-bg\)/, "the drawer sits on the card surface");
   for (const c of everyCharacter()) {
     assert.ok(contrast(c.accent, surface) >= 3, `${c.name}'s bar on the drawer: ${contrast(c.accent, surface).toFixed(2)}`);
   }
@@ -293,7 +310,7 @@ test("the drawer's text wears text colours on the card's own surface, and a bar 
   assert.match(css.match(/\.ledger \.fill \{([^}]*)\}/)[1], /height: 8px/, "a thin mark");
 });
 
-// ---- The header band (#62) ----
+// ---- The header band ----
 const wallCss = () => read("./fleet/wall.css");
 const bandTokens = () => {
   const css = wallCss();
@@ -424,26 +441,27 @@ test("End <Character> meets 4.5:1 at rest and on hover, and its text wears a tex
   assert.ok(contrast(token(css, "--text-dim"), token(css, "--card-bg")) >= 3, "the three dots");
 });
 
-test("the Queue panel's text meets 4.5:1 on every surface it sits on, and its marks 3:1", () => {
+test("the queue file's text meets 4.5:1 on the wall it sits on, and its marks 3:1", () => {
   const css = read("./fleet/wall.css");
+  const md = read("./fleet/markdown.css");
+  const rooms = read("./fleet/rooms.css");
   const t = (name) => token(css, name);
-  assert.match(css, /\.queue \{[^}]*background: var\(--card-bg\)/, "the panel sits on the card surface");
+  assert.doesNotMatch(rooms.match(/\.queue-file \{([^}]*)\}/)[1], /background/, "the queue file sits on the wall itself");
   assert.match(css, /\.queue-content \.q-done \{ color: var\(--text-dim\); \}/, "done reads quieter in a text colour");
-  assert.match(css, /\.queue-content pre \{[^}]*background: var\(--wall-bg\)/);
-  assert.match(css, /\.queue-content code \{[^}]*background: var\(--card-quiet\)/);
+  assert.match(md, /\.md pre \{[^}]*background: var\(--wall-bg\)/);
+  assert.match(md, /\.md code \{[^}]*background: var\(--card-quiet\)/);
   for (const [fg, bg, what] of [
-    ["--text", "--card-bg", "body text"],
-    ["--text-dim", "--card-bg", "done lines, the path, table heads"],
+    ["--text", "--wall-bg", "body text"],
+    ["--text-dim", "--wall-bg", "done lines, the path, table heads"],
     ["--text", "--wall-bg", "code blocks"],
     ["--text-dim", "--wall-bg", "an HTML block shown as text"],
-    ["--text", "--card-quiet", "inline code"],
+    ["--text", "--card-quiet", "inline code and the problem line"],
     ["--text", "--button-bg", "Copy buttons"],
-    ["--text", "--button-hover", "the open Queue button"],
   ]) {
     assert.ok(contrast(t(fg), t(bg)) >= 4.5, `${what}: ${contrast(t(fg), t(bg)).toFixed(2)}`);
   }
-  assert.ok(contrast(t("--tone-working"), t("--card-bg")) >= 3, "the pending mark");
-  assert.ok(contrast(t("--card-focus"), t("--card-bg")) >= 3, "the focus ring on the separator and summaries");
+  assert.ok(contrast(t("--tone-working"), t("--wall-bg")) >= 3, "the pending mark");
+  assert.ok(contrast(t("--card-focus"), t("--wall-bg")) >= 3, "the focus ring on the summaries");
 });
 
 test("#505: wall grid uses intrinsically responsive column sizing to prevent overflow on narrow desktop windows", () => {
@@ -455,3 +473,183 @@ test("#505: wall grid uses intrinsically responsive column sizing to prevent ove
   );
 });
 
+
+test("#388: a character stands whole over its full card's top and left edges, never cut by it; a loop at its stand's own aspect, never masked", () => {
+  const css = read("./fleet/wall.css");
+  const html = read("./wall.html");
+  const standCss = css.slice(css.indexOf("/* Character art overwhelms its card (#388"), css.indexOf("/* The ring: the session's background crew"));
+  assert.ok(standCss.length > 100, "the stand's rules sit in one place");
+  assert.match(css, /\nvideo\.loop \{ display: none; \}/, "no video unless a full comfortable loop card shows it");
+  const FULL = '.wall:not([data-density="compact"]) .card.has-stand:not(.slim)';
+  const px = (text, name) => Number(text.match(new RegExp(`${name}: (\\d+)px;`))?.[1]);
+  const vars = block('.wall:not([data-density="compact"]) > *');
+  // Over the top edge 8 px short of the row gap above, past the left border 4 px short of the gap between columns.
+  const orchestrator = block('.wall:not([data-density="compact"]) > .card.orchestrator');
+  assert.equal(px(orchestrator, "--stand-over") + 8, px(css, "--fig-over"), "8 px clear of the row above");
+  // #824: every worker's size comes from the wall's width alone, as a length worked out on the card, and its rise with it.
+  const [, most, share, text] = vars.match(/--stand-w: min\((\d+)px, (\d+)cqi, 100cqi - (\d+)px\);/).map(Number);
+  assert.deepEqual([most, share, text], [220, 53, 186]);
+  assert.match(vars, /--stand-over: calc\(var\(--stand-w\) \* 13 \/ 55\);/);
+  assert.equal((most * 13) / 55, 52, "a full worker rises as far as the orchestrator");
+  assert.match(css, /@property --stand-w \{ syntax: "<length>"; inherits: true;/, "its cqi is the wall's wherever it is read");
+  assert.equal(px(vars, "--stand-out") + 2 + 4, px(css, "--space-7"), "past a 2 px border, 4 px clear of the next card (--card-gap is --space-7)");
+  assert.match(css, /--card-gap: var\(--space-7\);/);
+  // The art: the figure or the loop, in the stand's box, a target for nothing.
+  const art = block(`${FULL} :is(.figure, video.loop)`);
+  for (const decl of ["position: absolute;", "left: calc(-1 * var(--stand-out));", "top: calc(-1 * var(--stand-over));", "width: var(--stand-w);", "height: var(--stand-h);", "pointer-events: none;"]) assert.ok(art.includes(decl), decl);
+  assert.match(vars, /--stand-h: calc\(var\(--stand-w\) \/ var\(--stand-a, 1\)\);/, "its height from the stand's own aspect");
+  // The button covers only what the figure takes inside the card.
+  const look = block(`${FULL} .look`);
+  for (const decl of ["left: 0;", "top: 0;", "width: var(--stand-in);", "height: calc(var(--stand-h) - var(--stand-over));"]) assert.ok(look.includes(decl), decl);
+  // The card holds the figure's part inside it, and its text starts past it (a cast card's text then wraps the figure, #821).
+  const card = block('.wall:not([data-density="compact"]) > .card.has-stand:not(.slim)');
+  assert.doesNotMatch(card, /min-height/, "the whole figure never sets a worker's card's height (#824): the least one, to its waist, is cards.css's (#1188)");
+  const whole = block('.wall:not([data-density="compact"]) > .card.has-stand:is(.orchestrator, .has-loop):not(.slim)');
+  assert.match(whole, /min-height: max\(var\(--stand-h\) - var\(--stand-over\) \+ 4px, var\(--least-h, 0px\)\);/, "and its widest borders: min-height is the border box");
+  assert.match(card, /padding-left: var\(--text-from\);/);
+  assert.match(block(`${FULL} header`), /margin-left: calc\(-1 \* var\(--text-from\)\);\s*padding-left: var\(--text-from\);/, "the band spans the card, its nameplate past the figure");
+  assert.match(block(`${FULL} .marks:not(:empty)`), /position: static;[\s\S]*grid-area: marks;/, "the crew marks off the portrait, at the epithet's end");
+  // A worker's art hangs from the card's top, and the card's foot cuts it.
+  const worker = block('.wall:not([data-density="compact"]) .card.has-stand:not(.slim, .orchestrator, .has-loop) .look');
+  assert.match(worker, /bottom: 0;\s*height: auto;\s*clip-path: inset\(-140px -40px 0\);/);
+  assert.match(worker, /clip-path: shape\([^;]*arc to 0 calc\(100% - 13px\) of 13px cw/, "and round the card's own corner where the engine can");
+  // The loop's box keeps its stand's aspect: the poster's canvas (VP8X, 24-bit width-1 and height-1 at 24 and 27).
+  const kourai = JSON.parse(read("./fleet/themes/kourai.json"));
+  const moving = Object.values(kourai.characters).filter((c) => c.idle);
+  assert.ok(moving.length >= 2, "Hephaestus and Athena move (#831)");
+  for (const c of moving) {
+    const webp = readFileSync(new URL(`./fleet/faces/kourai/${c.face}-idle.webp`, import.meta.url));
+    const [w, h] = [24, 27].map((at) => 1 + webp.readUIntLE(at, 3));
+    assert.ok(Math.abs(w / h - c.stand[0]) < 0.002, `${c.name}'s poster, ${w} x ${h}, keeps the stand's aspect`);
+  }
+  assert.match(block(`.wall:not([data-density="compact"]) .card.has-stand.has-loop:not(.slim) .figure`), /display: none;/, "the still gives way, on a full card only");
+  const rules = [...standCss.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]*)\{([^{}]*)\}/g)];
+  // A still on a card taller than itself fades at its foot; nothing masks a loop.
+  for (const [, sel, body] of rules) if (/video|figure/.test(sel) && !/:not\(\.slim, \.orchestrator, \.has-loop\) \.figure/.test(sel)) assert.doesNotMatch(body, /mask|clip-path|filter/, `${sel.trim()}: alpha in the frames, not a mask or a per-frame filter`);
+  // Every stand and loop rule is for a full comfortable card (or the lane name or row beside one).
+  for (const [, sel] of rules) {
+    if (!/has-(stand|loop)/.test(sel)) continue;
+    assert.match(sel, /^\s*(:root:not\(\.served\) )?\.wall(\[data-hero="tall"\]|:is\(\[data-lanes\], \[data-hero="tall"\]\))?:not\(\[data-density="compact"\](, \[data-(lanes|placed)\])?\)[\s\S]*:not\(\.slim[),]/, sel.trim());
+  }
+  // The waves ride the stand's head, in a box that is the figure's.
+  assert.match(block(`${FULL} .portrait`), /left: calc\(var\(--stand-hx\) \* var\(--stand-w\) - var\(--wall-face\) \/ 2\);\s*top: calc\(var\(--stand-hy\) \* var\(--stand-h\) - var\(--wall-face\) \/ 2\);/);
+  assert.match(block(`${FULL} .aura`), /left: calc\(-1 \* var\(--stand-out\)\);\s*top: calc\(-1 \* var\(--stand-over\)\);\s*width: var\(--stand-w\);\s*height: calc\(var\(--stand-hy\) \* var\(--stand-h\) \+ var\(--wall-face\)\);/);
+  // The hero, the orchestrator's card, when the wall has room: 350 px wide, across two columns where there are three.
+  const TALL = String.raw`\.wall\[data-hero="tall"\]:not\(\[data-density="compact"\]\) > \.card\.orchestrator\.has-stand:not\(\.slim\)`;
+  assert.match(standCss, new RegExp(`${TALL} \\{ --stand-w: 350px; \\}`));
+  const three = standCss.slice(standCss.indexOf("@container wall (min-width: 1292px)"));
+  assert.match(three, /^[^}]*\.card\.orchestrator\.has-stand:not\(\.slim\) \{ grid-column: span 2; \}/);
+  assert.equal(3 * px(css, "--card-min") + 2 * px(css, "--space-7"), 1292, "three columns from 1292 px");
+  // Two columns, the split view: a row of its own in either density (#951).
+  const split = standCss.slice(standCss.indexOf("@container wall (min-width: 856px) and (max-width: 1291.98px)"));
+  assert.match(split, /^[^}]*\.wall:not\(\[data-density="compact"\]\) > \.card\.orchestrator \{ grid-column: 1 \/ -1; --least-h: var\(--worker-h, 0px\); min-height: var\(--least-h\); \}/);
+  assert.match(split, /^[^}]*\}\s*\.wall:not\(\[data-density="compact"\]\) > \.card\.orchestrator\.has-stand:not\(\.slim\) \{ --stand-w: 350px; \}/, "one size, whatever the workers do");
+  const compactGap = densityPx(css, "compact")("--card-gap")[0];
+  const min = px(css, "--card-min");
+  assert.ok(standCss.includes(`@container wall (min-width: ${2 * min + compactGap}px) and (max-width: ${3 * min + 2 * compactGap - 0.02}px)`), "Compact's two columns, by its own gap");
+  assert.equal(2 * px(css, "--card-min") + px(css, "--space-7"), 856, "two columns from 856 px: two 420 px cards and the gap");
+  // play() alone starts a loop, so reduced motion never does (idle.js).
+  assert.doesNotMatch(`${html}${read("./fleet/idle.js")}${read("./fleet/wall.js")}`, /autoplay\s*=|["']autoplay["']|<video[^>]*\bautoplay/);
+  assert.match(css, /\n {2}\.card\.arriving video\.loop \{ transform-origin: 50% 100%; animation: figure-arrive/, "the loop arrives as a figure does, in the motion-allowed block");
+});
+
+test("#821, #877: every comfortable card keeps its own height, and a cast card's text keeps its column", () => {
+  assert.match(block('.wall:not([data-density="compact"]) > .card'), /align-self: start;/, "none stretched to a taller row-mate, at any width");
+  // #877 undid #821's wrap: no float under the figure, every row in the column past it.
+  assert.doesNotMatch(WALL_CSS, /\.meta::before|float:|display: flow-root/, "no row wraps under the figure's feet");
+  const card = block('.wall:not([data-density="compact"]) > .card.has-stand:not(.slim)');
+  assert.match(card, /padding-left: var\(--text-from\);/, "one left edge for every row, the footer's too");
+});
+
+test("#877: the blocked chip rides the footer, left of Open terminal, and costs no row", () => {
+  const html = read("./wall.html");
+  const footer = html.slice(html.indexOf('<footer class="actions">'), html.indexOf("</footer>"));
+  assert.ok(footer.includes('<p class="ledger-line" hidden>'), "the exception marks sit in the footer");
+  assert.ok(footer.indexOf('class="ledger-line"') < footer.indexOf('class="jump"'), "before Open terminal: left of it, and first in reading order");
+  assert.equal(html.match(/class="ledger-line"/g).length, 1);
+  const comfy = '.wall:not([data-density="compact"]) .actions';
+  assert.match(block(`${comfy} .ledger-line`), /flex-wrap: wrap;/, "short of room the marks stack on the left");
+  assert.match(block(`${comfy}:has(.note:not(:empty), .ending:not([hidden])) .ledger-line`), /display: none;/, "a note or Undo takes the slot while it speaks");
+  assert.match(block(`${comfy} :is(.chip, .partial)`), /min-width: 0;/, "a mark too wide cuts its word, never covers the button");
+  assert.match(block(`${comfy} :is(.chip .c-short, .partial)`), /text-overflow: ellipsis;/);
+  assert.match(block(`${comfy} .why`), /text-overflow: ellipsis;/, "Open terminal's reason keeps one line");
+});
+
+test("#877: each comfortable row leaves the room its own figures take, a standing figure's until measured", () => {
+  const wallRule = block('.wall:not([data-density="compact"])');
+  assert.match(wallRule, /row-gap: var\(--card-gap\);/, "the least any row leaves");
+  const rooms = read("./fleet/rooms.css");
+  assert.match(block('.wall:not([data-density="compact"]) > .lane-head', rooms), /margin: var\(--lane-above, calc\(var\(--space-5\) \+ var\(--fig-over\) - var\(--card-gap\)\)\) 0 0;/, "a lane's name its measured room above, none below");
+  assert.match(block('.wall:not([data-density="compact"]) > .lane-head:first-child', rooms), /margin-top: var\(--lane-above, calc\(var\(--fig-over\) - var\(--card-gap\)\)\);/, "the wall's first name under the wall's padding");
+  assert.doesNotMatch(rooms, /lane-head[^{]*\{[^}]*margin-bottom/, "no negative margin stretches the name's box in its grid row");
+  assert.equal(block('.wall:not([data-density="compact"]) > :not(.card)'), "", "no fixed standing figure's room above every name");
+  assert.match(block('.wall:not([data-density="compact"]) > .card'), /margin-top: var\(--row-lift, calc\(var\(--fig-over\) - var\(--card-gap\)\)\);/, "a card its row's measured lift");
+  assert.match(read("./fleet/wall.js"), /wall\.dataset\.density = shown;\n {2}bar\.dataset\.density = shown;\n {2}seeAccounts\(\);[^\n]*\n {2}liftRows\(wall\);/, "measured after every density pass");
+});
+
+test("#817: the light comes from behind every figure's middle, and is down to --under-text before the text", () => {
+  const css = read("./fleet/wall.css");
+  const decls = (body) => Object.fromEntries([...body.matchAll(/(--[\w-]+|(?<![\w-])left|width|padding-left):\s*([^;]+);/g)].map(([, k, v]) => [k, v.trim()]));
+  /** A declared length in px: var()s from `env`, calc() and min() evaluated, cqi against a wall `cqi` px wide. */
+  const px = (expr, env, cqi = 1920) => {
+    const js = expr
+      .replace(/var\((--[\w-]+)\)/g, (_, n) => `(${px(env[n] ?? token(css, n) ?? assert.fail(`${n} is not declared`), env, cqi)})`)
+      .replace(/calc\(/g, "(")
+      .replace(/(min|max)\(/g, "Math.$1(")
+      .replace(/(-?[\d.]+)px/g, "$1")
+      .replace(/([\d.]+)cqi/g, `($1 * ${cqi} / 100)`);
+    assert.match(js.replace(/Math\.(min|max)/g, ""), /^[\d\s.+\-*/(),]*$/, `${expr}: only px, cqi, calc(), min() and max() are evaluated`);
+    return Function(`return ${js}`)();
+  };
+  const FULL = '.wall:not([data-density="compact"]) .card.has-stand:not(.slim)';
+  const stage = block(".stage");
+  // The rays, the glow and both masks hang off --rays-x and the fade tokens; nothing else places the light.
+  assert.match(stage, /repeating-conic-gradient\(from 180deg at var\(--rays-x\) 120%,/);
+  assert.doesNotMatch(stage, /\d+px 120%/, "no fixed ray origin");
+  const [, glowAt, glowW] = stage.match(/transparent\) (calc\(var\(--rays-x\) [^)]*\)) 0 \/ (\d+px) \d+px no-repeat,/) ?? assert.fail("the glow is placed from --rays-x");
+  for (const prop of ["-webkit-mask-image", "mask-image"]) {
+    assert.match(stage, new RegExp(`\\n\\s*${prop}: linear-gradient\\(90deg, #000 var\\(--fade-from\\), rgb\\(0 0 0 \\/ var\\(--under-text\\)\\) var\\(--fade-to\\)\\);`), `${prop} fades on the tokens`);
+  }
+  const seatedBody = block(".card header");
+  const seated = { ...Object.fromEntries(Object.entries(decls(block(".card"))).filter(([k]) => k.startsWith("--fig"))), ...decls(seatedBody) };
+  const header = { ...seated, "padding-left": seatedBody.match(/\n\s*padding: \S+ \S+ \S+ ([^;]+);/)[1] };
+  const glowMiddle = (env, cqi) => px(glowAt, env, cqi) + px(glowW, env, cqi) / 2;
+  // The seated figure: the rays 2 px right of its middle, as before; the glow's middle 18 px right of the rays.
+  assert.equal(px("var(--rays-x)", header), 82);
+  assert.ok(Math.abs(px("var(--rays-x)", header) - px("calc(var(--fig-left) + var(--fig) / 2)", header)) <= 2, "seated: rays behind the figure");
+  assert.equal(glowMiddle(header), 100, "the glow's middle where it always was");
+  assert.equal(px("var(--fade-from)", header), 115);
+  assert.equal(px("var(--fade-to)", header), 155);
+  assert.equal(px(header["padding-left"], header) - px("var(--fade-to)", header), 21, "seated: light down 21 px before the text");
+  // A standing figure, in each width it takes: the cast, Heph's tall hero, and both in a one-column wall.
+  const vars = decls(block('.wall:not([data-density="compact"]) > *'));
+  const card = decls(block('.wall:not([data-density="compact"]) > .card.has-stand:not(.slim)'));
+  const stand = decls(block(`${FULL} header`));
+  const art = decls(block(`${FULL} :is(.figure, video.loop)`));
+  const narrow = css.slice(css.indexOf("@container wall (max-width: 855.98px)"));
+  const hero = css.match(/\.wall\[data-hero="tall"\][^{]*\{ --stand-w: (\d+px); \}/)[1];
+  const cast = vars["--stand-w"];
+  const narrowHero = narrow.match(/orchestrator\.has-stand:not\(\.slim\) \{ --stand-w: ([^;]+); \}/)[1];
+  const cases = [
+    ["cast", cast, 1920, 100],
+    ["Heph, the tall hero, at 1920 or in the split view", hero, 1920, 165],
+    ["cast, one column at 600", cast, 600, 100],
+    ["hero, one column at 500", narrowHero, 500, 140],
+    ["cast, the app's narrowest wall (396 px)", cast, 396, 94.94],
+    ["cast, a 360 px wall", cast, 360, 77],
+  ];
+  for (const [what, w, cqi, middle, own = {}] of cases) {
+    const env = { ...vars, ...card, ...seated, ...stand, ...own, "--stand-w": w }; // inherited first, the header's own rules last
+    const figMiddle = px(art.left, env, cqi) + px(art.width, env, cqi) / 2;
+    const rays = px("var(--rays-x)", env, cqi);
+    assert.ok(Math.abs(figMiddle - middle) < 1e-6, `${what}: the figure's middle (${figMiddle})`);
+    assert.equal(rays, figMiddle, `${what}: rays from the figure's middle (${rays} px)`);
+    assert.ok(Math.abs(glowMiddle(env, cqi) - rays - 18) < 1e-6, `${what}: the glow keeps its place beside the rays`);
+    const from = px("var(--fade-from)", env, cqi), to = px("var(--fade-to)", env, cqi), text = px(card["padding-left"], env, cqi);
+    assert.ok(from >= rays, `${what}: full light at the rays' origin (fade from ${from} px)`);
+    assert.ok(text - Math.max(from, to) >= 21, `${what}: light down to --under-text ${text - Math.max(from, to)} px before the text at ${text} px`);
+  }
+  // Done and dim cards draw no light, and Compact no stage: neither needs an anchor.
+  assert.match(css, /\.card\.slim \.stage \{ background: var\(--grain\); \}/);
+  assert.match(css, /\[data-density="compact"\] \.stage,[^{]*\{[^}]*display: none/);
+});

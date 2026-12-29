@@ -33,8 +33,8 @@ pub struct Place {
     #[serde(default)]
     pub branch: Option<String>,
     pub at: i64,
-    /// The folder the session works in: its repo's top, or its worktree's
-    /// (#149). Left out when the hook did not say.
+    /// The folder the session works in: its repo's top, or its worktree's.
+    /// Left out when the hook did not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dir: Option<String>,
     /// The repo's GitHub page, from its origin. Left out for another host or none.
@@ -65,6 +65,15 @@ pub fn is_github(url: &str) -> bool {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Touched {
     pub repo: String,
+    pub at: i64,
+}
+
+/// Where one of its subagents worked: a red run or a PR on that branch is the session's.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct HelperPlace {
+    pub repo: String,
+    #[serde(default)]
+    pub branch: Option<String>,
     pub at: i64,
 }
 
@@ -123,6 +132,17 @@ fn lenient_background<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Back
             .into_iter()
             .filter_map(|v| serde_json::from_value::<Background>(v).ok())
             .filter(|b| !b.id.is_empty())
+            .collect(),
+        _ => Vec::new(),
+    })
+}
+
+/// The entries that read, so one that does not costs only itself, never the file.
+fn lenient_places<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<HelperPlace>, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::Array(items) => items
+            .into_iter()
+            .filter_map(|v| serde_json::from_value(v).ok())
             .collect(),
         _ => Vec::new(),
     })
@@ -214,16 +234,18 @@ pub struct SessionFile {
     pub session_id: String,
     #[serde(default)]
     pub name: Option<String>,
+    /// The heading of the last brief it was given; none before one, or from an older hook.
+    #[serde(default)]
+    pub task: Option<String>,
     #[serde(default)]
     pub launch_dir: Option<String>,
     #[serde(default)]
     pub started_at: Option<i64>,
-    #[serde(default)]
-    pub voice: Option<String>,
-    /// "hold" when keryx held the voice for the session's terminal, "home"
-    /// when it is the voice keryx remembers for the repo (keryx was muted).
-    #[serde(default)]
-    pub voice_from: Option<String>,
+    /// Its face for life, a key of the theme's characters: the hook gives it at
+    /// the session's start (docs/faces.md); none in a record from before faces
+    /// were kept there.
+    #[serde(default, deserialize_with = "lenient_face")]
+    pub face: Option<String>,
     pub state: State,
     #[serde(default)]
     pub reason: Option<String>,
@@ -232,6 +254,9 @@ pub struct SessionFile {
     pub place: Option<Place>,
     #[serde(default)]
     pub touched: Vec<Touched>,
+    /// Where its subagents worked: never the place its card shows.
+    #[serde(default, deserialize_with = "lenient_places")]
+    pub helper_places: Vec<HelperPlace>,
     #[serde(default)]
     pub prompt: Option<Said>,
     #[serde(default)]
@@ -254,7 +279,7 @@ pub struct SessionFile {
     #[serde(default, deserialize_with = "lenient_background")]
     pub background: Vec<Background>,
     /// The shells Claude Code ran at the hook's last event, its Bash calls
-    /// foreground and background (#167); none when /proc could not say.
+    /// foreground and background; none when /proc could not say.
     #[serde(default, deserialize_with = "lenient_shells")]
     pub shells_live: Option<u32>,
     /// How many turns have ended (Stops); None from a hook that never counted.
@@ -280,29 +305,30 @@ pub struct SessionFile {
     /// The account it runs on; none from a hook that never read it.
     #[serde(default, deserialize_with = "lenient_account")]
     pub account: Option<Account>,
-    /// The fleet agent launch.sh started it as (its registry name), the same
-    /// across the agent's relaunches; none outside the fleet.
-    #[serde(default)]
-    pub fleet_name: Option<String>,
-    /// It runs in the orchestrator's pane on the fleet's tmux server: Heph,
-    /// the only session that wears Heph's face (#172).
+    /// It is the fleet's orchestrator, as the hook last saw it.
     #[serde(default)]
     pub orchestrator: bool,
-    /// The orchestrator's face for this session, as a cast voice key: the hook
-    /// sets it at the session's first event to the face no other orchestrator
-    /// wears (#222, #244).
-    /// crate::picks keeps it only when it is one of `picks::ORCHESTRATORS`.
-    #[serde(default, deserialize_with = "lenient_face")]
-    pub orchestrator_face: Option<String>,
     /// The engine running this session (e.g. "agy", "copilot", "claude"); none from older hooks.
     #[serde(default)]
     pub engine: Option<String>,
     /// The model running this session if recorded.
     #[serde(default)]
     pub model: Option<serde_json::Value>,
+    /// Its claude holds the shared Playwright MCP browser: the hook's
+    /// `"browser"` mark is "used" or "open". "closed" or anything
+    /// else is false.
+    #[serde(default, deserialize_with = "browser_open")]
+    pub browser: bool,
 }
 
-/// `orchestrator_face` when it is a short plain voice key; anything else is
+/// The `browser` mark is "used" or "open"; any other value, of any type, is not.
+fn browser_open<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(
+        matches!(serde_json::Value::deserialize(d)?, serde_json::Value::String(s) if s == "used" || s == "open"),
+    )
+}
+
+/// `face` when it is a short plain key; anything else is
 /// none rather than costing the file.
 fn lenient_face<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     Ok(match serde_json::Value::deserialize(d)? {
@@ -409,10 +435,15 @@ impl SessionFile {
 
 /// The name in a `<session_id>.beat` line: the terminal tab's title, which the
 /// statusline writes before a tab and the 10 s bucket. None while it has none.
+/// A heartbeat/count value or numeric bucket is never accepted as a name.
 pub fn beat_name(text: &str) -> Option<String> {
     let line = text.lines().next()?;
-    let name = line.split('\t').next()?.trim();
-    (!name.is_empty()).then(|| name.to_string())
+    let (name, _bucket) = line.split_once('\t')?;
+    let name = name.trim();
+    if name.is_empty() || name.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some(name.to_string())
 }
 
 /// Whether `stem` is a Claude Code session id: a UUID, as the hook requires.
@@ -532,7 +563,7 @@ mod tests {
     fn a_file_the_hook_writes_parses() {
         let text = r#"{"v":1,"session_id":"cb9fa591-1514-44d1-a31c-eba4a7cb41ed","name":null,
           "started_at":1800000090,"launch_dir":"/home/aj/ajsoftworks","claude":{"pid":2231,"start":8717628},
-          "voice":"am_michael","voice_from":"home","state":"needs_you","reason":"approve Bash",
+          "face":"am_michael","state":"needs_you","reason":"approve Bash",
           "needs":{"by":"","tool":"Bash"},"state_at":1800000106,
           "where":{"repo":"klepsydra","worktree":"fleet","branch":"feat/fleet-visualizer","by":"edit","at":1800000105},
           "touched":[{"repo":"ideas","at":1800000095}],"prompt":{"text":"viz them","at":1800000100},
@@ -540,7 +571,7 @@ mod tests {
         let f = parse(text, ID).unwrap();
         assert_eq!(f.state, State::NeedsYou);
         assert_eq!(f.started_at, Some(1_800_000_090));
-        assert_eq!(f.voice_from.as_deref(), Some("home"));
+        assert_eq!(f.face.as_deref(), Some("am_michael"));
         assert_eq!(f.reason.as_deref(), Some("approve Bash"));
         assert_eq!(f.place.unwrap().worktree.as_deref(), Some("fleet"));
         assert_eq!(
@@ -551,6 +582,29 @@ mod tests {
             }]
         );
         assert_eq!(f.written_at, Some(1_800_000_106));
+    }
+
+    #[test]
+    fn the_places_of_its_subagents_read_and_a_bad_one_costs_only_itself() {
+        let with = |places: &str| {
+            let text = format!(
+                r#"{{"v":1,"session_id":"{ID}","state":"working","state_at":1800000000{places}}}"#
+            );
+            parse(&text, ID).unwrap().helper_places
+        };
+        let good = vec![HelperPlace {
+            repo: "ideas".into(),
+            branch: Some("feat/x".into()),
+            at: 1_800_000_000,
+        }];
+        assert_eq!(
+            with(
+                r#","helper_places":[{"repo":"ideas","branch":"feat/x","at":1800000000},{"repo":7}]"#
+            ),
+            good
+        );
+        assert_eq!(with(r#","helper_places":"none""#), vec![]);
+        assert_eq!(with(""), vec![], "an older hook's file");
     }
 
     #[test]
@@ -791,6 +845,8 @@ mod tests {
         );
         assert_eq!(beat_name("\t179235300\n"), None);
         assert_eq!(beat_name(""), None);
+        assert_eq!(beat_name("179235300\n"), None);
+        assert_eq!(beat_name("179235300\t179235300\n"), None);
     }
 
     #[test]
@@ -803,15 +859,14 @@ mod tests {
         assert!(!is_session_id("../../../../../../../../../../../etc"));
     }
     #[test]
-    fn an_orchestrator_face_is_read_only_when_it_is_a_plain_voice_key() {
+    fn a_face_is_read_only_when_it_is_a_plain_key() {
         let base = |face: &str| {
             format!(
-                r#"{{"v":1,"session_id":"{id}","state":"working","state_at":1,"written_at":1,"orchestrator":true,"orchestrator_face":{face}}}"#,
+                r#"{{"v":1,"session_id":"{id}","state":"working","state_at":1,"written_at":1,"face":{face}}}"#,
                 id = crate::scan::tests::A
             )
         };
-        let face =
-            |f: &str| serde_json::from_str::<SessionFile>(&base(f)).map(|s| s.orchestrator_face);
+        let face = |f: &str| serde_json::from_str::<SessionFile>(&base(f)).map(|s| s.face);
         assert_eq!(face(r#""bf_alice""#).unwrap().as_deref(), Some("bf_alice"));
         for bad in [
             r#""../x""#,
@@ -822,6 +877,29 @@ mod tests {
             r#"["bf_alice"]"#,
         ] {
             assert_eq!(face(bad).unwrap(), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_browser_mark_is_held_only_for_used_or_open() {
+        let base = |mark: &str| {
+            format!(
+                r#"{{"v":1,"session_id":"{id}","state":"working","state_at":1,"written_at":1{mark}}}"#,
+                id = crate::scan::tests::A
+            )
+        };
+        let open = |m: &str| serde_json::from_str::<SessionFile>(&base(m)).map(|s| s.browser);
+        assert!(open(r#","browser":"open""#).unwrap());
+        assert!(open(r#","browser":"used""#).unwrap());
+        for other in [
+            "",
+            r#","browser":"closed""#,
+            r#","browser":"worker""#,
+            r#","browser":true"#,
+            r#","browser":null"#,
+            r#","browser":{"x":1}"#,
+        ] {
+            assert!(!open(other).unwrap(), "{other}");
         }
     }
 

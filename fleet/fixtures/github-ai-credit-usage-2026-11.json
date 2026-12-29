@@ -1,0 +1,48 @@
+{
+  "timePeriod": {
+    "year": 2026,
+    "month": 11
+  },
+  "user": "ajbarea",
+  "usageItems": [
+    {
+      "product": "Copilot",
+      "sku": "Copilot AI Credits",
+      "model": "Auto: GPT-5.6 Luna",
+      "unitType": "ai-credits",
+      "pricePerUnit": 0.01,
+      "grossQuantity": 0.0935055,
+      "grossAmount": 0.000935055,
+      "discountQuantity": 0.0935055,
+      "discountAmount": 0.000935055,
+      "netQuantity": 0.0,
+      "netAmount": 0.0
+    },
+    {
+      "product": "Copilot",
+      "sku": "Copilot AI Credits",
+      "model": "Fusion (Standard): GPT-5.6 Luna",
+      "unitType": "ai-credits",
+      "pricePerUnit": 0.01,
+      "grossQuantity": 197.537426599,
+      "grossAmount": 1.975374265,
+      "discountQuantity": 197.5374265,
+      "discountAmount": 1.975374265,
+      "netQuantity": 9.9E-8,
+      "netAmount": 0.0
+    },
+    {
+      "product": "Copilot",
+      "sku": "Copilot AI Credits",
+      "model": "Fusion (Standard): MAI-Code-1.1-Flash",
+      "unitType": "ai-credits",
+      "pricePerUnit": 0.01,
+      "grossQuantity": 2.369068,
+      "grossAmount": 0.02369068,
+      "discountQuantity": 2.369068,
+      "discountAmount": 0.02369068,
+      "netQuantity": 0.0,
+      "netAmount": 0.0
+    }
+  ]
+}

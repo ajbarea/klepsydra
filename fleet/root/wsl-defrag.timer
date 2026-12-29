@@ -1,0 +1,10 @@
+[Unit]
+Description=Look at WSL's large free memory blocks every 10 seconds (klepsydra, docs/wsl-memory.md)
+
+[Timer]
+OnActiveSec=1
+OnUnitInactiveSec=10
+AccuracySec=1
+
+[Install]
+WantedBy=timers.target

@@ -26,6 +26,23 @@ export function paneKnown(s, native = false) {
   return named && known;
 }
 
+/**
+ * Whether session `s` (or a day log's `who`) has a name Jump can find its tab
+ * by. Only Claude Code titles its tab with the name (tabs.rs). A named agy or
+ * Copilot session with no pane is a job of `fleet delegate`, or one started by
+ * hand outside tmux, whose tab nothing can find (#1185).
+ */
+export const titlesTab = (s) => Boolean(s?.name) && (s.engine ?? "claude") === "claude";
+
+/**
+ * Whether a session has a terminal of its own, whatever its status: a name
+ * Jump can find its tab by, or a known pane. Jump adds "not ended"; the Timeline
+ * draws such a session as a river, else as a headless run.
+ */
+export function terminalKnown(s, native = false) {
+  return titlesTab(s) || paneKnown(s, native);
+}
+
 /** Whether session `s` runs in klepsydra's tmux with a known Claude process: the panes the launcher types into. */
 export function inFleet(s, native = false) {
   return paneKnown(s, native) && s.tmux.socket.split("/").pop() === FLEET_SOCKET;

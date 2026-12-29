@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for `fleet headless` (#260) and the subscription-only rule for
+# Tests for `fleet headless` and the subscription-only rule for
 # interactive launches, against stub claude, ant and systemd-run binaries and a
 # scratch git repo. Starts no tmux server, so it runs without the heavy lock.
 # Run: bash fleet/test_headless.sh
@@ -9,7 +9,13 @@ unset KERYX_VOICE
 
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
-cleanup() { rm -rf -- "${work:?}"; }
+# shellcheck source=fleet/tests/isolate.sh
+. "$here/tests/isolate.sh" && isolate "$work" || exit 2 # never this machine's own fleet
+cleanup() {
+  local p # the lock holders still running, and what each runs: one may be stopped
+  for p in $(jobs -p); do { ps -o pid= --ppid "$p"; echo "$p"; } | xargs kill -KILL 2>/dev/null; done
+  rm -rf -- "${work:?}"
+}
 trap cleanup EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 
@@ -23,9 +29,12 @@ has() { grep -q -- "$2" <<<"$1" && echo yes || echo no; } # TEXT PATTERN
 mkdir -p "$work/bin" "$work/state" "$work/rec" "$work/home" "$work/api" "$work/sub"
 # A headless job may run this suite: its own job's variables stay out.
 unset CLAUDE_CONFIG_DIR ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_PROFILE KLEPSYDRA_HEADLESS KLEPSYDRA_AGENT
-export HOME="$work/home" FLEET_STATE="$work/state" FLEET_SOCK="hl-test-$$" FLEET_SCOPE=0
+export FLEET_PRS=0 HOME="$work/home" FLEET_STATE="$work/state" FLEET_SOCK="hl-test-$$" FLEET_SCOPE=0
 export FLEET_ANT="$work/bin/ant" FLEET_CLAUDE="$work/bin/claude" FLEET_HEADLESS_CONFIG="$work/api"
 export FLEET_DEFAULT_CONFIG="$work/sub" FLEET_ACCOUNTS="$work/sub" REC="$work/rec"
+# The wall's data folder: a scratch one, never the real wall's day log.
+export KLEPSYDRA_DIR="$work/kd"
+mkdir -p "$KLEPSYDRA_DIR/history"
 printf '{"apiKeyHelper": "ant --profile ldqis auth print-credentials --access-token"}\n' >"$work/api/settings.json"
 printf '{"env": {"OTEL_METRICS_EXPORTER": "otlp", "CLAUDE_CODE_ENABLE_TELEMETRY": "1", "UNRELATED": "x"}}\n' >"$work/sub/settings.json"
 
@@ -77,6 +86,8 @@ case $(cat "$REC/mode" 2>/dev/null || echo ok) in
   waits2) res success 0.5 $'FINAL REPORT: so far.\nI\'ll continue once the suite finishes.' ;;
   # The text in $REC/text, marked or not.
   text) res success 0.3 "$(cat "$REC/text")" ;;
+  # $REC/text without the report, then a resume finishes.
+  textlate) if [[ $resumed == no ]]; then res success 0.3 "$(cat "$REC/text")"; else res success 0.4 'FINAL REPORT: ok.'; fi ;;
   # Spends, then its resume crashes with a zeroed cost.
   crashlate) if [[ $resumed == no ]]; then res success 6 'Working.'
              else jq -nc '{type: "result", subtype: "error_during_execution", is_error: true, total_cost_usd: 0, session_id: "sess-1"}'; exit 1; fi ;;
@@ -103,6 +114,12 @@ case $(cat "$REC/mode" 2>/dev/null || echo ok) in
   ghost) setsid -f env -i bash -c 'echo $$ >"$1"; exec sleep 300' _ "$REC/leftover" >/dev/null 2>&1
          for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -s $REC/leftover ]] && break; sleep 0.1; done
          res success 0.1 'FINAL REPORT: done, left a ghost.' ;;
+  # Ends every run on the result line in $REC/line.
+  line) cat "$REC/line" ;;
+  # Stopped mid-run, it still writes the result line in $REC/line.
+  termline) trap 'cat "$REC/line"; exit 1' TERM; sleep 30 & wait $! ;;
+  # Works, then its resume ends on the result line in $REC/line.
+  linelate) if [[ $resumed == no ]]; then res success 1 'Working.'; else cat "$REC/line"; fi ;;
   budget) printf '%s\n' '{"type":"result","subtype":"error_max_budget_usd","is_error":true,"total_cost_usd":2.51,"duration_ms":9000,"num_turns":9}'; exit 1 ;;
   crash) echo boom >&2; exit 3 ;;
   slow) sleep 2; printf '%s\n' '{"type":"result","subtype":"success","total_cost_usd":0.01,"duration_ms":2000}' ;;
@@ -131,6 +148,11 @@ done
 check "a ceiling that is no amount refuses every job" "$(FLEET_HEADLESS_MAX_USD=abc hl m1 "$work/brief.md" --repo "$repo" --budget 999999.99 >/dev/null 2>&1; echo $?)" "2"
 check "no job was claimed by a refused budget" "$(find "$work/state" -name job.json | wc -l)" "0"
 check "a bad name is refused" "$(hl '../x' "$work/brief.md" --repo "$repo" >/dev/null 2>&1; echo $?)" "2"
+for n in heph Athena hephaestus; do
+  check "#770: the orchestrator's name $n is refused, so the hooks never take the job for him" \
+    "$(hl "$n" "$work/brief.md" --repo "$repo" 2>&1 >/dev/null | grep -c "is the orchestrator's"; hl "$n" "$work/brief.md" --repo "$repo" >/dev/null 2>&1; echo $?)" "1
+2"
+done
 check "an empty brief is refused" "$(: >"$work/empty"; hl e1 "$work/empty" --repo "$repo" >/dev/null 2>&1; echo $?)" "2"
 check "a folder outside git is refused" "$(hl g1 "$work/brief.md" --repo "$work/home" >/dev/null 2>&1; echo $?)" "2"
 touch "$work/rec/ant-out"
@@ -166,11 +188,16 @@ out=$(ANTHROPIC_BASE_URL=https://elsewhere.example ANTHROPIC_API_KEY=sk-bad ANTH
 check "the job exits as claude did" "$rc" "0"
 check "it ran in a fresh worktree on its own branch" "$(cat "$work/rec/cwd") $(git -C "$repo" rev-parse --abbrev-ref headless-job1)" "$repo/.claude/worktrees/headless-job1 headless-job1"
 argv=$(tr '\n' ' ' <"$work/rec/argv")
-check "claude -p with the default budget and model, Monitor and wakeups off" "$argv" "-p --model claude-opus-5-5 --max-budget-usd 10 --permission-mode bypassPermissions --permission-prompts none --disallowedTools Monitor,ScheduleWakeup,CronCreate --output-format stream-json --verbose "
+job=$work/state/headless/job1/job.json
+# The id the first run was given (the stub's result then names its own, sess-1).
+jsid=$(grep -A1 -- --session-id "$work/rec/argv" | tail -n 1)
+check "#784: the job is given its session id up front" "$([[ $jsid =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] && echo uuid)" "uuid"
+check "claude -p with the default budget and model, Monitor and wakeups off" "${argv/"$jsid"/SID}" "-p --model claude-opus-5-5 --max-budget-usd 10 --session-id SID --permission-mode bypassPermissions --permission-prompts none --disallowedTools Monitor,ScheduleWakeup,CronCreate --output-format stream-json --verbose "
 check "it starts from main, not the checkout's branch" "$(git -C "$repo" rev-parse headless-job1)" "$(git -C "$repo" rev-parse main)"
 check "the prompt is the headless rules, then the brief" "$(head -n "$(wc -l <"$here/headless-rules.md")" "$work/rec/stdin" | cmp -s - "$here/headless-rules.md" && echo rules) $(tail -n 2 "$work/rec/stdin" | tr '\n' '|')" "rules Do the thing.|Second line.|"
 # shellcheck disable=SC2016 # backticks are the text sought
 check "the rules carry the marker, the foreground rule and the per-command lock" "$(grep -c 'starts with `FINAL REPORT:`' "$here/headless-rules.md") $(grep -c 'Never start a background job' "$here/headless-rules.md") $(grep -c 'flock -o -E 75 -w 420 /tmp/fleet-heavy.lock timeout 480 <one command>' "$here/headless-rules.md")" "1 1 1"
+check "the rules ask the job to log friction and list it in its final report" "$(grep -c '^6. Friction' "$here/headless-rules.md") $(grep -c 'ends with a .Friction:. list' "$here/headless-rules.md")" "1 1"
 env=$(cat "$work/rec/env")
 check "no key, token or profile reaches the child" "$(grep -cE '^(ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|ANTHROPIC_PROFILE|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_SESSION_ID|ANTHROPIC_BASE_URL)=' <<<"$env")" "0"
 check "it runs on the credit's config folder" "$(grep '^CLAUDE_CONFIG_DIR=' <<<"$env")" "CLAUDE_CONFIG_DIR=$work/api"
@@ -179,15 +206,48 @@ check "the subagent cap is set" "$(grep -c '^CLAUDE_CODE_MAX_CONCURRENT_SUBAGENT
 check "no background tasks or sessions, and a 16-minute tool timeout" "$(grep -cE '^(CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1|CLAUDE_CODE_DISABLE_AGENT_VIEW=1|BASH_DEFAULT_TIMEOUT_MS=960000|BASH_MAX_TIMEOUT_MS=960000)$' <<<"$env")" "4"
 check "no token reaches the output" "$(has "$out" SECRET)" "no"
 check "the login check does not get the caller's base URL" "$(cat "$work/rec/ant-base")" "unset"
-job=$work/state/headless/job1/job.json
 check "the record: finished, cost, exit, result, no resume" "$(jq -r '[.state, .total_cost_usd, .exit, .result, .resumes] | join(" ")' "$job")" "finished 0.4213 0 success 0"
 check "a job that reports at once runs claude once" "$(wc -l <"$work/rec/calls")" "1"
 check "the ledger has one line" "$(jq -r '[.name, .model, .total_cost_usd, .exit] | join(" ")' "$work/state/headless/ledger.jsonl")" "job1 claude-opus-5-5 0.4213 0"
 check "the fleet log has the end line" "$(jq -r 'select(.message == "headless job ended") | [.name, .model, .cost_usd, .exit] | join(" ")' "$work/state/log/fleet.log")" "job1 claude-opus-5-5 0.4213 0"
+jtr=$(jq -r .trace_id "$job")
+check "#702: the record names the job's own trace and the one that started it" \
+  "$([[ $jtr =~ ^[0-9a-f]{32}$ ]] && echo valid) $(jq -r '.traceparent[3:35] == .trace_id and (.parent_trace | test("^[0-9a-f]{32}$")) and .parent_trace != .trace_id' "$job")" "valid true"
+check "#702: claude runs under the job's recorded trace context, and no run id is handed down" \
+  "$(grep '^TRACEPARENT=' <<<"$env" | cut -d= -f2) $(grep -c '^FLEET_RUN_ID=' <<<"$env")" "$(jq -r .traceparent "$job") 0"
+check "#702: the runner's own lines are in the job's trace" \
+  "$(jq -r 'select(.message == "headless job ended") | .trace_id' "$work/state/log/fleet.log")" "$jtr"
+# The wall's day log (#784): the API config folder ($work/api, not the default
+# $work/sub) runs no hooks, so the job's own lines are how the clock sees it.
+dayl() { cat "$work/kd"/history/[0-9]*.jsonl 2>/dev/null | jq -rc --arg n "$1" "select(.k == \"headless\" and .name == \$n) | $2"; } # NAME FILTER
+check "#784: a job under another config folder still reaches the wall's day log: its start" \
+  "$(dayl job1 'select(.e == "start") | [.v, .sid, .repo, .branch, .model, .budget, .limit, .t] | map(tostring) | join(" ")')" \
+  "1 $jsid $(basename "$repo") headless-job1 claude-opus-5-5 10 21600 $(jq .started_epoch "$job")"
+check "#784: and its end, with the session, result and cost" \
+  "$(dayl job1 'select(.e == "end") | [.sid, .start, .result, .exit, .usd]')" "[\"sess-1\",$(jq .started_epoch "$job"),\"success\",0,0.4213]"
+check "#784: one start and one end, nothing else" "$(dayl job1 .e | tr -d '"' | tr '\n' ' ')" "start end "
 check "a finished runner keeps its claim on the start" "$(grep -cE '^[0-9]+$' "$work/state/headless/job1/pid")" "1"
 check "--run will not rerun a finished job" "$(hl --run job1 >/dev/null 2>&1; echo $?) $(wc -l <"$work/state/headless/ledger.jsonl")" "2 1"
 check "--run takes no path" "$(hl --run ../../x >/dev/null 2>&1; echo $?)" "2"
 check "the name is used once" "$(hl job1 "$work/brief.md" --repo "$repo" >/dev/null 2>&1; echo $?)" "2"
+
+check "#784: the day line is one block in heavy.sh and lib.sh" \
+  "$(sed -n '/^# --- day line: identical/,/^# --- end day line ---/p' "$here/heavy.sh" | md5sum)" \
+  "$(sed -n '/^# --- day line: identical/,/^# --- end day line ---/p' "$here/lib.sh" | md5sum)"
+check "#784: the block is there to compare" "$(sed -n '/^# --- day line: identical/,/^# --- end day line ---/p' "$here/lib.sh" | grep -c '^day_line()')" "1"
+# lib.sh's day_line for the wall folder DIR, in a shell of its own: prints its exit.
+dline() { KLEPSYDRA_DIR=$1 bash -c '. "$0" && day_line 1797768085 headless "\"name\":\"x\""; echo "rc=$?"' "$here/lib.sh"; } # DIR
+names() { find "$1" -mindepth 1 -maxdepth 1 -printf '%f ' | tr -s ' '; } # DIR: its entries' names
+check "#784: no history folder, no day line and no error" \
+  "$(d=$work/kd-none; mkdir -p "$d"; dline "$d"; names "$d")" "rc=0"
+check "#784: a linked day file or history folder takes no line" \
+  "$(d=$work/kd-link; mkdir -p "$d/history" "$d/real" "$d/l2"; : >"$d/elsewhere"
+     ln -s "$d/elsewhere" "$d/history/2026-12-20.jsonl"; ln -s "$d/real" "$d/l2/history"
+     dline "$d"; dline "$d/l2"; wc -c <"$d/elsewhere"; names "$d/real")" "rc=0
+rc=0
+0"
+check "#784: a day the hook marked full takes no line" \
+  "$(d=$work/kd-full; mkdir -p "$d/history"; : >"$d/history/2026-12-20.jsonl.full"; dline "$d" >/dev/null; names "$d/history")" "2026-12-20.jsonl.full "
 
 echo "headless: budget, failure, scope"
 echo budget >"$work/rec/mode"
@@ -205,6 +265,7 @@ check "the job runs in a capped scope in the workers' slice" "$(has "$sd" '--sli
 out=$(FLEET_SCOPE=1 FLEET_SYSTEMD_RUN=false FLEET_HEADLESS_START_WAIT=1 hl job6 "$work/brief.md" --repo "$repo" 2>&1); rc=$?
 check "a runner that cannot start is an error, not 'started'" "$rc $(has "$out" 'did not start') $(has "$out" started\ job6)" "1 yes no"
 check "and its job reads failed" "$(jq -r '[.state, .result] | join(" ")' "$work/state/headless/job6/job.json")" "failed runner did not start"
+check "#784: a job that never started still ends on the wall's day log" "$(dayl job6 '[.e, .result, .usd] | map(tostring) | join(" ")' | tr '\n' '|')" "start null null|end runner did not start null|"
 rm -rf -- "${work:?}/state/headless/job6"
 
 echo "headless: in the background, and --status"
@@ -240,11 +301,22 @@ check "the resume gets what is left of the budget" "$(sed -n 2p "$work/rec/calls
 # shellcheck disable=SC2016 # backticks are the text sought
 check "and is told to continue in the foreground to the report" "$(grep -c 'continue the job to the end now, in the foreground only' "$work/rec/stdin") $(grep -c 'starts with `FINAL REPORT:`' "$work/rec/stdin")" "1 1"
 check "its record: success after one resume, the session's whole cost" "$(rec r1 '[.result, .resumes, .total_cost_usd] | join(" ")')" "success 1 1.5"
+check "#784: the day log has its known spend between the runs, then its end" "$(dayl r1 '[.e, .usd] | map(tostring) | join(" ")' | tr '\n' '|')" "start null|spend 1.25|end 1.5|"
+check "#784: only the first run names the session id; the resume resumes it" \
+  "$(sed -n 1p "$work/rec/calls" | grep -c -- "--session-id $(dayl r1 'select(.e == "start") | .sid')") $(sed -n 2p "$work/rec/calls" | grep -c -- '--session-id')" "1 0"
 check "the fleet log has the resume" "$(jq -r 'select(.message | startswith("headless job resumed")) | [.name, .resume] | join(" ")' "$work/state/log/fleet.log")" "r1 1/4"
+said() { jq -r --arg n "$1" 'select((.message | startswith("headless job resumed")) and .name == $n) | .said' "$work/state/log/fleet.log"; } # NAME
+check "and a short last text whole, on one line" "$(said r1)" "Started the browser suite in the background. I'll continue once it finishes."
+echo textlate >"$work/rec/mode"
+printf 'the key is sk-ant-%s\nand I wait' "$(printf 'EXAMPLE1%.0s' {1..40})" >"$work/rec/text"
+check "a token that the cut of a long last text goes through is not in the log" "$(runj r1b) $(said r1b)" "0 and I wait"
+printf 'sk-ant-%s' "$(printf 'EXAMPLE1%.0s' {1..40})" >"$work/rec/text"
+check "nor one that is all of the text" "$(runj r1c) $(said r1c)" "0 "
 echo waits >"$work/rec/mode"
 check "a report whose last lines say it waits is resumed" "$(runj r2) $(wc -l <"$work/rec/calls") $(rec r2 '[.result, .resumes] | join(" ")')" "0 2 success 1"
 echo waits2 >"$work/rec/mode"
 check "a report that keeps saying it waits is resumed once, then taken" "$(runj r2b) $(wc -l <"$work/rec/calls") $(rec r2b '[.result, .resumes] | join(" ")')" "0 2 success 1"
+check "#784: a resume whose cost equals the runs before it stays exact" "$(rec r2b '[.total_cost_usd, .cost_partial] | map(tostring) | join(" ")')" "0.5 null"
 echo text >"$work/rec/mode"
 i=0
 while IFS= read -r t; do
@@ -260,6 +332,7 @@ FINAL REPORT: PR opened, waiting for the checks on GitHub.
 EOF
 echo never >"$work/rec/mode"
 check "a job that never reports is resumed N times, then stalls" "$(FLEET_HEADLESS_RESUMES=2 runj r4) $(wc -l <"$work/rec/calls") $(rec r4 '[.result, .resumes, .exit] | join(" ")')" "1 3 stalled 2 0"
+check "#784: resumes whose cost grows keep it exact" "$(rec r4 '.cost_partial') $(dayl r4 'select(.e == "end") | .partial')" "null false"
 check "the ledger and the fleet log say stalled" "$(jq -r 'select(.name == "r4") | [.result, .resumes] | join(" ")' "$work/state/headless/ledger.jsonl") $(jq -r 'select(.message == "headless job ended" and .name == "r4") | [.level, .result] | join(" ")' "$work/state/log/fleet.log")" "stalled 2 WARN stalled"
 check "--status says it stalled" "$(bash "$here/headless.sh" --status | grep -c 'r4 .*stalled after 2 resumes: STALLED, no FINAL REPORT')" "1"
 check "the budget ends the resumes first" "$(runj r5 --budget 1) $(wc -l <"$work/rec/calls") $(rec r5 '[.result, .resumes, .total_cost_usd] | join(" ")')" "1 2 stalled 1 1"
@@ -270,12 +343,28 @@ echo nocost >"$work/rec/mode"
 check "a run with no cost is not resumed" "$(runj r6d) $(wc -l <"$work/rec/calls") $(rec r6d .result)" "1 1 stalled"
 echo crashlate >"$work/rec/mode"
 check "a resume's crash with a zeroed cost keeps the session's spend" "$(runj r6e) $(rec r6e '[.result, .total_cost_usd] | join(" ")')" "1 error_during_execution 6"
+check "#784: a resume's zeroed cost makes the kept spend a floor, in the ledger and the day log" \
+  "$(rec r6e '.cost_partial') $(dayl r6e 'select(.e == "end") | [.usd, .partial] | map(tostring) | join(" ")')" "true 6 true"
 echo dielate >"$work/rec/mode"
 check "a resume that dies without a result marks the cost partial" "$(runj r6f) $(rec r6f '[.result, .total_cost_usd, .cost_partial] | join(" ")')" "3 no result 1 true"
 # shellcheck disable=SC2016 # dollars, not variables
 check "--status shows a partial cost with +" "$(bash "$here/headless.sh" --status | grep -cF '$1+ of $10')" "1"
+check "#784: the day log's end says the cost is a floor" "$(dayl r6f 'select(.e == "end") | [.usd, .partial] | map(tostring) | join(" ")')" "1 true"
 echo slownever >"$work/rec/mode"
 check "the job's deadline holds across resumes" "$(FLEET_HEADLESS_TIMEOUT=3 runj r6g) $(rec r6g '[.result, .resumes] | join(" ")')" "124 timeout 1"
+check "the job's deadline holds without /proc/uptime" "$(FLEET_UPTIME="$work/no-uptime" FLEET_HEADLESS_TIMEOUT=3 runj r6g2) $(rec r6g2 '[.result, .resumes] | join(" ")')" "124 timeout 1"
+# The job's clock, apart: chosen once, and in centiseconds on each fallback.
+clock() { # CODE: runs CODE with headless.sh's now_cs and lib.sh's uptime_cs
+  # shellcheck source=fleet/lib.sh
+  (. "$here/lib.sh"; eval "$(sed -n '/^now_cs() {/,/^}/p' "$here/headless.sh")"; eval "$1")
+}
+echo "100.00 5" >"$work/uptime"
+# shellcheck disable=SC2016 # clock evals the code, in its own shell
+check "the clock reads /proc/uptime, and keeps to it when a later read fails" \
+  "$(clock 'export FLEET_UPTIME=$work/uptime; now_cs; a=$NOW_CS; echo "101.50 5" >"$FLEET_UPTIME"; now_cs; b=$NOW_CS; rm -f -- "$FLEET_UPTIME"; now_cs; echo "$NOW_CS_SRC $a $b $(( NOW_CS >= b && NOW_CS <= b + 300 ))"')" "uptime 10000 10150 1"
+# shellcheck disable=SC2016 # clock evals the code, in its own shell
+check "without /proc/uptime it reads EPOCHREALTIME in hundredths" \
+  "$(clock 'FLEET_UPTIME=$work/no-uptime; now_cs; e=${EPOCHREALTIME//[!0-9]/}; d=$(( e / 10000 - NOW_CS )); echo "$NOW_CS_SRC $(( d >= 0 && d < 1000 ))"')" "real 1"
 echo ok >"$work/rec/mode"
 KLEPSYDRA_HEADLESS=1 KLEPSYDRA_AGENT=r7e sleep 300 & before=$!
 check "a process older than the job, though it carries its variables, is left alone" "$(runj r7e) $(kill -0 "$before" 2>/dev/null && echo alive || echo gone)" "0 alive"
@@ -310,6 +399,135 @@ else
 fi
 echo ok >"$work/rec/mode"
 
+echo "headless: a spent API credit ends the job and refuses the next (#429)"
+# A state folder of its own: a spent credit would refuse the later sections' jobs.
+FLEET_STATE=$work/cstate
+# The result claude -p wrote when the workspace hit its spend limit, copied from a real stream.jsonl.
+real=$here/fixtures/headless-credit-spent-2.1.316.jsonl
+line() { jq -c "$1" "$real" >"$work/rec/line"; } # FILTER over the real line
+crec() { jq -r "$2" "$FLEET_STATE/headless/$1/job.json"; } # NAME FILTER
+d1201=$(date -u -d '2026-12-01 00:00 UTC' +%s)
+before=$((d1201 - 3600))
+# Not the credit: each goes down the resume path as before.
+echo line >"$work/rec/mode"
+line '.api_error_status = 429 | .result = "API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"This request would exceed the rate limit for your organization of 30,000 input tokens per minute.\"}}"'
+check "a 429 rate limit is resumed, then stalls" "$(FLEET_HEADLESS_RESUMES=1 runj n1) $(wc -l <"$work/rec/calls") $(crec n1 '[.result, .resumes, (.credit_reset // "none")] | join(" ")')" "1 2 stalled 1 none"
+line '.api_error_status = 529 | .result = "API Error: 529 overloaded_error, the request was retried three times and failed."'
+check "a 529 overload is resumed, then stalls" "$(FLEET_HEADLESS_RESUMES=1 runj n2) $(wc -l <"$work/rec/calls") $(crec n2 '[.result, .resumes] | join(" ")')" "1 2 stalled 1"
+line '.api_error_status = 429'
+check "a 429 that names the spend limit is still no spent credit" "$(FLEET_HEADLESS_RESUMES=1 runj n3) $(crec n3 '[.result, .resumes] | join(" ")')" "1 stalled 1"
+line '.is_error = false | del(.api_error_status) | .result = "FINAL REPORT: fixed #429; the job now reads You have reached your specified workspace API usage limits as spent."'
+check "a report that quotes the message is a success" "$(runj n4) $(wc -l <"$work/rec/calls") $(crec n4 .result)" "0 1 success"
+line '.subtype = "error_max_turns" | del(.api_error_status) | .result = "Stopped at max turns while reading: You have reached your specified workspace API usage limits."'
+check "an error with no status that quotes the message is no spent credit" "$(runj n6) $(crec n6 '[.result, (.credit_reset // "none")] | join(" ")')" "0 error_max_turns none"
+echo ok >"$work/rec/mode"
+check "none of them refuses the next job" "$(FLEET_NOW=$before runj n5) $(crec n5 .result)" "0 success"
+echo line >"$work/rec/mode"
+# The credit.
+cp -- "$real" "$work/rec/line"
+check "the real 400 ends the job at once, with no resume" "$(runj c1) $(wc -l <"$work/rec/calls")" "1 1"
+check "its record: credit-exhausted, the reset the error names, what it spent" "$(crec c1 '[.result, .resumes, .credit_reset, .credit_reset_known, .total_cost_usd] | join(" ")')" "credit-exhausted 0 2026-12-01T00:00:00Z true 0.8287540000000001"
+check "the ledger keeps the reset" "$(jq -r 'select(.name == "c1") | [.result, .credit_reset, .credit_reset_known] | join(" ")' "$FLEET_STATE/headless/ledger.jsonl")" "credit-exhausted 2026-12-01T00:00:00Z true"
+check "the fleet log warns, with the reset" "$(jq -r 'select(.message == "headless job ended" and .name == "c1") | [.level, .result, .credit_reset] | join(" ")' "$FLEET_STATE/log/fleet.log")" "WARN credit-exhausted 2026-12-01T00:00:00Z"
+echo linelate >"$work/rec/mode"
+check "a resume that meets it ends there" "$(FLEET_NOW=$d1201 runj c2) $(wc -l <"$work/rec/calls") $(crec c2 '[.result, .resumes, .credit_reset] | join(" ")')" "1 2 credit-exhausted 1 2026-12-01T00:00:00Z"
+echo line >"$work/rec/mode"
+out=$(FLEET_NOW=$d1201 hl c3 "$work/brief.md" --repo "$repo" --wait 2>/dev/null)
+check "--wait says until when" "$out" "c3: exit 0, \$0.8288 of \$10, $(crec c3 .secs)s, credit-exhausted until 2026-12-01T00:00:00Z"
+# The reset is unknown: the 1st of the month after the error, 00:00 UTC.
+nov17=$(date -u -d '2026-11-17 10:22 UTC' +%s)
+i=0
+while IFS='|' read -r what t; do
+  line ".result = $(jq -n --arg t "$t" '$t')"
+  i=$((i + 1)) n="u$i"
+  check "$what: the 1st of next month" "$(FLEET_HEADLESS_IGNORE_CREDIT=1 FLEET_NOW=$nov17 runj "$n" </dev/null) $(crec "$n" '[.result, .credit_reset, .credit_reset_known] | join(" ")')" "1 credit-exhausted 2026-12-01T00:00:00Z false"
+done <<'EOF'
+the organization's limit, with no date|API Error: 400 You have reached your specified API usage limits.
+a date that does not exist|API Error: 400 You have reached your specified workspace API usage limits. You will regain access on 2026-13-45 at 00:00 UTC.
+no date and time|API Error: 400 You have reached your specified workspace API usage limits. You will regain access soon.
+EOF
+line '.result = "API Error: 400 You have reached your specified API usage limits."'
+check "late in December the 1st of next month is in January" "$(FLEET_NOW=$(date -u -d '2026-12-31 23:59 UTC' +%s) runj u9) $(crec u9 .credit_reset)" "1 2027-01-01T00:00:00Z"
+check "the ledger keeps a reset the error did not name as false, not missing" "$(jq -r 'select(.name == "u9") | .credit_reset_known' "$FLEET_STATE/headless/ledger.jsonl")" "false"
+rule='taken as the 1st of the month after the error, 00:00 UTC, since it named no reset time'
+echo ok >"$work/rec/mode"
+out=$(FLEET_NOW=$before hl k1 "$work/brief.md" --repo "$repo" 2>&1); rc=$?
+check "an undated reset: the refusal states the rule" "$rc $(has "$out" "until 2027-01-01 00:00 UTC (.*here), $rule: job u9")" "2 yes"
+st=$(FLEET_NOW=$before bash "$here/headless.sh" --status)
+check "an undated reset: --status states it" "$(has "$(head -n 1 <<<"$st")" "^Credit: spent until 2027-01-01 00:00 UTC (.*here), $rule; job u9") $(grep -c 'u9 .*API credit spent until 2027-01-01T00:00:00Z (no reset in the error)' <<<"$st")" "yes 1"
+check "an undated reset: doctor states it" "$(has "$(FLEET_SYSTEMCTL=false FLEET_CURL=false FLEET_TAILSCALE=false FLEET_NOW=$before bash "$here/doctor.sh" 2>/dev/null | grep '^warn *auth mode:')" "until 2027-01-01 00:00 UTC (.*here), $rule: the headless credit is spent (job u9")" "yes"
+echo line >"$work/rec/mode"
+# The next start, while the credit is spent.
+cp -- "$real" "$work/rec/line"; FLEET_HEADLESS_IGNORE_CREDIT=1 runj c4 >/dev/null
+echo ok >"$work/rec/mode"; rm -f -- "$work/rec/calls"
+out=$(FLEET_NOW=$before hl c5 "$work/brief.md" --repo "$repo" --wait 2>&1); rc=$?
+check "a job before the reset is refused" "$rc $([[ -e $FLEET_STATE/headless/c5 ]] && echo job || echo none) $([[ -e $work/rec/calls ]] && echo ran || echo never)" "2 none never"
+check "it says until when, in UTC and here, and which job hit it" "$(has "$out" "credit is spent until 2026-12-01 00:00 UTC ($(date -d "@$d1201" '+%Y-%m-%d %H:%M %Z') here): job c4 hit the spend limit at ")" "yes"
+check "and how to start one once the limit is raised" "$(has "$out" 'FLEET_HEADLESS_IGNORE_CREDIT=1 starts one now')" "yes"
+check "the fleet log has the refusal" "$(jq -r 'select(.message == "headless job refused: the API credit is spent" and .name == "c5") | [.name, .credit_reset, .job] | join(" ")' "$FLEET_STATE/log/fleet.log")" "c5 2026-12-01T00:00:00Z c4"
+check "--status says the credit is spent" "$(FLEET_NOW=$before bash "$here/headless.sh" --status | head -n 1 | cut -c 1-46) $(FLEET_NOW=$before bash "$here/headless.sh" --status | grep -c 'c4 .*credit-exhausted: API credit spent until 2026-12-01T00:00:00Z')" "Credit: spent until 2026-12-01 00:00 UTC (2026 1"
+check "at the reset, jobs start again" "$(FLEET_NOW=$d1201 runj c6) $(wc -l <"$work/rec/calls")" "0 1"
+check "and --status no longer says it" "$(FLEET_NOW=$d1201 bash "$here/headless.sh" --status | grep -c '^Credit:')" "0"
+# c6's success clears it: append a spent credit again.
+cp -- "$real" "$work/rec/line"; echo line >"$work/rec/mode"; runj c7 >/dev/null; echo ok >"$work/rec/mode"
+check "FLEET_HEADLESS_IGNORE_CREDIT=1 starts one before the reset" "$(FLEET_NOW=$before FLEET_HEADLESS_IGNORE_CREDIT=1 runj c8) $(crec c8 .result)" "0 success"
+check "the override stays out of the job's environment" "$(grep -c '^FLEET_HEADLESS_IGNORE_CREDIT=' "$work/rec/env")" "0"
+check "and the log says it skipped a spent credit" "$(jq -r 'select(.message == "headless job started over a spent credit: FLEET_HEADLESS_IGNORE_CREDIT=1" and .name == "c8") | [.level, .name, .credit_reset, .job] | join(" ")' "$FLEET_STATE/log/fleet.log")" "WARN c8 2026-12-01T00:00:00Z c7"
+check "and its success clears the record" "$(FLEET_NOW=$before runj c9)" "0"
+led=$FLEET_STATE/headless/ledger.jsonl
+printf 'not json\n{"name":"c10","result":"credit-exhausted","ended_at":"2026-11-17T10:00:00Z"}\n[1]\n' >>"$led"
+out=$(FLEET_NOW=$nov17 hl c11 "$work/brief.md" --repo "$repo" 2>&1); rc=$?
+check "a record with no reset holds to the 1st of next month, and says that rule" "$rc $(has "$out" 'until 2026-12-01 00:00 UTC (.*here), taken as the 1st of the month after the error, 00:00 UTC, since it named no reset time: job c10')" "2 yes"
+check "past it, jobs start" "$(FLEET_NOW=$d1201 runj c12)" "0"
+doccredit() { FLEET_SYSTEMCTL=false FLEET_CURL=false FLEET_TAILSCALE=false bash "$here/doctor.sh" 2>/dev/null | grep '^[a-zA-Z]* *auth mode:'; }
+cp -- "$real" "$work/rec/line"; echo line >"$work/rec/mode"; runj c13 >/dev/null; echo ok >"$work/rec/mode"
+out=$(FLEET_NOW=$before doccredit)
+check "doctor: the credit is out until the reset, in UTC and here" "$(has "$out" "^warn auth mode: subscription only until 2026-12-01 00:00 UTC ($(date -d "@$d1201" '+%Y-%m-%d %H:%M %Z') here): the headless credit is spent (job c13 hit the API spend limit at ")" "yes"
+check "doctor: at the reset, back to subscription + credit" "$(FLEET_NOW=$d1201 doccredit | cut -c1-46)" "ok   auth mode: subscription + headless credit"
+rm -f -- "$led"
+check "doctor: no ledger, no spent credit" "$(FLEET_NOW=$before doccredit | cut -c1-46)" "ok   auth mode: subscription + headless credit"
+# Only a job that started once the record ended can clear it.
+printf '%s\n' '{"name":"a1","result":"credit-exhausted","started_at":"2026-11-17T10:20:00Z","ended_at":"2026-11-17T10:26:12Z","credit_reset":"2026-12-01T00:00:00Z","credit_reset_known":true}' \
+  '{"name":"b1","result":"success","started_at":"2026-11-17T09:00:00Z","ended_at":"2026-11-17T10:26:20Z"}' >"$led"
+check "a success that started before the record ended does not clear it" "$(FLEET_NOW=$before hl o1 "$work/brief.md" --repo "$repo" >/dev/null 2>&1; echo $?)" "2"
+printf '%s\n' '{"name":"b2","result":"success","started_at":"2026-11-17T10:30:00Z","ended_at":"2026-11-17T10:40:00Z"}' >>"$led"
+check "one that started after it does" "$(FLEET_NOW=$before runj o2)" "0"
+# A record with neither reset nor end to read blocks nothing, and says so.
+for e in missing garbled; do
+  if [[ $e == missing ]]; then j='{"name":"x1","result":"credit-exhausted"}'; else j='{"name":"x1","result":"credit-exhausted","ended_at":"Tuesday night"}'; fi
+  printf '%s\n' "$j" >"$led"
+  st=$(FLEET_NOW=$before bash "$here/headless.sh" --status | head -n 1)
+  check "no reset, $e end: --status says it blocks nothing" "$(has "$st" '^Credit: job x1 ended credit-exhausted, but its record has no reset or end time to read .*, so it blocks nothing')" "yes"
+  check "no reset, $e end: doctor warns it blocks nothing" "$(FLEET_SYSTEMCTL=false FLEET_CURL=false FLEET_TAILSCALE=false FLEET_NOW=$before bash "$here/doctor.sh" 2>/dev/null | grep -c '^warn headless credit: job x1 ended credit-exhausted, .*so it blocks nothing')" "1"
+  check "no reset, $e end: a job starts, and the log says why" "$(FLEET_NOW=$before runj "x-$e") $(jq -r --arg n "x-$e" 'select(.name == $n and (.message | startswith("headless: a credit-exhausted record has no reset"))) | .job' "$FLEET_STATE/log/fleet.log")" "0 x1"
+  check "no reset, $e end: that job's success clears it" "$(FLEET_NOW=$before bash "$here/headless.sh" --status | grep -c '^Credit:')" "0"
+done
+# A stop mid-run that still ends on the credit's error reads credit-exhausted.
+rm -f -- "$led" "$work/rec/stdin"; cp -- "$real" "$work/rec/line"; echo termline >"$work/rec/mode"
+hl s1 "$work/brief.md" --repo "$repo" >/dev/null 2>&1
+for _ in $(seq 25); do [[ $(cat "$FLEET_STATE/headless/s1/pid" 2>/dev/null) =~ ^[0-9]+$ && -e $work/rec/stdin ]] && break; sleep 0.2; done
+sleep 0.5; kill -TERM "$(cat "$FLEET_STATE/headless/s1/pid")"
+for _ in $(seq 50); do [[ $(crec s1 .state) == finished ]] && break; sleep 0.2; done
+check "a stopped run that ended on the spend limit records it" "$(crec s1 '[.state, .result, .credit_reset] | join(" ")')" "finished credit-exhausted 2026-12-01T00:00:00Z"
+echo ok >"$work/rec/mode"
+FLEET_STATE=$work/state
+
+echo "reading another process's /proc quietly (#429)"
+if [[ $(id -u) != 0 && -e /proc/1/environ && ! -r /proc/1/environ ]]; then
+  # shellcheck source=fleet/lib.sh
+  check "an environment it cannot read fails, saying nothing" "$( (. "$here/lib.sh"; proc_env 1 >/dev/null; echo "rc=$?") 2>&1)" "rc=1"
+else
+  echo "  skip: /proc/1/environ is readable here"
+fi
+mkdir -p "$work/fproc/4242"; printf 'A=1\0B=2\0' >"$work/fproc/4242/environ"
+# shellcheck source=fleet/lib.sh
+check "it reads FLEET_PROC's folder when set" "$( (. "$here/lib.sh"; FLEET_PROC=$work/fproc proc_env 4242 | tr '\n' ' ') 2>&1)" "A=1 B=2 "
+# shellcheck source=fleet/lib.sh
+check "nor one that is gone" "$( (. "$here/lib.sh"; proc_env 999999999 >/dev/null; echo "rc=$?") 2>&1)" "rc=1"
+# The shape that printed "Permission denied" per process: the input opened
+# before 2>/dev/null takes effect.
+check "no /proc read opens its input before silencing errors" "$(grep -nE '<"[^"]*(/proc|proc_root|FLEET_PROC)[^"]*" 2>/dev/null' "$here"/*.sh "$here/fleet" "$here"/../hooks/*.sh | grep -v '^[^:]*test_' || true)" ""
+
 echo "launch: interactive sessions never get a key (#260)"
 cat >"$work/bin/launcher" <<'EOF'
 #!/usr/bin/env bash
@@ -341,6 +559,14 @@ check "a keyed project setting in the session's folder is refused" "$(launch w6 
 rm -f -- "$work/.claude/settings.local.json"
 cp "$work/keyed.json" "$work/.claude/rel.json"
 check "a relative --settings is read from the session's folder" "$(cd "$work/home" && FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/bin/launcher" FLEET_DIR="$work" bash "$here/launch.sh" w7 "$work/brief.md" --settings .claude/rel.json >/dev/null 2>&1; echo $?)" "2"
+launch_all() { FLEET_MIN_AVAIL_MB=0 FLEET_LAUNCHER="$work/bin/launcher" bash "$here/launch.sh" "$1" "$work/brief.md" "${@:2}"; }
+keylog=$work/keys.log
+json='{"env":{"ANTHROPIC_API_KEY":"made-up-0123456789"}}'
+out=$(export FLEET_LOG=$keylog
+  { FLEET_SETTINGS=$json launch_all w8; launch_all w8 "--settings=$json"; launch_all w8 --settings "$json"; } 2>&1)
+check "a key given inline is shown neither on the screen nor in the log, which name the refusal" \
+  "$(grep -c 'made-up' <<<"$out") $(grep -c 'made-up' "$keylog") $(grep -c "^launch refused: .*JSON, ${#json} characters" <<<"$out") $(jq -r 'select(.event == "fleet.launch.refused") | .settings' "$keylog" | sort | uniq -c | xargs)" \
+  "0 0 3 3 JSON, ${#json} characters"
 check "and none of them launched" "$([[ -e $work/rec/launch-cmd ]] && echo launched || echo none)" "none"
 
 echo "doctor: the auth mode"
@@ -361,6 +587,9 @@ check "a keyed worker settings file fails" "$(FLEET_SETTINGS="$work/keyed.json" 
 
 echo "doctor: the heavy lock's holder (#260, 11-13)"
 lock=$work/heavy.lock
+# The stand-in holders run until they are ended, or this suite is (--pid, cleanup): one that slept
+# 30 s was gone before the third doctor on a busy machine, which takes 6 s a run (#913).
+stay=(tail "--pid=$$" -f /dev/null)
 doclock() { FLEET_HEAVY_LOCK="$lock" FLEET_SYSTEMCTL=false FLEET_CURL=false FLEET_TAILSCALE=false bash "$here/doctor.sh" 2>/dev/null | grep '^[a-zA-Z]* *heavy lock:'; }
 held() { for _ in $(seq 50); do flock -n "$lock" true || return 0; sleep 0.1; done; } # wait until it is taken
 check "no lock file: free" "$(doclock)" "ok   heavy lock: free"
@@ -369,39 +598,69 @@ check "a lock file it cannot open is said, not read as held" "$(doclock | grep -
 rm -f -- "$lock"
 : >"$lock"
 check "an untaken lock: free" "$(doclock)" "ok   heavy lock: free"
-flock -o "$lock" timeout 30 tail -f /dev/null & h=$!; held
+flock -o "$lock" "${stay[@]}" & h=$!; held
 out=$(doclock)
-check "a per-command holder is named, with its age and scope" "$(has "$out" "^ok   heavy lock: held by pid $h (flock -o $lock timeout 30 tail -f /dev/null), [0-9]* s, [^,]*")" "yes"
-flock -o -w 20 "$lock" true & w=$!; sleep 0.3
+# doctor cuts a command at 80 characters, which a long TMPDIR reaches.
+cmd="flock -o $lock ${stay[*]}"; cmd=${cmd:0:80}
+check "a per-command holder is named, with its age and scope" "$(has "$out" "^ok   heavy lock: held by pid $h (${cmd% }), [0-9]* s, [^,]*")" "yes"
+flock -o -w 600 "$lock" true & w=$!; sleep 0.3
 check "a run queued on it is counted, not named a holder" "$(doclock | grep -o '; 1 queued$') $(has "$(doclock)" "pid $w ")" "; 1 queued no"
 kill "$h" "$w" 2>/dev/null; wait "$h" "$w" 2>/dev/null
 # heavy.sh's shape: a flock(1) on an inherited file takes it and exits, so
 # /proc/locks hides the lock; and a second one queues through its own flock.
 # shellcheck disable=SC2016 # the inner shells' own code
-bash -c 'exec 9>>"$1"; flock 9; tail -f /dev/null' _ "$lock" & h=$!; held
+bash -c 'exec 9>>"$1"; flock 9; exec tail "--pid=$2" -f /dev/null' _ "$lock" "$$" & h=$!; held
 # shellcheck disable=SC2016
-bash -c 'exec 9>>"$1"; flock -w 20 9; true' _ "$lock" & w=$!; sleep 0.3
+bash -c 'exec 9>>"$1"; flock -w 600 9; true' _ "$lock" & w=$!; sleep 0.3
 out=$(doclock)
-check "a lock whose taker exited still reads held, by the shell that holds it" "$(has "$out" "^ok   heavy lock: held by pid $h (tail -f /dev/null)")" "yes"
+check "a lock whose taker exited still reads held, by the shell that holds it" "$(has "$out" "^ok   heavy lock: held by pid $h (${stay[*]})")" "yes"
 check "a run queued through a child flock is neither holder nor free" "$(has "$out" "pid $w ") $(grep -o '; 1 queued$' <<<"$out")" "no ; 1 queued"
 kill "$h" "$w" 2>/dev/null; wait "$h" "$w" 2>/dev/null
-# The 11-13 shape: the lock wrapped around a sleep, held across commands.
-flock "$lock" -c "exec sleep 30" & h=$!; held
+# A real shape: the lock wrapped around a sleep, held across commands.
+flock "$lock" -c "exec sleep 600" & h=$!; held
 s=""; for _ in $(seq 20); do s=$(pgrep -P "$h" -x sleep) && break; sleep 0.1; done
 out=$(doclock)
-check "a bare sleep holding it warns, naming the pid to stop" "$(cut -c1-37 <<<"$out") $(has "$out" "pid $s is a bare sleep (sleep 30, [0-9]* s[^)]*): kill $s")" "warn heavy lock: held for nobody: pid yes"
+check "a bare sleep holding it warns, naming the pid to stop" "$(cut -c1-37 <<<"$out") $(has "$out" "pid $s is a bare sleep (sleep 600, [0-9]* s[^)]*): kill $s")" "warn heavy lock: held for nobody: pid yes"
 kill "$s" "$h" 2>/dev/null; wait "$h" 2>/dev/null
 mkdir -p "$work/state/headless/oldjob"
 echo '{"name":"oldjob","state":"finished"}' >"$work/state/headless/oldjob/job.json"
-KLEPSYDRA_HEADLESS=1 KLEPSYDRA_AGENT=oldjob flock -o "$lock" timeout 30 tail -f /dev/null & h=$!; held
+KLEPSYDRA_HEADLESS=1 KLEPSYDRA_AGENT=oldjob flock -o "$lock" "${stay[@]}" & h=$!; held
 check "a holder whose headless job has ended warns" "$(has "$(doclock)" "^warn heavy lock: held for nobody: pid $h outlived its job oldjob (finished; ")" "yes"
 echo '{"name":"oldjob","state":"running"}' >"$work/state/headless/oldjob/job.json"; echo "$$" >"$work/state/headless/oldjob/pid"
 check "one whose job still runs is named with its job" "$(has "$(doclock)" "^ok   heavy lock: held by pid $h .*, job oldjob$")" "yes"
 kill "$h" 2>/dev/null; wait "$h" 2>/dev/null
 
+echo "doctor: the heavy pool (#423)"
+plog=$work/heavy-runs.tsv
+docpool() { FLEET_HEAVY_LOCK="$lock" FLEET_HEAVY_LOG="$plog" FLEET_HEAVY_SLOTS=2 FLEET_HEAVY_CPUS=8 FLEET_SYSTEMCTL=false FLEET_CURL=false FLEET_TAILSCALE=false bash "$here/doctor.sh" 2>/dev/null | grep '^[a-zA-Z]* *heavy pool:'; }
+check "an idle pool: its size, no one in line, no log yet" "$(has "$(docpool)" '^ok   heavy pool: [0-9]* slots .*; 0 in line; last 24 h: no run')" "yes"
+now=$EPOCHSECONDS
+printf '%s\t2\t0\t60\t300\t30\t0\t-\tklepsydra: a\n%s\t2\t600\t60\t300\t30\t0\tmemory\tklepsydra: b\n%s\t1\t9000\t60\t300\t30\t0\tslots\tklepsydra: old\n' \
+  "$now" "$now" $((now - 90000)) >"$plog"
+check "the last 24 hours of waits, from the run log" "$(has "$(docpool)" 'last 24 h: 2 runs, 1 waited 10 min in all [(]longest 10 min, for memory[)]$')" "yes"
+mkdir -p "$lock.d"; : >"$lock.2"
+FLEET_HEAVY_SLOTS=2 FLEET_HEAVY_CPUS=8 FLEET_HEAVY_LOCK="$lock" FLEET_HEAVY_LOG="$plog" FLEET_HEAVY_CGROUP=/none bash "$here/heavy.sh" "${stay[@]}" 2>/dev/null & h=$!
+for _ in $(seq 50); do [[ -s $lock.d/run.2 ]] && break; sleep 0.1; done
+printf '%s 0 x\n' $((EPOCHSECONDS + 60)) >"$lock.d/w.$(( (EPOCHSECONDS - 3700) * 1000000 )).$$"
+printf '%s 0 x\n' $((EPOCHSECONDS - 1)) >"$lock.d/w.$(( (EPOCHSECONDS - 7400) * 1000000 )).$$"
+myns=$(readlink /proc/self/ns/pid); myns=${myns//[!0-9]/}
+printf '%s %s x\n' $((EPOCHSECONDS + 60)) "$myns" >"$lock.d/w.$(( (EPOCHSECONDS - 7400) * 1000000 )).999999999"
+printf '%s 1 x\n' $((EPOCHSECONDS + 60)) >"$lock.d/w.$(( (EPOCHSECONDS - 60) * 1000000 )).999999998"
+out=$(docpool)
+check "a pool slot's holder is named with its target, age and memory" "$(has "$out" "slot 2 pid $h ([^:]*: ${stay[*]}, [0-9]* min, [0-9]* of ~[0-9]* MiB)")" "yes"
+check "a waiter in line past an hour warns; an expired ticket, or a dead pid's here, is not in line; one from another pid namespace is" "$(has "$out" '^warn heavy pool: .*; 2 in line [(]first waiting 61 min[)]')" "yes"
+rm -f -- "$lock.d/w."*
+check "a running pool warns on nothing" "$(has "$(docpool)" '^ok   heavy pool: ')" "yes"
+kill -STOP "$h"
+for _ in $(seq 100); do st=$(cat "/proc/$h/stat") st=${st##*) }; [[ ${st:0:1} == T ]] && break; sleep 0.1; done # it stops when it next runs
+check "a stopped holder of a pool slot warns, naming the pid to continue or stop" "$(has "$(docpool)" "^warn heavy pool: [^;]*; pid $h holds ${lock##*/}.2 stopped: kill -CONT $h or kill $h; ")" "yes"
+kill -CONT "$h"
+kill "$h" 2>/dev/null; wait "$h" 2>/dev/null
+
 echo "the tray's launcher drops the same variables as launch.sh"
-list=$(bash -c ". '$here/lib.sh' && printf %s \"\$NO_KEY_ENV\"")
-check "klepsydra-launch.sh starts claude without them" "$(grep -cF "cmd=\"env ${list}\$cmd\"" "$here/../hooks/klepsydra-launch.sh")" "1"
+# The list itself, and that both hold the same one, is test_worker_env.py's.
+# shellcheck disable=SC2016 # literal names, as the script spells them
+check "klepsydra-launch.sh starts claude without them" "$(grep -cF 'cmd="env ${NO_KEY_ENV}$cmd"' "$here/../hooks/klepsydra-launch.sh")" "1"
 
 check "both hold the same settings filter" "$(grep -cF "key_jq='$(bash -c ". '$here/lib.sh' && printf %s \"\$KEY_JQ\"")'" "$here/../hooks/klepsydra-launch.sh")" "1"
 mkdir -p "$work/tray/.claude"
@@ -423,6 +682,11 @@ out=$(FLEET_SCOPE=1 FLEET_SYSTEMD_RUN="$work/bin/sdslow" FLEET_HEADLESS_START_WA
 sleep 3
 check "the starter says it failed, and claude never ran" "$rc $([[ -e $work/rec/argv ]] && echo ran || echo never)" "1 never"
 check "the record stays failed, and status lists it" "$(jq -r .state "$work/state/headless/job7/job.json") $(bash "$here/headless.sh" --status | grep -c 'job7 .*runner did not start')" "failed 1"
+
+echo "fleet headless --help (#554)"
+check "--help prints both usage lines and exits 0" "$(bash "$here/headless.sh" --help; echo "rc $?")" "usage: fleet headless NAME BRIEF [--budget USD] [--model MODEL] [--repo DIR] [--wait]
+usage: fleet headless --status
+rc 0"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))

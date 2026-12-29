@@ -1,4 +1,4 @@
-//! The gauge's background opacity (#438): set on the wall's slider, kept in
+//! The gauge's background opacity: set on the wall's slider, kept in
 //! prefs.json and sent to every window that draws a gauge, so a change
 //! shows at once on the floating strip and the next start keeps it.
 

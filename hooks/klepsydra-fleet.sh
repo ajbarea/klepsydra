@@ -8,7 +8,7 @@
 
 set -uo pipefail
 
-# --- klepsydra dir: identical in hooks/klepsydra-fleet.sh and statusline/klepsydra-statusline.sh ---
+# --- klepsydra dir: identical in hooks/klepsydra-fleet.sh, hooks/klepsydra-browser.sh and statusline/klepsydra-statusline.sh ---
 # The overlay's app-local-data dir, named for the bundle identifier in
 # src-tauri/tauri.conf.json. Not the install dir: the uninstaller's "delete app
 # data" reaches only this one, and a per-machine install cannot be written to.
@@ -31,20 +31,146 @@ fi
 # --- end klepsydra dir ---
 
 UUID_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
-PROC_ROOT=${KLEPSYDRA_PROC:-/proc} # tests point these at a fake /proc and voices.json
-VOICES=${KERYX_VOICES:-}
-if [[ -z $VOICES ]]; then
-  if [[ -n ${XDG_CACHE_HOME:-} ]]; then VOICES=$XDG_CACHE_HOME/keryx/voices.json
-  elif [[ -n ${HOME:-} ]]; then VOICES=$HOME/.cache/keryx/voices.json; fi
-fi
-# The theme worn, whose accents colour the tmux windows: the overlay writes
-# it to its data dir on every switch; ~/.claude's copy serves until it has.
+PROC_ROOT=${KLEPSYDRA_PROC:-/proc} # tests point this at a fake /proc
+# The theme worn, whose characters are the faces and whose accents colour the
+# tmux windows: the overlay writes it to its data dir on every switch;
+# ~/.claude's copy serves until it has.
 CAST=${KLEPSYDRA_CAST:-}
 if [[ -z $CAST && -n ${KLEPSYDRA_DIR:-} && -f $KLEPSYDRA_DIR/cast.json ]]; then CAST=$KLEPSYDRA_DIR/cast.json
 elif [[ -z $CAST && -n ${HOME:-} ]]; then CAST=$HOME/.claude/klepsydra-cast.json; fi
+
+# --- prune helpers: identical in hooks/klepsydra-fleet.sh and statusline/klepsydra-statusline.sh ---
+# Whether `dir` is the overlay's own data dir, the only place a prune deletes
+# from: absolute, without "..", named for the bundle identifier, and not a
+# symlink. Trailing slashes do not count.
+own_data_dir() { # dir
+  local dir=$1
+  while [[ $dir == */ ]]; do dir=${dir%/}; done
+  [[ -n $dir && $dir == /* ]] || return 1
+  [[ $dir == */../* || $dir == */.. ]] && return 1
+  [[ ${dir##*/} == dev.ajsoftworks.klepsydra ]] || return 1
+  [[ ! -L $dir ]]
+}
+
+# A prune runs at most once an hour, refused or not; `stamp` holds the time of
+# the last run, and a clock that went back runs it again.
+PRUNE_EVERY=3600
+prune_due() { # stamp now
+  local last=""
+  { IFS= read -r last <"$1"; } 2>/dev/null
+  [[ $2 =~ ^[0-9]+$ ]] || return 1
+  ! [[ $last =~ ^[0-9]+$ ]] || (( 10#$2 - 10#$last >= PRUNE_EVERY || 10#$2 < 10#$last ))
+}
+prune_hourly() { # stamp prune dir now
+  prune_due "$1" "$4" || return 0
+  "$2" "$3" "$4"
+  { printf '%s\n' "$4" >"$1"; } 2>/dev/null
+  return 0
+}
+# --- end prune helpers ---
+
+# --- lock dir: identical in hooks/klepsydra-fleet.sh, hooks/klepsydra-launch.sh, hooks/klepsydra-browser.sh, statusline/klepsydra-statusline.sh and fleet/lib.sh ---
+# The folder for the locks and stamps every caller must share: one per host and
+# boot in ~/.local/state/klepsydra (KLEPSYDRA_STATE), made with mode 0700 and
+# used only while it and the folder above it are ours, not symlinks and the
+# folder above it is writable by no one else. Sets LOCK_DIR, or empties it,
+# says why in LOCK_WHY and fails; never waits, never prints. Not
+# XDG_RUNTIME_DIR: a WSL boot sets it before logind makes it, and the overlay's
+# shells may lack it, so callers would split between two locks (#517). Making
+# this boot's folder removes this host's folders last changed before this boot
+# began (btime), which only ended boots can be. Another host's are untouched
+# while hostnames differ (same-name hosts on one shared HOME still prune each
+# other). An unusable hostname never prunes, so run-_-* accumulates one small
+# folder per boot. The host is the kernel's hostname, so renaming a host
+# mid-boot moves its lock.
+lock_why() { # PATH [w]: fails with LOCK_WHY set when PATH is no folder of ours (w: or not writable)
+  local mode
+  if [[ -L $1 ]]; then LOCK_WHY="$1 is a symlink"
+  elif [[ ! -e $1 ]]; then LOCK_WHY="$1 is missing"
+  elif [[ ! -d $1 ]]; then LOCK_WHY="$1 is not a folder"
+  elif [[ ! -O $1 ]]; then LOCK_WHY="$1 belongs to another user"
+  elif [[ -n ${2:-} && ! -w $1 ]]; then
+    mode=$(stat -c %A -- "$1" 2>/dev/null)
+    if [[ ${mode:2:1} == w ]]; then LOCK_WHY="$1 cannot be written (a read-only file system, or locked)"
+    else LOCK_WHY="$1 is not writable (mode ${mode:-unknown})"; fi
+  else return 0; fi
+  return 1
+}
+# shellcheck disable=SC2034 # LOCK_WHY is for the caller
+lock_dir() {
+  local base=${KLEPSYDRA_STATE:-} given boot="" host="" run old name mode key val btime="" m err prune=1
+  LOCK_DIR="" LOCK_WHY=""
+  if [[ -z $base ]]; then
+    if [[ -n ${HOME:-} ]]; then base=$HOME
+    else local HOME; unset HOME; base=~; fi # bash reads the password file's home
+    base=$base/.local/state/klepsydra
+  fi
+  given=$base
+  while [[ $base == */ ]]; do base=${base%/}; done
+  if [[ $base != /* ]]; then
+    if [[ $given == /* ]]; then LOCK_WHY="the state folder cannot be /"
+    else LOCK_WHY="the state folder '$given' is not an absolute path"; fi
+    return 1
+  fi
+  # builtin reads: no process
+  { read -r boot <"${KLEPSYDRA_BOOT_ID:-/proc/sys/kernel/random/boot_id}"; } 2>/dev/null
+  [[ $boot =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || boot=unknown prune=0
+  { read -r host <"${KLEPSYDRA_HOSTNAME:-/proc/sys/kernel/hostname}"; } 2>/dev/null
+  [[ ${#host} -le 253 && $host =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || host=_ prune=0 # no hostname has a _, so no host's prune reaches it
+  run=$base/run-$host-$boot
+  if [[ ! -e $run && ! -L $run ]]; then
+    if [[ ! -e $base && ! -L $base ]]; then
+      if ! err=$({ mkdir -p -- "${base%/*}" && mkdir -m 700 -- "$base"; } 2>&1); then
+        if [[ ! -e $base && ! -L $base ]]; then # not another caller's mkdir winning
+          LOCK_WHY="cannot make $base${err:+: ${err##*: }}"; return 1
+        fi
+      fi
+    fi
+    lock_why "$base" || return 1
+    mode=$(stat -c %a -- "$base" 2>/dev/null) # once a boot: others could plant links
+    if [[ ! $mode =~ ^[0-7]{3,4}$ ]] || (( (8#$mode & 8#022) != 0 )); then
+      LOCK_WHY="$base is writable by its group or others (mode ${mode:-unknown})"; return 1
+    fi
+    if err=$(mkdir -m 700 -- "$run" 2>&1); then
+      if (( prune )); then
+        while read -r key val; do [[ $key == btime ]] && { btime=$val; break; }; done 2>/dev/null </proc/stat
+        for old in "$base/run-$host-"*; do
+          name=${old##*/}; name=${name#"run-$host-"}
+          [[ $btime =~ ^[0-9]+$ && $name =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ &&
+            $old != "$run" && -d $old && ! -L $old ]] || continue
+          m=$(stat -c %Y -- "$old" 2>/dev/null) && [[ $m =~ ^[0-9]+$ ]] && (( m < btime )) && rm -rf -- "${old:?}" 2>/dev/null
+        done
+      fi
+    elif [[ ! -e $run && ! -L $run ]]; then # not another caller's mkdir winning
+      LOCK_WHY="cannot make $run${err:+: ${err##*: }}"; return 1
+    fi
+  fi
+  lock_why "$base" && lock_why "$run" w || return 1
+  LOCK_DIR=$run
+}
+# --- end lock dir ---
 # Every session's hooks run as separate processes, so writes take one lock.
-LOCK=${XDG_RUNTIME_DIR:-/tmp}/klepsydra-fleet-$UID.lock
+# Without its folder (lock_dir) the hook writes nothing, but leaves one line,
+# "<epoch> <why>", in <KLEPSYDRA_DIR>/lock-refused at most every LOCK_TRACE_S
+# seconds, which fleet doctor shows. Builtins only, only when
+# own_data_dir (dev.ajsoftworks.klepsydra) holds, and only to a regular file.
+LOCK_TRACE_S=600
+lock_trace() { # WHY
+  local file=${KLEPSYDRA_DIR:-}/lock-refused now t=""
+  [[ -n ${KLEPSYDRA_DIR:-} ]] && own_data_dir "$KLEPSYDRA_DIR" || return 0
+  [[ -d $KLEPSYDRA_DIR && ! -L $file && ( ! -e $file || -f $file ) ]] || return 0
+  now=${KLEPSYDRA_NOW:-}
+  [[ $now =~ ^[0-9]+$ ]] || printf -v now '%(%s)T' -1
+  { read -r t _ <"$file"; } 2>/dev/null || t=""
+  [[ $t =~ ^[0-9]{1,12}$ ]] && (( t <= now && now - t < LOCK_TRACE_S )) && return 0
+  { printf '%s %s\n' "$now" "$1"; } 2>/dev/null >"$file"
+  return 0
+}
+lock_dir || lock_trace "$LOCK_WHY"
+LOCK=${LOCK_DIR:+$LOCK_DIR/klepsydra-fleet-$UID.lock}
 PROMPT_CHARS=300
+# A message longer than that is also kept nearly whole, for the wall's session view: a snapshot never carries it.
+MESSAGE_CHARS=8000
 # The events README.md registers this hook on; any other is ignored.
 EVENTS="SessionStart UserPromptSubmit PermissionRequest PreToolUse Notification PostToolUse PostToolUseFailure SubagentStart SubagentStop Stop StopFailure SessionEnd"
 # Remote Control: the hook reads this much of the transcript's end for the
@@ -56,58 +182,84 @@ REMOTE_LINES=4
 REMOTE_LINE_MAX=8192
 # At most this many background entries are kept; past it the oldest go.
 BACKGROUND_MAX=64
+# At most this many places its subagents worked in are kept; past it the oldest go.
+HELPER_PLACES_MAX=12
 # Async hooks can land out of order: a subagent's stop seen before its start is
 # remembered this long, so the late start adds no phantom.
 STOPPED_TTL=60
+# The day log the wall's water clock reads: one JSON line per state
+# change, tool call of TOOL_WAIT_MS or longer, and change shipped (commit,
+# push, PR opened or merged), in <KLEPSYDRA_DIR>/history/hook-<UTC date>.jsonl,
+# written under the fleet lock. The hourly prune keeps HISTORY_DAYS days before
+# today, and marks a file past HISTORY_MAX_BYTES full, which ends its appends.
+TOOL_WAIT_MS=120000
+HISTORY_DAYS=90 # under 1 MB a day in December 2026 (#780)
+HISTORY_MAX_BYTES=$((16 * 1024 * 1024))
 
 # Sets where_repo, where_worktree and where_branch for `path` (empty when
 # none), and where_bare=1 when no repo holds it, reading .git directly as keryx's source_name does, so no git process
 # runs. A worktree is named by its main checkout, a submodule by its own folder,
 # and a path outside any repo by its own name.
-git_where() { # path
-  local here=${1%/} folder dotgit link gitdir common main
-  where_repo="" where_worktree="" where_branch="" where_git="" where_bare=0 where_dir="" where_remote=""
-  [[ -n $here ]] || here=/
-  if [[ $here != /* ]]; then where_repo=${here##*/} where_bare=1; return; fi
-  folder=$here
+# Sets git_root to the folder at or above PATH (absolute) that holds a .git,
+# git_link to that .git when it is a folder, else to the git dir its gitdir:
+# line names (a worktree's), and git_kind to dir, file or "" (none found, or a
+# .git file that names no git dir). No process.
+git_root_of() { # path
+  local folder=${1%/} link gitdir
+  git_root="" git_link="" git_kind=""
+  [[ -n $folder ]] || folder=/
+  [[ $folder == /* ]] || return 0
   while :; do
-    dotgit=$folder/.git
-    if [[ -d $dotgit ]]; then
-      where_repo=${folder##*/} where_git=$dotgit where_dir=$folder
-      branch_of "$dotgit"
-      remote_of "$dotgit/config"
-      return
-    elif [[ -f $dotgit ]]; then
-      link=""
-      { IFS= read -r link <"$dotgit"; } 2>/dev/null
-      where_repo=${folder##*/} common=""
-      [[ $link == gitdir:* ]] || return
+    if [[ -d $folder/.git ]]; then
+      git_root=$folder git_link=$folder/.git git_kind=dir
+      return 0
+    elif [[ -f $folder/.git ]]; then
+      git_root=$folder link=""
+      { IFS= read -r link <"$folder/.git"; } 2>/dev/null
+      [[ $link == gitdir:* ]] || return 0
       gitdir=${link#gitdir:}
       gitdir=${gitdir#"${gitdir%%[![:space:]]*}"}
       gitdir=${gitdir%"${gitdir##*[![:space:]]}"} # a CRLF file, as keryx strips it
       [[ $gitdir == /* ]] || gitdir=$folder/$gitdir
-      if [[ -f $gitdir/commondir ]]; then
-        common=""
-        { IFS= read -r common <"$gitdir/commondir"; } 2>/dev/null
-        common=${common#"${common%%[![:space:]]*}"}
-        common=${common%"${common##*[![:space:]]}"}
-        [[ $common == /* ]] || common=$gitdir/$common
-        if main=$(cd "$common" 2>/dev/null && pwd -P); then
-          main=${main%/*}
-          where_repo=${main##*/}
-          where_worktree=${folder##*/}
-        fi
-      fi
-      where_git=$gitdir where_dir=$folder
-      branch_of "$gitdir"
-      remote_of "${common:-$gitdir}/config"
-      return
+      git_link=$gitdir git_kind=file
+      return 0
     fi
-    [[ $folder == / ]] && break
+    [[ $folder == / ]] && return 0
     folder=${folder%/*}
     [[ -n $folder ]] || folder=/
   done
-  where_repo=${here##*/} where_bare=1
+}
+
+git_where() { # path
+  local here=${1%/} gitdir common main git_root git_link git_kind
+  where_repo="" where_worktree="" where_branch="" where_git="" where_bare=0 where_dir="" where_remote=""
+  [[ -n $here ]] || here=/
+  if [[ $here != /* ]]; then where_repo=${here##*/} where_bare=1; return; fi
+  git_root_of "$here"
+  if [[ -z $git_root ]]; then where_repo=${here##*/} where_bare=1; return; fi
+  where_repo=${git_root##*/}
+  if [[ $git_kind == dir ]]; then
+    where_git=$git_link where_dir=$git_root
+    branch_of "$git_link"
+    remote_of "$git_link/config"
+    return
+  fi
+  [[ $git_kind == file ]] || return
+  gitdir=$git_link common=""
+  if [[ -f $gitdir/commondir ]]; then
+    { IFS= read -r common <"$gitdir/commondir"; } 2>/dev/null
+    common=${common#"${common%%[![:space:]]*}"}
+    common=${common%"${common##*[![:space:]]}"}
+    [[ $common == /* ]] || common=$gitdir/$common
+    if main=$(cd "$common" 2>/dev/null && pwd -P); then
+      main=${main%/*}
+      where_repo=${main##*/}
+      where_worktree=${git_root##*/}
+    fi
+  fi
+  where_git=$gitdir where_dir=$git_root
+  branch_of "$gitdir"
+  remote_of "${common:-$gitdir}/config"
 }
 
 # Sets where_remote to the GitHub page of the repo whose git config is
@@ -144,7 +296,7 @@ branch_of() { # gitdir
   esac
 }
 
-# --- proc stat: identical in hooks/klepsydra-fleet.sh, hooks/klepsydra-launch.sh and hooks/klepsydra-browser.sh ---
+# --- proc stat: identical in hooks/klepsydra-fleet.sh, hooks/klepsydra-launch.sh, hooks/klepsydra-browser.sh and fleet/lib.sh ---
 # Fields of $PROC_ROOT/<pid>/stat after the command name, into the caller's
 # `stat`: [0] is the state, [1] the parent pid, [19] the start time (field 22).
 # The name sits in parentheses and may itself contain spaces or ")".
@@ -173,22 +325,27 @@ proc_osrelease() {
 }
 # --- end proc stat ---
 
-# Whether `pid` is Claude Code: by name, or an npm install's
-# `node .../@anthropic-ai/claude-code/cli.js`, as keryx decides.
+# --- engine process ---
+# Whether `pid` is an engine's own process (Claude Code, agy or Copilot): by
+# name, or by a path part of its first two arguments, as an npm install's
+# `node .../@anthropic-ai/claude-code/cli.js` and Copilot's native binary
+# `.../@github/copilot-linux-x64/copilot` (its comm is MainThread) run.
+engine_name() { [[ $1 == claude || $1 == claude-code || $1 == agy || $1 == antigravity || $1 == antigravity-cli || $1 == copilot ]]; }
 is_claude() { # pid
   local comm="" arg part
   local -a argv=() parts=()
   { IFS= read -r comm <"$PROC_ROOT/$1/comm"; } 2>/dev/null
-  [[ $comm == claude || $comm == claude-code || $comm == agy || $comm == antigravity || $comm == antigravity-cli ]] && return 0
+  engine_name "$comm" && return 0
   { mapfile -d '' -t -n 2 argv <"$PROC_ROOT/$1/cmdline"; } 2>/dev/null || return 1
   for arg in "${argv[@]}"; do
     IFS=/ read -r -a parts <<<"$arg"
     for part in "${parts[@]}"; do
-      [[ $part == claude || $part == claude-code || $part == agy || $part == antigravity || $part == antigravity-cli ]] && return 0
+      engine_name "$part" && return 0
     done
   done
   return 1
 }
+# --- end engine process ---
 
 # Sets found_pid and found_start to the nearest Claude Code process at or
 # above `pid`: keryx's key for a terminal (pid:starttime in voices.json).
@@ -210,32 +367,64 @@ claude_ancestor() { # pid
 
 # Whether Claude Code process `pid` runs under another one: a `claude -p` that
 # a session starts from its Bash tool. It inherits that session's environment
-# (TMUX_PANE, KLEPSYDRA_AGENT) but has no pane of its own (#333).
+# (TMUX_PANE, KLEPSYDRA_AGENT) but has no pane of its own.
 nested_claude() { # pid
   local -a stat=()
   proc_stat "$1" || return 1
   (claude_ancestor "${stat[1]}")
 }
 
-# How many Bash tool calls Claude Code process `pid` runs now: its child
-# shells, one per call however many subshells or pipes the call starts, less
-# the one running this hook (`me` and its parents). Claude Code's footer counts
-# them so; the hook events cannot, since none fires when a background shell
-# ends mid-turn. A zombie has ended; sh and dash are hook wrappers (dash keeps
-# its process for `sh -c CMD`), never a Bash tool call: Claude Code runs those
-# in bash or zsh, or the CLAUDE_CODE_SHELL it names. Where /bin/sh is bash, a
-# hook wrapper can briefly count; the card's min with its set bounds that.
-# Prints nothing when no children list is readable, 0 for an empty one, and
-# nothing under CLAUDE_CODE_SHELL_PREFIX, whose wrapper hides the shell.
+# --- claude argv: identical in hooks/klepsydra-fleet.sh and fleet/lib.sh ---
+# Sets ARGV_SESSION to the id Claude Code's command line (the caller's array
+# claude_argv) names in an exact `FLAG ID` or `FLAG=ID` pair, for any FLAG
+# given, or to nothing. A prompt or a grep naming an id is no such pair.
+argv_session() { # FLAG...
+  local a f prev=""
+  ARGV_SESSION=""
+  for a in "${claude_argv[@]:1}"; do
+    for f; do
+      if [[ $prev == "$f" && $a =~ $UUID_RE ]]; then ARGV_SESSION=$a; return 0; fi
+      if [[ $a == "$f="* && ${a#*=} =~ $UUID_RE ]]; then ARGV_SESSION=${a#*=}; return 0; fi
+    done
+    prev=$a
+  done
+  return 0
+}
+# --- end claude argv ---
+
+# Whether Claude Code at `pid` was started as session `id`: `--session-id id`,
+# which launch.sh puts first. Never `--resume`: a helper may resume his session
+# with --fork-session. Only the first items are read, never the brief.
+started_with() { # pid id
+  local -a claude_argv=()
+  { mapfile -d '' -t -n 8 claude_argv <"$PROC_ROOT/$1/cmdline"; } 2>/dev/null
+  argv_session --session-id
+  [[ -n $ARGV_SESSION && $ARGV_SESSION == "$2" ]]
+}
+
+# --- live shells: identical in hooks/klepsydra-fleet.sh and fleet/lib.sh ---
+# How many tool calls the engine process `pid` runs now: its child shells, one
+# per call however many subshells or pipes the call starts, less the one
+# running this hook (`me` and its parents). Claude Code's footer counts them
+# so; the hook events cannot, since none fires when a background shell ends
+# mid-turn. agy runs each call as `bash -c CMD` too, and starts its MCP servers
+# as npm, uv or node, never a shell (agy 1.5.17, 11-25), so the same rule
+# counts its tasks and never its servers. A zombie has ended; sh and dash are
+# hook wrappers (dash keeps its process for `sh -c CMD`), never a tool call:
+# the engines run those in bash or zsh, or the CLAUDE_CODE_SHELL it names.
+# Where /bin/sh is bash, a hook wrapper can briefly count; the card's min with
+# its set bounds that. Prints nothing when no children list is readable, 0 for
+# an empty one, and nothing under CLAUDE_CODE_SHELL_PREFIX, whose wrapper
+# hides the shell.
 live_shells() { # pid me
   local pid=$1 p=$2 f child comm n=0 listed=0 i own=${CLAUDE_CODE_SHELL:-}
-  local -a stat=() mine=()
+  local -a stat=() callers=()
   [[ -n ${CLAUDE_CODE_SHELL_PREFIX:-} ]] && return 0
   own=${own##*/}
   [[ $own == sh || $own == dash ]] && own=""
   for ((i = 0; i < 32; i++)); do
     [[ $p == "$pid" ]] && break
-    mine+=("$p")
+    callers+=("$p")
     proc_stat "$p" || break
     p=${stat[1]}
     (( p >= 1 )) || break
@@ -245,7 +434,7 @@ live_shells() { # pid me
     listed=1
     for child in $(<"$f"); do
       [[ $child =~ ^[0-9]+$ ]] || continue
-      [[ " ${mine[*]} " == *" $child "* ]] && continue
+      [[ " ${callers[*]} " == *" $child "* ]] && continue
       proc_stat "$child" && [[ ${stat[0]} == Z ]] && continue
       comm=""
       { IFS= read -r comm <"$PROC_ROOT/$child/comm"; } 2>/dev/null
@@ -255,29 +444,7 @@ live_shells() { # pid me
   done
   (( listed )) && printf '%s' "$n"
 }
-
-# The voice keryx holds for a terminal, or nothing without keryx or a hold.
-holder_voice() { # pid start
-  [[ -n $VOICES && -r $VOICES ]] || return 0
-  jq -r --arg h "$1:$2" '.holders[$h].voice // empty | strings' "$VOICES" 2>/dev/null
-}
-
-# The voice keryx remembers for each repo, the one keryx hands a new terminal
-# there, as {repo: voice}, leaving out a repo unheard for FORGET_SECONDS
-# (keryx's own constant); {} without keryx. A muted keryx holds no new
-# terminal, so a session takes a repo's voice from here.
-FORGET_SECONDS=$((90 * 24 * 3600))
-home_voices() { # now
-  local homes=""
-  # One object or none: the first value only, since a second would make the
-  # file's --argjson refuse it and stop every session's updates.
-  [[ -n $VOICES && -r $VOICES ]] && homes=$(jq -nc --argjson now "$1" --argjson within "$FORGET_SECONDS" '
-    first(inputs) | .homes | if type == "object" then . else {} end
-    | with_entries(select(.value | type == "object" and (.seen | type) == "number" and $now - .seen <= $within
-        and (.voice | type) == "string" and .voice != "") | .value = .value.voice)' "$VOICES" 2>/dev/null)
-  [[ $homes == \{* ]] || homes='{}'
-  printf '%s' "$homes"
-}
+# --- end live shells ---
 
 # Whether the Claude Code process recorded as `pid start` still runs. A zombie
 # has exited, and a pid with another start time or another program is someone
@@ -286,6 +453,7 @@ claude_alive() { # pid start
   proc_is "$1" "$2" && is_claude "$1"
 }
 
+# --- host facts: identical in hooks/klepsydra-fleet.sh and hooks/klepsydra-browser.sh ---
 # Sets host_boot (this kernel boot) and host_distro (this WSL distro), each
 # empty when unknown or malformed.
 BOOT_ID=${KLEPSYDRA_BOOT_ID:-/proc/sys/kernel/random/boot_id}
@@ -295,6 +463,14 @@ host_facts() {
   [[ $host_boot =~ ^[0-9a-f-]{36}$ ]] || host_boot=""
   [[ $host_distro =~ ^[A-Za-z0-9._-]{1,64}$ ]] || host_distro=""
 }
+# Whether a session file's BOOT and DISTRO ("?" for none) are this boot and
+# distro (host_facts first): only there are its pids visible in this /proc.
+on_this_host() { # boot distro
+  local distro=$2
+  [[ $distro == "?" ]] && distro=""
+  [[ -n $host_boot && $1 == "$host_boot" && $distro == "$host_distro" ]]
+}
+# --- end host facts ---
 
 # Sets tmux_socket and tmux_pane from the session's tmux, both empty outside
 # tmux or when either is malformed.
@@ -307,6 +483,7 @@ tmux_facts() {
   fi
 }
 
+# --- session rows: identical in hooks/klepsydra-fleet.sh, hooks/klepsydra-browser.sh and fleet/lib.sh ---
 # One tab-separated row per named session file whose first line is a v1
 # object: its name, then what the jq array `fields` picks from the object
 # (`last_active` is its newest time field, `or_q` a string or "?"). One jq
@@ -325,9 +502,6 @@ session_rows() { # fields file...
     def last_active: [.started_at, .state_at, .where.at, .prompt.at, .reply.at, .ended.at, .written_at]
       | map(numbers) | max // 0 | floor;
     def or_q: if type == "string" and length > 0 then . else "?" end;
-    # The face of an orchestrator file, as the crate reads it: Athena (bf_alice
-    # was her key before 11-02), else Hephaestus.
-    def orch_face: if (.orchestrator_face | IN("bf_emma", "bf_alice")) then "bf_emma" else "am_michael" end;
     (index("\t")) as $i | .[:$i] as $f
     | (try (.[$i + 1:] | fromjson) catch empty) | select(type == "object" and .v == 1)
     | try ([$f] + ('"$fields"')) catch empty
@@ -344,6 +518,7 @@ fleet_rows() { # folder fields
     done
     session_rows "$2" "${names[@]}" )
 }
+# --- end session rows ---
 
 # Delete the files of sessions whose Claude Code process is gone and whose
 # last activity is more than a day old, heartbeats a day old with no session
@@ -352,17 +527,81 @@ fleet_rows() { # folder fields
 # symlink, and only when `dir` is the overlay's own absolute data dir. Runs
 # under the fleet lock in a few processes however many files there are.
 PRUNE_AFTER=86400
-PRUNE_STAMP=${LOCK%.lock}.pruned
+PRUNE_STAMP=${LOCK:+${LOCK%.lock}.pruned}
 prune_fleet() { # dir now
   local dir=$1 now=$2
   own_data_dir "$dir" || return 1
   while [[ $dir == */ ]]; do dir=${dir%/}; done
   [[ $now =~ ^[0-9]+$ ]] || return 1
+  prune_history "$dir" "$now"
   [[ -L $dir/fleet ]] && return 1
   [[ -d $dir/fleet ]] || return 0
   # From inside the folder every name is short, which matters on /mnt/c.
   ( cd -- "$dir/fleet" 2>/dev/null && prune_here "$now" )
 }
+
+# The day logs' prune: any writer's file dated before HISTORY_DAYS days
+# ago goes, with its full mark; a file past HISTORY_MAX_BYTES gets one. Names
+# are [<writer>-]<YYYY-MM-DD>.jsonl (fleet/heavy.sh writes the unprefixed one);
+# only a name this function globbed is deleted.
+prune_history() { # dir now
+  local dir=$1/history now=$2 cut name day size
+  [[ -d $dir && ! -L $dir ]] || return 0
+  TZ=UTC printf -v cut '%(%F)T' "$(( now - HISTORY_DAYS * 86400 ))"
+  (
+    cd -- "$dir" 2>/dev/null || exit 0
+    for name in *????-??-??.jsonl *????-??-??.jsonl.full; do
+      [[ $name =~ ^([a-z]+-)?([0-9]{4}-[0-9]{2}-[0-9]{2})\.jsonl(\.full)?$ ]] || continue
+      day=${BASH_REMATCH[2]}
+      [[ $day < $cut ]] && rm -f -- "$name"
+    done
+    while IFS='|' read -r -d '' size name; do
+      [[ $name =~ ^([a-z]+-)?[0-9]{4}-[0-9]{2}-[0-9]{2}\.jsonl$ && $size =~ ^[0-9]+$ ]] || continue
+      (( size > HISTORY_MAX_BYTES )) && [[ ! -e $name.full && ! -L $name.full ]] && : >"$name.full"
+    done < <(LC_ALL=C stat --printf '%s|%n\0' -- *????-??-??.jsonl 2>/dev/null)
+  ) 2>/dev/null
+  return 0
+}
+
+# --- day log: identical in hooks/klepsydra-fleet.sh and fleet/lib.sh ---
+# Append TEXT, whole lines, to today's hook day log (#656) in DIR (the app's
+# data dir), the file the wall's water clock reads. Every caller holds the
+# fleet lock, which orders the appends. A link, or a file the prune marked
+# full, takes nothing.
+history_append() { # dir now text
+  local dir f day
+  [[ -n $1 && -n $3 ]] || return 0
+  dir=$1/history
+  TZ=UTC printf -v day '%(%F)T' "$2"
+  f=$dir/hook-$day.jsonl
+  # The data dir may be a 9p mount (WSL's /mnt/c), where each test costs a
+  # round trip: three tests and the append, and the folder made only when an
+  # append fails.
+  [[ -L $dir || -L $f || -e $f.full ]] && return 0
+  { printf '%s' "$3" >>"$f"; } 2>/dev/null && return 0
+  [[ -d $dir ]] || mkdir -p -- "$dir" 2>/dev/null || return 0
+  [[ -L $dir ]] || { printf '%s' "$3" >>"$f"; } 2>/dev/null
+  return 0
+}
+# The day log's line when a session file's state moved from OLD's to NEW's
+# (the files' own text, compact or spaced); nothing when it did not.
+history_state() { # dir now sid old new
+  local line=""
+  state_line "$2" "$3" "$4" "$5"
+  history_append "$1" "$2" "$line"
+}
+
+# Sets `line` to the day log's state line when NEW's state differs from OLD's,
+# else to "".
+state_line() { # now sid old new
+  local was="" is="" re='"state"[[:space:]]*:[[:space:]]*"([a-z_]+)"'
+  line=""
+  [[ $3 =~ $re ]] && was=${BASH_REMATCH[1]}
+  [[ $4 =~ $re ]] && is=${BASH_REMATCH[1]}
+  [[ -n $is && $is != "$was" ]] || return 0
+  printf -v line '{"v":1,"t":%s,"sid":"%s","k":"state","s":"%s"}\n' "$1" "$2" "$is"
+}
+# --- end day log ---
 
 # prune_fleet's work, in the fleet folder. Types and mtimes of every candidate
 # come from one stat (which does not follow links); the session files are read
@@ -375,7 +614,7 @@ prune_here() { # now
     [[ $line =~ ^([^|]+)\|([0-9]+)\|(.+)$ ]] || continue
     type[${BASH_REMATCH[3]}]=${BASH_REMATCH[1]}
     mt[${BASH_REMATCH[3]}]=${BASH_REMATCH[2]}
-  done < <(LC_ALL=C stat --printf '%F|%Y|%n\0' -- *.json *.beat *.tmp 2>/dev/null)
+  done < <(LC_ALL=C stat --printf '%F|%Y|%n\0' -- *.json *.beat *.cleared *.tmp 2>/dev/null)
   plain() { [[ ${type[$1]:-} == "regular file" || ${type[$1]:-} == "regular empty file" ]]; } # name
   old() { plain "$1" && (( now - mt[$1] > PRUNE_AFTER )); } # name
 
@@ -406,6 +645,11 @@ prune_here() { # now
     [[ $id =~ $UUID_RE && -z ${type[$id.json]:-} ]] || continue
     old "$name" && rm -f -- "$name"
   done
+  # The wall's Clear mark on a card (clear.rs) goes with its record.
+  for name in *.cleared; do
+    id=${name%.cleared}
+    [[ $id =~ $UUID_RE && ! -e $id.json ]] && plain "$name" && rm -f -- "$name"
+  done
   for name in *.tmp; do
     [[ $name =~ ^(.{36})\.(json|beat)\.[0-9]+\.tmp$ ]] || continue
     [[ ${BASH_REMATCH[1]} =~ $UUID_RE ]] || continue
@@ -431,50 +675,22 @@ mark_gone() { # dir now self
   while IFS=$'\t' read -r f state boot distro pid start last; do
     [[ ${f%.json} =~ $UUID_RE && $state != ended && $boot != "?" && $f != "$self.json" ]] || continue
     if [[ $boot == "$host_boot" ]]; then
-      [[ $distro == "?" ]] && distro=""
-      [[ $distro == "$host_distro" ]] || continue
+      on_this_host "$boot" "$distro" || continue
       [[ $pid =~ ^[1-9][0-9]*$ ]] || continue
       claude_alive "$pid" "$start" && continue
     fi
     [[ $last =~ ^[0-9]+$ ]] || continue
     (( now - last > PRUNE_AFTER )) && continue
     new=$(jq -c --argjson now "$now" \
-      '.state = "ended" | .reason = "gone" | .needs = null | .ended = {reason: "gone", at: $now} | .state_at = $now | .written_at = $now' \
+      '.state = "ended" | .reason = "gone" | .needs = null | .ended = {reason: "gone", at: $now} | .state_at = $now | .written_at = $now | del(.browser)' \
       "$dir/fleet/$f" 2>/dev/null) || continue
-    [[ -n $new ]] && write_atomic "$dir/fleet/$f" "$new"
+    [[ -n $new ]] || continue
+    write_atomic "$dir/fleet/$f" "$new"
+    history_state "$dir" "$now" "${f%.json}" "\"state\":\"$state\"" "$new"
   done < <(fleet_rows "$dir/fleet" '[(.state | or_q), (.host.boot | or_q), (.host.distro | or_q),
       ((.claude.pid | numbers) // 0 | floor), ((.claude.start | numbers) // 0 | floor), last_active]')
 }
 
-# --- prune helpers: identical in hooks/klepsydra-fleet.sh and statusline/klepsydra-statusline.sh ---
-# Whether `dir` is the overlay's own data dir, the only place a prune deletes
-# from: absolute, without "..", named for the bundle identifier, and not a
-# symlink. Trailing slashes do not count.
-own_data_dir() { # dir
-  local dir=$1
-  while [[ $dir == */ ]]; do dir=${dir%/}; done
-  [[ -n $dir && $dir == /* ]] || return 1
-  [[ $dir == */../* || $dir == */.. ]] && return 1
-  [[ ${dir##*/} == dev.ajsoftworks.klepsydra ]] || return 1
-  [[ ! -L $dir ]]
-}
-
-# A prune runs at most once an hour, refused or not; `stamp` holds the time of
-# the last run, and a clock that went back runs it again.
-PRUNE_EVERY=3600
-prune_due() { # stamp now
-  local last=""
-  { IFS= read -r last <"$1"; } 2>/dev/null
-  [[ $2 =~ ^[0-9]+$ ]] || return 1
-  ! [[ $last =~ ^[0-9]+$ ]] || (( 10#$2 - 10#$last >= PRUNE_EVERY || 10#$2 < 10#$last ))
-}
-prune_hourly() { # stamp prune dir now
-  prune_due "$1" "$4" || return 0
-  "$2" "$3" "$4"
-  { printf '%s\n' "$4" >"$1"; } 2>/dev/null
-  return 0
-}
-# --- end prune helpers ---
 
 # The transcript's last few lines that turn Remote Control on or off, one per
 # line: `/remote-control` connecting (system bridge_status, with the session
@@ -486,7 +702,7 @@ prune_hourly() { # stamp prune dir now
 # never a full read; nothing for a path that is not an absolute, readable .jsonl file.
 # The tail also harvests the newest assistant narration in the current turn,
 # separated from the Remote Control lines by a record separator (\x1e).
-# The context the last request carried (#515): input, cache reads and cache
+# The context the last request carried: input, cache reads and cache
 # writes of the main thread's last assistant usage, from the transcript's tail
 # (a subagent's lines carry their own, smaller context).
 context_tokens() { # transcript
@@ -521,23 +737,24 @@ remote_lines() { # transcript
 # another id in the same Claude process, whose Remote Control stays up, and the
 # new transcript never names the link. It is the link, or none, of the latest
 # active other session of Claude process `pid` started at `start` on this boot
-# and distro; empty for none. Then, after a \x1f, that session's orchestrator
-# face ("?" when it was no orchestrator, empty when none was found), which a
-# /clear keeps (#244), then after another \x1f its session id, which the fleet
-# registry follows (#261). Reads as mark_gone does, from inside the folder.
+# and distro; empty for none. Then, after a \x1f, that session's face
+# ("?" for none, empty when no session was found), which the orchestrator keeps
+# across a /clear, then after another \x1f its session id, which the fleet
+# registry follows, then after a last \x1f whether it was the orchestrator
+# (true or false). Reads as mark_gone does, from inside the folder.
 cleared_link() { # fleet pid start self
-  local f pid start boot distro last began url face best=-1 best_began=-1 link="" kept="" id=""
+  local f pid start boot distro last began url face orch best=-1 best_began=-1 link="" kept="" id="" was=""
   [[ $2 =~ ^[1-9][0-9]*$ && $3 =~ ^[0-9]+$ && -n $host_boot ]] || return 0
-  while IFS=$'\t' read -r f pid start boot distro last began url face; do
+  while IFS=$'\t' read -r f pid start boot distro last began url face orch; do
     [[ $f != "$4.json" && $pid == "$2" && $start == "$3" && $boot == "$host_boot" \
       && $distro == "${host_distro:-?}" && $last =~ ^[0-9]+$ && $began =~ ^[0-9]+$ ]] || continue
     # The later started breaks a tie within one second.
-    (( last > best || (last == best && began > best_began) )) && best=$last best_began=$began link=$url kept=$face id=${f%.json}
+    (( last > best || (last == best && began > best_began) )) && best=$last best_began=$began link=$url kept=$face id=${f%.json} was=$orch
   done < <(fleet_rows "$1" '[((.claude.pid | numbers) // 0 | floor), ((.claude.start | numbers) // 0 | floor),
       (.host.boot | or_q), (.host.distro | or_q), last_active, ((.started_at | numbers) // 0 | floor),
-      (.remote_url | or_q), (if .orchestrator == true then orch_face else "?" end)]')
+      (.remote_url | or_q), (.face | or_q), (.orchestrator == true)]')
   [[ $link == "?" ]] && link=""
-  printf '%s\x1f%s\x1f%s' "$link" "$kept" "$id"
+  printf '%s\x1f%s\x1f%s\x1f%s' "$link" "$kept" "$id" "$was"
   return 0
 }
 
@@ -550,63 +767,86 @@ def answered: if turn_over | not then {state: "working", reason: null}
   elif (.background // []) != [] then {state: "working", reason: "background"} else {state: "done", reason: null} end;
 JQ
 
-# The face a new orchestrator session wears (#244): Hephaestus and Athena are
-# equal, so it is the one no other orchestrator on the wall wears, live ones
-# (open, with their Claude process running on this boot) first, then any
-# shown. With both shown it is the one seen least recently (HINT on a tie);
-# with neither, HINT (orchestrator.face's). A /clear keeps CLEARED, the
-# cleared session's face, or when that session was not found, the face of the
-# newest orchestrator card of this boot in CLEAR_PANE, the pane it was cleared in.
-# With both faces live and one of them SUCCEEDS (the session a move is
-# replacing, named by the move itself), the new session takes its face, the
-# one freed when it retires; never the backup's.
-free_face() { # fleet self cleared hint [clear_pane] [succeeds]
-  local f face open boot pid start pane last set h=0 a=0 h_last=-1 a_last=-1 live="" shown="" in_pane="" pane_last=-1 succeeds=""
-  case $3 in "$HEPH_VOICE" | "$ATHENA_VOICE") printf '%s' "$3"; return 0 ;; esac
+# Hephaestus's and Athena's faces, which only the orchestrator is given.
+HEPH_FACE=am_michael ATHENA_FACE=bf_emma
+reserved_face() { [[ $1 == "$HEPH_FACE" || $1 == "$ATHENA_FACE" ]]; } # face
+
+# The one place a face is decided (docs/faces.md): prints the face of session
+# SELF, starting at NOW, from the records in FLEET. The caller holds the fleet
+# lock and writes it once; nothing changes it later.
+#
+# A worker takes the theme's face the fewest counted records show, among those
+# one no running session wears, then a place in the list from its id. A record
+# counts while it was active within a day or its process runs. Prints nothing
+# when no theme file reads.
+#
+# The orchestrator (ORCH true) takes the reserved face no running session wears,
+# then the one seen longest ago, then HINT. Before that: KEPT (the face of the
+# session a /clear ended), the face of the newest record of this boot wearing a
+# reserved one in CLEAR_PANE (a /clear whose session was not found), and, while
+# both faces run, that of SUCCEEDS, the session a move replaces.
+allocate_face() { # fleet self now orch [hint] [kept] [clear_pane] [succeeds]
+  local hint=${5:-$HEPH_FACE} f face open boot pid start pane last runs in_pane="" pane_last=-1 replaced="" c other least="" key
+  local -A shows=() worn=() seen_at=()
+  local -a pool=() ties=()
+  if [[ $4 == true ]] && reserved_face "${6:-}"; then printf '%s' "$6"; return 0; fi
   while IFS=$'\t' read -r f face open boot pid start pane last; do
-    [[ $f != "$2.json" && ( $face == "$HEPH_VOICE" || $face == "$ATHENA_VOICE" ) ]] || continue
+    [[ $f != "$2.json" && $face != "?" ]] || continue
     [[ $last =~ ^[0-9]+$ ]] || last=0
+    runs=0
     if [[ $open == open && $boot == "$host_boot" && $pid =~ ^[1-9][0-9]*$ ]] && claude_alive "$pid" "$start"; then
-      live+=" $face"
-      [[ -n ${6:-} && $f == "$6.json" ]] && succeeds=$face
+      runs=1 worn[$face]=1
+      [[ -n ${8:-} && $f == "$8.json" ]] && replaced=$face
     fi
-    shown+=" $face"
-    if [[ $face == "$HEPH_VOICE" ]]; then (( last > h_last )) && h_last=$last; else (( last > a_last )) && a_last=$last; fi
-    [[ -n ${5:-} && $pane == "$5" && $boot == "$host_boot" ]] && (( last > pane_last )) && pane_last=$last in_pane=$face
-  done < <(fleet_rows "$1" '[(if .orchestrator == true then orch_face else "?" end),
-      (if .ended == null then "open" else "ended" end), (.host.boot | or_q),
+    (( runs || $3 - last <= PRUNE_AFTER )) && shows[$face]=$(( ${shows[$face]:-0} + 1 ))
+    (( last > ${seen_at[$face]:--1} )) && seen_at[$face]=$last
+    if [[ -n ${7:-} && $pane == "$7" && $boot == "$host_boot" ]] && reserved_face "$face" && (( last > pane_last )); then
+      pane_last=$last in_pane=$face
+    fi
+  done < <(fleet_rows "$1" '[(.face | or_q), (if .ended == null then "open" else "ended" end), (.host.boot | or_q),
       ((.claude.pid | numbers) // 0 | floor), ((.claude.start | numbers) // 0 | floor), (.tmux.pane | or_q), last_active]')
-  [[ -n $in_pane ]] && { printf '%s' "$in_pane"; return 0; }
-  if [[ -n $succeeds && $live == *"$HEPH_VOICE"* && $live == *"$ATHENA_VOICE"* ]]; then
-    printf '%s' "$succeeds"; return 0
-  fi
-  for set in "$live" "$shown"; do
-    h=0 a=0
-    [[ $set == *"$HEPH_VOICE"* ]] && h=1
-    [[ $set == *"$ATHENA_VOICE"* ]] && a=1
-    (( h && !a )) && { printf '%s' "$ATHENA_VOICE"; return 0; }
-    (( a && !h )) && { printf '%s' "$HEPH_VOICE"; return 0; }
-    (( h && a )) && break
-  done
-  if (( h_last >= 0 && a_last >= 0 )); then
-    if (( h_last < a_last )); then printf '%s' "$HEPH_VOICE"; elif (( a_last < h_last )); then printf '%s' "$ATHENA_VOICE"; else printf '%s' "$4"; fi
+  if [[ $4 == true ]]; then
+    other=$ATHENA_FACE
+    [[ $hint == "$ATHENA_FACE" ]] && other=$HEPH_FACE
+    c=$hint
+    if [[ -n $in_pane ]]; then c=$in_pane
+    elif [[ -n ${worn[$hint]:-} && -n ${worn[$other]:-} ]] && reserved_face "$replaced"; then c=$replaced
+    elif (( ${worn[$other]:-0} < ${worn[$hint]:-0} )); then c=$other
+    elif (( ${worn[$other]:-0} == ${worn[$hint]:-0} && ${seen_at[$other]:--1} < ${seen_at[$hint]:--1} )); then c=$other
+    fi
+    printf '%s' "$c"
     return 0
   fi
-  printf '%s' "$4"
+  [[ -n $CAST && -r $CAST ]] && mapfile -t pool < <(jq -r '.characters | objects | keys[] | select(test("^[a-z0-9_]{1,64}\\z"))' "$CAST" 2>/dev/null)
+  for c in "${pool[@]}"; do
+    reserved_face "$c" && continue
+    key=$(( ${shows[$c]:-0} * 2 + ${worn[$c]:-0} ))
+    if [[ -z $least ]] || (( key < least )); then least=$key ties=(); fi
+    (( key == least )) && ties+=("$c")
+  done
+  (( ${#ties[@]} )) && printf '%s' "${ties[16#${2: -8} % ${#ties[@]}]}"
+  return 0
 }
 
-# The face free_face gives a new orchestrator session SID now, with SUCCEEDS
-# the session a move replaces: launch.sh starts it with this voice, so the
-# voice it speaks in is the face its card wears.
-face_now() { # sid [succeeds]
-  local name="" hint=$HEPH_VOICE succeeds=""
-  [[ $1 =~ $UUID_RE ]] || return 0
-  [[ ${2:-} =~ $UUID_RE ]] && succeeds=$2
+# The face orchestrator.face names (athena or hephaestus, any case), else
+# Hephaestus's.
+face_hint() {
+  local name=""
   { read -r name <"${FLEET_STATE:-${HOME:-}/.local/state/fleet-orchestrator}/orchestrator.face"; } 2>/dev/null
   name=${name//[$'\r\t ']/}
-  [[ ${name,,} == athena ]] && hint=$ATHENA_VOICE
+  if [[ ${name,,} == athena ]]; then printf '%s' "$ATHENA_FACE"; else printf '%s' "$HEPH_FACE"; fi
+}
+
+# `klepsydra-fleet.sh face SID [SUCCEEDS]`: the face a new orchestrator session
+# SID would be given now, so launch.sh can tell him who he is before he starts.
+# It passes the face back as KERYX_VOICE, and his first event holds to it.
+face_now() { # sid [succeeds]
+  local succeeds="" now=${KLEPSYDRA_NOW:-}
+  [[ $1 =~ $UUID_RE ]] || return 0
+  [[ ${2:-} =~ $UUID_RE ]] && succeeds=$2
+  [[ $now =~ ^[0-9]+$ ]] || printf -v now '%(%s)T' -1
   host_facts
-  free_face "$KLEPSYDRA_DIR/fleet" "$1" "" "$hint" "" "$succeeds"
+  allocate_face "$KLEPSYDRA_DIR/fleet" "$1" "$now" true "$(face_hint)" "" "" "$succeeds"
 }
 
 # The session file after one event, as compact JSON, or nothing when no field
@@ -614,10 +854,16 @@ face_now() { # sid [succeeds]
 read -r -d '' APPLY <<'JQ' || true
 def clip: if type == "string" and length > 0 then .[0:$chars] else null end;
 def text: if type == "string" and length > 0 then . else null end;
+# A message as the card shows it, and beside it the whole of one that fills the card's cut, so the view knows where it ends: each
+# field keeps its own, so the two never disagree.
+def told($full): {text: ($full | clip), at: $now} + (if ($full | length) >= $chars then {whole: $full[:$whole]} else {} end);
 def need_reason($tool): if $tool == "AskUserQuestion" then "question"
   elif $tool == "ExitPlanMode" then "approve plan" else "approve \($tool // "a tool")" end;
 def ended_as: {clear: "cleared", resume: "resumed elsewhere", logout: "logged out",
                prompt_input_exit: "exited", other: "stopped"}[.] // gsub("_"; " ");
+# A place one of its subagents worked in, kept once by repo and branch, the newest first.
+def helper_in($r; $b): [.helper_places[]? | objects] as $all
+  | if any($all[]; .repo == $r and .branch == $b) then . else .helper_places = ([{repo: $r, branch: $b, at: $now}] + $all)[0:$places_max] end;
 # The background set, by id: add keeps an entry's first time, drop takes ids (non-strings ignored).
 def bg_add($id; $kind): if ($id | text) == null then . elif any(.[]; .id == $id) then .
   else . + [{id: $id, kind: $kind, at: $now}] end;
@@ -688,26 +934,55 @@ def assistant_text($line):
 . as $ev
 | $ev.hook_event_name as $event
 | ($ev.agent_id // "") as $agent
+# Claude Code names the subagent an event came from; the session's own events carry no agent_id.
+| ($agent | text != null) as $helper
 | ($old | try fromjson catch null
    | if type == "object" and .v == 1 and .session_id == $ev.session_id then . else null end) as $was
 | if $was == null and $event == "SessionEnd" then empty
   elif $was.state == "ended" and $event != "SessionStart" then empty
   else
   ($was // {v: 1, session_id: $ev.session_id, name: null, started_at: $now,
-            launch_dir: ($ev.cwd | text), claude: null, tmux: null, host: null, voice: null, voice_from: null,
+            launch_dir: null, claude: null, tmux: null, host: null,
+            face: [$old | scan("\"face\":\"([a-z0-9_]{1,64})\"")[0]][0],
             state: (if $event | IN("PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop") then "working" else "new" end),
             reason: null, needs: null, state_at: $now,
             where: null, touched: [], prompt: null, reply: null, said: null, error: null,
             ended: null, turns: 0, written_at: $now}) as $s
   | $s
   | .engine = (($ev.engine | strings | select(test("^[A-Za-z0-9._-]{1,32}$"))) // .engine // "claude")
-  | .name = (($ev.session_title | text) // .name)
+  # agy says PreInvocation before every call of the model, not once a prompt (antigravity.google/docs/hooks), and
+  # the engine hook passes each on as a prompt. While it works, on the same words, it is a sign of life: the turn,
+  # its prompt and what was said keep their times (#1191).
+  | (if $event == "UserPromptSubmit" and .engine == "agy" and $was.state == "working" and $was.turn_at != null and (($ev.prompt | clip) as $p | $p == null or $p == $was.prompt.text)
+     then "ModelCall" else $event end) as $event
+  # A delegated job reads a copy of its repo and pushes nothing: with no branch, it takes no PR or red run of
+  # the session that works there (fleetDay in src/fleet/day.js), and no name from it (#1185).
+  | (if $ev.delegated == true then "" else $branch end) as $branch
+  # The folder, project and branch of a subagent's event are the subagent's, never the session's (#1178).
+  | if $helper then . else .launch_dir = (.launch_dir // ($ev.cwd | text)) end
+  # A place without `own` was written before #1178 and may be a subagent's: the session's next event sets it anew,
+  # and a name of one word goes with it, as it may be that place's branch. A title comes again with the next prompt.
+  | (($helper | not) and $repo != "" and .where != null and .where.own != true) as $unsure
+  | (if $unsure and (.name | text // "" | test("\\s") | not) then .name = null else . end)
+  | (if (($helper | not) and $worktree != "" and $branch != "" and ($branch | IN("main", "master") | not)) then $branch
+     elif ($brief_title != "") then $brief_title
+     else null end) as $fallback_name
+  | .name = (($ev.session_title | text) // .name // $fallback_name)
   | .fleet_name = (($fleet_agent | text) // .fleet_name)
   | .orchestrator = $orchestrator
-  # An orchestrator file written before faces (#222) is Hephaestus's: it keeps him.
-  # One written while Athena wore bf_alice (before 11-02) keeps her on her voice now.
-  | if $orchestrator then .orchestrator_face = ((.orchestrator_face | strings | if . == "bf_alice" then $athena_face else . end)
-      // (if $was.orchestrator == true then $heph_face else $orch_face end)) else del(.orchestrator_face) end
+  # The shared Playwright browser (#533): "used" once one of its tools
+  # succeeds (klepsydra-browser.sh confirms it "open", or drops it); gone at
+  # browser_close, at the end and at any start but a compaction, which
+  # the next resume pass restores while the browser is still open.
+  | if $event == "PostToolUse" and ((($ev.tool_name | strings) // "") | test("^mcp__.*playwright.*__browser_")) then
+      (if $ev.tool_name | endswith("__browser_close") then del(.browser)
+       elif .browser == "open" then . else .browser = "used" end)
+    elif $event == "SessionEnd" or ($event == "SessionStart" and $ev.source != "compact") then del(.browser)
+    else . end
+  # Its face for life: written once, never changed (docs/faces.md). A record from
+  # before `face` keeps an orchestrator's; the fields that used to decide one go.
+  | .face = ((.face | text) // (.orchestrator_face | strings | select(IN("am_michael", "bf_emma"))) // ($face | text))
+  | del(.orchestrator_face, .voice, .voice_from, .voice_repo)
   | (if $pid != "" then {pid: ($pid | tonumber), start: ($start | tonumber)} else null end) as $me
   # A new process (any start but a compaction) replaces what the file knew of
   # the old one: its pid, pane and host, unknowns included.
@@ -751,41 +1026,35 @@ def assistant_text($line):
       else .remote_url | rc_ok end)
   | if .remote_url == null then del(.remote_url) else . end
   | (if $account != null then .account = $account else . end)
-  # Where: the last edit's repo, or the cwd's until something is edited, or
+  # Where: the session's own last edit's repo, or its cwd's until it edits, or
   # once the edited checkout is gone (a removed worktree, its branch with it).
   # `git` is the checkout's git dir, kept only to tell that it is gone.
-  | (if $repo != "" and ($by == "edit" or .where == null or .where.by == "cwd" or $where_gone)
+  | (if $repo != "" and ($by == "edit" or .where == null or .where.by == "cwd" or $unsure or $where_gone)
      then {repo: $repo, worktree: ($worktree | text), branch: ($branch | text)}
      else null end) as $w
-  | if $w == null then .
+  | if $helper then
+      # What a subagent edited, or committed or pushed from its own folder: for "helpers in" on the card, and for
+      # a red run or a PR on that branch (agent_on in fleet/ci_watch.py, fleetDay in src/fleet/day.js).
+      (if $repo != "" and ($by == "edit" or $shipped) then helper_in($repo; $branch | text) else . end)
+      # A branch checked out in the session's own checkout is the session's too.
+      | if .where.git == $git and .where.branch != ($branch | text)
+        then .where.branch = ($branch | text) | .where.at = $now else . end
+    elif $w == null then .
     elif .where != null and (.where | {repo, worktree, branch}) == $w
-    then .where.by = (if $by == "edit" then "edit" else .where.by end) | .where.git = ($git | text)
+    then .where.by = (if $by == "edit" or $unsure then $by else .where.by end) | .where.own = true | .where.git = ($git | text)
       | .where.dir = ($dir | text) | .where.github = ($gh | text)
     else
       (if .where != null and .where.repo != $w.repo
        then .touched = ([{repo: .where.repo, at: $now}]
                         + (.touched | map(select(.repo != $s.where.repo and .repo != $w.repo))))[0:6]
        else . end)
-      | .where = $w + {by: $by, at: $now, git: ($git | text), dir: ($dir | text), github: ($gh | text)}
+      # A place given up unsure may be the session's own branch: it still finds the session.
+      | (if $unsure then helper_in(.where.repo; .where.branch) else . end)
+      | .where = $w + {by: $by, own: true, at: $now, git: ($git | text), dir: ($dir | text), github: ($gh | text)}
     end
   | if .where.git == null then del(.where.git) else . end
   | if .where != null and .where.dir == null then del(.where.dir) else . end
   | if .where != null and .where.github == null then del(.where.github) else . end
-
-  # A hold always applies. Without one a session takes a repo's home voice:
-  # the repo it works in, else the one it started in, and the home of each
-  # repo it then edits in, so agents launched from one folder read apart. A
-  # face never follows the cwd alone. Files from before voice_from held.
-  | .voice_from = (.voice_from // (if .voice != null then "hold" else null end))
-  | ($homes[.where.repo // ""] | text) as $here
-  | ($homes[$cwd_repo] | text) as $launch
-  | if ($voice | text) != null then .voice = $voice | .voice_from = "hold" | del(.voice_repo)
-    elif .voice == null and ($here // $launch) != null
-    then .voice = ($here // $launch) | .voice_from = "home"
-      | .voice_repo = (if $here != null then .where.repo else $cwd_repo end)
-    elif .voice_from == "home" and .where.by == "edit" and $here != null and .voice_repo != .where.repo
-    then .voice = $here | .voice_repo = .where.repo
-    else . end
 
   # Background work: one entry per subagent or background shell still running,
   # so a turn that ends with work out stays working. An absent field is none.
@@ -873,7 +1142,7 @@ def assistant_text($line):
       # non-shell program counts as no shell, but the list still names it).
       | if $event == "Stop" and ($ev.background_tasks | type) == "array" then del(.shells_live)
         else .shells_live = $n
-          | if $n == 0 then .background |= map(select(.kind != "shell")) else . end end
+          | if $n == 0 then (.engine == "agy") as $agy | .background |= map(select(.kind != "shell" and (.kind != "task" or ($agy | not)))) else . end end
     else del(.shells_live) end
 
   # State, with what it needs from AJ and who asked.
@@ -881,7 +1150,7 @@ def assistant_text($line):
        if $was == null then {state: "new", reason: null}
        elif $ev.source == "compact" then {state: .state, reason: .reason}
        else {state: (if .prompt then "done" else "new" end), reason: null} end
-     elif $event == "UserPromptSubmit" then {state: "working", reason: null}
+     elif $event | IN("UserPromptSubmit", "ModelCall") then {state: "working", reason: null}
      elif $event == "PermissionRequest" then
        {state: "needs_you", reason: need_reason($ev.tool_name), needs: asked($agent; $ev.tool_name)}
      elif $event == "PreToolUse" and ($ev.tool_name | IN("AskUserQuestion", "ExitPlanMode")) then
@@ -898,14 +1167,18 @@ def assistant_text($line):
      elif $event == "Notification" and $ev.notification_type == "idle_prompt"
           and (.state == "working" or .state == "needs_you") and $now - .state_at >= 30 then
        # The prompt is free; work still out keeps the session working.
-       if .background != [] then {state: "working", reason: "background"} else {state: "done", reason: null} end
+       if .background != [] or (.engine == "agy" and (.shells_live // 0) > 0) then {state: "working", reason: "background"} else {state: "done", reason: null} end
      elif $event == "Stop" then
-       if .background != [] then {state: "working", reason: "background"} else {state: "done", reason: null} end
+       if .background != [] or (.engine == "agy" and (.shells_live // 0) > 0) then {state: "working", reason: "background"} else {state: "done", reason: null} end
      elif $event == "StopFailure" then {state: "error", reason: (($ev.error // "unknown") | gsub("_"; " "))}
      elif $event == "SessionEnd" then {state: "ended", reason: (($ev.reason // "other") | ended_as)}
      elif $adopt and .state == "done" then {state: "working", reason: "background"}
      else {state: .state, reason: .reason} end) as $t
-  | (if $t.state != .state or $t.reason != .reason or $event == "UserPromptSubmit" then .state_at = $now else . end)
+  # An agy that works is one spell of work, its own calls or none: the reason that comes and goes moves no time (#1191).
+  # A Stop does, whatever the reason was: its turn is over, though a command of it runs on.
+  | (if $t.state != .state or ($t.reason != .reason and [.engine, .state] != ["agy", "working"]) or $event == "UserPromptSubmit"
+       or ($event == "Stop" and [.engine, .state] == ["agy", "working"])
+     then .state_at = $now else . end)
   | .needs = (if $t.state != "needs_you" then null else ($t.needs // .needs) end)
   | .state = $t.state
   | .reason = $t.reason
@@ -919,15 +1192,21 @@ def assistant_text($line):
       # Every prompt starts a turn, a background task's notification too.
       .error = null | .turn_at = $now | del(.said)
       | if ($ev.prompt // "" | test("^\\s*<task-notification>")) then .
-        else .prompt = (($ev.prompt | clip) as $p | if $p then {text: $p, at: $now} else .prompt end) end
+        else .prompt = (($ev.prompt | clip) as $p | if $p then {text: $p, at: $now} else .prompt end)
+          # A brief gives the task until the next one: the heading of the file the prompt points to, or the one it
+          # opens with. A pasted script opens with a "# comment" too, but its next line follows at once.
+          | ([$ev.prompt // "" | capture("\\A\\s*(?<hash>#{1,3} +)?(?<task>Task: *)?(?<title>[^\\r\\n]*)(?<gap>\\r?\\n[ \\t]*(\\r?\\n|\\z)|\\z)?")][0]) as $head
+          | (if $brief_here != "" then $brief_title elif $head.task or ($head.hash and $head.gap) then ($head.title[:1000] | sub("\\s+\\z"; "")) else null end) as $title
+          | .task = (($title | clip) // .task) end
     elif ($event | IN("PostToolUse", "PostToolUseFailure")) and $agent == "" then
-      ((assistant_text($said_line) // $ev.last_assistant_message) | clip) as $narration
+      (assistant_text($said_line) // $ev.last_assistant_message) as $full
+      | ($full | clip) as $narration
       | if $narration then
-          if .said.text == $narration then .
-          else .said = {text: $narration, at: $now} end
+          if .said.text == $narration and (($full | length) < $chars or .said.whole == $full[:$whole]) then .
+          else .said = told($full) end
         else . end
     elif $event == "Stop" then
-      (($ev.last_assistant_message | clip) as $r | if $r then .reply = {text: $r, at: $now} else . end)
+      (if $ev.last_assistant_message | clip then .reply = told($ev.last_assistant_message) else . end)
       # Turns ended so far; Stop is the only event that ends one.
       | .turns += 1
     elif $event == "StopFailure" then
@@ -935,6 +1214,10 @@ def assistant_text($line):
     elif $event == "SessionEnd" then .ended = {reason: ($ev.reason // "other"), at: $now}
     elif $event == "SessionStart" and $ev.source != "compact" then .ended = null | .error = null
     else . end
+
+  # Where Claude Code writes the session's transcript, as it says on every event:
+  # the rotation's quiet (#444) reads its last write, which an Esc makes too.
+  | if ($ev.transcript_path | type) == "string" and $ev.transcript_path != "" then .transcript_path = $ev.transcript_path else . end
 
   | if ($call_tokens | test("^[0-9]+$")) then .call_tokens = ($call_tokens | tonumber)
     elif $event == "SessionStart" then del(.call_tokens)
@@ -945,21 +1228,71 @@ def assistant_text($line):
   | if .background_stopped == [] then del(.background_stopped) else . end
   | if .background_listed == null then del(.background_listed) else . end
 
-  # An event that changes nothing still refreshes written_at, once a minute.
+  # An event that changes nothing still refreshes written_at, once a minute. A model call does at once: an agy job
+  # with no pane has no other sign of life, and view.rs calls it silent after 90 s without one.
   # turns_at stamps the count with the write, so a reader can tell a count an
   # older hook carried along unchanged from one this hook kept.
-  | if $was != null and (del(.written_at, .turns_at) == ($was | del(.written_at, .turns_at)))
+  | if $was != null and $event != "ModelCall" and (del(.written_at, .turns_at) == ($was | del(.written_at, .turns_at)))
        and $now - $was.written_at < 60 then empty
     else .written_at = $now | .turns_at = $now end
   end
 JQ
 APPLY=$STATE_DEFS$'\n'$APPLY
 
+# The fields main reads from the event, joined by \x1f. For the day log:
+# a tool call's seconds when it ran TOOL_WAIT_MS or longer and what it
+# ran (a word from a fixed list, never the command's text; heredoc bodies and
+# quoted text are cut first), and the seconds of a Bash call that exited 0 in
+# the foreground, the window reflog_ships reads git's own record in.
+read -r -d '' FIELD_DEFS <<'JQ' || true
+def s: if type == "string" then gsub("[\u001f\n]"; " ") else "" end;
+def raw: if type == "string" then . else "" end;
+def simple_cmds:
+  .[0:65536]
+  | gsub("\\\\\n"; " ")
+  | gsub("<<-[ \t]*['\"\\\\]?(?<d>[A-Za-z_][A-Za-z0-9_]*)['\"]?[^\n]*\n(?:[^\n]*\n)*?\t*\\k<d>(?:\n|$)"; "\n")
+  | gsub("(?<!<)<<(?![-<])[ \t]*['\"\\\\]?(?<d>[A-Za-z_][A-Za-z0-9_]*)['\"]?[^\n]*\n(?:[^\n]*\n)*?\\k<d>(?:\n|$)"; "\n")
+  | gsub("'[^']*'|\"(?:\\\\.|[^\"\\\\])*\""; "''")
+  | [splits("[;&|\n()`{}]+|\\$\\(") | gsub("^\\s+|\\s+$"; "") | select(length > 0)];
+def words: [splits("\\s+")] | until(length == 0 or (.[0] | test("^[A-Za-z_][A-Za-z0-9_]*=|^(sudo|env|nice|nohup|command|exec|time)$") | not); .[1:]);
+def program: words | (.[0] // "") | sub(".*/"; "");
+def note_word: if IN("git", "gh", "make", "bash", "sh", "python", "python3", "uv", "uvx", "npm", "npx", "node",
+    "cargo", "pytest", "curl", "flock", "docker", "tmux", "claude", "playwright", "latexmk", "ssh", "rsync",
+    "fleet", "timeout", "heavy.sh", "sleep", "until", "while", "for", "wait", "agy", "copilot", "sbatch", "srun")
+  then . else "command" end;
+def tool_note:
+  if .tool_name == "Bash" then
+    ((.tool_input.command | raw | simple_cmds | map(program) | map(select(IN("cd", "export", "mkdir", "source", ".", "set", "") | not)) | .[0]) // "" | note_word)
+  elif (.tool_name | s | startswith("mcp__")) then "MCP tool"
+  elif (.tool_name | IN("Agent", "Task", "WebFetch", "WebSearch", "Skill", "Workflow", "Monitor", "TaskOutput", "BashOutput")) then .tool_name
+  else "tool" end;
+JQ
+read -r -d '' FIELD_ROW <<'JQ' || true
+.hook_event_name as $e
+| (($e | IN("PostToolUse", "PostToolUseFailure")) and ((.duration_ms | numbers) // 0) >= $tool_ms) as $long
+| [ (.session_id | s), ($e | s), (.cwd | s),
+    (if $e == "PostToolUse" and (.tool_name | IN("Edit", "Write", "NotebookEdit"))
+     then ((.tool_input.file_path // .tool_input.notebook_path) | s) else "" end),
+    (.transcript_path | s), (.source | s), (.engine | s),
+    (.prompt | s),
+    (if $long then (.duration_ms / 1000 | floor | tostring) else "" end),
+    (if $long then tool_note else "" end),
+    (if $e == "PostToolUse" and .tool_name == "Bash" and .tool_input.run_in_background != true
+        and (.tool_response | type) == "object" and .tool_response.interrupted != true and .tool_response.backgroundTaskId == null
+     then ((.duration_ms | numbers) // 0) / 1000 | ceil | tostring else "" end)
+  ] | join("\u001f")
+JQ
+FIELDS=$FIELD_DEFS$'\n'$FIELD_ROW
+# The same row for an event that can log no tool call or change shipped (most
+# events): stubs in place of the command readers, which jq would otherwise
+# compile on every run.
+FIELDS_LITE='def s: if type == "string" then gsub("[\u001f\n]"; " ") else "" end; def raw: ""; def simple_cmds: []; def tool_note: "";'$'\n'$FIELD_ROW
+
 # Replace the file with `text` through a temp file in the same directory, so a
-# reader never sees half of it.
+# reader never sees half of it. Its owner's alone: a session's file holds what was said.
 write_atomic() { # file text
   local tmp="$1.$$.tmp"
-  if printf '%s\n' "$2" >"$tmp" 2>/dev/null; then
+  if (umask 077 && printf '%s\n' "$2" >"$tmp") 2>/dev/null; then
     mv -f "$tmp" "$1" 2>/dev/null || rm -f "$tmp" 2>/dev/null
   else
     rm -f "$tmp" 2>/dev/null
@@ -1002,17 +1335,14 @@ queue_cmd() { # queue|needs args...
       if [[ $osrelease == *[Mm]icrosoft* ]] && command -v wslpath >/dev/null; then
         path=$(wslpath -w -- "$path" 2>/dev/null) || { echo "klepsydra: $2 has no Windows path" >&2; return 1; }
       fi
-      local tmp=$keeper.$$.tmp voice="" face=""
+      local tmp=$keeper.$$.tmp voice=""
       # A keeper typed with --by is kept as typed. Without one, the session
-      # running this names itself: the voice keryx holds for it (the
-      # orchestrator's face for the orchestrator), and that character's name
-      # in the theme worn, which the panel then follows.
+      # running this names itself: its face, and that character's name in the
+      # theme worn, which the panel then follows.
       if [[ -z $by ]] && claude_ancestor "${KLEPSYDRA_PID:-$$}"; then
-        voice=$(holder_voice "$found_pid" "$found_start") || voice=""
-        face=$(fleet_rows "$KLEPSYDRA_DIR/fleet" '[((.claude.pid | numbers) // 0 | floor), ((.claude.start | numbers) // 0 | floor),
-          (if .orchestrator == true and .ended == null then orch_face else "?" end)]' |
+        voice=$(fleet_rows "$KLEPSYDRA_DIR/fleet" '[((.claude.pid | numbers) // 0 | floor), ((.claude.start | numbers) // 0 | floor),
+          (if .ended == null then (.face | or_q) else "?" end)]' |
           awk -F'\t' -v p="$found_pid" -v s="$found_start" '$2 == p && $3 == s && $4 != "?" { print $4; exit }')
-        [[ -n $face ]] && voice=$face
         if [[ -n $voice ]]; then
           by=$(jq -r --arg v "$voice" '.characters[$v].name // empty | strings' "$CAST" 2>/dev/null) || by=""
           [[ -n $by ]] || by=$voice
@@ -1040,40 +1370,23 @@ queue_cmd() { # queue|needs args...
   esac
 }
 
-# The voice a session file records, or nothing: a text scan, no process.
-file_voice() { # text
-  [[ $1 =~ \"voice\":\"([^\"]*)\" ]] && printf '%s' "${BASH_REMATCH[1]}"
-  return 0
-}
-
-# The voice whose colour a session file's window wears (#172, #222): the
-# orchestrator's face (Hephaestus's or Athena's) for the orchestrator, none for
-# a worker holding either, else its own.
-HEPH_VOICE=am_michael ATHENA_VOICE=bf_emma
-window_face() { # text
-  local v
-  if [[ $1 == *'"orchestrator":true'* ]]; then
-    v=$HEPH_VOICE
-    [[ $1 == *"\"orchestrator_face\":\"$ATHENA_VOICE\""* ]] && v=$ATHENA_VOICE
-    printf '%s' "$v"
-    return 0
-  fi
-  v=$(file_voice "$1")
-  [[ $v == "$HEPH_VOICE" || $v == "$ATHENA_VOICE" ]] || printf '%s' "$v"
+# The face a session file records, or nothing: a text scan, no process.
+file_face() { # text
+  [[ $1 =~ \"face\":\"([^\"]*)\" ]] && printf '%s' "${BASH_REMATCH[1]}"
   return 0
 }
 
 # Marks the session's tmux window with its character's colour, on the
-# launcher's own socket only, and clears it for a voice with no character.
+# launcher's own socket only, and clears it for a face with no character.
 # The accent and its ink come from the cast: the theme worn, which the
 # overlay writes to $KLEPSYDRA_DIR/cast.json, else ~/.claude/klepsydra-cast.json
 # (see CAST above); the ink is black or white, whichever has more WCAG
 # contrast, as contrast.js picks.
 WINDOW_STYLES=(window-status-style window-status-current-style)
-colour_window() { # voice
+colour_window() { # face
   local accent="" ink="" row="" opt
   [[ ${tmux_socket##*/} == klepsydra && -n $tmux_pane && -n $1 && -r $CAST ]] || return 0
-  # "unset" for a voice with no character; "accent ink" for one with a valid
+  # "unset" for a face with no character; "accent ink" for one with a valid
   # accent; nothing (no tmux call) for a character whose accent is malformed.
   row=$(jq -r --arg v "$1" '
     def lin: ./255 | if . <= 0.04045 then . / 12.92 else pow((. + 0.055) / 1.055; 2.4) end;
@@ -1107,7 +1420,7 @@ ASK_TICK=${KLEPSYDRA_ASK_TICK:-2}
 ASK_MAX=${KLEPSYDRA_ASK_MAX:-43200}
 
 # `klepsydra-fleet.sh watch-ask SID`: no hook fires when AJ answers a
-# permission prompt (#217), so this watches the session's tmux pane while its
+# permission prompt, so this watches the session's tmux pane while its
 # file says it waits on AJ for a tool. A dialog it saw, then missed on two looks
 # in a row, was answered: the file gets the change a PostToolUse would make. A
 # dialog it never saw (another wording) is never cleared. One watcher per
@@ -1116,7 +1429,9 @@ watch_ask() { # sid
   local sid=$1 file lock text row at socket pane screen asked="" seen=0 misses=0 began now
   [[ $sid =~ $UUID_RE && -n ${KLEPSYDRA_DIR:-} ]] || return 0
   file=$KLEPSYDRA_DIR/fleet/$sid.json
-  { exec {lock}>>"${XDG_RUNTIME_DIR:-/tmp}/klepsydra-ask-$UID-$sid.lock"; } 2>/dev/null || return 0
+  [[ -n $LOCK_DIR ]] || return 0
+  { exec {lock}>>"$LOCK_DIR/klepsydra-ask-$UID-$sid.lock"; } 2>/dev/null ||
+    { lock_trace "cannot open $LOCK_DIR/klepsydra-ask-$UID-$sid.lock"; return 0; }
   # A watcher on its way out still holds the lock; one still watching keeps it.
   flock -w 10 "$lock" || return 0
   began=$SECONDS
@@ -1146,17 +1461,95 @@ watch_ask() { # sid
 # when the fleet lock stays busy, so the watcher tries again on its next look.
 ask_answered() { # file asked_at now
   local lock new
-  { exec {lock}>>"$LOCK"; } 2>/dev/null || return 0
+  [[ -n $LOCK ]] || return 0
+  { exec {lock}>>"$LOCK"; } 2>/dev/null || { lock_trace "cannot open $LOCK"; return 0; }
   flock -w 5 "$lock" || { exec {lock}>&-; return 1; }
   new=$(jq -c --argjson asked "$2" --argjson now "$3" "$STATE_DEFS"'
     select(.state == "needs_you" and .state_at == $asked) | answered as $t
     | .state = $t.state | .reason = $t.reason | .needs = null | .state_at = $now | .written_at = $now | .turns_at = $now' "$1" 2>/dev/null) || new=""
-  [[ -n $new ]] && write_atomic "$1" "$new"
+  if [[ -n $new ]]; then
+    write_atomic "$1" "$new"
+    local sid=${1##*/}
+    sid=${sid%.json}
+    [[ $sid =~ $UUID_RE ]] && history_state "${1%/fleet/*}" "$3" "$sid" '"state":"needs_you"' "$new"
+  fi
   { exec {lock}>&-; } 2>/dev/null
   return 0
 }
 
-# The fleet registry follows a session at the event (#261), through the
+# Commits and pushes a Bash call made, from git's own record of them:
+# a "commit" entry in this worktree's HEAD reflog, and an "update by push"
+# entry in the reflog of <remote>/<this branch> whose new commit is this
+# worktree's HEAD, each timed inside the call (REFLOG_SLACK before it: the
+# hook runs after it). Each line names its commit, so the reader drops
+# one a later call finds again. Appends to `ships`. One tail
+# reads every log's end: a glob names only this branch's remote-tracking logs,
+# so a repo with thousands of remote refs costs no more. Runs before the fleet
+# lock is taken, into `ships`. Nothing for a repo it cannot read, a detached
+# HEAD's push, or a push under another branch name.
+REFLOG_SLACK=15
+reflog_ships() { # gitdir now seconds
+  local g=$1 to=$2 from=$(( $2 - $3 - REFLOG_SLACK )) common=$1 entry t new msg head="" ref="" line name packed f
+  local rx=$'^[0-9a-f]{40,64} ([0-9a-f]{40,64}) .* ([0-9]+) [-+][0-9]{4}\t(.*)$'
+  local -a logs=()
+  [[ -n $g && -d $g && ! -L $g ]] || return 0
+  if [[ -f $g/commondir ]]; then
+    { IFS= read -r common <"$g/commondir"; } 2>/dev/null
+    [[ $common == /* ]] || common=$g/$common
+  fi
+  [[ -f $g/logs/HEAD && ! -L $g/logs/HEAD ]] && logs+=("$g/logs/HEAD")
+  # This worktree's branch and its commit, by a loose ref file, else packed-refs.
+  { IFS= read -r head <"$g/HEAD"; } 2>/dev/null
+  if [[ $head == "ref: refs/heads/"* ]]; then
+    ref=${head#ref: } head=""
+    if [[ $ref =~ ^refs/heads/[A-Za-z0-9._/-]+$ && $ref != *..* ]]; then
+      if [[ -f $common/$ref ]]; then { IFS= read -r head <"$common/$ref"; } 2>/dev/null
+      elif [[ -f $common/packed-refs ]]; then
+        while IFS=' ' read -r packed name; do [[ $name == "$ref" ]] && { head=$packed; break; }; done <"$common/packed-refs"
+      fi
+    fi
+  else
+    head=""
+  fi
+  if [[ $head =~ ^[0-9a-f]{40,64}$ && -d $common/logs/refs/remotes && ! -L $common/logs/refs/remotes ]]; then
+    for f in "$common/logs/refs/remotes/"*/"${ref#refs/heads/}"; do
+      [[ -f $f && ! -L $f ]] && logs+=("$f")
+    done
+  fi
+  (( ${#logs[@]} )) || return 0
+  while IFS= read -r entry; do
+    # A glob first: bash compiles a regex on every match, a glob costs nothing.
+    [[ $entry == *$'\t'commit* || $entry == *$'\t'"update by push" ]] || continue
+    [[ $entry =~ $rx ]] || continue
+    new=${BASH_REMATCH[1]} t=${BASH_REMATCH[2]} msg=${BASH_REMATCH[3]}
+    (( t >= from && t <= to )) || continue
+    if [[ $msg =~ ^commit(\ \((amend|merge|initial)\))?: ]]; then
+      printf -v line '{"v":1,"t":%s,"sid":"%s","k":"ship","e":"commit","sha":"%s"%s}\n' "$t" "$session" "${new:0:12}" "${repo:+,\"repo\":\"$repo\"}"
+    elif [[ $msg == "update by push" && $new == "$head" ]]; then
+      printf -v line '{"v":1,"t":%s,"sid":"%s","k":"ship","e":"push","sha":"%s"%s}\n' "$t" "$session" "${new:0:12}" "${repo:+,\"repo\":\"$repo\"}"
+    else
+      continue
+    fi
+    ships+=$line
+  done < <(tail -q -c 16384 -- "${logs[@]}" 2>/dev/null)
+  return 0
+}
+
+# The day log's lines for this event, from main's locals, under the
+# fleet lock: the session's new state when it changed, a long tool call, and
+# each change shipped. Built with printf alone: no process.
+history_lines() {
+  local hist="" line=""
+  if [[ -n $new ]]; then state_line "$now" "$session" "$old" "$new"; hist+=$line; fi
+  if [[ $tool_s =~ ^[0-9]{1,7}$ && $tool_note =~ ^[A-Za-z0-9.\ _-]{1,24}$ ]]; then
+    printf -v line '{"v":1,"t":%s,"sid":"%s","k":"tool","from":%s,"note":"%s"}\n' "$now" "$session" "$(( now - 10#$tool_s ))" "$tool_note"
+    hist+=$line
+  fi
+  hist+=$ships
+  history_append "${KLEPSYDRA_DIR:-}" "$now" "$hist"
+}
+
+# The fleet registry follows a session at the event, through the
 # installed fleet's registry-event.sh, under the registry lock: a final end
 # records the finish of the agent whose row names it, a start (not a compact)
 # drops that session's recorded finish and unpause, and a /clear repoints the
@@ -1171,23 +1564,44 @@ fleet_registry_event() { # state event session source input cleared_sid
   return 0
 }
 
+# Sets `program` to the fields program the event INPUT needs: the command
+# readers (FIELDS) only for a finished tool call that ran long or may have
+# shipped (a Bash call whose input names git or gh as a word); jq still decides
+# both. Every other event gets FIELDS_LITE, which jq compiles faster.
+pick_fields() { # reads main's `input`, never copied: it may be MiBs
+  # The event and tool name lead the input, duration_ms ends it: a slice of each,
+  # so a large tool response costs no scan of its own. Sets `program` (FIELDS
+  # for a call that ran long, else FIELDS_LITE) and `git_call` (a Bash call
+  # whose input names git as a word, which reflog_ships then reads).
+  # Bytes, not characters: C locale slicing costs no UTF-8 scan.
+  local LC_ALL=C
+  local head=${input:0:4096} tail=${input: -512} asked word='(^|[^[:alnum:]_.-]|\\[nt])git[[:space:]]'
+  program=$FIELDS_LITE git_call=0
+  [[ $head =~ \"hook_event_name\"[[:space:]]*:[[:space:]]*\"PostToolUse ]] || return 0
+  if [[ $tail =~ \"duration_ms\"[[:space:]]*:[[:space:]]*[0-9]{6,} || $head =~ \"duration_ms\"[[:space:]]*:[[:space:]]*[0-9]{6,} ]]; then
+    program=$FIELDS
+  fi
+  if [[ $head =~ \"tool_name\"[[:space:]]*:[[:space:]]*\"Bash\" ]]; then
+    asked=${input:0:65536}
+    asked=${asked#*\"tool_input\"}
+    asked=${asked%%\"tool_response\"*}
+    [[ $asked =~ $word ]] && git_call=1
+  fi
+  return 0
+}
+
 main() {
-  local input fields session event cwd edited transcript source now file old new lock voice="" cwd_repo by=cwd remote="" cleared="" cleared_sid="" homes='{}' old_git where_gone=false account=null engine="" call_tokens=""
+  local input fields session event cwd edited transcript source tool_s tool_note call_s git_call=0 now file old new lock face="" cleared_face="" cleared_orch="" by=cwd remote="" cleared="" cleared_sid="" old_git where_gone=false account=null engine="" call_tokens="" prompt=""
   input=$(cat)
-  fields=$(printf '%s' "$input" | jq -r '
-    def s: if type == "string" then gsub("[\u001f\n]"; " ") else "" end;
-    [ (.session_id | s), (.hook_event_name | s), (.cwd | s),
-      (if .hook_event_name == "PostToolUse" and (.tool_name | IN("Edit", "Write", "NotebookEdit"))
-       then ((.tool_input.file_path // .tool_input.notebook_path) | s) else "" end),
-      (.transcript_path | s), (.source | s), (.engine | s)
-    ] | join("\u001f")' 2>/dev/null) || return 0
-  IFS=$'\x1f' read -r session event cwd edited transcript source engine <<<"$fields"
+  local program
+  pick_fields
+  fields=$(printf '%s' "$input" | jq -r --argjson tool_ms "$TOOL_WAIT_MS" "$program" 2>/dev/null) || return 0
+  IFS=$'\x1f' read -r session event cwd edited transcript source engine prompt tool_s tool_note call_s <<<"$fields"
   [[ $session =~ $UUID_RE && " $EVENTS " == *" $event "* ]] || return 0
 
   now=${KLEPSYDRA_NOW:-}
   [[ $now =~ ^[0-9]+$ ]] || printf -v now '%(%s)T' -1
   git_where "$cwd"
-  cwd_repo=$where_repo # keryx names a session's repo by its cwd
   if [[ -n $edited ]]; then
     by=edit
     git_where "${edited%/*}"
@@ -1196,50 +1610,45 @@ main() {
   fi
   local live=""
   if claude_ancestor "${KLEPSYDRA_PID:-$$}"; then
-    # What keryx speaks (a `keryx voice` pick outranks the launch's voice), else
-    # the voice the session was launched to ask for.
-    voice=$(holder_voice "$found_pid" "$found_start") || voice=""
-    [[ -z $voice && ${KERYX_VOICE:-} =~ ^[a-z0-9_+().-]+$ ]] && voice=$KERYX_VOICE
     live=$(live_shells "$found_pid" "${KLEPSYDRA_PID:-$$}")
   fi
-  [[ -n $voice ]] || homes=$(home_voices "$now")
 
   host_facts
   tmux_facts
-  # A session under another names no pane, so it never stands for its
-  # parent's (live_session, the registry, the window's colour) and is never
-  # the orchestrator, whose flag and face it would otherwise inherit (#333).
-  local is_nested=0
-  [[ -n $found_pid ]] && nested_claude "$found_pid" && is_nested=1
-  (( is_nested )) && tmux_socket="" tmux_pane=""
-  # Who the session is in the fleet (#172): the agent name launch.sh starts it
-  # with, and whether it is Heph, whom only Heph's face is ever given. Started
-  # as "heph" (a move, a recovery) it is; started as any other agent it is
-  # not. Otherwise it is the session on record in orchestrator.session, or a
-  # /clear in the orchestrator's pane; a tmux restart reuses pane ids, so the
-  # pane alone says so only while no session is on record.
-  local agent=${KLEPSYDRA_AGENT:-} orchestrator=false orch_pane="" orch_sid="" orch_name=""
+  # A helper is a session some agent's shell started: under the agent's process,
+  # or detached from it. It inherits the agent's name, voice and pane, and is
+  # neither in that pane (live_session, the registry, the window's colour) nor
+  # the orchestrator. Only the process launch.sh started has its session id
+  # (KLEPSYDRA_SESSION) on its command line, through every /clear, /resume and
+  # /branch. With no process found the name decides, as it did before.
+  local launched_as=${KLEPSYDRA_SESSION:-} helper=0
+  [[ $launched_as =~ $UUID_RE ]] || launched_as=$session
+  if [[ -n $found_pid ]] && nested_claude "$found_pid"; then helper=1
+  elif [[ -n $found_pid && $launched_as != "$session" ]]; then
+    started_with "$found_pid" "$launched_as" || helper=1
+  fi
+  (( helper )) && tmux_socket="" tmux_pane=""
+  # Who the session is in the fleet: the agent name launch.sh starts it
+  # with, and whether it is the orchestrator. Started as "heph" (a move, a
+  # recovery; launch.sh starts a face's name as heph) it is. So is the session on
+  # record in orchestrator.session whatever its name; started as any other agent
+  # (a headless job named athena too) it is not. Otherwise a /clear in the
+  # orchestrator's pane; a tmux restart reuses pane ids, so the pane alone says
+  # so only while no session is on record.
+  local agent=${KLEPSYDRA_AGENT:-} orchestrator=false orch_pane="" orch_sid=""
   local orch_state=${FLEET_STATE:-${HOME:-}/.local/state/fleet-orchestrator}
-  # orchestrator.face (athena or hephaestus, any case) names the face only
-  # while no orchestrator is on the wall (free_face). A session chooses at its
-  # first event and keeps that face.
-  { read -r orch_name <"$orch_state/orchestrator.face"; } 2>/dev/null
-  orch_name=${orch_name//[$'\r\t ']/}
-  local orch_face=$HEPH_VOICE cleared_face=""
-  [[ ${orch_name,,} == athena ]] && orch_face=$ATHENA_VOICE
-  # A launch names the face it asked free_face for (face_now): on a tie it wins.
-  case ${KERYX_VOICE:-} in "$HEPH_VOICE" | "$ATHENA_VOICE") orch_face=$KERYX_VOICE ;; esac
   [[ $agent =~ ^[A-Za-z0-9._-]{1,64}$ ]] || agent=""
   { read -r orch_sid <"$orch_state/orchestrator.session"; } 2>/dev/null
   { read -r orch_pane <"$orch_state/orchestrator.pane"; } 2>/dev/null
-  if (( is_nested )); then
+  if (( helper )); then
     orchestrator=false
   elif [[ $agent == heph ]]; then
     orchestrator=true
+  elif [[ -n $orch_sid && $orch_sid == "$session" ]]; then
+    # On record as the orchestrator: that wins over a worker's launch name.
+    orchestrator=true
   elif [[ -n $agent ]]; then
     orchestrator=false
-  elif [[ -n $orch_sid && $orch_sid == "$session" ]]; then
-    orchestrator=true
   elif [[ ${tmux_socket##*/} == "${KLEPSYDRA_TMUX_SOCKET:-klepsydra}" && -n $tmux_pane ]]; then
     if [[ -n $orch_sid ]]; then
       [[ $event == SessionStart && $source == clear && $orch_pane == "$tmux_pane" ]] && orchestrator=true
@@ -1269,62 +1678,151 @@ main() {
       [[ -n $account ]] || account=null
     fi
   fi
-  { exec {lock}>>"$LOCK"; } 2>/dev/null || return 0
+  [[ -n $LOCK ]] || return 0
+  # The commits and pushes a git call made, read before the lock: the reflogs
+  # need no lock, and other sessions' hooks wait on it.
+  # Only the session folder's repo: a git -C DIR or cd DIR call elsewhere is
+  # not read.
+  local ships="" repo=""
+  if (( git_call )) && [[ $call_s =~ ^[0-9]{1,7}$ ]]; then
+    [[ $where_repo =~ ^[A-Za-z0-9._-]{1,100}$ ]] && repo=$where_repo
+    reflog_ships "$where_git" "$now" "$call_s"
+  fi
+  { exec {lock}>>"$LOCK"; } 2>/dev/null || { lock_trace "cannot open $LOCK"; return 0; }
   flock -w 5 "$lock" || return 0
 
-  [[ $event == SessionStart && $source == clear ]] && IFS=$'\x1f' read -r cleared cleared_face cleared_sid < <(cleared_link "$fleet" "$found_pid" "$found_start" "$session")
   file=$fleet/$session.json
   old=""
-  [[ -f $file ]] && { old=$(<"$file"); } 2>/dev/null
-  # Heph by a /clear stays Heph on later events in the orchestrator's pane,
-  # before orchestrator.session names the new session.
-  [[ $orchestrator == false && -z $agent && -n $orch_sid && ($orch_pane == "$tmux_pane" || $orch_sid == "$session") && $old == *'"orchestrator":true'* ]] && orchestrator=true
-  # Under the lock, so two orchestrators starting together never take one face.
-  if [[ $orchestrator == true && $old != *'"orchestrator_face"'* ]]; then
-    local clear_pane=""
-    [[ $event == SessionStart && $source == clear && -z $cleared_face ]] && clear_pane=$tmux_pane
-    local succeeds=""
+  if [[ -f $file ]]; then
+    # A record that cannot be opened is left alone: starting it over would lose
+    # its face. A damaged one is started over with the face its text still names.
+    { old=$(<"$file"); } 2>/dev/null || return 0
+  fi
+  # The session this one follows in its process: a /clear takes its Remote
+  # Control link, the orchestrator its face, and one started by hand, who has no
+  # name to go by, the role, while that session is on record. Looked up at any
+  # start but a process's first, and at events that land before the start.
+  local follows=0 cast=0
+  # Only a session with no face yet asks (a test over 9P costs ms, every event).
+  [[ $old != *'"face":"'* && -n $CAST && -r $CAST ]] && cast=1
+  if [[ $event == SessionStart && $source == clear ]]; then follows=1
+  elif [[ $event != SessionEnd && $source != startup && $old != *'"face":"'* && $helper == 0 && ( $cast == 1 || $agent == heph ) ]]; then
+    [[ -z $agent || ( $agent == heph && $launched_as != "$session" ) ]] && follows=1
+  fi
+  if (( follows )); then
+    IFS=$'\x1f' read -r cleared cleared_face cleared_sid cleared_orch < <(cleared_link "$fleet" "$found_pid" "$found_start" "$session")
+    [[ $cleared_face == "?" ]] && cleared_face=""
+    [[ -z $agent && $helper == 0 && $cleared_orch == true && -n $orch_sid && $cleared_sid == "$orch_sid" ]] && orchestrator=true
+    [[ $event == SessionStart && $source == clear ]] || cleared="" cleared_sid=""
+  fi
+  # One started by hand stays it on later events, in his pane before
+  # orchestrator.session names the new session.
+  if [[ -z $agent && $orchestrator == false && $helper == 0 && -n $orch_sid && -n $tmux_pane && $orch_pane == "$tmux_pane" && $old == *'"orchestrator":true'* ]]; then
+    orchestrator=true
+  fi
+  # The session's face, under the lock, so two starting together never take one.
+  # Hooks land out of order: an event that creates the record without being its
+  # start leaves the face to the next event, so a /clear is known by then.
+  if [[ $old != *'"face":"'* && $event != SessionEnd && ( $event == SessionStart || -n $old ) && ( $cast == 1 || $orchestrator == true ) ]]; then
+    local clear_pane="" succeeds=""
+    (( follows )) && [[ -z $cleared_face ]] && clear_pane=$tmux_pane
     [[ $agent == heph && ${KLEPSYDRA_SUCCEEDS:-} =~ ^[0-9a-f-]{36}$ ]] && succeeds=$KLEPSYDRA_SUCCEEDS
-    if [[ $agent == heph && -z $cleared_face && ( ${KERYX_VOICE:-} == "$HEPH_VOICE" || ${KERYX_VOICE:-} == "$ATHENA_VOICE" ) ]]; then
-      orch_face=$KERYX_VOICE
+    if [[ $orchestrator == true && $agent == heph && $launched_as == "$session" && -z $cleared_face ]] && reserved_face "${KERYX_VOICE:-}"; then
+      face=$KERYX_VOICE # the face the launch told him (face_now)
     else
-      orch_face=$(free_face "$fleet" "$session" "$cleared_face" "$orch_face" "$clear_pane" "$succeeds")
+      face=$(allocate_face "$fleet" "$session" "$now" "$orchestrator" "$(face_hint)" "$cleared_face" "$clear_pane" "$succeeds")
     fi
   fi
   # The git dir the file last named (an escaped path is not read): gone means the checkout was removed.
   old_git=""
   [[ $old =~ \"git\":\"(/[^\"\\]*)\" ]] && old_git=${BASH_REMATCH[1]}
   [[ -n $old_git && ! -e $old_git ]] && where_gone=true
-  new=$(printf '%s' "$input" | jq -c --arg old "$old" --argjson now "$now" --argjson chars "$PROMPT_CHARS" --argjson bg_max "$BACKGROUND_MAX" --argjson stopped_ttl "$STOPPED_TTL" \
-    --arg repo "$where_repo" --arg worktree "$where_worktree" --arg branch "$where_branch" \
+  # A session with no name yet is named after its brief's first line (or,
+  # in jq below, its worktree's branch), never a number.
+  local brief_title="" brief_file="" brief_here="" reg reg_p
+  reg=${REGISTRY:-${FLEET_STATE:-${HOME:-}/.local/state/fleet-orchestrator}/panes.tsv}
+  if [[ $prompt =~ ^[[:space:]]*Read\ your\ brief\ at\ ([^[:space:]]+) ]]; then
+    brief_file=${BASH_REMATCH[1]} brief_here=1
+  elif [[ $old == *'"name":"'* ]]; then :
+  elif [[ $prompt =~ Read\ your\ brief\ at\ ([^[:space:]]+) ]]; then
+    brief_file=${BASH_REMATCH[1]}
+  elif [[ -n $tmux_pane && -r $reg ]]; then
+    while IFS=$'\t' read -r reg_p _ brief_file _; do
+      [[ $reg_p == "$tmux_pane" ]] && break
+      brief_file=""
+    done <"$reg" 2>/dev/null
+  fi
+  ((${#brief_file} > 4096)) && brief_file="" # no path (PATH_MAX), and the trims below are slow on a long word
+  brief_file=${brief_file#[\`\"\']}
+  [[ $brief_file == ~* ]] && brief_file="${HOME:-}${brief_file#\~}"
+  # A path at a sentence's end or in quotes: a few characters at most, as the fleet's lock is held.
+  local _trim
+  for _trim in 1 2 3 4; do
+    [[ $brief_file == *[.,\;:\`\"\'\)] && ! -e $brief_file ]] || break
+    brief_file=${brief_file%?}
+  done
+  if [[ -n $brief_file && -f $brief_file ]]; then
+    # Its first line, never more: a title is short, and the fleet's lock is held.
+    { IFS= read -r -n 1000 brief_title <"$brief_file"; } 2>/dev/null
+    [[ $brief_title =~ ^---[[:space:]]*$ ]] && brief_title="" # front matter
+    brief_title=${brief_title#"${brief_title%%[!#]*}"}
+    brief_title=${brief_title# }
+    brief_title=${brief_title#Task: }
+    brief_title=${brief_title#"${brief_title%%[![:space:]]*}"}
+    brief_title=${brief_title%"${brief_title##*[![:space:]]}"}
+  fi
+  # The old file and the transcript's lines hold what was said: they go in through file descriptors, since any user
+  # may read a command line.
+  new=$(printf '%s' "$input" | jq -c --rawfile old /dev/fd/3 --argjson now "$now" --argjson chars "$PROMPT_CHARS" --argjson whole "$MESSAGE_CHARS" --argjson bg_max "$BACKGROUND_MAX" --argjson stopped_ttl "$STOPPED_TTL" --argjson places_max "$HELPER_PLACES_MAX" --argjson shipped "$([[ -n $ships ]] && echo true || echo false)" \
+    --arg repo "$where_repo" --arg worktree "$where_worktree" --arg branch "$where_branch" --arg brief_title "$brief_title" --arg brief_here "$brief_here" \
     --arg git "$where_git" --argjson where_gone "$where_gone" --arg by "$by" --arg dir "$where_dir" --arg gh "$where_remote" \
     --arg tmux_socket "$tmux_socket" --arg tmux_pane "$tmux_pane" --arg boot "$host_boot" --arg distro "$host_distro" \
-    --arg voice "$voice" --argjson homes "$homes" --arg cwd_repo "$cwd_repo" --arg pid "$found_pid" --arg start "$found_start" --arg remote "$remote" --arg cleared "$cleared" --argjson account "$account" --arg live "$live" \
-    --arg fleet_agent "$agent" --argjson orchestrator "$orchestrator" --arg orch_face "$orch_face" --arg heph_face "$HEPH_VOICE" --arg athena_face "$ATHENA_VOICE" \
+    --arg face "$face" --arg pid "$found_pid" --arg start "$found_start" --rawfile remote /dev/fd/4 --arg cleared "$cleared" --argjson account "$account" --arg live "$live" \
+    --arg fleet_agent "$agent" --argjson orchestrator "$orchestrator" \
     --arg call_tokens "$call_tokens" \
-    "$APPLY" 2>/dev/null) || new=""
+    "$APPLY" 3<<<"$old" 4<<<"$remote" 2>/dev/null) || new=""
   # A cast newer than this session's file: the theme changed under it. The
   # file's time is moved past the cast's, so one switch recolours it once.
   local recolour=0
   if [[ ${tmux_socket##*/} == klepsydra && -n $tmux_pane && -f $file && -n $CAST && $CAST -nt $file ]]; then recolour=1; fi
-  [[ -n $new ]] && write_atomic "$file" "$new"
+  if [[ -n $new ]]; then
+    write_atomic "$file" "$new"
+    # The wall's Clear hid this card until its session was heard from (clear.rs);
+    # its end is no sign of life.
+    [[ $event != SessionEnd && -e $fleet/$session.cleared ]] && rm -f -- "$fleet/${session:?}.cleared"
+  fi
   (( recolour )) && touch -c -- "$file" 2>/dev/null
-  # Only a start, a changed face or a new theme touches the window. The face
-  # follows the wall's rule: Heph's for the orchestrator, never for a worker.
-  local was_voice now_voice
-  was_voice=$(window_face "$old") now_voice=$(window_face "${new:-$old}")
-  if [[ $event == SessionStart || $was_voice != "$now_voice" ]]; then recolour=1; fi
+  history_lines
+  # Only a start, a face just given or a new theme touches the window.
+  local worn_face
+  worn_face=$(file_face "${new:-$old}")
+  if [[ $event == SessionStart || -n $face ]]; then recolour=1; fi
   [[ $event == SessionStart ]] && mark_gone "$KLEPSYDRA_DIR" "$now" "$session"
   [[ $event == SessionStart ]] && prune_hourly "$PRUNE_STAMP" prune_fleet "$KLEPSYDRA_DIR" "$now"
   # tmux can hang for its timeout; no other hook waits on it, so drop the lock first.
   { exec {lock}>&-; } 2>/dev/null
   fleet_registry_event "$orch_state" "$event" "$session" "$source" "$input" "$cleared_sid"
-  # A permission prompt in a tmux pane gets a watcher for its answer (#217),
+  # A permission prompt in a tmux pane gets a watcher for its answer,
   # started after the lock is let go: a child holding its fd would keep it.
   if [[ $event == PermissionRequest && -n $tmux_pane && ${KLEPSYDRA_ASK_WATCH:-1} == 1 && ${new:-$old} == *'"state":"needs_you"'* ]]; then
     setsid -f bash "${BASH_SOURCE[0]}" watch-ask "$session" </dev/null >/dev/null 2>&1
   fi
-  (( recolour )) && colour_window "$now_voice"
+  (( recolour )) && colour_window "$worn_face"
+  return 0
+}
+
+# `klepsydra-fleet.sh mark-gone`: mark any non-ended session whose engine
+# process is no longer alive (a closed or respawned pane for an engine with no
+# SessionEnd hook). Runs under the fleet lock on every resume pass.
+mark_gone_cmd() {
+  local now=${KLEPSYDRA_NOW:-} lock
+  [[ -n ${KLEPSYDRA_DIR:-} && -n $LOCK ]] || return 0
+  [[ $now =~ ^[0-9]+$ ]] || printf -v now '%(%s)T' -1
+  host_facts
+  { exec {lock}>>"$LOCK"; } 2>/dev/null || { lock_trace "cannot open $LOCK"; return 0; }
+  flock -w 5 "$lock" || { exec {lock}>&-; return 0; }
+  mark_gone "$KLEPSYDRA_DIR" "$now" ""
+  { exec {lock}>&-; } 2>/dev/null
   return 0
 }
 
@@ -1339,6 +1837,10 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   fi
   if [[ ${1:-} == watch-ask ]]; then
     (watch_ask "${2:-}") >/dev/null 2>&1
+    exit 0
+  fi
+  if [[ ${1:-} == mark-gone ]]; then
+    (mark_gone_cmd) >/dev/null 2>&1
     exit 0
   fi
   (main) >/dev/null 2>&1 # a subshell, so no failure inside can end this shell non-zero

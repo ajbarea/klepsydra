@@ -286,7 +286,7 @@ reflects each answer.
   names; the existing style test extends to fleet CSS.
 - **Live check on Windows**: eight real sessions, one per state, confirmed in
   the running strip and wall against their session files, as the gauge was
-  verified in `ROADMAP.md` (2026-09-16).
+  verified on 2026-09-16 (`ROADMAP.md` in git history).
 
 ## Out of scope
 

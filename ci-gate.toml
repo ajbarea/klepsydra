@@ -1,0 +1,552 @@
+# ci-gate.toml: what `make pre-push` runs for each step CI runs (#739).
+# Every step of every workflow a push or pull request runs is named here once: in a [[check]]
+# (run when the change touches its paths, git glob pathspecs) or in a [[skip]] with a why.
+# `python3 -I fleet/ci_gate.py parity` (a CI step, and the gate's first act) fails otherwise.
+# A check's run is bash in the repo's top; {files} is the changed files under its paths that
+# still exist; CI_GATE_CHANGED_FILE names a file of every changed file, deletions included,
+# one a line (`ci_gate.py changed`, which CI's change-scoped steps run too).
+# heavy = true runs it through fleet heavy unless the caller holds a slot (FLEET_HEAVY_HELD=1);
+# cache = false reruns it every time (it reads something outside the tree).
+# Two tiers (#906): make pre-push runs the fast one, make pre-push FULL=1 every check as CI runs
+# it (but for full = false). fast = false leaves a check to CI, and full = false beside it does in both tiers; fast = "command" runs that cheaper command here. Either
+# way CI's own step decides the merge: its job is one main's required checks wait on
+# (test_ci_gate.py holds it). A check that takes a heavy slot, or whose suite runs over two
+# minutes, is never in the fast tier as it is.
+# Checks that take no heavy slot run on any change (paths "**"; test_ci_gate.py holds it): the
+# tests read files all over the repo (README's settings blocks, tauri.conf.json, the Rust
+# sources), and the linters read .gitignore and Cargo.toml.
+# The heavy ones are scoped to the fleet's folders; test_ci_gate.py sweeps what the Rust code
+# compiles in (include_str!).
+# Cheap checks first: every check runs even when one fails, so one run names every failure.
+base = "origin/main"
+setup_uses = ["actions/checkout", "actions/setup-node", "Swatinem/rust-cache", "dependabot/fetch-metadata", "astral-sh/setup-uv"]
+
+# --- lint and format ---------------------------------------------------------------------
+
+[[check]]
+id = "biome"
+class = "lint"
+ci = ["ci.yml/test/JS lint (Biome noConsole)"]
+paths = ["**"]
+run = "npx --yes @biomejs/biome@2.6.3 lint"
+requires = ["npx"]
+
+[[check]]
+id = "ruff"
+class = "lint"
+ci = ["ci.yml/test/Python lint (ruff, logging rules)"]
+paths = ["**"]
+run = "uvx ruff@0.17.3 check"
+requires = ["uvx"]
+
+[[check]]
+id = "log-events"
+class = "lint"
+ci = ["ci.yml/test/Log calls name their event"]
+paths = ["**"]
+run = "python3 -I scripts/check_log_events.py"
+
+[[check]]
+id = "logcheck"
+class = "lint"
+ci = ["ci.yml/test/Logging standard (techne's logcheck)"]
+paths = ["**"]
+run = "bash scripts/logcheck.sh"
+
+[[check]]
+id = "log-lints"
+class = "tests"
+ci = ["ci.yml/test/Log lint tests"]
+paths = ["**"]
+run = "python3 -I scripts/test_log_lints.py"
+
+[[check]]
+id = "shellcheck"
+class = "shellcheck"
+ci = ["ci.yml/lint/Shell lint"]
+paths = ["hooks/*.sh", "statusline/*.sh", "scripts/*.sh", "scripts/idle/*.sh", "fleet/*.sh", "fleet/tests/*.sh", "fleet/guard/*.sh", "fleet/root/*.sh", "fleet/root/wsl-defrag", "fleet/fleet", "**/.shellcheckrc", "Makefile"]
+# CI's own command once any shell file changes: a sourced file, a deletion or .shellcheckrc
+# reaches files the change never touched. It takes a heavy slot itself.
+run = "make --no-print-directory shellcheck"
+fast = "bash scripts/ci-gate-shellcheck.sh"  # the changed files and the ones that source them, without dataflow analysis
+
+[[check]]
+id = "install-dir"
+class = "lint"
+ci = ["ci.yml/test/Nothing writes into the install dir"]
+paths = ["**"]
+run = "bash scripts/check-install-dir.sh"
+
+[[check]]
+id = "cargo-fmt"
+class = "format"
+ci = ["ci.yml/rust/cargo fmt"]
+paths = ["**"]
+run = "cd src-tauri && cargo fmt --all --check"
+requires = ["cargo"]
+
+# --- unit and hook tests -----------------------------------------------------------------
+
+# The two longest of the fast tier start first, so no push waits for one of them alone at the end.
+[[check]]
+id = "fleet-guard"
+class = "tests"
+ci = ["ci.yml/guard/Cases, differential, mutants, superset"]
+paths = ["**"]
+# CI's own choice: the whole suite (make test-guard, which takes a heavy slot itself, mutants
+# included) when the change reaches fleet/guard/full-suite-paths.re, the case table otherwise.
+run = "bash scripts/ci-gate-guard.sh"
+fast = "bash scripts/ci-gate-guard.sh --fast"  # the case table when the guard changed; no mutant run, no differential
+
+[[check]]
+id = "hook-fleet"
+class = "tests"
+ci = ["ci.yml/test/Fleet hook tests"]
+paths = ["**"]
+run = "bash scripts/ci-gate-keryx.sh"
+cache = false  # it reads keryx main, which changes outside this tree
+
+[[check]]
+id = "node-unit"
+class = "tests"
+ci = ["ci.yml/test/Unit tests (ramp, countdown, reading age, multi-account rows)"]
+paths = ["**"]
+run = "node --test src/*.test.js"
+requires = ["node"]
+
+[[check]]
+id = "statusline"
+class = "tests"
+ci = ["ci.yml/test/statusLine hook tests"]
+paths = ["**"]
+run = "bash statusline/test_statusline.sh"
+
+[[check]]
+id = "suite-isolation"
+class = "tests"
+ci = ["ci.yml/test/Suite isolation tests"]
+paths = ["**"]
+run = "python3 -I fleet/tests/test_isolate.py"
+
+[[check]]
+id = "orchestrator-hooks"
+class = "tests"
+ci = ["ci.yml/test/Orchestrator hook tests"]
+paths = ["**"]
+run = "bash hooks/test_orchestrator.sh"
+
+[[check]]
+id = "forks"
+class = "tests"
+ci = ["ci.yml/forks/Fork budget tests"]
+paths = ["**"]
+run = "make --no-print-directory test-forks"
+fast = false  # 341 s
+requires = ["strace", "mawk"]
+
+[[check]]
+id = "wrapup"
+class = "tests"
+ci = ["ci.yml/test/Wrap-up hook tests"]
+paths = ["**"]
+run = "bash hooks/test_wrapup.sh"
+
+[[check]]
+id = "browser"
+class = "tests"
+ci = ["ci.yml/test/Browser closer tests"]
+paths = ["**"]
+run = "bash hooks/test_browser.sh"
+
+[[check]]
+id = "signin"
+class = "tests"
+ci = ["ci.yml/tools/Sign-in tests"]
+paths = ["**"]
+run = "bash hooks/test_signin.sh"
+
+[[check]]
+id = "launch"
+class = "tests"
+ci = ["ci.yml/lanes/Launcher tests"]
+paths = ["fleet/**", "hooks/**", "scripts/**", "statusline/**", "src/fleet/**", "Makefile", "*.md", ".claude/**"]
+run = "make --no-print-directory test-launch"
+fast = false  # heavy slot
+requires = ["tmux"]
+
+[[check]]
+id = "plain-text"
+class = "tests"
+ci = ["ci.yml/lanes/Message text tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_plain_text.py && python3 -I fleet/test_plain_text.py --mutate"
+fast = "python3 -I fleet/test_plain_text.py"  # CI also takes out each condition in turn
+requires = ["tmux"]
+
+[[check]]
+id = "worker-env"
+class = "tests"
+ci = ["ci.yml/lanes/Worker environment tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_worker_env.py && python3 -I fleet/test_worker_env.py --mutate"
+fast = "python3 -I fleet/test_worker_env.py"  # CI also takes out each condition in turn
+requires = ["tmux"]
+
+[[check]]
+id = "delegate"
+class = "tests"
+ci = ["ci.yml/lanes/Delegate lane tests"]
+paths = ["fleet/**", "hooks/**", "scripts/**", "statusline/**", "src/fleet/**", "Makefile", "*.md", ".claude/**"]
+run = "make --no-print-directory test-delegate"
+fast = false  # heavy slot
+
+[[check]]
+id = "headless"
+class = "tests"
+ci = ["ci.yml/lanes/Headless runner tests"]
+paths = ["**"]
+run = "make --no-print-directory test-headless"
+fast = false  # 153 s
+
+[[check]]
+id = "accounts"
+class = "tests"
+ci = ["ci.yml/pool/Allowance tests"]
+paths = ["**"]
+run = "make --no-print-directory test-accounts"
+
+[[check]]
+id = "review-cap"
+class = "tests"
+ci = ["ci.yml/pool/Review cap tests"]
+paths = ["**"]
+run = "make --no-print-directory test-review-cap"
+
+[[check]]
+id = "push-guard"
+class = "tests"
+ci = ["ci.yml/pool/Push guard tests"]
+paths = ["**"]
+run = "make --no-print-directory test-push-guard"
+
+[[check]]
+id = "keepalive"
+class = "tests"
+ci = ["ci.yml/forks/Keepalive tests"]
+paths = ["**"]
+run = "make --no-print-directory test-keepalive"
+fast = false  # 284 s
+
+[[check]]
+id = "cap"
+class = "tests"
+ci = ["ci.yml/pool/Worker cap tests"]
+paths = ["fleet/**", "hooks/**", "scripts/**", "statusline/**", "src/fleet/**", "Makefile", "*.md", ".claude/**"]
+run = "make --no-print-directory test-cap"
+fast = false  # heavy slot
+requires = ["tmux"]
+
+[[check]]
+id = "heavy-lock"
+class = "tests"
+ci = ["ci.yml/pool/Heavy lock release tests"]
+paths = ["fleet/**", "hooks/**", "scripts/**", "statusline/**", "src/fleet/**", "Makefile", "*.md", ".claude/**"]
+run = "make --no-print-directory test-heavy-lock"
+fast = false  # heavy slot
+
+[[check]]
+id = "slice"
+class = "tests"
+ci = ["ci.yml/pool/Memory slice tests"]
+paths = ["fleet/**", "hooks/**", "scripts/**", "statusline/**", "src/**", "src-tauri/**", "Makefile", "*.md", ".claude/**"]
+# As CI runs it: a fleet worker's BASH_ENV (oom-tool.sh) would rank every shell the test starts.
+run = "env -u BASH_ENV make --no-print-directory test-slice"
+fast = false  # heavy slot
+
+[[check]]
+id = "measure-memory"
+class = "tests"
+ci = ["ci.yml/test/Release memory check tests"]
+paths = ["**"]
+run = "bash scripts/test_measure_memory.sh"
+
+[[check]]
+id = "build-windows"
+class = "tests"
+ci = ["ci.yml/test/Windows build stage check tests"]
+paths = ["**"]
+run = "bash scripts/test_build_windows.sh"
+requires = ["pwsh"]  # its PowerShell cases skip without it, and CI runs them
+
+[[check]]
+id = "split-suite"
+class = "tests"
+ci = ["ci.yml/test/Fleet suite split tests"]
+paths = ["**"]
+run = "python3 -I scripts/test_split_fleet_suite.py"
+
+[[check]]
+id = "faces"
+class = "tests"
+ci = ["ci.yml/test/Face allocator tests"]
+paths = ["**"]
+run = "python3 -I scripts/test_faces.py"
+
+[[check]]
+id = "needs-scrub"
+class = "tests"
+ci = ["ci.yml/test/Needs you scrub tests"]
+paths = ["**"]
+run = "python3 -I scripts/test_needs_scrub.py"
+
+[[check]]
+id = "perf-fixture"
+class = "tests"
+ci = ["ci.yml/test/Perf fixture tests"]
+paths = ["**"]
+run = "python3 -I scripts/perf/test_fixture.py"
+
+[[check]]
+id = "ci-watch"
+class = "tests"
+ci = ["ci.yml/tools/CI watch tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_ci_watch.py"
+
+[[check]]
+id = "fleet-trace"
+class = "tests"
+ci = ["ci.yml/tools/Fleet trace tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_trace.py"
+
+[[check]]
+id = "flog"
+class = "tests"
+ci = ["ci.yml/tools/Fleet log line tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_flog.py"
+
+[[check]]
+id = "guard-log"
+class = "tests"
+ci = ["ci.yml/tools/Guard log tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_guard_log.py"
+
+[[check]]
+id = "schedule"
+class = "tests"
+ci = ["ci.yml/tools/Schedule and rotation cost tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_schedule.py && python3 -I fleet/test_orch_cost.py"
+
+[[check]]
+id = "prune-shots"
+class = "tests"
+ci = ["ci.yml/tools/Screenshot prune tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_prune_shots.py"
+
+[[check]]
+id = "pr-wait"
+class = "tests"
+ci = ["ci.yml/tools/Pull request wait tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_pr_wait.py && python3 -I fleet/test_pr_wait.py --mutate"
+fast = "python3 -I fleet/test_pr_wait.py"  # CI also breaks each decision in turn
+
+[[check]]
+id = "briefing"
+class = "tests"
+ci = ["ci.yml/tools/Briefing report tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_briefing.py && python3 -I fleet/test_briefing.py --mutate"
+fast = "python3 -I fleet/test_briefing.py"  # CI also breaks each rule in turn
+
+[[check]]
+id = "stages"
+class = "tests"
+ci = ["ci.yml/tools/Windows build folder tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_stages.py && python3 -I fleet/test_stages.py --mutate"
+fast = "python3 -I fleet/test_stages.py"  # CI also breaks each rule in turn
+
+[[check]]
+id = "week"
+class = "tests"
+ci = ["ci.yml/tools/Saved cleanup report tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_week.py && python3 -I fleet/test_week.py --mutate"
+fast = "python3 -I fleet/test_week.py"  # CI also breaks each rule in turn
+
+[[check]]
+id = "holding"
+class = "tests"
+ci = ["ci.yml/tools/Holding folder tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_holding.py && python3 -I fleet/test_holding.py --mutate"
+fast = "python3 -I fleet/test_holding.py"  # CI also breaks each guard in turn
+
+[[check]]
+id = "finished"
+class = "tests"
+ci = ["ci.yml/tools/Planted unfinished work"]
+paths = ["**"]
+run = "bash scripts/ci-gate-finished.sh --mutate"
+fast = false
+full = false  # it runs a script that removes worktrees, broken on purpose: never beside real repos
+
+[[check]]
+id = "whatsnew"
+class = "tests"
+ci = ["ci.yml/tools/What's new tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_whatsnew.py"
+
+[[check]]
+id = "root-helpers"
+class = "tests"
+ci = ["ci.yml/test/Root helper tests"]
+paths = ["**"]
+run = "python3 -I fleet/root/test_root.py && python3 -I fleet/root/test_root.py --mutate"
+fast = "python3 -I fleet/root/test_root.py"  # CI also breaks each guard in turn
+
+[[check]]
+id = "ci-gate"
+class = "tests"
+ci = ["ci.yml/test/CI gate tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_ci_gate.py"
+
+[[check]]
+id = "browser-split"
+class = "tests"
+ci = ["ci.yml/tools/Browser suite split tests"]
+paths = ["**"]
+run = "python3 -I scripts/test_browser_suite.py"
+
+[[check]]
+id = "sync-mirror"
+class = "tests"
+ci = ["ci.yml/test/Briefing mirror refusal tests"]
+paths = ["**"]
+run = "bash fleet/test_sync_mirror.sh"
+
+[[check]]
+id = "shellcheck-runner"
+class = "tests"
+ci = ["ci.yml/test/Shell lint runner tests"]
+paths = ["**"]
+run = "bash scripts/test_shellcheck.sh"
+
+[[check]]
+id = "fleet-shards"
+class = "tests"
+ci = ["ci.yml/fleet-shard/Run the shard"]
+paths = ["**"]
+run = "bash scripts/ci-gate-shards.sh"
+fast = false  # every shard takes a heavy slot, 46 min in a row
+requires = ["tmux", "jq", "setfacl"]  # the doctor shard's ACL cases skip without setfacl, and CI runs them
+
+# --- the app ---------------------------------------------------------------------------
+
+[[check]]
+id = "cargo-clippy"
+class = "lint"
+ci = ["ci.yml/rust/cargo clippy"]
+paths = ["src-tauri/**", "src/**", "fleet/voices.sh", "hooks/klepsydra-launch.sh"]
+run = "cd src-tauri && cargo clippy --workspace --all-targets -- -D warnings"
+fast = false  # heavy slot
+heavy = true
+requires = ["cargo"]
+
+[[check]]
+id = "cargo-test"
+class = "tests"
+ci = ["ci.yml/rust/cargo test"]
+paths = ["src-tauri/**", "src/**", "fleet/voices.sh", "hooks/klepsydra-launch.sh"]
+run = "cd src-tauri && cargo test --workspace"
+fast = false  # heavy slot
+heavy = true
+requires = ["cargo"]
+
+[[check]]
+id = "portraits"
+class = "tests"
+ci = ["ci.yml/test/The workers' portraits"]
+paths = ["**"]
+run = "uv run -q scripts/test_cut_workers.py"
+requires = ["uv"]
+
+[[check]]
+id = "idle-loops"
+class = "tests"
+ci = ["ci.yml/idle-loops/Backdrop check"]
+# CI's own scope for a pull request: the loops, their tools, the wall's CSS, the workflow.
+paths = ["scripts/idle/**", "src/fleet/faces/kourai/*-idle*", "src/fleet/wall.css", ".github/workflows/ci.yml"]
+run = "for t in test_key test_check_backdrop test_ratchet test_check_main test_character test_cut test_mutants check_backdrop; do uv run scripts/idle/$t.py || exit 1; done"
+fast = false  # heavy slot
+heavy = true
+requires = ["ffmpeg", "uv"]
+
+# --- steps with no local counterpart -----------------------------------------------------
+
+[[skip]]
+ci = [
+  "ci.yml/test/Set Git's default branch name",
+  "ci.yml/lanes/Set Git's default branch name",
+  "ci.yml/forks/Set Git's default branch name",
+  "ci.yml/pool/Set Git's default branch name",
+  "ci.yml/lint/Set Git's default branch name",
+  "ci.yml/tools/Set Git's default branch name",
+  "ci.yml/fleet/Set Git's default branch name",
+  "ci.yml/shards/Set Git's default branch name",
+  "ci.yml/guard/Set Git's default branch name",
+  "ci.yml/fleet-shard/Set Git's default branch name",
+  "ci.yml/rust/Set Git's default branch name",
+  "ci.yml/rust/Install WebKitGTK and tray headers",
+  "ci.yml/rust/Add toolchain components",
+]
+why = "runner setup: configures the CI machine, checks nothing"
+
+[[skip]]
+ci = ["ci.yml/shards/Pick the shards this change reaches", "ci.yml/fleet-shard/Is this shard needed"]
+why = "CI's shard selection; the fleet-shards check selects the same shards with the same script"
+
+[[skip]]
+ci = ["ci.yml/tools/Leave out the documents", "ci.yml/forks/Leave out the documents", "ci.yml/lint/Leave out the documents", "ci.yml/lanes/Leave out the documents", "ci.yml/pool/Leave out the documents"]
+why = "takes the documents out of CI's own checkout, so in a job that a docs-only pull request skips, a test that opens one fails"
+
+[[skip]]
+ci = ["ci.yml/test/CI gate parity"]
+why = "make pre-push checks parity itself before any check, so every gate run has passed it"
+
+[[skip]]
+ci = ["ci.yml/root-helpers/The paste, as root"]
+why = "installs as root: on GitHub's throwaway runner only, never on a person's machine (fleet/root/ci-root.sh refuses)"
+
+[[skip]]
+ci = ["ci.yml/gate/Every half passed"]
+why = "joins the other jobs' results into the required check; checks nothing itself"
+
+[[skip]]
+ci = ["ci.yml/fleet/Fleet engine tests"]
+why = "the whole suite in one run, on main, nightly and with ci:full only; a pull request runs the shards (fleet-shards)"
+
+[[skip]]
+ci = [
+  "dependabot-auto-merge.yml/auto-merge/Arm auto-merge (patch any-ecosystem, or any github-actions bump)",
+]
+why = "arms auto-merge on Dependabot's own pull requests; checks nothing"
+
+[[skip]]
+ci = ["workflow-lint.yml/lint/zizmor", "workflow-lint.yml/lint/actionlint"]
+why = "lints the workflow files on GitHub; its job is not one main's required checks wait on, as a [[check]]'s must be"
+
+[[skip]]
+ci = ["ci.yml/browser/./.github/workflows/browser.yml"]
+why = "the wall, phone and rooms pages in a real browser, about 48 min in one go: CI runs them in parallel jobs; not a required check until they have been steady on main (#659)"
+
+[skip_workflows]
+"browser.yml" = "ci.yml calls it as one job, named above; by hand it runs the browser suites on any branch"

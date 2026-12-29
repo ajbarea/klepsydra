@@ -39,18 +39,25 @@ test("inside the app a warning reaches the console and the log command, naming i
   ]);
 });
 
-test("an error goes at error level, with its fields as strings", async () => {
+test("an error goes at error level, with its fields as one JSON text that keeps their types", async () => {
   const { calls, window } = inApp();
   const console = fakeConsole();
   createLog("main.js", { window, console }).error("set_theme refused theme kourai", "prefs.json could not be saved", {
     session_id: "s1",
     n: 3,
+    on: true,
+    none: null,
+    why: new TypeError("x"),
+    rate: Number.NaN,
   });
   await tick();
   assert.equal(console.said[0][0], "error");
+  assert.equal(console.said[0][3].n, 3, "the console shows the fields too: the phone has no other log");
   assert.equal(calls[0][1].level, 5);
   assert.equal(calls[0][1].message, "set_theme refused theme kourai: prefs.json could not be saved");
-  assert.deepEqual(calls[0][1].keyValues, { session_id: "s1", n: "3" });
+  const { keyValues } = calls[0][1];
+  assert.deepEqual(Object.keys(keyValues), ["fields"]);
+  assert.deepEqual(JSON.parse(keyValues.fields), { session_id: "s1", n: 3, on: true, none: null, why: "TypeError: x", rate: "NaN" });
 });
 
 test("tauri-plugin-log's level numbers", () => {

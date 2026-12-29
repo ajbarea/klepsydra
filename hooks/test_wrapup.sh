@@ -6,6 +6,8 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 hook="$here/klepsydra-wrapup.sh"
 work=$(mktemp -d)
+# shellcheck source=fleet/tests/isolate.sh
+. "$here/../fleet/tests/isolate.sh" && isolate "$work" || exit 2 # never this machine's own fleet
 trap 'rm -rf "$work"' EXIT
 
 pass=0 fail=0
@@ -19,6 +21,9 @@ check() {
 }
 
 export KLEPSYDRA_DIR="$work/kl" KLEPSYDRA_WRAPUP_SKILL="$here/klepsydra-wrapup.md"
+# Its own lock folder, boot and host, never the caller's live ones.
+printf '%s\n' 5170c0de-1111-4222-8333-444455556666 >"$work/boot_id"; printf 'testhost\n' >"$work/hostname"
+export KLEPSYDRA_STATE="$work/state" KLEPSYDRA_BOOT_ID="$work/boot_id" KLEPSYDRA_HOSTNAME="$work/hostname"
 mkdir -p "$KLEPSYDRA_DIR/wrapup"
 S1=4ce1be96-f12f-4c66-87eb-4ab36e451dc5
 S2=0b6f0f3e-1111-4c66-87eb-4ab36e451dc5
@@ -27,8 +32,10 @@ now=$(printf '%(%s)T' -1)
 request() { # id until [ids as JSON]
   printf '{"id":"%s","at":%s,"until":%s,"ids":%s}\n' "$1" "$now" "$2" "${3:-[\"$S1\",\"$S2\"]}" >"$KLEPSYDRA_DIR/wrapup/request.json"
 }
-stop() { printf '{"session_id":"%s","hook_event_name":"Stop","stop_hook_active":%s}' "$1" "${2:-false}" | bash "$hook"; }
-stop_within() { printf '{"session_id":"%s","hook_event_name":"Stop"}' "$2" | timeout "$1" bash "$hook"; } # seconds session
+# The event comes in a here-string, not a pipe: with no request the hook ends without
+# reading it, and under pipefail a printf still writing would be the exit code (141).
+stop() { bash "$hook" <<<"{\"session_id\":\"$1\",\"hook_event_name\":\"Stop\",\"stop_hook_active\":${2:-false}}"; }
+stop_within() { timeout "$1" bash "$hook" <<<"{\"session_id\":\"$2\",\"hook_event_name\":\"Stop\"}"; } # seconds session
 state() { jq -c "${2:-.}" "$KLEPSYDRA_DIR/wrapup/$1.json" 2>/dev/null; }
 
 echo "stop hook"
