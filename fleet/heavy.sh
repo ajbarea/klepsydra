@@ -786,7 +786,7 @@ unset FLEET_HEAVY_MIN_MIB FLEET_HEAVY_TRY FLEET_HEAVY_TRY_FILE
 # Without job control a background job's stdin is /dev/null: keep the caller's, unless it is a
 # terminal, whose keys belong to the program in front (a read of them here used to freeze).
 [[ -t 0 ]] && exec </dev/null
-# Nobody can press a pager's keys there, so it would keep the slot until the limit.
+# A pager would wait there for a key nobody may be there to press, and keep the slot.
 [[ -t 1 ]] && export PAGER=cat GIT_PAGER=cat
 # With job control (SHELLOPTS, BASH_ENV) the job would lead a group, and setsid below would fork:
 # its parent's 0 at once would be read as the run's status.
