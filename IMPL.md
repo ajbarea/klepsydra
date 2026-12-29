@@ -1,10 +1,10 @@
 # IMPL: klepsydra main
 
 ## Branch fix/guard-text (#1034, #1216, PR #1221): harmless text the fleet guard misread
-- **Slice**: of 135 calls marked wrong and still refused, 13 now pass. `docs/fleet-guard.md` says what passes, `test_guard.py` holds it from `# Harmless text and commands` on.
-- **Decided after the first review**: a rule that needed one more condition went, instead of getting it. `bash -n` beside a Python file (no logged call needed it), a file whose first line names bash, and `git apply --check` are judged as on main again.
-- **Python**: its parsed tree (`tree_reads_only`, `without_git_looks`), an allowlist that can only turn main's refusal into a pass. Text that does not parse, or that bash may fill in, is judged as on main. No Python call is refused that main lets pass.
-- **Verify**: `make test-guard`; `GUARD_MUTANT_TEXTS_ONLY=1` first, it names a stale mutant in seconds.
+- **Slice**: of 149 calls marked wrong that main still refuses, 7 now pass: `:`, Python's `t = ..`, a lone `"|"` string, and a git that only looks in a folder held in a name. `docs/fleet-guard.md` says what passes; `test_guard.py` holds it from `# Harmless text and commands` on.
+- **Decided after two reviews**: a rule that needs one more condition goes, instead of getting it. Judged as on main again: Python's own functions, the words of a list, `wslpath`, `bash -n` beside a Python file, a file whose first line names bash, `git apply --check`.
+- **The git call**: two parts. `typed_python`: the heredoc is for certain the text Python runs. `git_looks`: all that may stand in the call is listed, and any other kind of code is refused, a later Python's too (`look_lists`).
+- **Verify**: `make test-guard`; `GUARD_MUTANT_TEXTS_ONLY=1` first, it names a stale mutant in seconds; `test_guard.py --shapes 60 7` for a longer look than the suite's.
 - **Next**: a fresh review until a round is clean, green CI, merge and install by the orchestrator.
 
 ## Branch feat/streams-compact (#1187): Compact in Streams is one line a stream

@@ -123,16 +123,6 @@ SPLIT_DOLLAR = re.compile(r"\$(?:\\\n)+[\w({\[@*#?!$'\"-]|\$[A-Za-z_][A-Za-z0-9_
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?\+?=")
 
 
-ARRAY_SET = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")  # a ( right behind it opens a list of words
-
-
-def sets_array(words):
-    """Whether a NAME=( after WORDS sets an array: it is the command's first word past other
-    settings, or a declare's (after any other word bash takes the ( as an error)."""
-    i = program_index(words)
-    return i == len(words) or base(words[i]) in ("declare", "typeset", "local", "readonly", "export")
-
-
 class Seg:
     """One simple command: its words (quotes removed), the inner text of its
     quoted parts, its heredoc bodies, its redirect targets, and where a
@@ -158,8 +148,8 @@ class Seg:
         self.before_c = None  # the folders before a git -C
         self.careful = None  # the same, by the careful walk
         self.pattern = False  # a case pattern
-        self.array = None  # NAME, when these are the words of NAME=( .. ), which bash adds to a list
         self.piped = False  # in a pipeline or backgrounded: a subshell too
+        self.typed = 0  # how many of its bodies stand as typed: <<'WORD' up to its closing line
         self.herestrings = set()  # the index of each <<< word: the command reads it on stdin
         self.quoted_words = set()  # indexes of words holding a quote or backslash (never a reserved word)
         self.plain_words = set()  # indexes of words holding a $ that is text ('a$b', \$, a lone $)
@@ -193,10 +183,9 @@ class Lexer:
         s, n = self.s, len(self.s)
         scope = next(_IDS)
         st = {"seg": Seg(parent, scope), "word": [], "has": False, "redir": None, "groups": []}
-        arrays = {}  # each group that is a NAME=( .. ), and NAME
         cases = []  # each case open here, outermost first: at a "pattern" or in a "body"
         self.segs.append(st["seg"])
-        pending = []  # heredocs: [delim, strip_tabs, quoted, seg]
+        pending = []  # heredocs: [delim, strip_tabs, quoted, seg, as_typed]
         st["depth"] = 0
 
         def endword():
@@ -206,7 +195,8 @@ class Lexer:
                     op = st["redir"]
                     st["seg"].redirected = True
                     if op in ("<<", "<<-"):
-                        pending.append([w, op == "<<-", st["quoted"], st["seg"]])
+                        as_typed = s.endswith(f" <<'{w}'", 0, i)
+                        pending.append([w, op == "<<-", st["quoted"], st["seg"], as_typed])
                     elif op in (">&", "<&") and FD_WORD.fullmatch(w):
                         st["seg"].dups.append((op, w))  # POSIX 2.7.5, 2.7.6: no file
                     else:
@@ -249,7 +239,6 @@ class Lexer:
             endword()
             st["seg"] = Seg(parent, scope, tuple(st["groups"]))
             st["seg"].paren, st["seg"].sep = st["depth"], op
-            st["seg"].array = next((arrays[g] for g in st["groups"] if g in arrays), None)
             self.segs.append(st["seg"])
 
         def here():  # (segment, index) of the word being built
@@ -397,8 +386,6 @@ class Lexer:
             elif c == "(":
                 st["depth"] += 1
                 st["groups"].append(next(_IDS))
-                if st["has"] and not st["quoted"] and st["redir"] is None and ARRAY_SET.fullmatch("".join(st["word"])) and sets_array(st["seg"].words):
-                    arrays[st["groups"][-1]] = "".join(st["word"]).rstrip("+=")
                 endseg("(")
                 i += 1
             elif c == ")" and cases[-1:] == ["pattern"] and not (
@@ -516,7 +503,7 @@ class Lexer:
 
     def heredocs(self, i, pending):
         s, n = self.s, len(self.s)
-        for delim, strip, quoted, seg in pending:
+        for delim, strip, quoted, seg, as_typed in pending:
             body = []
             while True:
                 if i >= n:
@@ -526,6 +513,7 @@ class Lexer:
                 line = s[i:j]
                 i = j + 1
                 if (line.lstrip("\t") if strip else line) == delim:
+                    seg.typed += as_typed
                     break
                 body.append(line)
             text = "\n".join(body)
