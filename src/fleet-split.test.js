@@ -88,14 +88,14 @@ test("a click turns split on, a second click turns it off, each through the comm
 test("with the fleet terminal not open the note says so and the toggle stays off", async () => {
   const button = control();
   const note = { textContent: "", title: "" };
-  const notOpen = "The fleet terminal is not open, so nothing moved. Open it with + New session, then turn Split on.";
+  const notOpen = "The fleet terminal is not open, so nothing moved. Open it with + (New session), then turn Split on.";
   const { invoke } = app({ answer: async () => { throw notOpen; } });
   await wireSplit({ button, note, invoke, app: true });
   button.click();
   await settle();
   assert.ok(!pressed(button), "the toggle never shows a split that did not happen");
   assert.equal(note.textContent, notOpen);
-  assert.match(read("../src-tauri/src/split.rs"), new RegExp(`pub const NOT_OPEN: &str =\\s*"${notOpen.replace(/[.+]/g, "\\$&")}";`), "the note is the app's own sentence");
+  assert.match(read("../src-tauri/src/split.rs"), new RegExp(`pub const NOT_OPEN: &str =\\s*"${notOpen.replace(/[.+()]/g, "\\$&")}";`), "the note is the app's own sentence");
 });
 
 test("a saved on whose terminal is not open leaves the toggle off and says why", async () => {

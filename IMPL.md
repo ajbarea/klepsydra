@@ -1,5 +1,28 @@
 # IMPL: klepsydra main
 
+## Branch feat/effort-1053 (#1053, #1075): a + with a one-click list, Model and Effort in Settings
+- **How it goes**: `newsession.js` is the logic, free of the page: `buildEntries` (the engines), `linesOf` (the list), `setupOf`, `choiceArgs` and `valueWords` (an engine's row in Settings), `launchArgs`.
+  `createMenuButton` in `menu.js` opens the list and More. `wall.js` fills the lines from what it holds (`ns`), so an opening asks the app nothing. `settings.js` `syncMade` makes the rows for accounts and engines alike.
+  `launch.rs` `set_new_session_choice` keeps a choice; it and `klepsydra-launch.sh` check model and effort against the lists a guard test holds together.
+- **Decided**: only Settings writes a choice, a launch no longer does: a spent model's stand-in would have replaced the user's own. agy gets the id it lists, never `--effort`. Copilot has nothing to set, since Auto ignores an effort (its changelog, 1.0.122).
+  A line that is out or not set up stays, reachable by keyboard; an open list never moves its lines.
+  The + waits for prefs.json alone, never for an engine: a default still being asked about stands first and starts nothing. Accounts that share a name get the gauge's own number (`numbersOf`).
+- **What the slimmer bar moved** (CI's whole suites, 12-29): Streams' bar differs from Agents' in padding alone, so `--bar-foot` is watched by the border box. From about 945 to 1000 px the bar keeps one row, with Split, Ledger and the sizes under More (`barfit.js`'s own rule).
+  Two faults of main at other window heights, fixed here: the orchestrator's enlarged words shrink, three steps at most, before his branch goes (`keepLabels`, not when a message came and the cards stand as they stood); a chip clips its words 4 px out, so the first letter keeps its ring.
+- **Verify**: `node --test src/*.test.js`; `make test-launch`; `KLEPSYDRA_STAGE=klepsydra-build-newsession fleet heavy bash scripts/build-windows.sh --check`;
+  `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py new_session_list new_session_fixes new_session_retries new_session_fits engine_rows`; `scripts/test_signin_browser.py the_list_leads_to_a_sign_in`.
+  Before a push, the whole wall and rooms suites: `fleet heavy bash scripts/ci-gate-browser.sh "wall K/8"` and `"rooms K/2"`.
+- **Next**: PR #1069 is open and reviewed clean; the orchestrator merges and installs. Never merged from here.
+## Branch free-pools-guard (#781, first of two): the orchestrator's subagents write no code, and free engines go first
+- **Slice**: `fleet/orch_guard.py` (the rules), called by `hooks/klepsydra-orchestrator.sh`; `fleet/route.sh` (`fleet route KIND`, local readings only); two PreToolUse entries and a SubagentStart one in `fleet/install.sh`.
+- **Decided**: judged when the call happens, by `agent_id` ([hooks reference](https://code.claude.com/docs/en/hooks): a subagent's tool events carry it), not by the prompt. Real events in the fleet log carry the orchestrator's `session_id` with it.
+  Commit and push are the gate, since the code-writing helpers of 12-28 wrote through Bash and never called Edit. The Bash entry has `if: "Bash(git *)"`, so other commands start no process.
+  Only his Agent call's kind is read from its description; a wrong guess costs one reworded call.
+- **Replayed**: 19,069 real git calls of subagents and 1,055 real Agent calls, no error.
+- **Reviewed**: r1 (fresh Opus, ea5088c1): 1 Blocking (a plugin's own agent could not write its answer), 7 Should-fix, 5 nits. Fixed but for two: an old reading of agy still counts as room (its readings come only from a running agy, so an idle pool would never be picked again), and a branch checked out in the same command is not seen (documented). r2 (fresh Opus, 18e5f072): no Blocking, 3 Should-fix (a throwaway repo made in the same command refused, reports into the briefing folder refused, the start message said more than the rule), 7 nits; fixed but for one: a review titled with a verb first ("Patch review") is refused, as the same rule catches "Address review comments". r3 (fresh Opus, 0b7fbcc8): clean, 5 nits; a stopped `git am` in a detached worktree and the docs' list of what is not seen fixed.
+- **Verify**: `bash hooks/test_orchestrator.sh`, `make test-accounts`, `make test-fleet FLEET_SHARD=doctor`.
+- **Next**: a clean review round, green CI, the orchestrator merges and installs, then one live look at a refused subagent commit (the `if` filter runs only in Claude Code itself). Then the second PR: every free pool in `fleet accounts` and `fleet route` (Duet credit, agy's second group, the API credit probe), and room for a day's work told apart from room for a lookup.
+
 ## Branch feat/streams-compact (#1187): Compact in Streams is one line a stream
 - **Slice**: `SIZES.compact`, `lineSeat`, `emptyParts`, `endWord` and `busyTimes` in `calm.js` (pure, `fleet-calm.test.js`); `seatLines`, `speak`, `saysOf` and `addUnsaid` in `clock.js`; `.says` and `.is-lines` in `clock.css`. The picture AJ approved is the spec; its prototype and script are gone.
 - **Decided**: 56, 40 and 24 px, never stretched, the free room at the foot of the stage, where a card may stand. The names' column is 152 px. Words take the first empty part of the row that holds them, else the widest. A strip of 16 px over the water holds them, with no change of the row's height, on a live stream with less than 240 px empty and on any other row where the task or the words would go. On a touch page rows stay 44 px and the words stay in the strip.

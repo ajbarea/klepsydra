@@ -54,6 +54,7 @@ export const KEYS = [
   { key: "a", on: ["agents", "needs"], by: "rooms", act: "agents", goes: "agents", does: "Show the agents" },
   { key: "t", on: WALL, by: "rooms", act: "day", goes: { agents: "day", needs: "day", day: "agents" }, does: "Show the Timeline, or go back from it" },
   { key: "n", on: WALL, by: "rooms", act: "needs", goes: "needs", does: "Open or close Needs you" },
+  { key: "+", on: WALL, by: "wall", act: "new", goes: "new", where: "app", does: "Start a new session: pick an engine" },
   { key: "m", on: WALL, by: "wall", act: "meter", where: "app", does: "Hide the meter, or bring it back" },
   { key: ",", ctrl: true, on: WALL, by: "wall", act: "settings", goes: "settings", where: "pc", does: "Open Settings" },
   { key: "Enter", on: WALL, by: "rooms", act: "jump", free: true, does: "Show the card a message is about" },

@@ -196,6 +196,27 @@ function detailLines(chip, nowMs) {
 }
 
 /**
+ * What tells accounts under one name apart (every personal Claude account is "Personal"): " 1", " 2" after it, by id, so
+ * an account has the same number on the meter, in the + list and in Settings. `names` is a map from id to name; one
+ * whose name is its own is not in the answer. A number that would make another's own name is passed over.
+ */
+export function numbersOf(names) {
+  const alike = new Map();
+  for (const id of [...names.keys()].sort()) alike.set(names.get(id), [...(alike.get(names.get(id)) ?? []), id]);
+  const numbers = new Map();
+  for (const [name, same] of alike) {
+    let n = 0;
+    if (same.length > 1)
+      for (const id of same) {
+        do n++;
+        while (alike.has(`${name} ${n}`));
+        numbers.set(id, ` ${n}`);
+      }
+  }
+  return numbers;
+}
+
+/**
  * One chip per account, in route order (agy, Copilot, API credit, Claude),
  * then by name so chips never trade places between readings. `rows` is
  * toRows' output; `placeholders` adds a labelled chip for each engine in it
@@ -208,25 +229,7 @@ export function toChips(rows, nowMs = Date.now(), placeholders = ["copilot"]) {
     byAccount.get(row.account).push(row);
   }
 
-  // Two accounts under one name (every personal Claude account is "Personal"):
-  // each gets a number, by its id, so it is the same on the meter and in
-  // Settings, whichever is hidden. A number that would make another's own name is passed over.
-  const alike = new Map();
-  for (const account of [...byAccount.keys()].sort()) {
-    const { harness = "claude", accountLabel } = byAccount.get(account)[0];
-    const name = chipName(harness, accountLabel);
-    alike.set(name, [...(alike.get(name) ?? []), account]);
-  }
-  const numbers = new Map(); // account -> " 2"
-  for (const [name, same] of alike) {
-    let n = 0;
-    if (same.length > 1)
-      for (const account of same) {
-        do n++;
-        while (alike.has(`${name} ${n}`));
-        numbers.set(account, ` ${n}`);
-      }
-  }
+  const numbers = numbersOf(new Map([...byAccount].map(([id, [r]]) => [id, chipName(r.harness ?? "claude", r.accountLabel)])));
 
   const chips = [];
   for (const [account, windows] of byAccount) {
