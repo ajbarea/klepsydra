@@ -202,6 +202,9 @@ function setupHarness(said, currentCard) {
   const list = new MockEl("section", "view-chat");
   const now = new MockEl("div", "view-now");
   const msg = new MockEl("div", "view-message");
+  const cut = new MockEl("p", "view-cut");
+  cut.textContent = "…";
+  cut.hidden = true;
   const ask = new MockEl("p", "view-ask");
   const err = new MockEl("p", "view-error");
   const wrapup = new MockEl("p", "view-wrapup");
@@ -215,7 +218,7 @@ function setupHarness(said, currentCard) {
   const acts = new MockEl("div", "view-acts");
   const newest = new MockEl("button", "view-newest");
   const note = new MockEl("span", "note");
-  for (const el of [view, text, head, list, now, msg, ask, err, wrapup, yours, prompt, facts, state, mark, words, task, acts, newest, note]) {
+  for (const el of [view, text, head, list, now, msg, cut, ask, err, wrapup, yours, prompt, facts, state, mark, words, task, acts, newest, note]) {
     el._doc = doc;
   }
   view._connected = true;
@@ -226,7 +229,7 @@ function setupHarness(said, currentCard) {
   state.append(mark, words);
   head.append(state, task);
   yours.append(prompt);
-  now.append(ask, err, msg, wrapup, yours, facts);
+  now.append(ask, err, msg, cut, wrapup, yours, facts);
   text.append(head, list, now);
   acts.append(newest, note);
   view.append(text, acts);
@@ -256,7 +259,7 @@ function setupHarness(said, currentCard) {
     helpersIn: [],
     ...currentCard,
   };
-  return { view, list, msg, prompt, note, copied, chat, c };
+  return { view, list, msg, cut, prompt, note, copied, chat, c };
 }
 
 async function openChat(said, current) {
@@ -470,4 +473,38 @@ test("deeply nested input that throws RangeError falls back to plain text and ke
   failReplace = false;
   assert.equal(renderMarkdown(target, "Hello **world**"), true, "failed draw was not cached");
   assert.equal(target.querySelector("strong")?.textContent, "world");
+});
+
+test("cut mark shows outside markdown at every cut point, and vanishes once whole", async () => {
+  const doc = "Intro words.\n\n| File | Note |\n|---|---|\n| a.js | ok |\n| b.js | done |\n\n```sh\nls\n```\nSee [guide](https://example.org/docs) end.";
+  const h = setupHarness([], baseCard);
+  h.chat.open(h.c);
+  await new Promise((r) => setTimeout(r, 0));
+  for (let i = 1; i < doc.length; i++) {
+    const partial = { ...h.c, message: doc.slice(0, i), messageCut: true };
+    h.chat.follow(partial, (told) => fillTold(h.view, told, null));
+    assert.equal(h.cut.hidden, false, `cut mark visible at cut ${i}: ${JSON.stringify(doc.slice(Math.max(0, i - 8), i))}`);
+    assert.equal(h.cut.textContent, "…");
+    assert.ok(!h.msg.textContent.includes("…"), `cut mark is outside markdown at cut ${i}`);
+  }
+  h.chat.follow({ ...h.c, message: doc, messageCut: true }, (told) => fillTold(h.view, told, doc));
+  assert.equal(h.cut.hidden, true, "cut mark hides when whole message arrives");
+
+  // Carried cut message in history also keeps its cut mark outside markdown
+  h.chat.follow({ ...h.c, message: doc.slice(0, 40), messageCut: true, messageAt: 101 }, (told) => fillTold(h.view, told, null));
+  h.chat.follow({ ...h.c, message: "Next reply.", messageCut: false, messageAt: 102 }, (told) => fillTold(h.view, told, null));
+  const carriedCut = h.list.querySelector(".chat-agent .chat-cut");
+  assert.ok(carriedCut && !carriedCut.hidden && carriedCut.textContent === "…");
+  assert.ok(!h.list.querySelector(".chat-agent .chat-words").textContent.includes("…"));
+});
+
+test("deep blockquotes and nested lists past parser limit render as plain text without dropping text", async () => {
+  const quote = `${">".repeat(120)} deep`;
+  const list = Array.from({ length: 300 }, (_, i) => `${"  ".repeat(i)}- L${i}`).join("\n");
+  const h = await openChat([{ kind: "agent", text: list, at: null }], { ...baseCard, message: quote });
+  assert.ok(h.msg.textContent.includes("deep"), "text under 120 > marks is not dropped");
+  assert.equal(h.msg.textContent, quote);
+  const histText = h.list.querySelector(".chat-agent .chat-words").textContent;
+  assert.ok(histText.includes("L299"), "list items past nesting limit are not dropped");
+  assert.equal(histText, list);
 });

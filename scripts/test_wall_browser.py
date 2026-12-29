@@ -3010,10 +3010,11 @@ def session_view(wall):
     page.locator("#wall > .card .task").nth(1).click()
     page.wait_for_function("window.__calls.some(([c]) => c === 'session_message')")
     page.wait_for_timeout(50)
-    failed = page.evaluate(says)
+    failed = page.evaluate("[document.querySelector('.view-message').textContent, document.querySelector('#portrait .view-cut').hidden, document.querySelector('#portrait .view-cut').textContent]")
     page.evaluate("(t) => { window.__whole = () => t; }", words + "First ending. " + "More of it. " * 300)
     page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
     page.wait_for_function(f"{says}.includes('First ending.')")
+    cut_gone = page.evaluate("document.querySelector('#portrait .view-cut').hidden")
     page.evaluate("document.querySelector('.view-text').scrollTop = 400")
     page.keyboard.press("Escape")
     card["reply"]["at"] += 30
@@ -3030,8 +3031,8 @@ def session_view(wall):
     page.wait_for_function("window.__calls.some(([c]) => c === 'session_message')")
     page.wait_for_timeout(50)
     other = page.evaluate(says)
-    wall.check(failed.endswith("\u2026") and top == 0 and other.startswith("The same first words.") and "another" not in other,
-               "a failed read is asked again, a newer message with the same start shows its own end, and another message's words never show", [failed[-20:], top, other[-40:]])
+    wall.check(failed == [words[:300], False, "\u2026"] and cut_gone and top == 0 and other.startswith("The same first words.") and "another" not in other,
+               "a failed read is asked again, a newer message with the same start shows its own end, and another message's words never show", [failed[0][-20:], failed[1:], cut_gone, top, other[-40:]])
     page.close()
 
     page = wall.open(1920, 1000, 8)

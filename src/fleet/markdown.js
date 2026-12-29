@@ -7,6 +7,15 @@ import markdownit from "../vendor/markdown-it/markdown-it.esm.min.mjs";
 import { setTip } from "./tips.js";
 
 const md = markdownit({ html: true, linkify: false, typographer: false });
+const truncated = new WeakMap();
+const blockTokenize = md.block.tokenize.bind(md.block);
+md.block.tokenize = (state, startLine, endLine) => {
+  // markdown-it drops lines once block nesting reaches maxNesting; record that so toTree can show plain source instead.
+  if (state.level >= state.md.options.maxNesting && state.skipEmptyLines(startLine) < endLine) {
+    state.env.truncated = true;
+  }
+  return blockTokenize(state, startLine, endLine);
+};
 
 /** The only link schemes the renderer offers to copy. */
 export const SCHEMES = ["https:", "http:", "mailto:"];
@@ -26,7 +35,13 @@ export function safeHref(href) {
   }
 }
 
-export const parse = (text) => md.parse(text ?? "", {});
+export const parse = (text) => {
+  const src = text ?? "";
+  const env = { truncated: false };
+  const tokens = md.parse(src, env);
+  if (env.truncated) truncated.set(tokens, src);
+  return tokens;
+};
 
 export const node = (tag, props = {}) => ({ tag, kids: [], ...props });
 
@@ -105,6 +120,7 @@ export function textOf(n) {
  * replies); false leaves them out (for the queue file).
  */
 export function toTree(tokens, { comments = false } = {}) {
+  if (truncated.has(tokens)) return [node("p", { cls: "q-plain", text: truncated.get(tokens) })];
   const root = node("div");
   const stack = [root];
   for (const t of tokens) {

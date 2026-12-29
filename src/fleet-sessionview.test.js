@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { CARD_CHARS, VIEW_CHARS, decoded, factsOf, growFrom, isWholeOf, messageSource } from "./fleet/sessionview.js";
+import { CARD_CHARS, VIEW_CHARS, decoded, factsOf, growFrom, isMessageCut, isWholeOf, messageSource } from "./fleet/sessionview.js";
 import { card } from "./fleet/model.js";
 
 const hook = readFileSync(new URL("../hooks/klepsydra-fleet.sh", import.meta.url), "utf8");
@@ -13,16 +13,20 @@ test("the view's limits are the hook's", () => {
 
 test("a cut message says so until the whole one is read", () => {
   assert.equal(messageSource({ message: "short", messageCut: false }, null), "short");
-  assert.equal(messageSource({ message: "long", messageCut: true }, null), "long…");
+  assert.equal(isMessageCut({ message: "short", messageCut: false }, null), false);
+  assert.equal(messageSource({ message: "long", messageCut: true }, null), "long");
+  assert.equal(isMessageCut({ message: "long", messageCut: true }, null), true);
   assert.equal(messageSource({ message: "long", messageCut: true }, "long and whole"), "long and whole");
-  assert.equal(messageSource({ message: "just 300", messageCut: true }, ""), "just 300…", "a file with no more to give may hold a cut message, so the mark stays");
+  assert.equal(isMessageCut({ message: "long", messageCut: true }, "long and whole"), false);
+  assert.equal(messageSource({ message: "just 300", messageCut: true }, ""), "just 300");
+  assert.equal(isMessageCut({ message: "just 300", messageCut: true }, ""), true, "a file with no more to give may hold a cut message, so the mark stays");
   assert.ok(isWholeOf({ message: "long" }, "long and whole"));
   const sent = `\uFEFF${"y".repeat(VIEW_CHARS - 1)}`;
   const card = { message: sent.slice(0, CARD_CHARS), messageCut: true };
   const got = decoded(new TextEncoder().encode(sent));
-  assert.ok(got === sent && isWholeOf(card, got) && messageSource(card, got).endsWith("y…"), "a byte order mark comes through a fetch, so the cut is still counted right");
+  assert.ok(got === sent && isWholeOf(card, got) && messageSource(card, got) === sent && isMessageCut(card, got), "a byte order mark comes through a fetch, so the cut is still counted right");
   for (const other of ["short", "a long", "", null, undefined]) assert.equal(isWholeOf({ message: "long" }, other), false, "another message is never shown as this one");
-  assert.ok(messageSource({ message: "x", messageCut: true }, "y".repeat(VIEW_CHARS)).endsWith("y…"), "the hook cut this one too");
+  assert.ok(isMessageCut({ message: "x", messageCut: true }, "y".repeat(VIEW_CHARS)), "the hook cut this one too");
 });
 
 const session = (over) => ({ session_id: "s", status: "working", status_at: 1, ...over });

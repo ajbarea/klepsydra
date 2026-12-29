@@ -4,7 +4,7 @@
 import { above, after, EMPTY, quiet, reached, shows, withPage } from "./chat.js";
 import { say, syncChildren } from "./dom.js";
 import { renderMarkdown } from "./markdown.js";
-import { shownSource } from "./sessionview.js";
+import { shownCut, shownSource } from "./sessionview.js";
 
 /** How near the top of what is read the next older piece is asked for, in heights of the view. */
 const AHEAD = 1.5;
@@ -139,7 +139,14 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
       return el;
     }
     el.append(words);
-    if (item.carried) return el; // its card may hold it cut: it can be copied once the file has it
+    if (item.carried) {
+      if (item.cut) {
+        const cutEl = Object.assign(document.createElement("p"), { className: "chat-cut", textContent: "…" });
+        cutEl.setAttribute("aria-label", "Message truncated");
+        el.append(cutEl);
+      }
+      return el; // its card may hold it cut: it can be copied once the file has it
+    }
     const button = Object.assign(document.createElement("button"), { type: "button", className: "chat-copy", textContent: "Copy" }); // raw-ok: one part for every button is #1125's
     el.append(button);
     return el;
@@ -171,7 +178,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     const items = above(talk.said, card ?? {}).map(({ item, n }) => ({ item, n: n - prepended, key: `${item.kind}${n - prepended}` }));
     for (const c of carried) {
       const next = items.findIndex((e) => e.n > c.after);
-      items.splice(next < 0 ? items.length : next, 0, { item: { kind: "agent", md: c.md, carried: true }, n: c.after, key: c.key });
+      items.splice(next < 0 ? items.length : next, 0, { item: { kind: "agent", md: c.md, cut: c.cut, carried: true }, n: c.after, key: c.key });
     }
     entries = new Map(items.map((e) => [e.key, e.item]));
     syncChildren(list, items, (e) => e.key, (e) => entry(e.item), (el, { item }) => {
@@ -339,8 +346,8 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
         if (n >= 0) went = `agent${n - prepended}`;
         else {
           went = `carried${end - prepended}-${carried.length}-${was.messageAt}`;
-          const wasMd = shownSource(shownWas) || (was.messageCut ? `${was.message}…` : was.message);
-          carried.push({ raw: was.message, at: was.messageAt, md: wasMd, after: end - 1 - prepended, key: went });
+          const wasMd = shownSource(shownWas) || (was.message ?? "");
+          carried.push({ raw: was.message, at: was.messageAt, md: wasMd, cut: shownCut(shownWas) || Boolean(was.messageCut), after: end - 1 - prepended, key: went });
         }
       }
       held(() => {

@@ -9,11 +9,12 @@ import { renderMarkdown } from "./markdown.js";
 export const CARD_CHARS = 300;
 export const VIEW_CHARS = 8000;
 
-const cutAt = (text, max) => (text && [...text].length >= max ? `${text}…` : text);
+/** Whether the view's message is a truncated prefix of the full reply. */
+export const isMessageCut = (c, read) =>
+  Boolean(read ? [...read].length >= VIEW_CHARS : c.messageCut && c.message);
 
-/** The raw markdown source the view shows: the whole one once it is `read`, else the card's, marked as cut where it may be: a session file of an older hook holds no more, and says nothing of it. */
-export const messageSource = (c, read) =>
-  (read ? cutAt(read, VIEW_CHARS) : c.messageCut ? `${c.message ?? ""}…` : (c.message ?? ""));
+/** The raw markdown source the view shows: the whole one once it is `read`, else the card's. */
+export const messageSource = (c, read) => read || (c.message ?? "");
 
 /** A fetched message as it was sent: a response's own text() drops a byte order mark that the snapshot keeps. */
 export const decoded = (bytes) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
@@ -41,8 +42,11 @@ const put = (el, text) => {
 };
 
 const shownSources = new WeakMap();
+const shownCuts = new WeakMap();
 /** The raw markdown source last rendered in `el` by `fillTold`. */
 export const shownSource = (el) => shownSources.get(el) ?? "";
+/** Whether the source last rendered in `el` by `fillTold` was cut. */
+export const shownCut = (el) => Boolean(shownCuts.get(el));
 
 const defaultCopy = (view) => async (text, button, label) => {
   const note = view.querySelector(".view-acts .note");
@@ -72,8 +76,12 @@ export function fillTold(view, c, read, copy) {
   put($(".view-error"), c.error);
   const msg = $(".view-message");
   const src = messageSource(c, read);
+  const cut = Boolean(src) && isMessageCut(c, read);
   shownSources.set(msg, src);
+  shownCuts.set(msg, cut);
   msg.hidden = !src;
+  const cutEl = $(".view-cut");
+  if (cutEl) cutEl.hidden = !cut;
   renderMarkdown(msg, src, { copy: copy ?? defaultCopy(view), comments: true });
   put($(".view-wrapup"), c.wrapup?.text);
   put($(".view-prompt"), c.promptCut ? `${c.prompt}…` : c.prompt);
