@@ -13,6 +13,13 @@
   `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py new_session_list new_session_fixes new_session_retries new_session_fits engine_rows`; `scripts/test_signin_browser.py the_list_leads_to_a_sign_in`.
   Before a push, the whole wall and rooms suites: `fleet heavy bash scripts/ci-gate-browser.sh "wall K/8"` and `"rooms K/2"`.
 - **Next**: PR #1069 is open and reviewed clean; the orchestrator merges and installs. Never merged from here.
+## Branch free-pools-rooms (#781, second of two): every free pool shows its room
+- **Slice**: `fleet/route.sh` picks from Duet's credit, agy, Copilot, the LDQIS API credit and the Claude accounts, with ages, what runs on each engine, `--jobs N` and `how` (the way to hand a pool work, which the guard prints); `fleet/duet_credit.py` reads `duet-credit.tsv`; `credit_probe` in `fleet/accounts.sh` asks the API credit with one token, at most hourly, into `api-credit.json`; `handoff.sh` shows both.
+- **Decided**: only agy's cost of a job is measured, so only its room is in jobs. agy's `claude_gpt` group is not shown: its model list has had no third-party model since 12-01 (docs/engines.md). `keepalive` still ignores the API credit and Duet, as nothing starts work there by itself.
+- **Found live** (12-29): the API credit is at its workspace spend limit until Jan 1; `ant` prints the reason on stdout. Both Duet rows are three days old, so unknown.
+- **Verify**: `make test-accounts`, `bash hooks/test_orchestrator.sh`, `make test-fleet FLEET_SHARD=brief`.
+- **Next**: a clean review round, then a PR once the guard's is merged.
+
 ## Branch free-pools-guard (#781, first of two): the orchestrator's subagents write no code, and free engines go first
 - **Slice**: `fleet/orch_guard.py` (the rules), called by `hooks/klepsydra-orchestrator.sh`; `fleet/route.sh` (`fleet route KIND`, local readings only); two PreToolUse entries and a SubagentStart one in `fleet/install.sh`.
 - **Decided**: judged when the call happens, by `agent_id` ([hooks reference](https://code.claude.com/docs/en/hooks): a subagent's tool events carry it), not by the prompt. Real events in the fleet log carry the orchestrator's `session_id` with it.

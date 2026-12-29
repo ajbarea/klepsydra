@@ -190,7 +190,10 @@ capacity_json() {
     elif .source == "copilot" then {label: "GitHub Copilot use (\(.user // "?"))", five_hour_room: null, weekly_room: null,
       note: ("\(.used // "?") \(.unit // "") used in \(.month // "this month")" + (if .room_pct != null then ", \(.room_pct)% room (\(.room_source // "?"))" else ", allowance unknown" end))}
     elif .source == "api" then {label: "API credit (\(.org // "?"))", five_hour_room: null, weekly_room: null,
-      note: "unknown: the Console Billing page shows it"}
+      note: (if .answers.state == "ok" then "answers a request"
+        elif .answers.state == "empty" then "empty" + (if .answers.resets_at then " until \(.answers.resets_at | todate | .[0:10])" else "" end)
+        else "unknown: the Console Billing page shows it" end)}
+    elif .source == "duet" then {label: "Duet credit (\(.name))", five_hour_room: null, weekly_room: null, note: .text}
     else {label: (.label // .source // "?"), five_hour_room: null, weekly_room: null} end
     | with_entries(select(.value != null and .value != "")) | .label //= "?" | .five_hour_room //= null | .weekly_room //= null]'
 }

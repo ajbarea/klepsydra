@@ -5786,6 +5786,8 @@ cat >"$work/ho-accounts.json" <<'JSON'
  {"source":"reading","account":"agy-primary","label":"Google AI Pro","windows":{"five_hour":100,"seven_day":4},"resets_at":{"five_hour":1796470153,"seven_day":1796718740}},
  {"source":"copilot","user":"ajbarea","month":"2026-12","unit":"AI credits","used":200,"in_plan":200,"room_pct":null},
  {"source":"api","org":"LDQIS","credit":{"unknown":"x"},"spend":{"unknown":"y"}},
+ {"source":"api","org":"Lab","answers":{"state":"empty","observed_at":1796400000,"resets_at":1798761600},"credit":{"unknown":"x"},"spend":{"unknown":"y"}},
+ {"source":"duet","name":"RIT","text":"$256 of $500 (read 2 h ago)","room":true},
  {"source":"claude","dir":"/r","logged_in":false,"hint":"claude /login"},
  {"source":"reading","account":"x","label":"No windows"},
  {"source":"review","count":1,"cap":10,"refuse":false}]
@@ -5802,11 +5804,14 @@ printf '%s\tkv-larger\t/b.src\t%s\t/w\t/cfg-a\n%s\tfix-304\t/c.src\t%s\t/w\t/cfg
 FLEET_NOW=$noon ho --note "AJ asleep." >/dev/null 2>&1
 check "#582: each worker's state: running, at a limit (its reset), gone" \
   "$(hj '[.workers[] | "\(.name)=\(.state)"] | join(" ")') | $(hj '.workers[1].note')" "kv-larger=running fix-304=limited gone-one=gone | resets 1:10pm"
+check "#781: Duet's credit and the API credit's end are in the capacity" \
+  "$(hj '[.capacity[] | select(.label | test("^(API credit|Duet)")) | "\(.label): \(.note)"] | join("; ")')" \
+  "API credit (LDQIS): unknown: the Console Billing page shows it; API credit (Lab): empty until 2027-01-01; Duet credit (RIT): \$256 of \$500 (read 2 h ago)"
 check "#582: next slots are cap.conf's order names after the last one running" "$(hj '.next_slots | join(" ")')" "heph-388b mermaid-ssr"
 check "#786: every needs-you line not done, with its heading (the real file's shape)" \
   "$(hj '[.asks[] | "\(.section)=\(.text)"] | join("|")')" "Needs you=🔴 IAAI registration Tue 12-15|Today, Fri 12-04=📋 SMORES Doodle|Coming up=📋 Wed 12-09: tell Reznik|Waiting on others=**Dima:** picks the CEDAR topic|Waiting on others=📋 a star bullet|Waiting on others=📋 an indented one|Later=📋 under a third-level heading|Later=📋 after an arrow comment|Later=📋 after a fenced comment"
 check "#786: capacity reads each source's own fields; unknown says so; the review cap is no capacity" \
-  "$(FLEET_NOW=$noon ho --show | sed -n '/^Capacity/,/^$/p' | grep -c . ) $(FLEET_NOW=$noon ho --show | grep -c 'Google AI Pro: 5-hour room 100%, week room 4%') $(FLEET_NOW=$noon ho --show | grep -c '^- GitHub Copilot use (ajbarea): 200 AI credits used in 2026-12, allowance unknown$') $(FLEET_NOW=$noon ho --show | grep -c '^- /r: signed out: claude /login$') $(FLEET_NOW=$noon ho --show | grep -c 'None%\|review')" "7 1 1 1 0"
+  "$(FLEET_NOW=$noon ho --show | sed -n '/^Capacity/,/^$/p' | grep -c . ) $(FLEET_NOW=$noon ho --show | grep -c 'Google AI Pro: 5-hour room 100%, week room 4%') $(FLEET_NOW=$noon ho --show | grep -c '^- GitHub Copilot use (ajbarea): 200 AI credits used in 2026-12, allowance unknown$') $(FLEET_NOW=$noon ho --show | grep -c '^- /r: signed out: claude /login$') $(FLEET_NOW=$noon ho --show | grep -c 'None%\|review')" "9 1 1 1 0"
 cp "$work/ho-accounts.json" "$work/ho-accounts.keep"
 jq '(.[] | select(.source == "copilot")) += {room_pct: 0, room_source: "refusal"}' "$work/ho-accounts.keep" >"$work/ho-accounts.json"
 check "#849: Copilot's room says which source gave it" \
