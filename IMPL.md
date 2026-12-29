@@ -1,8 +1,8 @@
 # IMPL: klepsydra main
 
-## Branch fix/guard-text (#1034, #1216, PR #1221): harmless text the fleet guard misread
+## Branch fix/guard-text (#1034, PR #1221): harmless text the fleet guard misread
 - **Slice**: two misreadings go. Python's `t = ..` in a file a call writes is no tmux (`t_assigned`), and a lone `"|"` or `">"` among Python's strings is no piece of a path (`lits` in `check_code`). `test_guard.py` holds both from `# Harmless text and commands` on, beside the twins that stay refused.
-- **Decided after four reviews**: a rule that needs one more condition goes, instead of getting it. Everything else the branch once let through is judged as on main again; the list is in the PR text.
+- **Decided after five reviews**: a rule that needs one more condition goes, instead of getting it. Everything else the branch once let through is judged as on main again; the list is in the PR text.
 - **Verify**: `make test-guard`; `GUARD_MUTANT_TEXTS_ONLY=1` first, it names a stale mutant in seconds.
 - **Next**: a fresh review, green CI, merge and install by the orchestrator.
 

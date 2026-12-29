@@ -4380,14 +4380,17 @@ REFUSED += [(c, KM, "protected") for c in [
 REFUSED += [(c, w, "send") for w in ("", KM) for c in ("cat > /tmp/s/x.sh <<'E'\ntmux kill-server\nE\nbash /tmp/s/x.sh", "echo 'tmux kill-server' | bash", READ + "; bash $_")]
 ALLOWED += [("bash /tmp/t.sh; " + "command " * 1200 + "grep 'a b' f", KM)]  # (a rule that walks the wrappers one call deep each runs out of stack)
 
-# Harmless text and commands the guard misread (#1034, #1216), each list beside the twins that must stay refused.
+# Harmless text the guard misread (#1034), each list beside the twins that must stay refused.
 # Another language's t = .. in a file the call writes is no fleet/lib.sh t (tmux).
 ALLOWED += [("source fleet/lib.sh; cat > /tmp/x/e.py <<'E'\nt = p.read_text()\nE\npython3 /tmp/x/e.py", "")]
 REFUSED += [(c, "", "send") for c in [*("source fleet/lib.sh; cat > /tmp/x/e.sh <<'E'\n" + x + "\nE\nbash /tmp/x/e.sh" for x in ("t set-option -g status off", "t = x\\; set-option -g status off", "t = a b\\; set-option -g status off", "t = p; t kill-server")), "source fleet/lib.sh; t kill-server", "source fleet/lib.sh; t = x"]]
 # : and wslpath stay judged as any program the guard does not know.
 REFUSED += [(c, KM, "protected") for c in [": > notes.md", ': "${X:=$(rm -rf fleet)}"', ":() { cp a notes.md; }; :", ': "$(git checkout .)"', "wslpath -w / > notes.md", 'echo x > "$(wslpath fleet/x)"', 'F=$(wslpath notes.md); echo x > "$F"']]
-# A "|" among Python's strings is no piece of a path.
-ALLOWED += [(py("import subprocess\nsubprocess.run(['rm', '/tmp/x/a'])\nprint('a', '|', '|', 'b')"), "")]
+# A "|" among Python's strings is no piece of a path; in any other language it is judged as before.
+MARKS = py("import subprocess\nsubprocess.run(['rm', '/tmp/x/a'])\nprint('a', '|', '|', 'b')")
+ALLOWED += [(MARKS, ""), (MARKS.replace("python3", "python3.12", 1), "")]
+REFUSED += [(MARKS.replace("python3", x, 1), "", "protected") for x in ("pypy3", "node")]
+REFUSED += [("""uv run --with python perl -e 'open(my $f, ">", "NEWFILE"); print $f 1'""", KM, "protected")]
 REFUSED += [(py(x), "", "protected") for x in ["import shutil\nshutil.rmtree('/')", "import os, shutil\nshutil.rmtree(os.path.join('@HOME@', '|', 'ajsoftworks', 'klepsydra'))", "import os, shutil\nshutil.rmtree(os.path.join('@HOME@', '', 'ajsoftworks', 'klepsydra'))"]]
 REFUSED += [("perl -e 'open(my $f, \"%s\", \"NEWFILE\"); print $f 1'" % m, KM, "protected") for m in (">", ">>", "+<")]
 REFUSED += [("""perl -e 'my @a = ("trash", "fleet", "|"); system(@a);'""", KM, "protected")]
@@ -4405,6 +4408,9 @@ MUTANTS = [
     ('a tmux line with a second command read as an assignment', 'fleet_guard.py', ' == ["="] and not any(w.endswith(";") for w in words[pi + 2 :])', ' == ["="]'),
     ("Python's t = read as tmux", 'fleet_guard.py', ' and not t_assigned(words, pi, real)', ''),
     ('a string of no words joined to a path', 'fleet_guard.py', 'lits = [x for x in lits if x or {y[:6] for y in langs} != {"python"}]', 'lits = list(lits)'),
+    ("python's name anywhere on the line makes its code python's", 'fleet_guard.py', 'if x or {y[:6] for y in langs} != {"python"}]', 'if x or "python" not in {y[:6] for y in langs}]'),
+    ("a mark dropped in every language but perl's", 'fleet_guard.py', 'if x or {y[:6] for y in langs} != {"python"}]', 'if x or "perl" in langs]'),
+    ("only python3 known as python", 'fleet_guard.py', 'if x or {y[:6] for y in langs} != {"python"}]', 'if x or langs != {"python3"}]'),
     ("perl's open mode read as text", 'fleet_guard.py', 'if x or {y[:6] for y in langs} != {"python"}]', 'if x]'),
     ('a tmux line something runs read as an assignment', 'fleet_guard.py', '    return not real and words[pi + 1', '    return words[pi + 1'),
     ('only the next word of a tmux line looked at for a second command', 'fleet_guard.py', 'for w in words[pi + 2 :])', 'for w in words[pi + 2 : pi + 3])'),
