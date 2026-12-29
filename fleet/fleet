@@ -2,6 +2,8 @@
 # fleet COMMAND: the klepsydra fleet's own commands.
 #   fleet doctor [--json FILE]  check the fleet's health, one line per check (and a report)
 #   fleet doctor --prune        drop finished agents' rows from panes.tsv (a backup beside it)
+#   fleet doctor put-off [CHECK DAY WHY... | --end CHECK]  a warning stays quiet until DAY (2027-01-04), then
+#                         comes back; alone it lists them (#1223)
 #   fleet log [N]         the last N decisions (default 30), as plain lines
 #   fleet guard misfire [ID] [--suggestion | --right] [WHY]  mark a fleet guard refusal wrong (its id is in
 #                         its message; without one, this session's last), or the way it named as broken

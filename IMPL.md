@@ -1,5 +1,14 @@
 # IMPL: klepsydra main
 
+## Branch feat/doctor-tells (#1223, #1247, #963): the orchestrator hears of a new warning by itself
+- **Slice**: `report()` in `fleet/doctor.sh` takes `who=`, `do=` and `about=`; `fleet/doctor_tell.py` holds what is new, what was told and what is put off; `orch_tell` in `fleet/lib.sh` is the one way to his pane, shared with the briefing sync; `fleet/guard_behind.py` tells whether the installed guard lacks a commit that can change a verdict; `failed_units_check` names failed user units.
+- **Decided**: only the run that writes the wall's own report tells. Two runs in a row to tell, two to end (Prometheus' `for` and `keep_firing_for`).
+  The memory cap warns when the peak was past the room on two days of the window and the last is today or yesterday: "on two days" alone would have warned on 12-29 for 12-23 (4342 MiB) and 12-26 (5108), with nothing to do.
+  A put-off covers what the check found when it was set, never a failure.
+- **Not changed**: any `fleet install` sizes the slices to the week's highest peak (`fleet_slice_caps`), so one before 01-02 takes about a fifth from the workers.
+- **Verify**: `python3 -I fleet/test_doctor_tell.py --mutate`; `make test-fleet FLEET_SHARD=doctor`, and `misc` for the sync's alert; `make test-slice`; `bash fleet/test_review_cap.sh`.
+- **Next**: review rounds, then the PR. The orchestrator merges and installs.
+
 ## Branch feat/effort-1053 (#1053, #1075): a + with a one-click list, Model and Effort in Settings
 - **How it goes**: `newsession.js` is the logic, free of the page: `buildEntries` (the engines), `linesOf` (the list), `setupOf`, `choiceArgs` and `valueWords` (an engine's row in Settings), `launchArgs`.
   `createMenuButton` in `menu.js` opens the list and More. `wall.js` fills the lines from what it holds (`ns`), so an opening asks the app nothing. `settings.js` `syncMade` makes the rows for accounts and engines alike.

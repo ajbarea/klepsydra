@@ -1915,7 +1915,7 @@ JSON line in `log/fleet.log`, in the app log's shape.
 
 | Command | What it does |
 |---|---|
-| `fleet doctor` | One line per check, one verdict per agent; exits non-zero on a failure. `--json FILE` writes a report, which the wall and phone show as a **Fleet** button. `--prune` drops finished agents' rows. |
+| `fleet doctor` | One line per check, one verdict per agent; exits non-zero on a failure. `--json FILE` writes a report, which the wall and phone show as a **Fleet** button. `--prune` drops finished agents' rows. Its timer tells the orchestrator of each new problem once; `put-off CHECK DAY WHY` keeps a warning quiet until that day. |
 | `fleet log [N]` | The last N decisions (default 30). |
 | `fleet trace` | One timeline from every fleet log, for a session, agent, pull request or run; `--failures` lists what went wrong. |
 | `fleet prs [--json]` | The review queue per engine label: open PRs, median age, Opus review rounds. `--cap` is the free-engine PR cap (#618): agy's and Copilot's hooks deny a free engine's `gh pr create` and `fleet delegate --kind draft` refuses at 10 open agy and Copilot PRs. |

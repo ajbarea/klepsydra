@@ -12,7 +12,6 @@ here=$(dirname "$(readlink -f "$0")")
 . "$here/lib.sh"
 R=${BRIEFING_DIR:-$FLEET_BRIEFING}
 GITLEAKS=${FLEET_GITLEAKS:-gitleaks}
-SEND=${FLEET_SEND_CMD:-$here/send.sh}
 STATE_F=${FLEET_STATE%/}/sync-briefing.state
 LOCK_WAIT=$(num_env FLEET_SYNC_LOCK_WAIT 60 0 60) || exit 2
 PUSH_TIMEOUT=$(num_env FLEET_PUSH_TIMEOUT 60 1 90) || exit 2
@@ -93,33 +92,17 @@ sync_fail() { # REASON LOG_MSG [KEY=VALUE...]
   fi
 
   if (( wrote && count >= 3 && alerted == 0 )); then
-    # "fleet-watch: " marks it as the fleet's own words (FLEET_PROMPT_RE), never AJ's in a handoff.
     alert_msg=$(briefing_clean "fleet-watch: briefing sync failing: $count runs in a row since $(briefing_fmt_since "$since" "$now"): $reason (see fleet doctor)" 240)
-    # As fleet schedule sends: under its tick lock, which a move of the orchestrator holds
-    # throughout, and only to a pane he still runs in. Else the next failing run tries again.
-    if ! { exec {tl}>>"$FLEET_STATE/.schedule-tick.lock"; } 2>/dev/null; then
-      got=no-tick-lock
-    else
-      if ! flock -w 10 "$tl"; then
-        got=moving
-      elif ! orch_runs; then
-        got=no-orchestrator-pane
-      else
-        orch=$(orchestrator)
-        got=$(bash "$SEND" "$orch" - <<<"$alert_msg" 2>/dev/null {tl}>&- 9>&-) || true
-        got=${got##*$'\n'}
-      fi
-      exec {tl}>&-
-    fi
-    if [[ $got == sent || $got == queued ]]; then
+    # Not told: the next failing run tries again.
+    if orch_tell "$alert_msg"; then
       alerted=1
       flog_change_end briefing-alert
       if ! briefing_state_write "$since" "$count" "$alerted" "$reason" "$STATE_F"; then
         flog ERROR "briefing sync: could not write state file" event=fleet.briefing.state_not_written file="$STATE_F"
       fi
-      flog INFO "briefing sync: alerted orchestrator" event=fleet.briefing.alerted pane="$orch" result="$got" streak="$count"
+      flog INFO "briefing sync: alerted orchestrator" event=fleet.briefing.alerted pane="$TOLD_PANE" result="$TOLD" streak="$count"
     else
-      flog_change briefing-alert "${got:-none}" INFO "briefing sync: alert not delivered; will retry next run" event=fleet.briefing.alert_not_delivered pane="${orch:-none}" result="${got:-none}" streak="$count"
+      flog_change briefing-alert "${TOLD:-none}" INFO "briefing sync: alert not delivered; will retry next run" event=fleet.briefing.alert_not_delivered pane="${TOLD_PANE:-none}" result="${TOLD:-none}" streak="$count"
     fi
   fi
 }

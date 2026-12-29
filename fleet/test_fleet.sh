@@ -2047,6 +2047,9 @@ cat >"$work/bin/systemctl" <<'EOF'
 # show prints one block per unit asked for, as systemctl does, with Id last.
 case $* in
   "show -P Result wsl-defrag.service") echo "${DOC_DEFRAG:-success}"; exit 0 ;;
+  # DOC_FAILED (#963): the user units that failed, one a line; "none answers" when systemctl cannot say.
+  *--state=failed*) [[ ${DOC_FAILED:-} != "none answers" ]] || exit 1
+    [[ -z ${DOC_FAILED:-} ]] || awk '{ print $1 " loaded failed failed x" }' <<<"$DOC_FAILED"; exit 0 ;;
   *list-units*) [[ -n ${DOC_SCOPES:-} ]] && awk '{ print $1 " loaded active running x" }' "$DOC_SCOPES"; exit 0 ;;
   *" show "*)
     [[ -n ${DOC_SHOW_FAILS:-} ]] && exit 1
@@ -2068,6 +2071,11 @@ case $* in
     exit 0 ;;
 esac
 [[ $* == *is-active* && -e $DOC_ACTIVE ]]
+EOF
+cat >"$work/bin/journalctl" <<'EOF'
+#!/usr/bin/env bash
+# DOC_SAID: the unit's own last line; systemd's line about it otherwise.
+if [[ $* == *_SYSTEMD_USER_UNIT=* ]]; then printf '%s' "${DOC_SAID:-}"; else echo "Failed with result 'exit-code'."; fi
 EOF
 cat >"$work/bin/curl" <<'EOF'
 #!/usr/bin/env bash
@@ -2110,8 +2118,8 @@ echo 44444444-4444-4444-8444-444444444444 >"$work/dboot"
 # after, so later sections see no file. DOC_PREFS=none: no file.
 doc_prefs() { local c=${DOC_PREFS-'{"phone_wall": true}'}; rm -f -- "$KLEPSYDRA_DIR/prefs.json"; [[ $c == none ]] || printf '%s' "$c" >"$KLEPSYDRA_DIR/prefs.json"; }
 # doc_run: doctor.sh with every host read stubbed (#846), shared by doctor and djson.
-doc_run() { FLEET_HEAVY_LOCK="$work/heavy.lock" FLEET_PS="$work/bin/ps" FLEET_SYSTEMCTL="$work/bin/systemctl" FLEET_CURL="${FLEET_CURL:-$work/bin/curl}" FLEET_TAILSCALE="${FLEET_TAILSCALE:-$work/bin/tailscale}" FLEET_TASKLIST="${FLEET_TASKLIST:-$work/bin/tasklist}" \
-  DOC_ACTIVE="$work/active" DOC_FLEET="$work/fleet.json" FLEET_RETRY_S=0 FLEET_PROC="$work/dproc" KLEPSYDRA_PROC="$work/dproc" FLEET_BOOT_ID="$work/dboot" FLEET_UNITS="${DOC_UNITS:-$work/dunits}" KERYX_VOICES="$work/no-voices.json" FLEET_AGY=/nonexistent FLEET_COPILOT=/nonexistent bash "$here/doctor.sh" "$@"; }
+doc_run() { FLEET_JOURNALCTL="$work/bin/journalctl" FLEET_HEAVY_LOCK="$work/heavy.lock" FLEET_PS="$work/bin/ps" FLEET_SYSTEMCTL="$work/bin/systemctl" FLEET_CURL="${FLEET_CURL:-$work/bin/curl}" FLEET_TAILSCALE="${FLEET_TAILSCALE:-$work/bin/tailscale}" FLEET_TASKLIST="${FLEET_TASKLIST:-$work/bin/tasklist}" \
+  DOC_ACTIVE="$work/active" DOC_FLEET="$work/fleet.json" FLEET_RETRY_S=0 FLEET_PROC="${DOC_PROC:-$work/dproc}" KLEPSYDRA_PROC="${DOC_PROC:-$work/dproc}" FLEET_BOOT_ID="$work/dboot" FLEET_UNITS="${DOC_UNITS:-$work/dunits}" KERYX_VOICES="$work/no-voices.json" FLEET_AGY=/nonexistent FLEET_COPILOT=/nonexistent bash "$here/doctor.sh" "$@"; }
 # Each run here is a first one: what the last run met is dropped, so all it finds is logged.
 doctor() { local rc; rm -rf -- "${FLEET_STATE:?}/repeats"; doc_prefs; doc_run 2>/dev/null; rc=$?
   rm -f -- "$KLEPSYDRA_DIR/prefs.json"; return "$rc"; }
@@ -2226,9 +2234,20 @@ check "#1013: the same count from different caps says nothing" "$(pool_slots 407
 printf 'fleet-heph-9.scope 10 8745 fleet-workers.slice\n' >"$work/scopes"
 check "#353: and fails in the workers'" "$(DOC_SLICES="$work/slices" DOC_SCOPES="$work/scopes" doctor | grep 'memory cap')" \
   "FAIL memory cap: outside their slice: fleet-heph-9 in fleet-workers.slice"
-printf '900\n' >"$FLEET_STATE/orchestrator.mem"
-check "#353: an orchestrator's peak past the room the workers' slice leaves it warns" "$(DOC_SLICES="$work/slices" doctor | grep 'memory cap')" \
-  "warn memory cap: the orchestrator's peak, 900 MiB, passed the 811 MiB fleet-workers.slice leaves it: fleet install resizes the slices"
+# The orchestrator's peaks (#353, #1223): one line a day, "DAYS_AGO MIB", against the 811 MiB the workers' cap leaves him.
+ago() { date -d "$(date +%F) 12:00 $1 days ago" "+${2:-%F}"; }
+ahead() { date -d "$(date +%F) 12:00 $1 days" +%m-%d; }
+mem_days() { local d m; for m; do d=${m%:*}; printf '%s %s\n' "$(ago "$d")" "${m#*:}"; done >"$FLEET_STATE/orchestrator.mem"; DOC_SLICES="$work/slices" doctor | grep 'memory cap'; }
+once="passed the 811 MiB fleet-workers.slice leaves him; nothing to do unless it comes back, and it stops counting on"
+check "#1223: one peak past the room is no warning: its day, and the day it stops counting" "$(mem_days 3:900 0:700)" \
+  "ok   memory cap: fleet.slice 8412 MiB, fleet-workers.slice 7601 MiB; the orchestrator's peak, 900 MiB on $(ago 3 %m-%d), $once $(ahead 4)"
+check "#1223: nor is today's, the first" "$(mem_days 0:900 | cut -d: -f1)" "ok   memory cap"
+check "#1223: nor two days past it that are over (12-23 and 12-26, seen on 12-29)" "$(mem_days 6:830 3:900 0:700 | cut -d: -f1)" "ok   memory cap"
+check "#1223: one that comes back warns, with its days and what a resize costs the workers" "$(mem_days 4:900 0:1500)" \
+  "warn memory cap: the orchestrator passed the 811 MiB fleet-workers.slice leaves him on 2 days, the last $(ago 0 %m-%d): peak 1500 MiB on $(ago 0 %m-%d), which counts until $(ahead 7). fleet install gives him that room and takes it from the workers: 7601 to 6912 MiB, 9% less"
+check "#1223: yesterday's counts as back" "$(mem_days 4:900 1:1500 0:700 | cut -d: -f1)" "warn memory cap"
+check "#1223: the day before does not" "$(mem_days 4:900 2:1500 0:700 | cut -d: -f1)" "ok   memory cap"
+check "#1223: a day at the room is not past it" "$(mem_days 1:811 0:900 | cut -d: -f1)" "ok   memory cap"
 rm -f "$FLEET_STATE/orchestrator.mem" "$work/dproc/4242/cgroup"
 # With no pid on record (a restart), the orchestrator's scope is the one named for it.
 printf 'fleet-heph-9.scope 10 8745 fleet.slice\nfleet-b-2.scope 100 8745\n' >"$work/scopes"
@@ -2464,6 +2483,39 @@ check "#709: a guard older than the checkout is a warning naming the file" "$(do
 git -C "$root" rev-parse HEAD >"$FLEET_GUARD_LIB/COMMIT"
 check "#830: the same when it came from a commit this checkout holds" "$(doctor | grep '^warn fleet guard')" \
   "warn fleet guard: the installed copy differs from $(tilde "$root"): fleet_guard.py: $short"
+# Behind by whole commits (#1223): guard_behind.py counts them and tells which can change a verdict (its own
+# tests cover how); here it is asked only about files that are some commit's, and its answer reaches the line.
+cp "$FLEET_GUARD_LIB/fleet_guard.py" "$work/guard.edited"
+behind_repo() { # each guard file as REV has it, installed from REV
+  local f
+  for f in fleet-guard.sh fleet_guard.py shellpath.py; do git -C "$root" show "$1:fleet/guard/$f" >"$FLEET_GUARD_LIB/$f"; done
+  git -C "$root" show "$1:fleet/guard/50-fleet-guard.json" >"$FLEET_GUARD_MANAGED/50-fleet-guard.json"
+  git -C "$root" rev-parse "$1" >"$FLEET_GUARD_LIB/COMMIT"
+}
+if git -C "$root" cat-file -e caca49ba^ 2>/dev/null && git -C "$root" merge-base --is-ancestor caca49ba HEAD; then # a whole history: CI's checkout may be shallow
+  behind_repo caca49ba^
+  check "#1223: a guard whose missing commits can change a verdict warns, counts them and names the newest" \
+    "$(doctor | grep '^warn fleet guard' | sed -E 's/is [0-9]+ commits? behind/is N behind/; s/, and [0-9]+ of/, and N of/; s/the newest .*: AJ runs/the newest X: AJ runs/')" \
+    "warn fleet guard: the installed copy is N behind $(tilde "$root"), and N of them can change a verdict, the newest X: $short"
+else
+  echo "  skip #1223: this checkout does not hold the guard's history"
+fi
+cat >"$work/bin/behind-python3" <<'EOF'
+#!/usr/bin/env bash
+# python3, but guard_behind.py's answer is DOC_BEHIND, and the unlabelled pull requests are DOC_PRS.
+[[ ${2:-} != */review_queue.py || -z ${DOC_PRS:-} ]] || { echo "$DOC_PRS"; exit 0; }
+[[ ${2:-} == */guard_behind.py ]] || exec /usr/bin/python3 "$@"
+[[ -n ${DOC_BEHIND:-} ]] || exit 1
+printf '%b\n' "$DOC_BEHIND"
+EOF
+chmod +x "$work/bin/behind-python3"; mkdir -p "$work/bin-behind"; ln -sf "$work/bin/behind-python3" "$work/bin-behind/python3"
+git -C "$root" rev-parse HEAD >"$FLEET_GUARD_LIB/COMMIT"
+cp "$work/guard.edited" "$FLEET_GUARD_LIB/fleet_guard.py"
+check "#1223: commits that change no verdict are no warning" "$(DOC_BEHIND='2\t0\t' PATH="$work/bin-behind:$PATH" doctor | grep 'fleet guard:')" \
+  "ok   fleet guard: installed, root-owned, 2 commits behind $(tilde "$root"), which change no verdict (logs, wording or comments only)"
+check "#1223: one that cannot be judged warns as any difference does" "$(PATH="$work/bin-behind:$PATH" doctor | grep -c '^warn fleet guard: the installed copy differs')" "1"
+install -m 644 "$root/fleet/guard/50-fleet-guard.json" "$FLEET_GUARD_MANAGED/"
+install -m 755 "$root/fleet/guard/fleet-guard.sh" "$root/fleet/guard/shellpath.py" "$FLEET_GUARD_LIB/"
 printf '%040d\n' 7 >"$FLEET_GUARD_LIB/COMMIT"
 check "#830: a guard newer than the checkout asks for a pull, not another update" "$(doctor | grep '^warn fleet guard')" \
   "warn fleet guard: the installed copy is main's 000000000000, which $(tilde "$root") does not hold yet: git pull --ff-only origin main there"
@@ -3008,6 +3060,103 @@ gpass $((bnow + 170))
 check "#561: respawned pane still reads gone while new session stays working" \
   "$(jq -r '[.state, .reason] | join("/")' "$gk/fleet/$gsid_old.json") $(jq -r .state "$gk/fleet/$gsid_new.json")" "ended/gone working"
 rm -rf -- "${work:?}/gk"
+
+# Failed user units (#963), each with its own last line.
+fu() { doctor | grep 'failed units'; }
+check "#963: no failed unit is ok" "$(fu)" "ok   failed units: no user unit has failed"
+check "#963: a failed one is a warning with its name and its own last line; the briefing sync has its own check" \
+  "$(DOC_FAILED=$'backup.service\nfleet-sync-briefing.service' DOC_SAID=$'disk \e[31mfull' fu)" "warn failed units: backup.service (for 0 s: disk full)"
+check "#963: one that printed nothing shows systemd's line" "$(DOC_FAILED=backup.timer fu)" "warn failed units: backup.timer (for 0 s: Failed with result 'exit-code'.)"
+check "#963: a line that may hold a secret is not shown" "$(DOC_FAILED=backup.service DOC_SAID="token ghp_abc" fu)" \
+  "warn failed units: backup.service (for 0 s: its last line may hold a secret, so it is not shown)"
+check "#963: a systemctl that does not answer is unknown, never ok" "$(DOC_FAILED="none answers" fu)" "warn failed units: unknown: systemctl --user did not answer"
+
+# The timer's run tells the orchestrator of each new problem once (#1247); doctor_tell.py's own tests hold the
+# rules, these the way from a check to his pane. Its pane runs under claude's name, as an alert goes nowhere else.
+orch_was=$(cat "$FLEET_STATE/orchestrator.pane" 2>/dev/null)
+printf '%s' '{"above":["idle"],"on_submit":"none"}' >"$work/tell.json"; : >"$work/tell.log"
+tellp=$(t new-window -d -P -F '#{pane_id}' -t fleet: "exec -a claude $(command -v python3) -I $fake $work/tell.json $work/tell.log"); settle
+printf '%s\n' "$tellp" >"$FLEET_STATE/orchestrator.pane"
+rm -f -- "$FLEET_STATE/doctor-told.json" "$FLEET_STATE/doctor-put-off.json"
+timed() { doc_prefs; DOC_PROC=/proc DOC_FAILED=${1:-} DOC_SAID="disk full" doc_run --json "${2:-$KLEPSYDRA_DIR/fleet-health.json}" >/dev/null 2>&1; rm -f -- "$KLEPSYDRA_DIR/prefs.json"; }
+told() { grep -c '^SUBMIT ' "$work/tell.log"; }
+last_told() { grep '^SUBMIT ' "$work/tell.log" | tail -1 | sed 's/^SUBMIT //; s/\\n/\n/g'; }
+timed backup.service
+check "#1247: the first run after an install tells nothing" "$(told)" "0"
+timed backup.service
+check "#1247: the second tells what still stands, in one message, with who can act and the command" \
+  "$(told) $(last_told | grep 'failed units' | sed -E 's/for [0-9]+ (s|min)/for N/')" "1 - warning, failed units: backup.service (for N: disk full). For you: journalctl --user -n 20 -u backup.service"
+check "#1247: a handoff reads it as the fleet's words, not AJ's" \
+  "$(bash -c '. "$1/lib.sh"; [[ $2 =~ $FLEET_PROMPT_RE ]] && echo fleet || echo aj' _ "$here" "$(last_told)")" "fleet"
+timed backup.service
+check "#1247: the same again tells nothing" "$(told)" "1"
+timed $'backup.service\nmail.service' "$work/health.json"; timed $'backup.service\nmail.service' "$work/health.json"
+check "#1247: a report written elsewhere tells nothing and counts no run" "$(told) $(grep -c mail.service "$FLEET_STATE/doctor-told.json")" "1 0"
+# He types, then no pane is his: nothing is lost, and what waits goes in one message.
+state tell '{"above":["idle"],"input":"AJ typing","on_submit":"none"}'; settle
+timed $'backup.service\nmail.service'; timed $'backup.service\nmail.service'
+check "#1247: a message his pane cannot take is not counted as told" "$(told) $(jq -r '.[] | select(.about == "mail.service") | .told' "$FLEET_STATE/doctor-told.json")" "1 "
+state tell '{"above":["idle"],"clear":true,"on_submit":"none"}'; settle
+rm -f -- "$FLEET_STATE/orchestrator.pane"
+timed $'backup.service\nmail.service\nnews.service'
+printf '%s\n' "$tellp" >"$FLEET_STATE/orchestrator.pane"
+timed $'backup.service\nmail.service\nnews.service'
+check "#1247: with him back, the next run sends all that waits, once" \
+  "$(told) $(last_told | head -1) $(last_told | grep -c 'mail.service.*news.service')" "2 fleet-watch: the fleet doctor found 1 new problem: 1"
+check "#1247: the log says when he was told, and why not before" \
+  "$(jq -r 'select(.event == "fleet.doctor.told" or .event == "fleet.doctor.not_told") | "\(.event | sub("fleet.doctor."; "")) \(.result)"' "$FLEET_LOG" | paste -sd'|')" \
+  "told sent|not_told not-pasted|not_told no-orchestrator-pane|told sent"
+# More than a day is a failure, and its end is told.
+jq --argjson at "$(( $(date +%s) - 90000 ))" 'map(if .check == "failed units" then .since = $at else . end)' "$FLEET_STATE/doctor-told.json" >"$work/told.new" && mv -f -- "$work/told.new" "$FLEET_STATE/doctor-told.json"
+timed backup.service; timed backup.service
+check "#963: a unit failed for over a day is a failure, and that is told anew" \
+  "$(told) $(last_told | grep 'failed units')" "3 - failure, failed units: backup.service (for 25 h: disk full). For you: journalctl --user -n 20 -u backup.service"
+timed; timed
+check "#1247: its end is one line, once" "$(told) $(last_told)" "4 fleet-watch: fleet doctor: no longer failing: failed units"
+timed
+check "#1247: and nothing after it" "$(told)" "4"
+# Put off (#1223): quiet, still on the list, and a new subject of the same check shows.
+day=$(date -d "$(date +%F) 12:00 3 days" +%F)
+timed backup.service
+check "#1223: a warning is put off until a day, with a reason" "$(bash "$here/doctor.sh" put-off 'failed units' "$day" 'after the talk')" "failed units: put off until $day: after the talk"
+timed backup.service
+check "#1223: its line then passes and says until when and why; nothing is told" \
+  "$(told) $(jq -r '.checks[] | select(.check == "failed units") | "\(.status) \(.detail)"' "$KLEPSYDRA_DIR/fleet-health.json" | sed 's/for .*: d/for N: d/')" \
+  "4 ok put off until $day (after the talk): backup.service (for N: disk full)"
+check "#1223: the log says it is put off, not that it recovered" \
+  "$(jq -r 'select(.check == "failed units") | .event' "$FLEET_LOG" | tail -1)" "fleet.doctor.check_put_off"
+timed $'backup.service\nmail.service'; timed $'backup.service\nmail.service'
+check "#1223: another unit that fails is not covered by it" \
+  "$(told) $(jq -r '.checks[] | select(.check == "failed units") | .status' "$KLEPSYDRA_DIR/fleet-health.json")" "5 warn"
+check "#1223: ended by hand" "$(bash "$here/doctor.sh" put-off --end 'failed units' | cut -d: -f1-2 | cut -d';' -f1) $(bash "$here/doctor.sh" put-off)" "failed units: no longer put off nothing is put off"
+# The commands it names are the ones that end the trouble.
+cp "$REGISTRY" "$work/reg.tell"
+{ cat "$work/body"; printf '\n\n'; cat "$here/brief-tail.md"; } >"$FLEET_STATE/task-tell.src" 2>/dev/null
+[[ -s $work/body ]] || { printf 'Do X.\n\n'; cat "$here/brief-tail.md"; } >"$FLEET_STATE/task-tell.src"
+printf '%s\tteller\t%s\t%s\n' "$w" "$FLEET_STATE/task-tell.src" "$(sid_of w1)" >"$REGISTRY"
+printf '%s\tfin\t%s\tsent\tall done\n%s\tfin2\t%s\tsent\tdone too\n%s\tlost\t%s\tnot-pasted\tgone\n' 1000 "$tellp" 1000 "$tellp" 1000 "$tellp" >"$work/reports.both"
+grep -v lost "$work/reports.both" >"$DONE_REPORTS"
+timed
+do_of() { jq -r --arg c "$1" '[.[] | select(.check == $c and .gone == 0)][0].do' "$FLEET_STATE/doctor-told.json"; }
+check "#1247: finished panes left open name the way to the reports and each close" "$(do_of 'done reports')" "fleet inbox --all; fleet close fin; fleet close fin2"
+cp "$work/reports.both" "$DONE_REPORTS"; timed
+check "#1247: a report that never arrived names the inbox" "$(do_of 'done reports')" "fleet inbox"
+refresh=$(do_of briefs)
+check "#1247: a stale brief names its refresh, which takes the file" "$refresh" "fleet brief --refresh $(tilde "$FLEET_STATE/task-tell.src")"
+bash "$here/brief.sh" --refresh "$FLEET_STATE/task-tell.src" >/dev/null 2>&1; timed
+check "#1247: and which ends it" "$(jq -r '.checks[] | select(.check == "briefs") | .status' "$KLEPSYDRA_DIR/fleet-health.json")" "ok"
+check "#1247: who can act is one of three words at every check" "$(grep -oE ' who=[a-z]+( |$)' "$here/doctor.sh" | tr -d ' ' | sort -u | paste -sd'|')" "who=nobody|who=orchestrator|who=user"
+# A pull request with no engine label (Athena, 12-29: hestia#110) is the orchestrator's to fix, and told once.
+prs1='{"prs": [{"repo": "hestia", "slug": "ajbarea/hestia", "number": 110}]}'
+labels() { DOC_PRS=$1 FLEET_PRS=1 PATH="$work/bin-behind:$PATH" timed; }
+n=$(told); labels "$prs1"; labels "$prs1"; labels "$prs1"
+check "#1247: a pull request with no engine label is told once, with its own command" \
+  "$(grep '^SUBMIT ' "$work/tell.log" | tail -n +$((n + 1)) | sed 's/\\n/\n/g' | grep 'engine labels')" \
+  "- warning, engine labels: 1 open PRs carry no engine:<x> label: hestia#110 (label each: gh pr edit N -R OWNER/REPO --add-label engine:<x>). For you: gh pr edit 110 -R ajbarea/hestia --add-label engine:<x> (<x>: agy, copilot, opus or sonnet, the one that wrote it)"
+mv -f -- "$work/reg.tell" "$REGISTRY"
+t kill-window -t "$tellp"
+if [[ -n $orch_was ]]; then printf '%s\n' "$orch_was" >"$FLEET_STATE/orchestrator.pane"; else rm -f -- "$FLEET_STATE/orchestrator.pane"; fi
+rm -f -- "$DONE_REPORTS" "$FLEET_STATE/task-tell.src" "$FLEET_STATE/doctor-told.json" "$KLEPSYDRA_DIR/fleet-health.json" "$work/reports.both"
 
 echo "install"
 inst=$work/inst

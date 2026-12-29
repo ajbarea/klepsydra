@@ -1,0 +1,532 @@
+"""Tests for doctor_tell.py (what fleet doctor tells the orchestrator, and what is put off) and guard_behind.py.
+
+    python3 -I fleet/test_doctor_tell.py            the cases
+    python3 -I fleet/test_doctor_tell.py --mutate   each rule broken in a copy: a case must then fail
+"""
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "tests"))
+import isolate  # noqa: E402
+
+CODE = os.environ.get("TELL_CODE") or str(HERE)  # a broken copy, for --mutate
+isolate.here()  # before anything reads a default: never this machine's own folders
+sys.path.insert(1, CODE)
+import doctor_tell as tell  # noqa: E402
+import guard_behind  # noqa: E402
+
+T0 = 1_798_030_000  # 2026-12-23, about noon UTC
+DAY = 86400
+
+
+def row(check: str = "briefs", detail: str = "stale: a.src", status: str = "warn", who: str = "orchestrator", do: str = "-", about: str = "") -> str:
+    return "\t".join((status, check, who, do, about or detail, detail))
+
+
+class Case(unittest.TestCase):
+    maxDiff = None
+
+    def setUp(self):
+        self.top = Path(tempfile.mkdtemp(prefix="fleet-tell-"))
+        self.addCleanup(shutil.rmtree, self.top)
+        at = {"STATE": self.top, "SEEN": self.top / "seen.json", "PUT_OFF": self.top / "off.json", "LOCK": self.top / "lock"}
+        for patch in (mock.patch.multiple(tell, **at), mock.patch.dict(os.environ, FLEET_NOW=str(T0))):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def at(self, seconds: float) -> None:
+        os.environ["FLEET_NOW"] = str(T0 + seconds)
+
+    def run_with(self, *rows: str, lands: bool = True) -> str:
+        """One run of the timer: the message it gives, which gets there unless it does not land."""
+        said = tell.plan(list(rows))
+        if said and lands:
+            tell.sent()
+        return said
+
+    def main(self, *args: str, stdin: str = "") -> tuple[int, str, str]:
+        out, err = (io.TextIOWrapper(io.BytesIO(), encoding="utf-8") for _ in range(2))
+        with (
+            mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(stdin.encode("utf-8", "surrogateescape")))),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            code = tell.main(list(args))
+        return code, *(f.buffer.getvalue().decode() if not f.flush() else "" for f in (out, err))
+
+
+class Told(Case):
+    def test_a_new_warning_is_told_at_its_second_run_and_never_again(self):
+        self.assertEqual(self.run_with(row()), "")
+        self.assertEqual(self.run_with(row()), "fleet-watch: the fleet doctor found 1 new problem:\n- warning, briefs: stale: a.src. For you.")
+        for _ in range(3):
+            self.assertEqual(self.run_with(row()), "")
+
+    def test_one_run_only_is_not_told(self):
+        for _ in range(3):  # and does not add up
+            self.assertEqual(self.run_with(row()), "")
+            self.assertEqual(self.run_with(), "")
+            self.assertEqual(self.run_with(), "")
+
+    def test_two_runs_with_a_good_one_between_are_not_in_a_row(self):
+        self.run_with(row())
+        self.run_with()
+        self.assertEqual(self.run_with(row()), "")
+
+    def test_a_changed_number_is_not_new(self):
+        for n in (3, 4, 5):
+            said = self.run_with(row(detail=f"last pass {n} s ago", about="last pass ago"))
+        self.assertEqual(said, "")
+
+    def test_two_at_once_go_in_one_message_with_the_failure_first(self):
+        both = [row(do="fleet brief --refresh a.src"), row("agents", "sessions gone: w: fleet recover", "FAIL", do="fleet recover")]
+        self.run_with(*both)
+        self.assertEqual(
+            self.run_with(*both),
+            "fleet-watch: the fleet doctor found 2 new problems:\n"
+            "- failure, agents: sessions gone: w. For you: fleet recover\n"
+            "- warning, briefs: stale: a.src. For you: fleet brief --refresh a.src",
+        )
+
+    def test_a_new_one_beside_an_old_one_is_told_alone(self):
+        names = "\x1f".join
+        for _ in range(2):
+            self.run_with(row("done reports", "unread: a", about="a"))
+        self.assertEqual(self.run_with(row("done reports", "unread: a, b", about=names("ab"))), "")
+        self.assertEqual(self.run_with(row("done reports", "unread: a, b", about=names("ab"))).count("\n"), 1)
+        for left in ("b", "b"):
+            self.assertEqual(self.run_with(row("done reports", f"unread: {left}", about=left)), "")
+
+    def test_several_subjects_of_one_line_are_one_problem(self):
+        two = row("agents", "gone: a b", "FAIL", about="a\x1fb")
+        self.run_with(two)
+        self.assertEqual(self.run_with(two), "fleet-watch: the fleet doctor found 1 new problem:\n- failure, agents: gone: a b. For you.")
+
+    def test_a_warning_that_becomes_a_failure_is_told_again_after_two_runs(self):
+        for _ in range(2):
+            self.run_with(row(about="x"))
+        self.assertEqual(self.run_with(row(status="FAIL", about="x")), "")
+        self.assertIn("- failure, briefs", self.run_with(row(status="FAIL", about="x")))
+        self.assertEqual(self.run_with(row(status="FAIL", about="x")), "")
+        self.assertEqual(self.run_with(row(about="x")), "")  # and back is nothing new
+
+    def test_the_end_of_a_failure_is_told_once_after_two_runs(self):
+        for _ in range(2):
+            self.run_with(row("agents", "gone: a", "FAIL"))
+        self.assertEqual(self.run_with(), "")
+        self.assertEqual(self.run_with(), "fleet-watch: fleet doctor: no longer failing: agents")
+        self.assertEqual(self.run_with(), "")
+
+    def test_a_failure_that_returns_once_its_end_was_told_is_new(self):
+        bad = row("agents", "gone: a", "FAIL")
+        said = [self.run_with(*r) for r in ([bad], [bad], [], [], [bad], [bad])]
+        self.assertEqual([bool(x) for x in said], [False, True, False, True, False, True])
+
+    def test_the_end_of_a_warning_is_not_told(self):
+        for _ in range(2):
+            self.run_with(row())
+        self.assertEqual([self.run_with() for _ in range(3)], ["", "", ""])
+
+    def test_a_check_that_still_fails_for_another_reason_has_not_cleared(self):
+        for _ in range(2):
+            self.run_with(row("agents", "gone: a b", "FAIL", about="a\x1fb"))
+        self.assertEqual([self.run_with(row("agents", "gone: b", "FAIL", about="b")) for _ in range(3)], ["", "", ""])
+
+    def test_a_failure_that_blinks_is_neither_cleared_nor_new(self):
+        bad = row("phone wall", "no answer", "FAIL")
+        for _ in range(2):
+            self.run_with(bad)
+        self.assertEqual([self.run_with(*r) for r in ([], [bad], [], [bad], [bad])], [""] * 5)
+
+    def test_a_new_one_and_an_end_share_a_message(self):
+        for _ in range(2):
+            self.run_with(row("agents", "gone: a", "FAIL"))
+        self.run_with(row())
+        self.assertEqual(
+            self.run_with(row()),
+            "fleet-watch: the fleet doctor found 1 new problem:\n- warning, briefs: stale: a.src. For you.\n- no longer failing: agents",
+        )
+
+    def test_what_did_not_get_there_is_said_again_until_it_does(self):
+        self.run_with(row())
+        said = [self.run_with(row(), lands=False) for _ in range(3)]
+        self.assertEqual(len(set(said)), 1)
+        self.assertIn("briefs", said[0])
+        self.assertEqual(self.run_with(row()), said[0])
+        self.assertEqual(self.run_with(row()), "")
+
+    def test_an_end_that_did_not_get_there_is_said_again_and_dropped_when_it_fails_anew(self):
+        bad = row("agents", "gone: a", "FAIL")
+        for _ in range(2):
+            self.run_with(bad)
+        self.run_with()
+        for _ in range(3):
+            self.assertIn("no longer failing: agents", self.run_with(lands=False))
+        self.assertEqual(self.run_with(bad), "")
+        self.assertEqual(self.run_with(bad), "")
+
+    def test_one_that_ends_before_it_got_there_is_dropped(self):
+        self.run_with(row())
+        self.assertTrue(self.run_with(row(), lands=False))
+        self.assertEqual([self.run_with(), self.run_with()], ["", ""])
+
+    def test_a_first_run_after_an_install_tells_nothing_and_the_second_all_that_stands(self):
+        rows = [row(), row("voices", "off"), row("agents", "gone", "FAIL")]
+        self.assertEqual(self.run_with(*rows), "")
+        self.assertIn("found 3 new problems", self.run_with(*rows))
+
+    def test_what_passes_by_itself_is_never_told_nor_its_end(self):
+        for _ in range(3):
+            self.assertEqual(self.run_with(row("remote control %1", "off", "FAIL", who="nobody")), "")
+        self.assertEqual([self.run_with() for _ in range(3)], ["", "", ""])
+
+    def test_what_only_the_user_can_do_says_so_with_the_whole_command(self):
+        do = "AJ runs, in PowerShell: $env:X=''; wsl.exe " + "y" * 400
+        rows = row("fleet guard", "3 commits behind: " + do, who="user", do=do)
+        self.run_with(rows)
+        self.assertEqual(self.run_with(rows).split("\n")[1], "- warning, fleet guard: 3 commits behind. For AJ: " + do.removeprefix("AJ runs, "))
+
+    def test_a_long_one_is_cut_and_many_are_named(self):
+        long = row("a", "z" * 900)
+        self.run_with(long)
+        self.assertLess(len(self.run_with(long)), 450)
+        many = [row(f"check {i}", "bad", "FAIL" if i == 11 else "warn") for i in range(12)]
+        self.run_with(*many)
+        said = self.run_with(*many).split("\n")
+        self.assertEqual(len(said), 10)
+        self.assertIn("check 11", said[1])
+        self.assertEqual(said[-1], "- and 4 more, which `fleet doctor` spells out: check 7, check 8, check 9, check 10")
+
+    def test_a_code_in_a_name_does_not_reach_the_terminal(self):
+        bad = row("x\x1b[2J", "a\x1b]0;t\x07b", do="kill \x1b1")
+        self.run_with(bad)
+        self.assertTrue(all(c.isprintable() or c == "\n" for c in self.run_with(bad)))
+
+    def test_a_state_that_does_not_read_is_a_first_run(self):
+        for bad in ("", "{", "{}", "5", "[1]", '[{"check": "briefs"}]', '[{"check": "briefs", "about": "stale: a.src", "status": 1}]'):
+            tell.SEEN.write_text(bad)
+            self.assertEqual(self.run_with(row()), "", bad)
+            self.assertIn("briefs", self.run_with(row()), bad)
+
+    def test_the_commands_the_doctor_runs(self):
+        both = row() + "\n" + row("caf\udce9", "bad") + "\n"  # a byte that is no UTF-8
+        self.assertEqual(self.main("plan", stdin=both), (0, "\n", ""))
+        self.assertIn("found 2 new", self.main("plan", stdin=both)[1])
+        self.assertEqual(self.main("sent"), (0, "", ""))
+        self.assertEqual(self.main("plan", stdin=both), (0, "\n", ""))
+        self.assertEqual(self.main("plan", stdin="\n"), (0, "\n", ""))  # nothing wrong: one empty line
+        self.assertEqual(self.main("else")[0], 2)
+
+
+class PutOff(Case):
+    def setUp(self):
+        super().setUp()
+        self.run_with(row())
+
+    def test_it_is_quiet_until_its_day_and_then_told(self):
+        self.assertEqual(self.main("put-off", "Briefs", "2026-12-26", "after", "the talk"), (0, "briefs: put off until 2026-12-26: after the talk\n", ""))
+        self.assertEqual(list(tell.given())[0], "put\tbriefs\tstale: a.src\t2026-12-26\tafter the talk")
+        for _ in range(3):
+            self.assertEqual(self.run_with(row(status="put")), "")
+        self.at(3 * DAY)
+        self.assertEqual([x for x in tell.given() if x.startswith("put")], [])
+        self.assertIn("briefs", self.run_with(row()))
+        self.assertEqual(json.loads(tell.PUT_OFF.read_text()), [])
+
+    def test_one_he_was_told_of_comes_back_too(self):
+        self.assertTrue(self.run_with(row()))
+        self.main("put-off", "briefs", "2026-12-26", "later")
+        self.run_with(row(status="put"))
+        self.at(3 * DAY)
+        self.assertIn("briefs", self.run_with(row()))
+
+    def test_the_list_and_the_end(self):
+        self.assertEqual(self.main("put-off"), (0, "nothing is put off\n", ""))
+        self.main("put-off", "briefs", "2026-12-26", "later")
+        self.assertEqual(self.main("put-off"), (0, "briefs: put off until 2026-12-26: later\n", ""))
+        self.assertEqual(self.main("put-off", "--end", "other")[0], 2)
+        self.assertEqual(self.main("put-off", "--end", "BRIEFS")[0], 0)
+        self.assertEqual(self.main("put-off"), (0, "nothing is put off\n", ""))
+        self.assertEqual(self.main("put-off", "--end", "briefs")[0], 2)
+
+    def test_setting_it_again_replaces_it(self):
+        self.main("put-off", "briefs", "2026-12-26", "later")
+        self.main("put-off", "briefs", "2026-12-28", "even later")
+        self.assertEqual(self.main("put-off")[1], "briefs: put off until 2026-12-28: even later\n")
+
+    def test_what_is_refused(self):
+        for args, why in (
+            (("briefs", "2026-12-23", "x"), "not after today"),
+            (("briefs", "tomorrow", "x"), "year-month-day"),
+            (("briefs", "2026-12-26"), "usage"),
+            (("briefs", "2026-12-26", " "), "usage"),
+            (("--all", "2026-12-26", "x"), "usage"),
+            (("--end",), "usage"),
+            (("nothing", "2026-12-26", "x"), "it has: briefs"),
+        ):
+            code, out, err = self.main("put-off", *args)
+            self.assertEqual((code, out), (2, ""), args)
+            self.assertIn(why, err)
+        self.assertFalse(tell.PUT_OFF.exists())
+
+    def test_a_failure_cannot_be_put_off(self):
+        self.run_with(row("agents", "gone", "FAIL"))
+        self.assertIn("only a warning", self.main("put-off", "agents", "2026-12-26", "x")[2])
+
+    def test_one_that_is_gone_cannot_be_put_off(self):
+        self.run_with(row())  # told, so it is kept for one more run
+        self.run_with()
+        self.assertEqual(self.main("put-off", "briefs", "2026-12-26", "x")[0], 2)
+
+    def test_it_ends_with_the_trouble_but_not_at_one_good_run(self):
+        self.main("put-off", "briefs", "2026-12-26", "later")
+        for rows in ([row(status="put")], [], [row(status="put")], []):
+            self.run_with(*rows)
+            self.assertIn("later", self.main("put-off")[1])
+        self.run_with()
+        self.assertEqual(self.main("put-off")[1], "nothing is put off\n")
+
+    def test_a_new_subject_of_the_same_check_is_told(self):
+        self.main("put-off", "briefs", "2026-12-26", "later")
+        both = [row(status="put"), row(detail="stale: a.src b.src", about="b.src")]
+        self.run_with(*both)
+        self.assertIn("b.src", self.run_with(*both))
+
+    def test_since_when_each_stands(self):
+        self.at(600)
+        self.run_with(row(), row("voices", "off"))
+        self.assertEqual(list(tell.given()), [f"since\tbriefs\tstale: a.src\t{T0}\t-", f"since\tvoices\toff\t{T0 + 600}\t-"])
+
+
+OLD = '''"""The guard."""
+import os
+RULES = ("rm", "git push")
+WAYS = {"a": "say it so"}
+
+
+def way(name):
+    """Words."""
+    return WAYS[name]
+
+
+def log_refusal(kind):
+    print(kind)
+
+
+def decide(ctx, cmd):
+    """Its rule."""
+    if cmd in RULES:
+        ctx.deny("rule", way("a"), "more")
+        return "rule"
+
+
+def main(argv):
+    got = decide(None, argv[1])
+    try:
+        log_refusal(got)
+    except Exception:
+        pass
+    return got
+'''
+SHELL = "#!/bin/bash\n# why\nrecord() {\n  echo x\n}\ngo() {\n  exit 0\n}\ngo\n"
+
+
+def deciding(old: str, new: str) -> bool:
+    return guard_behind.decides("fleet_guard.py", OLD) != guard_behind.decides("fleet_guard.py", OLD.replace(old, new))
+
+
+class Behind(unittest.TestCase):
+    def test_what_changes_no_verdict(self):
+        for old, new in (
+            ('"""Its rule."""', '"""Its own rule."""'),
+            ("import os\n", "import os\n# a note\n"),
+            ('"say it so"', '"say it otherwise"'),
+            ("return WAYS[name]", 'return WAYS[name] + "."'),
+            ('way("a"), "more"', 'way("a")'),
+            ("print(kind)", "print(kind, 1)"),
+            ("log_refusal(got)", "log_refusal(got, 1)"),
+            ("def way(", "def unused():\n    return 1\n\n\ndef way("),
+        ):
+            self.assertIn(old, OLD)
+            self.assertFalse(deciding(old, new), new)
+
+    def test_what_can_change_one(self):
+        for old, new in (
+            ('"git push"', '"git"'),
+            ("if cmd in RULES", "if cmd not in RULES"),
+            ('ctx.deny("rule"', 'ctx.deny("other"'),
+            ('way("a"), "more"', 'way("a"), (cmd := "more")'),
+            ("return got", "return None"),
+            ("import os", "import os.path"),
+            ("RULES = (", "RULES = OTHER = ("),
+            ("got = decide(None", "got = decide(1"),
+        ):
+            self.assertIn(old, OLD)
+            self.assertTrue(deciding(old, new), new)
+
+    def test_the_library_counts_whole(self):
+        a, b = "def used():\n    return 1\n", "def used():\n    return 1\n\n\ndef other():\n    return 2\n"
+        self.assertNotEqual(guard_behind.decides("shellpath.py", a), guard_behind.decides("shellpath.py", b))
+
+    def test_the_entry_script(self):
+        same = lambda new: guard_behind.decides("fleet-guard.sh", SHELL) == guard_behind.decides("fleet-guard.sh", new)  # noqa: E731
+        self.assertTrue(same(SHELL.replace("# why", "# because")))
+        self.assertTrue(same(SHELL.replace("echo x", "echo y")))
+        self.assertFalse(same(SHELL.replace("exit 0", "exit 1")))
+        self.assertFalse(same(SHELL.replace("#!/bin/bash", "#!/bin/sh")))
+        with self.assertRaises(ValueError):
+            guard_behind.decides("fleet-guard.sh", SHELL + "record() {\n  exit 1\n}\n")
+
+    def test_a_history(self):
+        top = Path(tempfile.mkdtemp(prefix="fleet-behind-"))
+        self.addCleanup(shutil.rmtree, top)
+        root, lib, cache = top / "repo", top / "lib", top / "cache"
+        guard = root / "fleet" / "guard"
+        guard.mkdir(parents=True)
+
+        def git(*args: str) -> str:
+            who = {f"GIT_{x}_{y}": "t@t" for x in ("AUTHOR", "COMMITTER") for y in ("NAME", "EMAIL")}
+            return subprocess.run(["git", "-C", root, *args], check=True, capture_output=True, text=True, env=os.environ | who).stdout.strip()
+
+        def commit(what: str, **files: str) -> str:
+            for name, text in files.items():
+                (guard / {"py": "fleet_guard.py", "sh": "fleet-guard.sh", "lib": "shellpath.py", "json": "50-fleet-guard.json", "test": "test_guard.py"}[name]).write_text(text)
+            git("add", ".")
+            git("commit", "-qm", what)
+            return git("rev-parse", "HEAD")
+
+        def ask(at: str) -> tuple[int, str]:
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+                code = guard_behind.main([str(root), at, str(lib), str(lib), str(cache)])
+            return code, out.getvalue()
+
+        git("init", "-q")
+        first = commit("first", py=OLD, sh=SHELL, lib="X = 1\n", json="{}\n", test="")
+        shutil.copytree(guard, lib)
+        self.assertEqual(ask(first)[0], 1)  # nothing is behind
+        commit("tests only", test="1")
+        commit("a note", py=OLD + "# a note\n")
+        self.assertEqual(ask(first), (0, "1\t0\t\n"))
+        commit("a rule", py=OLD.replace('"git push"', '"git"') + "# a note\n")
+        commit("the settings entry", json='{"a": 1}\n')
+        short = git("rev-parse", "--short", "HEAD")
+        self.assertEqual(ask(first), (0, f"3\t2\t{short} the settings entry\n"))
+        with mock.patch.object(guard_behind, "changes_verdict", side_effect=AssertionError):
+            self.assertEqual(ask(first), (0, f"3\t2\t{short} the settings entry\n"))  # kept
+        commit("does not parse", py="def (")
+        self.assertTrue(ask(first)[1].startswith("4\t3\t"))
+        self.assertEqual(ask("0" * 40), (1, ""))
+        (lib / "shellpath.py").write_text("X = 2\n")  # not the file of that commit
+        self.assertEqual(ask(first), (1, ""))
+
+
+B = "guard_behind.py"
+BROKEN = [
+    ("one run is enough", "RUNS = 2", "RUNS = 1"),
+    ("three are needed", "RUNS = 2", "RUNS = 3"),
+    ("told each run", '(not e["told"] and e["runs"] >= RUNS)', '(e["runs"] >= RUNS)'),
+    ("a good run between", "        if not e[\"told\"]:\n            continue", "        if not e[\"told\"]:\n            kept.append(e)\n            continue"),
+    ("a failure at one run", '(e["told"] == "warn" and e["fails"] >= RUNS)', '(e["told"] == "warn" and e["fails"])'),
+    ("a warning that fails is not told", ' or (e["told"] == "warn" and e["fails"] >= RUNS)', ""),
+    ("the count of failures goes on", '"fails": e["fails"] + 1 if f["status"] == "FAIL" else 0', '"fails": e["fails"] + 1'),
+    ("told what passes by itself", 'elif e["who"] != "nobody" and (', "elif ("),
+    ("the end of a warning", 'if e["told"] != "FAIL" or e["check"] in failing:', 'if e["check"] in failing:'),
+    ("the end of one of two", ' or e["check"] in failing:', ":"),
+    ("no end", 'over.append(e["check"])', "pass"),
+    ("an end at one run", '        if e["gone"] >= RUNS:', '        if e["gone"]:'),
+    ("the end is kept", '        if e["sending"] == "over":\n            continue\n', ""),
+    ("one that is back is still gone", '{"gone": 0, "sending": "", "runs"', '{"sending": "", "runs"'),
+    ("sent before it got there", '            e["sending"] = e["status"]\n', '            e["sending"] = e["told"] = e["status"]\n'),
+    ("an old message is said again", '"sending": "", "runs": e["runs"] + 1', '"runs": e["runs"] + 1'),
+    ("a put-off one is told", 'if e["status"] == "put":', "if False:"),
+    ("one put off is not new on its day", '            e["told"] = ""  # told anew', "            pass  # told anew"),
+    ("the failure first", 'key=lambda e: e["status"] != "FAIL"', 'key=lambda e: e["status"] == "FAIL"'),
+    ("one line for two subjects", 'lines.setdefault((e["check"], e["detail"]), e)', 'lines.setdefault((e["check"], e["about"]), e)'),
+    ("a command said twice", "        what = what.removesuffix(do)\n", "        pass\n"),
+    ("a long one", "    if len(what) > WIDTH:", "    if False:"),
+    ("the rest is not named", "if rest := told[MOST:]:", "if rest := []:"),
+    ("who can act", "'AJ' if e['who'] == 'user' else 'you'", "'you'"),
+    ("AJ said twice", ".removeprefix('AJ runs, ')", ""),
+    ("no command", '"" if do == "-" else do', "do"),
+    ("words told apart by their spaces", '(c if c.isprintable() else " " for c in text).split())', '(c if c.isprintable() else " " for c in text).split(" "))'),
+    ("a code in a detail", 'one_line(e["detail"]), one_line(e["do"])', 'e["detail"], e["do"]'),
+    ("a code in a check", "{one_line(e['check'])}", "{e['check']}"),
+    ("a state of another shape", "all(isinstance(r.get(k), t) for k, t in needs.items())", "True"),
+    ("a state that is no list", " if isinstance(rows, list) else []", ""),
+    ("a state cut short", "except (OSError, ValueError):\n        return []", "except OSError:\n        return []"),
+    ("a byte that is no text", 'errors="replace"', 'errors="strict"'),
+    ("a put-off with no end", '            if p["until"] > today() and p["gone"] < RUNS:', '            if p["gone"] < RUNS:'),
+    ("a put-off past its trouble", '            if p["until"] > today() and p["gone"] < RUNS:', '            if p["until"] > today():'),
+    ("a put-off ended by one good run", 'p["gone"] < RUNS', 'p["gone"] < 1'),
+    ("given past its day", '    for p in put_offs():\n        if p["until"] > today():', "    for p in put_offs():\n        if True:"),
+    ("today is a day off", "    if day <= today():", "    if day < today():"),
+    ("a failure put off", 'if any(e["status"] == "FAIL" for e in mine):', "if False:"),
+    ("one that is gone put off", 'here = [e for e in problems() if not e["gone"]]', "here = problems()"),
+    ("a second put-off beside the first", '*(p for p in rows if p["check"] != check), ', "*rows, "),
+    ("the case of a name", 'if e["check"].lower() == args[0].lower()', 'if e["check"] == args[0]'),
+    ("an end that ends nothing", "if len(left) == len(rows):", "if False:"),
+    ("since the last run", '{"since": at, "runs": 0', '{"since": 0, "runs": 0'),
+    ("words count", 'and node.func.attr == "deny"', "and False", B),
+    ("a name set in the words", "not any(isinstance(x, ast.NamedExpr) for a in said for x in ast.walk(a))", "True", B),
+    ("the kind does not count", "node.args[:1], []", "[], []", B),
+    ("a docstring counts", "        if isinstance(call, ast.Constant):", "        if False:", B),
+    ("the log line counts", "and call.func.id == LOGS", "and False", B),
+    ("what nothing uses counts", 'whole=name != "fleet_guard.py"', "whole=True", B),
+    ("the library by its use", 'whole=name != "fleet_guard.py"', "whole=False", B),
+    ("what is always run does not count", '*(ast.dump(n) for n in always), ', "", B),
+    ("only what main names itself", "        while todo:", "        if todo:", B),
+    ("record() counts", 'text, found = re.subn(r"(?ms)^record\\(\\) \\{.*?^\\}\\n", "", text)', "found = 0", B),
+    ("two record()s", "    if found > 1:", "    if False:", B),
+    ("a shell comment counts", 'not x.lstrip().startswith("#") or', "True or", B),
+    ("the shell it runs in", ' or x.startswith("#!")', "", B),
+    ("an unreadable one is harmless", "        except (SyntaxError, ValueError, RecursionError):\n            return True", "        except (SyntaxError, ValueError, RecursionError):\n            return False", B),
+    ("files of another commit", "!= file_at(root, commit, name):", "is None:", B),
+    ("nothing is behind", "    if not commits:", "    if False:", B),
+    ("asked anew", "        if was == key and", "        if False and", B),
+    ("the answer to another question", "        if was == key and", "        if", B),
+]  # fmt: skip
+
+
+def broken(top: str, i: int, name: str, old: str, new: str) -> subprocess.CompletedProcess[str]:
+    at = Path(top, str(i))
+    at.mkdir()
+    for f in ("doctor_tell.py", B):
+        shutil.copy(HERE / f, at)
+    text = (HERE / name).read_text()
+    (at / name).write_text(text.replace(old, new) if old else text)
+    cmd = [sys.executable, "-I", __file__, "-f"]
+    return subprocess.run(cmd, env=os.environ | {"TELL_CODE": str(at)}, capture_output=True, text=True, timeout=120)
+
+
+def mutate() -> int:
+    """How many of BROKEN no case sees; the unbroken copy must pass them first."""
+    rows, bad = [(what, old, new, *(name or ["doctor_tell.py"])) for what, old, new, *name in BROKEN], 0
+    for what, old, _, name in rows:
+        if (n := (HERE / name).read_text().count(old)) != 1:
+            sys.exit(f"{what}: {n} times in {name}: {old}")
+    with tempfile.TemporaryDirectory(prefix="fleet-tell-") as top, ThreadPoolExecutor(4) as pool:
+        if (run := broken(top, 0, "doctor_tell.py", "", "")).returncode:
+            sys.exit(f"the unbroken files fail their own tests:\n{run.stderr[-1500:]}")
+        runs = [pool.submit(broken, top, i, name, old, new) for i, (_, old, new, name) in enumerate(rows, 1)]
+        for (what, *_), one in zip(rows, runs, strict=True):
+            caught = one.result().returncode
+            print(f"{'caught  ' if caught else 'SURVIVED'}  {what}", flush=True)
+            bad += not caught
+    print(f"{len(BROKEN) - bad} of {len(BROKEN)} caught")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(mutate()) if "--mutate" in sys.argv else unittest.main()
