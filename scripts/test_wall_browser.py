@@ -1951,7 +1951,7 @@ VIEW = """() => {
   const shown = (el) => el.checkVisibility() && box(el).width > 0;
   const text = (q) => { const el = v.querySelector(q); return el && shown(el) ? el.textContent : null; };
   const pane = v.querySelector('.view-text');
-  const parts = [...v.querySelectorAll('.view-text *, .view-acts button, .view-acts a')].filter(shown);
+  const parts = [...v.querySelectorAll('.view-text *, .view-acts button, .view-acts a')].filter((el) => shown(el) && !el.closest('.visually-hidden'));
   const art = [...v.querySelectorAll('.full')].find((el) => shown(el));
   return { open: v.open, name: text('#portrait-name'), state: text('.view-state .words'), task: text('.view-task'), ask: text('.view-ask'),
     message: text('.view-message'), prompt: text('.view-prompt'), facts: [...v.querySelectorAll('.view-facts dt')].map((d) => d.textContent),
