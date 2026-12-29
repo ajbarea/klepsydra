@@ -87,9 +87,10 @@ impl Scanner {
     /// wall's Clear marked (`clear::MARK`). Anything else there (temp files
     /// mid-write, the hook's lock, stray files) is not a session and is passed
     /// over without a word. A missing directory is an empty fleet; one that
-    /// cannot be listed is `unread`, with a problem saying why. The type is checked from the directory entry before
-    /// opening, so a FIFO named like a session file is never opened (an open
-    /// would block); symlinks are not followed.
+    /// cannot be listed is `unread`, with a problem saying why. The type is
+    /// checked from the directory entry before opening, so a FIFO named like a
+    /// session file is never opened (an open would block); symlinks are not
+    /// followed.
     pub fn scan(&mut self, fleet: &Path) -> Listing {
         let mut out = Listing::default();
         let dir = match list(fleet) {
@@ -380,7 +381,9 @@ pub(crate) mod tests {
             s.scan(&dir.0).entries[0].file.state,
             crate::session::State::Ended
         );
-        // With no pass between: a new file id and change time.
+        // With no pass between: a new change time, and a new file id unless the
+        // file system gives the old one again (ext4 may), so past a clock tick.
+        std::thread::sleep(std::time::Duration::from_millis(30));
         std::fs::remove_file(dir.0.join(&name)).unwrap();
         dir.write(&name, &session(A, "error"));
         age(&dir, &name, 1_700_000_000);

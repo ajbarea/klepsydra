@@ -440,8 +440,7 @@ impl<T: Clone> Pass<'_, T> {
     /// through. That value is kept only when both stamps agree (the entry
     /// listed is the file read) and the file had been still for `RACY` at
     /// `now` by both its times. An error is returned and never kept, so the
-    /// next pass reads
-    /// again.
+    /// next pass reads again.
     pub fn get<E>(
         &mut self,
         path: &Path,

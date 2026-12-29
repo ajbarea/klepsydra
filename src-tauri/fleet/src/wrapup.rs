@@ -216,9 +216,10 @@ fn answer(klepsydra_dir: &Path, request: &Request, id: &str) -> Option<Answer> {
 }
 
 /// The answer `f`, written at `modified`, gives to `request`; an answer to an
-/// older request is none. Its times are put on this machine's clock as a session file's are: the
-/// script stamps them by the session's clock, which a Linux guest lets drift,
-/// and the last of them (`settled`, else `at`) is the stamp of the last write.
+/// older request is none. Its times are put on this machine's clock as a session
+/// file's are: the script stamps them by the session's clock, which a Linux guest
+/// lets drift, and the last of them (`settled`, else `at`) is the stamp of the last
+/// write.
 fn answer_of(f: File, modified: i64, request: &Request) -> Option<Answer> {
     if f.request != request.id {
         return None;
@@ -583,8 +584,12 @@ mod tests {
         d
     }
 
+    /// As the hook writes: a finished file renamed into place. Two texts of one length
+    /// written in place within one clock tick would leave the stamp as it was.
     fn put(d: &Scratch, name: &str, text: &str) {
-        d.write(&format!("{DIR}/{name}"), text);
+        d.write(&format!("{DIR}/{name}.tmp"), text);
+        let dir = d.0.join(DIR);
+        std::fs::rename(dir.join(format!("{name}.tmp")), dir.join(name)).unwrap();
     }
 
     /// Set `name`'s modified time to `secs`, the reader's clock for it.
