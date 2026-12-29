@@ -1321,7 +1321,7 @@ _dr_rewrite() { # stdin: AWK program
   prog=$(cat)
   tmp=$(mktemp "$DONE_REPORTS.XXXXXX") || return 1
   if awk -F'\t' -v OFS='\t' "$prog" "$DONE_REPORTS" >"$tmp"; then
-    chmod --reference="$DONE_REPORTS" "$tmp" 2>/dev/null || chmod 0600 "$tmp" 2>/dev/null || true
+    chmod 0600 "$tmp" 2>/dev/null || true
     if mv -f -- "$tmp" "$DONE_REPORTS"; then
       return 0
     fi
@@ -1654,29 +1654,40 @@ pane_dead_why() { # PANE
 
 # Whether the session live in PANE is one finished.tsv names (`fleet done`,
 # or a finish the doctor or recover recorded; the registry's columns, pane
-# first, session fourth). The resume service asks it of panes with no row.
-# Sets FINISHED_SID and FINISHED_NAME on match.
+# first, session fourth). Matched by the live session id, even when the session
+# was resumed in another pane. Returns 2 when finished.tsv exists but cannot be
+# read. Sets FINISHED_SID and FINISHED_NAME on match.
 finished_here() { # PANE
   local fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} sid name
   # shellcheck disable=SC2034 # read by send.sh
   FINISHED_SID="" FINISHED_NAME=""
-  # The pane alone first: reading every session file costs far more.
-  awk -F'\t' -v p="$1" '$1 == p { f = 1 } END { exit !f }' "$fin" 2>/dev/null || return 1
+  [[ -e $fin ]] || return 1
+  [[ -r $fin && ! -d $fin ]] || return 2
+  [[ -s $fin ]] || return 1
   sid=$(live_session "$1") || return 1
-  name=$(awk -F'\t' -v p="$1" -v s="$sid" '$1 == p && $4 == s { n = $2; f = 1 } END { if (!f) exit 1; printf "%s", n }' "$fin" 2>/dev/null) || return 1
+  name=$(S=$sid awk -F'\t' 'BEGIN { s = ENVIRON["S"] } $4 == s { n = $2; f = 1 } END { if (!f) exit 1; printf "%s", n }' "$fin" 2>/dev/null) || return 1
   # shellcheck disable=SC2034 # read by send.sh
   FINISHED_SID=$sid FINISHED_NAME=$name
 }
 
 # If PANE is in finished.tsv but finished_here failed (no single live session
 # matching finished.tsv), prints why and returns 0; otherwise returns 1.
+# Returns 1 when panes.tsv has a row for this pane with its live session.
 finished_miss_why() { # PANE
   local fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} f pane ended found=() fin_sids
   [[ -e $fin ]] || return 1
-  fin_sids=$(awk -F'\t' -v p="$1" '$1 == p { s = (s ? s ", " : "") $4 } END { if (s == "") exit 1; printf "%s", s }' "$fin" 2>/dev/null) || return 1
+  if [[ ! -r $fin || -d $fin ]]; then
+    printf 'finished.tsv (%s) cannot be read' "$fin"
+    return 0
+  fi
+  fin_sids=$(P=$1 awk -F'\t' 'BEGIN { p = ENVIRON["P"] } $1 == p { s = (s ? s ", " : "") $4 } END { if (s == "") exit 1; printf "%s", s }' "$fin" 2>/dev/null) || return 1
   while IFS=$'\t' read -r f pane _ ended _; do
     [[ $pane == "$1" && $ended == 0 ]] && found+=("${f%.json}")
   done < <(fleet_sessions_tsv)
+  if (( ${#found[@]} == 1 )) && [[ -e $REGISTRY && -r $REGISTRY ]] &&
+    P=$1 S=${found[0]} awk -F'\t' 'BEGIN { p = ENVIRON["P"]; s = ENVIRON["S"] } $1 == p && $4 == s { f = 1 } END { exit !f }' "$REGISTRY" 2>/dev/null; then
+    return 1
+  fi
   if (( ${#found[@]} == 0 )); then
     printf 'no live session file names %s' "$1"
   elif (( ${#found[@]} > 1 )); then
@@ -3271,9 +3282,9 @@ record_finished() { # ROW
 set_pane_of() { # FROM SID TO
   local tmp
   [[ -e $REGISTRY && -n $2 ]] || return 1
-  awk -F'\t' -v p="$1" -v s="$2" '$1 == p && $4 == s { f = 1 } END { exit !f }' "$REGISTRY" || return 1
+  P=$1 S=$2 awk -F'\t' 'BEGIN { p = ENVIRON["P"]; s = ENVIRON["S"] } $1 == p && $4 == s { f = 1 } END { exit !f }' "$REGISTRY" || return 1
   tmp=$(mktemp "$REGISTRY.XXXXXX") || return 1
-  if ! awk -F'\t' -v OFS='\t' -v p="$1" -v s="$2" -v to="$3" '!done && $1 == p && $4 == s { $1 = to; done = 1 } { print }' "$REGISTRY" >"$tmp"; then
+  if ! P=$1 S=$2 TO=$3 awk -F'\t' 'BEGIN { OFS = "\t"; p = ENVIRON["P"]; s = ENVIRON["S"]; to = ENVIRON["TO"] } !done && $1 == p && $4 == s { $1 = to; done = 1 } { print }' "$REGISTRY" >"$tmp"; then
     rm -f -- "${tmp:?}"
     return 1
   fi
@@ -3299,10 +3310,10 @@ restore_pane() { # SID PANE
 forget_finished() { # SID
   local fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} n tmp
   [[ -n $1 && -e $fin ]] || { echo 0; return 0; }
-  n=$(awk -F'\t' -v s="$1" '$4 == s { n++ } END { print n + 0 }' "$fin")
+  n=$(S=$1 awk -F'\t' 'BEGIN { s = ENVIRON["S"] } $4 == s { n++ } END { print n + 0 }' "$fin")
   (( n )) || { echo 0; return 0; }
   tmp=$(mktemp "$fin.XXXXXX") || return 1
-  if ! awk -F'\t' -v s="$1" '$4 != s' "$fin" >"$tmp"; then
+  if ! S=$1 awk -F'\t' 'BEGIN { s = ENVIRON["S"] } $4 != s' "$fin" >"$tmp"; then
     rm -f -- "${tmp:?}"
     return 1
   fi
@@ -3317,27 +3328,45 @@ forget_finished() { # SID
 # Pane of a panes.tsv row for another session carrying the same worker name.
 retask_conflict_pane() { # NAME SID
   [[ -n $1 && -e $REGISTRY ]] || return 1
-  awk -F'\t' -v n="$1" -v s="$2" '$2 "" == n "" && $4 != s { p = ($1 != "" ? $1 : "-"); f = 1; exit } END { if (!f) exit 1; printf "%s", p }' "$REGISTRY" 2>/dev/null
+  RN=$1 RS=$2 awk -F'\t' 'BEGIN { n = ENVIRON["RN"]; s = ENVIRON["RS"] }
+    $2 "" == n "" && $4 != s { p = ($1 != "" ? $1 : "-"); f = 1; exit }
+    END { if (!f) exit 1; printf "%s", p }' "$REGISTRY" 2>/dev/null
 }
 
-# Put a finished pane's row back in panes.tsv, drop its finish in finished.tsv
-# and drop its open done reports (by name and pane) in done-reports.tsv. Must
-# run under with_registry. Never loses the row from both files and never leaves
-# it in both on failure. Prints the conflicting pane and returns 2 when another
-# session already holds NAME in panes.tsv.
+# Remove leftover retask backup files under the registry lock.
+retask_clean_backups() {
+  local fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} _bak
+  for _bak in "$REGISTRY.retask-bak."* "$fin.retask-bak."* "$DONE_REPORTS.retask-bak."*; do
+    [[ -e $_bak ]] && rm -f -- "$_bak"
+  done
+  return 0
+}
+
+# Put a finished session's row back in panes.tsv (with PANE as its pane),
+# drop its open done reports (by name and finished pane) in done-reports.tsv
+# before dropping its finish in finished.tsv. Must run under with_registry.
+# Never loses the row from both files and never leaves it in both on failure.
+# Prints the conflicting pane and returns 2 when another session already holds
+# NAME in panes.tsv.
 retask_finished() { # PANE SID
   local p=$1 sid=$2 fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
-  local row name cur_p="" reg_existed=0 reg_tmp="" reg_bak="" fin_bak="" conflict=""
+  local meta="" old_p="" name="" row="" cur_p="" drop_pane=""
+  local reg_existed=0 dr_existed=0 reg_tmp="" reg_bak="" fin_bak="" dr_bak="" conflict=""
+  retask_clean_backups
   [[ -e $fin ]] || return 0
-  row=$(awk -F'\t' -v p="$p" -v s="$sid" '
-    $1 == p && $4 == s {
+  [[ -r $fin && ! -d $fin ]] || return 1
+  meta=$(RP=$p RS=$sid awk -F'\t' 'BEGIN { OFS = "\t"; p = ENVIRON["RP"]; s = ENVIRON["RS"] }
+    $4 == s {
+      op = $1
+      $1 = p
       r = $0
       if (NF >= 5 && $NF ~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}T/) sub(/\t[^\t]*$/, "", r)
+      n = $2
       f = 1
     }
-    END { if (f) print r }' "$fin" 2>/dev/null) || return 1
-  [[ -n $row ]] || return 0
-  name=$(awk -F'\t' '{ print $2; exit }' <<<"$row")
+    END { if (f) { print op; print n; print r } }' "$fin" 2>/dev/null) || return 1
+  [[ -n $meta ]] || return 0
+  { IFS= read -r old_p; IFS= read -r name; IFS= read -r row; } <<<"$meta"
   if [[ -e $REGISTRY ]]; then
     reg_existed=1
     if [[ -n $name ]] && conflict=$(retask_conflict_pane "$name" "$sid"); then
@@ -3345,22 +3374,31 @@ retask_finished() { # PANE SID
       return 2
     fi
     : >>"$REGISTRY" 2>/dev/null || return 1
-    cur_p=$(awk -F'\t' -v s="$sid" '$4 == s { print $1; exit }' "$REGISTRY" 2>/dev/null)
+    cur_p=$(RS=$sid awk -F'\t' 'BEGIN { s = ENVIRON["RS"] } $4 == s { print $1; exit }' "$REGISTRY" 2>/dev/null)
   fi
   : >>"$fin" 2>/dev/null || return 1
   if [[ -n $name && -e $DONE_REPORTS ]] && ! : >>"$DONE_REPORTS" 2>/dev/null; then
     return 1
   fi
-  # Back up panes.tsv and finished.tsv first so any failure rolls back cleanly.
-  fin_bak=$(mktemp "$fin.XXXXXX") || return 1
+  # Back up finished.tsv, panes.tsv and done-reports.tsv first so any failure rolls back cleanly.
+  fin_bak=$(mktemp "$fin.retask-bak.XXXXXX") || return 1
   if ! cp -p -- "$fin" "$fin_bak"; then
     rm -f -- "${fin_bak:?}"
     return 1
   fi
   if (( reg_existed )); then
-    reg_bak=$(mktemp "$REGISTRY.XXXXXX") || { rm -f -- "${fin_bak:?}"; return 1; }
+    reg_bak=$(mktemp "$REGISTRY.retask-bak.XXXXXX") || { rm -f -- "${fin_bak:?}"; return 1; }
     if ! cp -p -- "$REGISTRY" "$reg_bak"; then
       rm -f -- "${fin_bak:?}" "${reg_bak:?}"
+      return 1
+    fi
+  fi
+  if [[ -n $name && -e $DONE_REPORTS ]]; then
+    dr_existed=1
+    dr_bak=$(mktemp "$DONE_REPORTS.retask-bak.XXXXXX") || { rm -f -- "${fin_bak:?}"; [[ -n $reg_bak ]] && rm -f -- "${reg_bak:?}"; return 1; }
+    if ! cp -p -- "$DONE_REPORTS" "$dr_bak"; then
+      rm -f -- "${fin_bak:?}" "${dr_bak:?}"
+      [[ -n $reg_bak ]] && rm -f -- "${reg_bak:?}"
       return 1
     fi
   fi
@@ -3369,36 +3407,44 @@ retask_finished() { # PANE SID
       if ! set_pane_of "$cur_p" "$sid" "$p"; then
         rm -f -- "${fin_bak:?}"
         [[ -n $reg_bak ]] && rm -f -- "${reg_bak:?}"
+        [[ -n $dr_bak ]] && rm -f -- "${dr_bak:?}"
         return 1
       fi
     fi
   else
-    reg_tmp=$(mktemp "$REGISTRY.XXXXXX") || { rm -f -- "${fin_bak:?}"; [[ -n $reg_bak ]] && rm -f -- "${reg_bak:?}"; return 1; }
+    reg_tmp=$(mktemp "$REGISTRY.XXXXXX") || { rm -f -- "${fin_bak:?}"; [[ -n $reg_bak ]] && rm -f -- "${reg_bak:?}"; [[ -n $dr_bak ]] && rm -f -- "${dr_bak:?}"; return 1; }
     if { (( ! reg_existed )) || awk '1' "$REGISTRY"; } >"$reg_tmp" && printf '%s\n' "$row" >>"$reg_tmp"; then
       (( reg_existed )) && chmod --reference="$REGISTRY" "$reg_tmp" 2>/dev/null || true
       if ! mv -f -- "$reg_tmp" "$REGISTRY"; then
         rm -f -- "${reg_tmp:?}" "${fin_bak:?}"
         [[ -n $reg_bak ]] && rm -f -- "${reg_bak:?}"
+        [[ -n $dr_bak ]] && rm -f -- "${dr_bak:?}"
         return 1
       fi
     else
       rm -f -- "${reg_tmp:?}" "${fin_bak:?}"
       [[ -n $reg_bak ]] && rm -f -- "${reg_bak:?}"
+      [[ -n $dr_bak ]] && rm -f -- "${dr_bak:?}"
       return 1
     fi
   fi
-  if ! forget_finished "$sid" >/dev/null; then
+  drop_pane=$old_p
+  [[ $drop_pane =~ ^%[0-9]+$ ]] || drop_pane=$p
+  if [[ -n $name ]] && ! dr_drop "$name" "$drop_pane"; then
     if (( reg_existed )); then mv -f -- "$reg_bak" "$REGISTRY" 2>/dev/null || :; else rm -f -- "$REGISTRY" 2>/dev/null || :; fi
-    mv -f -- "$fin_bak" "$fin" 2>/dev/null || rm -f -- "${fin_bak:?}"
+    if (( dr_existed )); then mv -f -- "$dr_bak" "$DONE_REPORTS" 2>/dev/null || rm -f -- "${dr_bak:?}"; fi
+    rm -f -- "${fin_bak:?}"
     return 1
   fi
-  if [[ -n $name ]] && ! dr_drop "$name" "$p"; then
+  if ! forget_finished "$sid" >/dev/null; then
     if (( reg_existed )); then mv -f -- "$reg_bak" "$REGISTRY" 2>/dev/null || :; else rm -f -- "$REGISTRY" 2>/dev/null || :; fi
+    if (( dr_existed )); then mv -f -- "$dr_bak" "$DONE_REPORTS" 2>/dev/null || rm -f -- "${dr_bak:?}"; fi
     mv -f -- "$fin_bak" "$fin" 2>/dev/null || rm -f -- "${fin_bak:?}"
     return 1
   fi
   rm -f -- "${fin_bak:?}"
   [[ -n $reg_bak ]] && rm -f -- "${reg_bak:?}"
+  [[ -n $dr_bak ]] && rm -f -- "${dr_bak:?}"
   flog INFO "finished agent retasked: row restored to panes.tsv" event=fleet.send.retasked pane="$p" name="$name" session="$sid"
   return 0
 }

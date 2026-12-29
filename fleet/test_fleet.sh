@@ -9338,9 +9338,9 @@ printf '1700000000\tdummyrep\t%%998\tsent\tdummy\n' >>"$DONE_REPORTS"
 chmod 640 "$REGISTRY"; chmod 640 "$FLEET_STATE/finished.tsv"; chmod 640 "$DONE_REPORTS"
 : >"$work/rt1.log"
 out=$(bash "$here/fleet" send --task "$w_rt" "second task for rt1" 2>"$rt/task1.err"); rc=$?
-check "#1206 point 1 (r2 #6): fleet send --task sends text, restores row, drops finish & report, keeps modes, leaves no backups" \
+check "#1206 point 1 (r2 #6): fleet send --task sends text, restores row, drops finish & report, keeps panes/finished modes and 0600 done-reports, leaves no backups" \
   "$rc|$out|$(grep -cE '^(note|error): ' "$rt/task1.err")|$(grep -c '^SUBMIT second task for rt1$' "$work/rt1.log")|$(awk -F'\t' '$2 == "rt1"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$FLEET_STATE/finished.tsv" | wc -l)|$(awk -F'\t' '$2 == "rt1"' "$DONE_REPORTS" | wc -l)|$(stat -c %a "$REGISTRY")|$(stat -c %a "$FLEET_STATE/finished.tsv")|$(stat -c %a "$DONE_REPORTS")|$(find "$FLEET_STATE" -maxdepth 1 \( -name 'panes.tsv.*' -o -name 'finished.tsv.*' -o -name 'done-reports.tsv.*' \) | wc -l)" \
-  "0|sent|0|1|1|0|0|640|640|640|0"
+  "0|sent|0|1|1|0|0|640|640|600|0"
 check "#1206 point 1: restored row keeps original pane, name, brief, session, cwd, config" \
   "$(awk -F'\t' '$2 == "rt1" { print NF, $1, $2, $4, $6 }' "$REGISTRY")" \
   "6 $w_rt rt1 $RT_SID1 $work/cfg-a"
@@ -9456,12 +9456,135 @@ check "#1206 (r2 #1): retask drops done-reports by name AND pane, keeping other 
   "$rc|$out|$(awk -F'\t' '$2 == "rtd"' "$REGISTRY" | wc -l)|$(awk -F'\t' -v p="$w_dup1" '$2 == "rtd" && $3 == p' "$DONE_REPORTS" | wc -l)|$(awk -F'\t' -v p="$w_dup2" '$2 == "rtd" && $3 == p' "$DONE_REPORTS" | wc -l)" \
   "0|sent|1|0|1"
 
+# r3 #3: --task PANE with no text on a non-finished worker prints not-finished and exits 0.
+out=$(bash "$here/fleet" send --task "$w_dup1" 2>"$rt/notfin_bare.err"); rc=$?
+check "#1206 (r3 #3): --task PANE alone on non-finished worker prints not-finished and exits 0" \
+  "$rc|$out|$(grep -cE '^(note|error): ' "$rt/notfin_bare.err")" \
+  "0|not-finished|0"
+
+# r3 #1: active registered worker in pane id that also has an older finished.tsv row -> not treated as finished.
+RT_REUSE_OLD=12060000-0000-4000-8000-000000000011
+RT_REUSE_NEW=12060000-0000-4000-8000-000000000012
+w_reuse=$(pane rtreuse '{"above":["idle"],"on_submit":"none"}'); settle
+rt_sfile "$RT_REUSE_NEW" "$w_reuse" agy working 4242 777
+printf '%s\trtreuse_old\t%s\t%s\t/w\t%s\t2026-12-28T00:00:00Z\n' "$w_reuse" "$work/brief.src" "$RT_REUSE_OLD" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
+printf '%s\trtreuse\t%s\t%s\t/w\t%s\n' "$w_reuse" "$work/brief.src" "$RT_REUSE_NEW" "$work/cfg-a" >>"$REGISTRY"
+out=$(bash "$here/fleet" send --task "$w_reuse" "go" 2>"$rt/reuse_go.err"); rc=$?
+out_bare=$(bash "$here/fleet" send --task "$w_reuse" 2>"$rt/reuse_bare.err"); rc_bare=$?
+check "#1206 (r3 #1): running registered worker in reused pane id is not treated as finished" \
+  "$rc|$out|$(grep -cE '^(note|error): ' "$rt/reuse_go.err")|$rc_bare|$out_bare|$(grep -cE '^(note|error): ' "$rt/reuse_bare.err")" \
+  "0|sent|0|0|not-finished|0"
+
+# r3 #2: worker finished in %77, session resumed by hand in current pane -> match by live session, conflict first, restore current pane; mode 000 finished.tsv prints 1 stderr line.
+RT_MOVSID=12060000-0000-4000-8000-000000000013
+RT_MOV_OTHER=12060000-0000-4000-8000-000000000014
+w_mov=$(pane rtmov '{"above":["idle"],"on_submit":"none"}'); settle
+rt_sfile "$RT_MOVSID" "$w_mov" agy "done" 4242 777
+printf '%s\trtmov\t%s\t%s\t/w\t%s\t2026-12-29T00:00:00Z\n' "%77" "$work/brief.src" "$RT_MOVSID" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
+printf '1700000010\trtmov\t%%77\tnot-pasted\tmov old report\n' >>"$DONE_REPORTS"
+printf '%s\trtmov\t%s\t%s\t/w\t%s\n' "$w_dup2" "$work/brief.src" "$RT_MOV_OTHER" "$work/cfg-a" >>"$REGISTRY"
+: >"$work/rtmov.log"
+out=$(bash "$here/fleet" send --task "$w_mov" "mov conflict" 2>"$rt/mov_conf.err"); rc=$?
+check "#1206 (r3 #2): resumed finished session checks name conflict before typing even from another pane" \
+  "$rc|${#out}|$(grep -cF "$w_dup2" "$rt/mov_conf.err")|$(grep -c 'mov conflict' "$work/rtmov.log")" \
+  "1|0|1|0"
+sed -i "/^$w_dup2\t/d" "$REGISTRY"
+out=$(bash "$here/fleet" send --task "$w_mov" "mov task" 2>"$rt/mov_ok.err"); rc=$?
+check "#1206 (r3 #2): finished session resumed in another pane restores row with current pane and drops finish and old report" \
+  "$rc|$out|$(grep -cE '^(note|error): ' "$rt/mov_ok.err")|$(awk -F'\t' '$2 == "rtmov" { c++; p = $1 } END { print c + 0, p }' "$REGISTRY")|$(awk -F'\t' '$2 == "rtmov"' "$FLEET_STATE/finished.tsv" | wc -l)|$(awk -F'\t' '$2 == "rtmov"' "$DONE_REPORTS" | wc -l)" \
+  "0|sent|0|1 $w_mov|0|0"
+chmod 000 "$FLEET_STATE/finished.tsv"
+out_u0=$(bash "$here/fleet" send --task "$w_mov" 2>"$rt/u0.err"); rc_u0=$?
+out_u1=$(bash "$here/fleet" send --task "$w_mov" "blocked" 2>"$rt/u1.err"); rc_u1=$?
+out_u2=$(bash "$here/fleet" send "$w_mov" "plain" 2>"$rt/u2.err"); rc_u2=$?
+chmod 644 "$FLEET_STATE/finished.tsv"
+check "#1206 (r3 #2): unreadable finished.tsv (mode 000) prints 1 line on stderr, never silence" \
+  "$rc_u0|${#out_u0}|$(wc -l <"$rt/u0.err")|$(grep -c 'cannot be read' "$rt/u0.err")|$rc_u1|${#out_u1}|$(wc -l <"$rt/u1.err")|$(grep -c 'cannot be read' "$rt/u1.err")|$rc_u2|$out_u2|$(grep -c '^note: ' "$rt/u2.err")|$(grep -c 'cannot be read' "$rt/u2.err")" \
+  "1|0|1|1|1|0|1|1|0|sent|1|1"
+
+# r3 #5: backslash in worker name (e.g. w\1) still triggers name-conflict check and restores cleanly.
+RT_BS1=12060000-0000-4000-8000-000000000015
+RT_BS2=12060000-0000-4000-8000-000000000016
+w_bs=$(pane rtbs '{"above":["idle"],"on_submit":"none"}'); settle
+rt_sfile "$RT_BS1" "$w_bs" agy "done" 4242 777
+printf '%s\trt\\1\t%s\t%s\t/w\t%s\t2026-12-29T00:00:00Z\n' "$w_bs" "$work/brief.src" "$RT_BS1" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
+printf '%s\trt\\1\t%s\t%s\t/w\t%s\n' "$w_dup2" "$work/brief.src" "$RT_BS2" "$work/cfg-a" >>"$REGISTRY"
+printf '1700000011\trt\\1\t%s\tnot-pasted\tbs report\n' "$w_bs" >>"$DONE_REPORTS"
+: >"$work/rtbs.log"
+out=$(bash "$here/fleet" send --task "$w_bs" "bs conflict" 2>"$rt/bs_conf.err"); rc=$?
+check "#1206 (r3 #5): backslash in worker name does not bypass conflict check" \
+  "$rc|${#out}|$(grep -cF "$w_dup2" "$rt/bs_conf.err")|$(grep -c 'bs conflict' "$work/rtbs.log")|$(awk -F'\t' '$2 == "rt\\1"' "$REGISTRY" | wc -l)" \
+  "1|0|1|0|1"
+sed -i "/^$w_dup2\t/d" "$REGISTRY"
+out=$(bash "$here/fleet" send --task "$w_bs" "bs go" 2>/dev/null); rc=$?
+check "#1206 (r3 #5): backslash in worker name restores row and drops finish and report" \
+  "$rc|$out|$(awk -F'\t' '$2 == "rt\\1"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rt\\1"' "$FLEET_STATE/finished.tsv" | wc -l)|$(awk -F'\t' '$2 == "rt\\1"' "$DONE_REPORTS" | wc -l)" \
+  "0|sent|1|0|0"
+
+# r3 #6: fleet done NAME records the pane of the row that moved, not an older finished namesake.
+RT_DONECUR=12060000-0000-4000-8000-000000000017
+RT_DONEOLD=12060000-0000-4000-8000-000000000018
+w_done_cur=$(pane rtdcur '{"above":["idle"],"on_submit":"none"}'); settle
+rt_sfile "$RT_DONECUR" "$w_done_cur" agy working 4242 777
+printf '%s\trtdone\t%s\t%s\t/w\t%s\t2026-12-28T00:00:00Z\n' "%777" "$work/brief.src" "$RT_DONEOLD" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
+printf '%s\trtdone\t%s\t%s\t/w\t%s\n' "$w_done_cur" "$work/brief.src" "$RT_DONECUR" "$work/cfg-a" >>"$REGISTRY"
+bash "$here/fleet" "done" rtdone "done with cur pane" >/dev/null 2>&1
+check "#1206 (r3 #6): fleet done NAME records moved row's pane in done-reports.tsv, not older namesake" \
+  "$(awk -F'\t' '$2 == "rtdone" { print $3 }' "$DONE_REPORTS")" \
+  "$w_done_cur"
+
+# r3 #7: kill between report drop and finish drop: report dropped first, retry drops finish and old backups.
+RT_KSID=12060000-0000-4000-8000-000000000019
+w_k=$(pane rtk '{"above":["idle"],"on_submit":"none"}'); settle
+rt_sfile "$RT_KSID" "$w_k" agy "done" 4242 777
+printf '%s\trtk\t%s\t%s\t/w\t%s\t2026-12-29T00:00:00Z\n' "$w_k" "$work/brief.src" "$RT_KSID" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
+printf '1700000012\trtk\t%s\tnot-pasted\tkill report\n' "$w_k" >>"$DONE_REPORTS"
+( forget_finished() { kill -KILL "$BASHPID"; }; with_registry retask_finished "$w_k" "$RT_KSID" ) >/dev/null 2>&1 || true
+mid_state="$(awk -F'\t' '$2 == "rtk"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rtk"' "$DONE_REPORTS" | wc -l)|$(awk -F'\t' '$2 == "rtk"' "$FLEET_STATE/finished.tsv" | wc -l)"
+out_k=$(bash "$here/fleet" send --task "$w_k" 2>"$rt/k_retry.err"); rc_k=$?
+check "#1206 (r3 #7): kill before finish drop already dropped report, and retry drops finish and old backups" \
+  "$mid_state|$rc_k|$out_k|$(awk -F'\t' '$2 == "rtk"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rtk"' "$DONE_REPORTS" | wc -l)|$(awk -F'\t' '$2 == "rtk"' "$FLEET_STATE/finished.tsv" | wc -l)|$(find "$FLEET_STATE" -maxdepth 1 \( -name 'panes.tsv.*' -o -name 'finished.tsv.*' -o -name 'done-reports.tsv.*' \) | wc -l)" \
+  "1|0|1|0|retasked|1|0|0|0"
+( dr_drop() { kill -KILL "$BASHPID"; }; printf '%s\trtk\t%s\t%s\t/w\t%s\t2026-12-29T00:00:00Z\n' "$w_k" "$work/brief.src" "$RT_KSID" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"; printf '1700000013\trtk\t%s\tnot-pasted\tkill report 2\n' "$w_k" >>"$DONE_REPORTS"; with_registry retask_finished "$w_k" "$RT_KSID" ) >/dev/null 2>&1 || true
+out_k2=$(bash "$here/fleet" send --task "$w_k" 2>"$rt/k_retry2.err"); rc_k2=$?
+check "#1206 (r3 #7): kill before report drop still leaves finish, and retry drops report, finish, and old backups" \
+  "$rc_k2|$out_k2|$(awk -F'\t' '$2 == "rtk"' "$REGISTRY" | wc -l)|$(awk -F'\t' '$2 == "rtk"' "$DONE_REPORTS" | wc -l)|$(awk -F'\t' '$2 == "rtk"' "$FLEET_STATE/finished.tsv" | wc -l)|$(find "$FLEET_STATE" -maxdepth 1 \( -name 'panes.tsv.*' -o -name 'finished.tsv.*' -o -name 'done-reports.tsv.*' \) | wc -l)" \
+  "0|retasked|1|0|0|0"
+
+# r3 #8: name conflict under the lock logs the conflict reason, not "registry could not be updated".
+: >"$FLEET_LOG"
+printf '%s\trt8\t%s\t%s\t/w\t%s\t2026-12-29T00:00:00Z\n' "$w_dup1" "$work/brief.src" "$RT_DUP2" "$work/cfg-a" >>"$FLEET_STATE/finished.tsv"
+rt_sfile "$RT_DUP2" "$w_dup1" agy "done" 4242 777
+exec 9>>"$FLEET_STATE/.registry.lock"
+flock 9
+bash "$here/fleet" send --task "$w_dup1" 9>&- >/dev/null 2>"$rt/r8_conf.err" & r8_pid=$!
+for _ in $(seq 50); do
+  awk -v p="$r8_pid" '
+    { ppid[$1] = $2; comm[$1] = $3 }
+    END {
+      for (i in comm) if (comm[i] == "flock") {
+        c = i; while (c > 1 && c in ppid) { if (c == p) exit 0; c = ppid[c] }
+      }
+      exit 1
+    }' <(ps -eo pid,ppid,comm 2>/dev/null) && break
+  sleep 0.05
+done
+printf '%s\trt8\t%s\t%s\t/w\t%s\n' "$w_dup2" "$work/brief.src" "$RT_DUP3" "$work/cfg-a" >>"$REGISTRY"
+exec 9>&-
+wait "$r8_pid" 2>/dev/null || true
+check "#1206 (r3 #8): name conflict in run_retask logs the real reason" \
+  "$(jq -r 'select(.event == "fleet.send.retask_failed") | .message' "$FLEET_LOG" | tail -1 | grep -c 'another session holds')" \
+  "1"
+
 t kill-window -t "$h_rt" 2>/dev/null; t kill-window -t "$w_rt" 2>/dev/null
 t kill-window -t "$w_rt2" 2>/dev/null; t kill-window -t "$w_rt3" 2>/dev/null; t kill-window -t "$w_rec" 2>/dev/null
 t kill-window -t "$w_dup1" 2>/dev/null; t kill-window -t "$w_dup2" 2>/dev/null
+t kill-window -t "$w_reuse" 2>/dev/null; t kill-window -t "$w_mov" 2>/dev/null
+t kill-window -t "$w_bs" 2>/dev/null; t kill-window -t "$w_done_cur" 2>/dev/null; t kill-window -t "$w_k" 2>/dev/null
 : >"$REGISTRY"
 rm -f -- "$FLEET_STATE/finished.tsv" "$DONE_REPORTS" "$FLEET_STATE/orchestrator.pane" "$FLEET_STATE/orchestrator.session" "$FLEET_STATE/keepalive.state"
-rm -f -- "$KLEPSYDRA_DIR/fleet/$RT_HSID.json" "$KLEPSYDRA_DIR/fleet/$RT_SID1.json" "$KLEPSYDRA_DIR/fleet/$RT_SID2.json" "$KLEPSYDRA_DIR/fleet/$RT_SID3.json" "$KLEPSYDRA_DIR/fleet/$RT_NEWSID.json" "$KLEPSYDRA_DIR/fleet/$RT_RECSID.json" "$KLEPSYDRA_DIR/fleet/$RT_DUP1.json" "$KLEPSYDRA_DIR/fleet/$RT_DUP2.json" "$KLEPSYDRA_DIR/fleet/$RT_DUP3.json"
+rm -f -- "$KLEPSYDRA_DIR/fleet/$RT_HSID.json" "$KLEPSYDRA_DIR/fleet/$RT_SID1.json" "$KLEPSYDRA_DIR/fleet/$RT_SID2.json" "$KLEPSYDRA_DIR/fleet/$RT_SID3.json" "$KLEPSYDRA_DIR/fleet/$RT_NEWSID.json" "$KLEPSYDRA_DIR/fleet/$RT_RECSID.json" "$KLEPSYDRA_DIR/fleet/$RT_DUP1.json" "$KLEPSYDRA_DIR/fleet/$RT_DUP2.json" "$KLEPSYDRA_DIR/fleet/$RT_DUP3.json" \
+  "$KLEPSYDRA_DIR/fleet/$RT_REUSE_OLD.json" "$KLEPSYDRA_DIR/fleet/$RT_REUSE_NEW.json" "$KLEPSYDRA_DIR/fleet/$RT_MOVSID.json" "$KLEPSYDRA_DIR/fleet/$RT_MOV_OTHER.json" "$KLEPSYDRA_DIR/fleet/$RT_BS1.json" "$KLEPSYDRA_DIR/fleet/$RT_BS2.json" "$KLEPSYDRA_DIR/fleet/$RT_DONECUR.json" "$KLEPSYDRA_DIR/fleet/$RT_DONEOLD.json" "$KLEPSYDRA_DIR/fleet/$RT_KSID.json"
 rm -rf -- "$rt"
 
 echo "the tmux server watchdog (#290)"

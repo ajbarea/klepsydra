@@ -1919,7 +1919,7 @@ JSON line in `log/fleet.log`, in the app log's shape.
 | `fleet recover` | Relaunches every agent whose session is gone, and Heph: recovered, or fresh when none is on record. The wall's **Ignite the forge** runs it. |
 | `fleet pause NAME WHY` / `unpause NAME` | Sets an agent aside, or puts it back. |
 | `fleet brief NAME BODY-FILE` | Writes `task-NAME.src`: BODY-FILE's text alone. Workers receive `fleet/brief-tail.md` via `--append-system-prompt-file` at launch; `--check` and `--refresh` flag and strip old rules. |
-| `fleet send [--task] PANE [TEXT]` | Sends a message so it is submitted (`-` reads stdin). `--task` puts a finished worker back in `panes.tsv` (alone with no `TEXT`, updates the registry). Control and invisible characters are written out, so it arrives as text. Prints `sent`, `queued`, `retasked`, `limited`, `not-pasted`, `mixed` or `held`. |
+| `fleet send [--task] PANE [TEXT]` | Sends a message so it is submitted (`-` reads stdin). `--task` puts a finished worker back in `panes.tsv` (alone with no `TEXT`, updates the registry). Control and invisible characters are written out, so it arrives as text. Prints `sent`, `queued`, `retasked`, `not-finished`, `limited`, `not-pasted`, `mixed` or `held`. |
 | `fleet done [NAME] "REPORT"` | Marks an agent finished; reports to the orchestrator. |
 | `fleet close NAME` | Closes a finished agent's pane at rest; never kills it. |
 | `fleet delegate TASK-FILE` | Hands read-only work to a locked agy or Copilot lane. See [docs/engines.md](docs/engines.md). |

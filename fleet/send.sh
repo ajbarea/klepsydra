@@ -17,8 +17,10 @@
 # worker parked under the worker cap with no slot free), not-pasted (the box held
 # text, the paste never showed, or another send held the pane past FLEET_SEND_WAIT),
 # mixed (pasted beside text typed meanwhile: left unsent), held (still in the box
-# after three Enters, or a dialog or AJ's typing took its place) or retasked (with
-# `--task PANE` alone); exits 0 only for sent, queued and retasked, 2 for bad arguments.
+# after three Enters, or a dialog or AJ's typing took its place), retasked (with
+# `--task PANE` alone) or not-finished (with `--task PANE` alone when the worker
+# is not marked finished); exits 0 only for sent, queued, retasked and
+# not-finished, 2 for bad arguments.
 set -u
 FLEET_TARGET=fleet::send
 here=$(dirname "$(readlink -f "$0")")
@@ -49,18 +51,37 @@ shift
 # tmux 3.4 answers for a gone pane with an empty field and exit 0: the id decides.
 [[ $(t display-message -p -t "$p" '#{pane_id}' 2>/dev/null) == "$p" ]] || { err "no pane $p on the fleet's tmux server ($FLEET_SOCK)"; exit 2; }
 check_retask_conflict() {
-  local conflict
-  if finished_here "$p" && [[ -n $FINISHED_NAME ]] && conflict=$(retask_conflict_pane "$FINISHED_NAME" "$FINISHED_SID"); then
+  local conflict rc=0
+  finished_here "$p" || rc=$?
+  if (( rc == 2 )); then
+    err "finished.tsv (${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}) cannot be read"
+    return 1
+  fi
+  if (( rc == 0 )) && [[ -n $FINISHED_NAME ]] && conflict=$(retask_conflict_pane "$FINISHED_NAME" "$FINISHED_SID"); then
     err "cannot retask $FINISHED_NAME in $p: another session holds $FINISHED_NAME in $conflict"
     return 1
   fi
+}
+
+retask_clean_if_any() {
+  local fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv} _bak
+  for _bak in "$REGISTRY.retask-bak."* "$fin.retask-bak."* "$DONE_REPORTS.retask-bak."*; do
+    if [[ -e $_bak ]]; then
+      with_registry retask_clean_backups
+      break
+    fi
+  done
 }
 
 run_retask() { # [DELIVERED_STATUS]
   local delivered=${1:-} conflict="" rc=0
   conflict=$(with_registry retask_finished "$p" "$FINISHED_SID") || rc=$?
   (( rc == 0 )) && return 0
-  flog ERROR "retask failed: registry could not be updated" event=fleet.send.retask_failed pane="$p" name="$FINISHED_NAME" session="$FINISHED_SID" conflict="$conflict"
+  if (( rc == 2 )); then
+    flog ERROR "retask failed: another session holds the worker name" event=fleet.send.retask_failed pane="$p" name="$FINISHED_NAME" session="$FINISHED_SID" conflict="$conflict"
+  else
+    flog ERROR "retask failed: registry could not be updated" event=fleet.send.retask_failed pane="$p" name="$FINISHED_NAME" session="$FINISHED_SID" rc="$rc"
+  fi
   if [[ -n $delivered ]]; then
     if (( rc == 2 )); then
       err "text was delivered ($delivered) to ${FINISHED_NAME:-$p} and must not be sent again, but another session holds $FINISHED_NAME in ${conflict:-another pane}"
@@ -77,16 +98,23 @@ run_retask() { # [DELIVERED_STATUS]
 }
 
 if (( task && $# == 0 )); then
-  if finished_here "$p"; then
+  fin_rc=0
+  finished_here "$p" || fin_rc=$?
+  if (( fin_rc == 0 )); then
     check_retask_conflict || exit 1
     run_retask || exit 1
     echo retasked
     exit 0
+  elif (( fin_rc == 2 )); then
+    err "finished.tsv (${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}) cannot be read"
+    exit 1
   fi
   if why=$(finished_miss_why "$p"); then
     err "worker in $p is still marked finished ($why)"
     exit 1
   fi
+  retask_clean_if_any
+  echo not-finished
   exit 0
 fi
 PLAIN_CHANGED=0
@@ -129,18 +157,32 @@ if [[ $got == sent || $got == queued ]]; then
   plain_said "pane=$p" # stdin's; the paste says it for words, and a held message is tried again
   flog INFO "message sent" event=fleet.send.sent pane="$p" chars="${#text}" result="$got"
   if (( task )); then
-    if finished_here "$p"; then
+    fin_rc=0
+    finished_here "$p" || fin_rc=$?
+    if (( fin_rc == 0 )); then
       run_retask "$got" || exit 1
+    elif (( fin_rc == 2 )); then
+      err "text was delivered ($got) to $p, but finished.tsv (${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}) cannot be read"
+      echo "$got" # logcheck: ignore[stderr-for-errors] # the result line callers read; err has it on stderr
+      exit 1
     elif why=$(finished_miss_why "$p"); then
       echo "note: text was delivered ($got) to $p, but the worker is still marked finished ($why)" >&2
+    else
+      retask_clean_if_any
     fi
   fi
 else
   cap_repark # nothing started: it waits again
   flog_change "$(try_key)" "$got $(pane_who "$p")" WARN "message not sent" event=fleet.send.not_sent pane="$p" chars="${#text}" result="$got" text="${text:0:120}"
 fi
-if (( ! task )) && finished_here "$p"; then
-  echo "note: ${FINISHED_NAME:-the worker} in $p is marked finished; pass --task to give the worker new work" >&2
+if (( ! task )); then
+  fin_rc=0
+  finished_here "$p" || fin_rc=$?
+  if (( fin_rc == 0 )); then
+    echo "note: ${FINISHED_NAME:-the worker} in $p is marked finished; pass --task to give the worker new work" >&2
+  elif (( fin_rc == 2 )); then
+    echo "note: finished.tsv (${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}) cannot be read" >&2
+  fi
 fi
 echo "$got"
 [[ $got == sent || $got == queued ]]
