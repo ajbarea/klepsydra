@@ -93,7 +93,8 @@ test("the empty state: the theme keeper's portrait as decoration, the title, wha
 test("Ignite the forge runs fleet recover, in the app only (#625)", () => {
   const src = read("fleet/wall.js");
   assert.equal((src.match(/invoke\("launch_session"/g) ?? []).length, 1, "one launch call, + New session's");
-  assert.match(src, /newButton\.addEventListener\("click", \(\) => startDefault\(newButton\)\)/);
+  assert.match(src, /if \(line\.state === "go"\) startSession\(line\.args\);/, "from a line of its list alone");
+  assert.equal((src.match(/startSession\(/g) ?? []).length, 2, "its definition and that one call: the + itself starts nothing");
   assert.match(src, /startButton\.addEventListener\("click", ignite\)/);
   assert.match(src, /async function ignite\(\) \{[\s\S]*?press\(startButton, newNote, \(\) => window\.__TAURI__\.core\.invoke\("recover_fleet"\)\.then\(igniteNote\)/, "its answer shows in the bar, where it outlives the empty state");
   assert.match(src, /startButton\.hidden = !inTauri/);

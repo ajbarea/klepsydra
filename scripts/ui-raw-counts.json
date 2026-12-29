@@ -13,7 +13,7 @@
   "src/fleet/signin.js": "2 b86f8660",
   "src/fleet/strip.js": "1 15b0a0cb",
   "src/fleet/wall.js": "1 a0df037d",
-  "src/wall.html": "54 a6e93d96"
+  "src/wall.html": "49 8c3688f3"
  },
  "color": {
   "src/fleet/caption.css": "3 014e3f4b",
@@ -29,7 +29,7 @@
   "src/fleet/settings.css": "19 a41258ac",
   "src/fleet/sidepanel.css": "3 6c825ffb",
   "src/fleet/speaking.js": "2 9b612df3",
-  "src/fleet/wall.css": "35 7a2b5ff7",
+  "src/fleet/wall.css": "34 c47eff25",
   "src/style.css": "27 7d1007ae",
   "src/wall.html": "27 be31f32c"
  },

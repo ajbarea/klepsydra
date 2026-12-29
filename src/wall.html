@@ -82,7 +82,7 @@
           <button type="button" id="ledger-open" class="bar-icon" aria-label="Ledger" aria-controls="ledger" aria-expanded="false" data-tip="Ledger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v16M20 19a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2h-4a5 5 0 0 0-4 2 5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg></button>
         </div>
       </div>
-      <span class="new-split" role="group" aria-label="New session"><button type="button" id="new-session" class="primary"><span class="ico" aria-hidden="true"></span><span class="new-label">+ New session</span><span class="mono" hidden></span></button><button type="button" id="new-kind" class="primary caret" popovertarget="new-menu" aria-expanded="false" aria-label="Other engines" data-tip="Other engines" hidden><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span></button></span>
+      <button type="button" id="new-session" class="bar-icon primary" aria-label="New session" aria-haspopup="menu" aria-expanded="false" aria-controls="new-menu" data-tip="New session"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       <button type="button" id="settings-open" class="gear" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg></button>
     </div>
   </header>
@@ -245,6 +245,8 @@
     <button type="button" role="menuitem" tabindex="-1" data-act="end">End session…</button>
   </div>
 
+  <div id="new-menu" class="session-menu new-menu" role="menu" aria-label="New session" hidden></div>
+
   <!-- More: the bar's own tools and its size switch, where the window has no room for them. -->
   <div id="more-menu" class="session-menu more-menu" role="menu" aria-label="More" hidden>
     <button type="button" role="menuitemcheckbox" tabindex="-1" data-for="split" aria-checked="false">Split with terminal</button>
@@ -350,39 +352,12 @@
     </article>
   </template>
 
-  <!-- + New session's menu rows: one per engine, built in wall.js from newsession.js. -->
-  <template id="eng-tpl">
-    <div class="eng" role="group">
-      <button type="button" class="eng-h" aria-expanded="false">
-        <span class="ico" aria-hidden="true"></span>
-        <span class="eng-title"><span class="eng-name"></span><span class="rec" hidden>Recommended</span></span>
-        <span class="room"><b></b><span class="room-detail"></span></span>
-        <span class="eng-acct"></span>
-      </button>
-      <div class="eng-fixrow" hidden>
-        <button type="button" class="btn eng-fix" aria-expanded="false"></button>
-        <p class="eng-step" hidden>Run <code></code> in a terminal.</p>
-      </div>
-      <fieldset class="models" hidden><legend>Model</legend></fieldset>
-      <fieldset class="efforts" hidden><legend>Effort</legend><div class="levels"></div><p class="effort-hint">Higher thinks longer and uses more of your limit.</p></fieldset>
-      <div class="eng-actions" hidden>
-        <button type="button" class="primary eng-start"></button>
-      </div>
-    </div>
-  </template>
-  <template id="model-tpl">
-    <label class="model"><input type="radio" /><span class="model-name"></span><span class="why"></span></label>
-  </template>
-  <template id="level-tpl">
-    <label class="level"><input type="radio" /><span></span></label>
+  <!-- A line of the + button's list: an engine, what it starts on, its room. Filled in wall.js from newsession.js. -->
+  <template id="new-line-tpl">
+    <button type="button" role="menuitem" tabindex="-1"><span class="new-name"></span> <span class="new-on"></span> <span class="new-room"><b></b> <span></span></span></button>
   </template>
 
   <script type="module" src="fleet/wall.js"></script>
-  <section id="new-menu" popover aria-label="Engines">
-    <div class="mhead" aria-hidden="true"><span>Engines</span><span>room left now</span></div>
-    <div class="eng-list"></div>
-    <div class="mfoot"><span class="mfoot-why"></span><button type="button" class="link eng-settings">Change the default</button></div>
-  </section>
   <section id="ci" popover aria-label="CI runs">
     <h2 class="ci-title"></h2>
     <ul class="ci-runs"></ul>

@@ -269,6 +269,33 @@ def a_held_button_stays_put(wall):
         page.close()
 
 
+def the_list_leads_to_a_sign_in(wall):
+    """The +'s list says a login is over, a click on that line leads to its account's sign-in button, and once
+    signed in the line starts again (#1075): the engines are asked for then, never by opening the list."""
+    line = "(id) => { const l = document.querySelector(`#new-menu [data-key='${id}']`); return [l.dataset.state, l.querySelector('.new-on').textContent, l.querySelector('.new-room').textContent.trim()]; }"
+    here = f"window.__engines = {{ claude: {json.dumps([HOME])}, agy: true, copilot: true }}; window.__agy = {json.dumps(wall_suite.AGY)};"
+    page = wall_suite.open_app(wall, init=wall_suite.SETTINGS_ANSWERS + init(book(rows(home={"state": "expired"}, agy={"state": "out"}))) + here)
+    page.wait_for_function("!document.getElementById('new-session').hasAttribute('aria-disabled')")
+    page.click("#new-session")
+    got = [page.evaluate(line, f"claude:{HOME}"), page.evaluate(line, "agy")]
+    wall.check(got == [["signin", "Login expired", "Sign in"], ["signin", "Not signed in", "Sign in"]], "each line says what is wrong with its login, and what a click does", got)
+    page.click(f"#new-menu [data-key='claude:{HOME}']")
+    page.wait_for_selector("#settings:not([hidden])")
+    here = page.evaluate("[document.activeElement.closest('.settings-row')?.id, document.activeElement.textContent]")
+    wall.check(here == [f"row-account-{HOME}", "Sign in again"], "the click leads to that account's own button", here)
+    page.click("#settings-back")
+    page.click("#new-session")
+    page.evaluate("window.__calls.length = 0")
+    tell(page, book(rows(home={"state": "in"}, agy={"state": "out"})))
+    page.wait_for_function(f"document.querySelector(`#new-menu [data-key='claude:{HOME}']`).dataset.state === 'go'")
+    page.wait_for_function("window.__calls.some(([c]) => c === 'engines_status')")
+    n = len(calls(page, "engines_status"))
+    tell(page, book(rows(home={"state": "in"}, agy={"state": "out"})))
+    page.wait_for_timeout(200)
+    wall.check([n, len(calls(page, "engines_status"))] == [1, 1], "signed in, the line starts again; a check that found nothing new asks for nothing", calls(page, "engines_status"))
+    page.close()
+
+
 def names_only_while_held(wall):
     """An address shows while its button is held, and is gone from the page the moment it is let go."""
     page = opened(wall)
@@ -558,6 +585,7 @@ CASES = (
     every_state,
     a_github_sign_in,
     a_claude_sign_in,
+    the_list_leads_to_a_sign_in,
     names_only_while_held,
     a_finger_that_lifts_hides_the_name,
     a_held_button_stays_put,

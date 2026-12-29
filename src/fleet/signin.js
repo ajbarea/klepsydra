@@ -42,7 +42,7 @@ const DAY = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short",
 const dayOf = (at) => DAY.format(new Date(at * 1000));
 
 /** `row`'s state at `nowMs`: a login the last check found, whose end has come since, is over. */
-const stateNow = (row, nowMs) => (row.state === "in" && row.ends && row.ends <= nowMs / 1000 ? "expired" : row.state);
+export const stateNow = (row, nowMs) => (row.state === "in" && row.ends && row.ends <= nowMs / 1000 ? "expired" : row.state);
 
 /** "in 3 days", "tomorrow", "today": whole days on the clock from `nowMs` to `at` (s). */
 function inDays(at, nowMs) {

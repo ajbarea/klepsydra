@@ -238,7 +238,7 @@ test("the script, the app and the wall name the fleet socket alike", () => {
   assert.equal(js[1], rust[1], "end.js's FLEET_SOCKET decides who gets a menu, so it must match launch.rs");
 });
 
-test("the menu, the app and the script take the same Claude models and effort levels", () => {
+test("Settings, the app and the script take the same Claude models and effort levels", () => {
   const quoted = (s) => [...s.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
   const [rust, sh] = [read(LAUNCHER), read("hooks/klepsydra-launch.sh")];
   for (const [ids, constant, name] of [[CLAUDE_MODELS, "CLAUDE_MODELS", "CLAUDE_MODEL_RE"], [EFFORTS, "EFFORTS", "EFFORT_RE"]]) {
@@ -590,7 +590,7 @@ test("the wall's Jump passes the session id along with its name", () => {
 });
 
 test("the wall has a New session button that calls the launcher", () => {
-  assert.match(read("src/wall.html"), /<button type="button" id="new-session" class="primary"><span class="ico" aria-hidden="true"><\/span><span class="new-label">\+ New session<\/span>/);
+  assert.match(read("src/wall.html"), /<button type="button" id="new-session" class="bar-icon primary" aria-label="New session" aria-haspopup="menu" aria-expanded="false" aria-controls="new-menu"/);
   assert.match(read("src/wall.html"), /<div id="room-toast" class="room-toast" role="status" aria-live="polite"><\/div>/);
   assert.match(read("src/fleet/wall.js"), /invoke\("launch_session"/);
   assert.match(read("src/fleet/wall.js"), /newButton\.hidden = !inTauri/);
@@ -599,6 +599,29 @@ test("the wall has a New session button that calls the launcher", () => {
 
   assert.match(html, /<div class="tally" role="group" aria-label="Session counts">/);
   assert.match(html, />Open terminal</);
+});
+
+/** What is wrong with how `files` ([name, text]) open the menus that `html`'s bar has. */
+function menusByHand(html, files) {
+  const bar = html.slice(html.indexOf('<header class="bar"'), html.indexOf("</header>", html.indexOf('<header class="bar"')));
+  const menus = [...bar.matchAll(/<button[^>]*aria-haspopup="menu"[^>]*>/g)].map(([b]) => b.match(/aria-controls="([^"]+)"/)?.[1]);
+  const js = files.map(([, text]) => text).join("\n");
+  const wrong = menus.filter((id) => {
+    const name = js.match(new RegExp(`const (\\w+) = document\\.getElementById\\("${id}"\\)`))?.[1];
+    return !name || !new RegExp(`createMenuButton\\(\\{[^}]*?menu: ${name},`).test(js) || new RegExp(`\\b${name}\\.hidden = `).test(js);
+  });
+  return { menus, wrong, placers: files.filter(([, text]) => /\bwireMenuKeys\(/.test(text)).map(([name]) => name) };
+}
+
+test("a menu under one of the bar's buttons is opened by the one shared part (menu.js)", () => {
+  const files = FRONTEND.filter((f) => f.endsWith(".js") && !f.endsWith(".test.js")).map((f) => [f, read(f)]);
+  const html = read("src/wall.html");
+  assert.deepEqual(menusByHand(html, files), { menus: ["more-menu", "new-menu"], wrong: [], placers: ["src/fleet/menu.js", "src/fleet/wall.js"] }, "More and the +; the wall's own call is a card's menu");
+  const one = '<button id="x" aria-haspopup="menu" aria-controls="x-menu"></button></header>';
+  const second = html.replace("</header>", one);
+  assert.deepEqual(menusByHand(second, files).wrong, ["x-menu"], "a second one, opened by nobody");
+  const hand = [...files, ["src/fleet/x.js", 'const xMenu = document.getElementById("x-menu");\nxMenu.hidden = false;']];
+  assert.deepEqual(menusByHand(second, hand).wrong, ["x-menu"], "or by hand");
 });
 
 test("no code path ends a session except the undo window's expiry", () => {
@@ -678,9 +701,7 @@ test("the demo feed is never reachable inside the app", async () => {
 
 test("wall buttons disable by aria-disabled, never by the disabled property, and paint leaves the note alone", () => {
   const src = read("src/fleet/wall.js");
-  // One exception, not a button: a spent model's radio, which arrow keys must pass over.
-  const writes = src.match(/^.*\.disabled\s*=.*$/gm) ?? [];
-  assert.deepEqual(writes.map((l) => l.trim()), ["input.disabled = m.disabled; // a spent model: arrow keys pass over it"]);
+  assert.deepEqual(src.match(/^.*\.disabled\s*=.*$/gm) ?? [], []);
   const paint = src.slice(src.indexOf("function paint("), src.indexOf("\nfunction render("));
   assert.ok(paint.length > 100, "paint found");
   assert.doesNotMatch(paint, /note/);

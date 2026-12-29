@@ -86,7 +86,7 @@ export function createStage({ root, cast, loop = () => false }) {
   root.setAttribute("aria-hidden", "true");
   root.innerHTML = `
     <div class="st-wall">
-      <div class="st-bar"><span class="st-pill" data-part="needs">Needs you <b>1</b></span><span class="st-new" data-part="new">+ New<span class="st-engine"></span></span></div>
+      <div class="st-bar"><span class="st-pill" data-part="needs">Needs you <b>1</b></span><span class="st-new" data-part="new">+<span class="st-list"><span class="st-engine"></span><i></i><i></i></span></span></div>
       <div class="st-heroes" data-part="cast voices">
         ${ORCHESTRATOR_FACES.map((v) => `<div class="st-hero" data-voice="${v}"><span class="st-body"><span class="st-waves"><i></i><i></i><i></i></span><span class="st-stand"></span></span><span class="st-name"></span></div>`).join("")}
       </div>
@@ -122,7 +122,7 @@ export function createStage({ root, cast, loop = () => false }) {
     paintMeter();
     root.style.setProperty("--st-panel", `${state.opacity}%`);
     root.dataset.halo = state.opacity < 65 ? "on" : "off";
-    $(".st-engine").textContent = state.engine ? ` ${state.engine}` : "";
+    $(".st-engine").textContent = state.engine;
     for (const el of root.querySelectorAll("[data-voice]")) el.classList.toggle("speaks", speaks(state.voices, el.dataset.voice));
   }
 

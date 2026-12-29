@@ -129,9 +129,9 @@ fn distro_words(distro: Option<&str>, native: bool) -> Option<Vec<String>> {
     }
 }
 
-/// The Claude models + New session offers, as `claude --model` takes them.
+/// The Claude models a new session can start on, as `claude --model` takes them.
 const CLAUDE_MODELS: [&str; 3] = ["opus", "sonnet", "fable"];
-/// The effort levels it offers, as `claude --effort` takes them. The menu and
+/// Its effort levels, as `claude --effort` takes them. Settings and
 /// the launcher hold the same two lists, which a guard test asserts.
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 /// The launcher's word for no model picked, sent only to hold its place
@@ -1286,18 +1286,38 @@ fn choice(model: Option<&str>, effort: Option<&str>) -> Option<Value> {
     (!kept.is_empty()).then_some(Value::Object(kept))
 }
 
-/// What prefs.json keeps under `CHOICES` once `engine` has started: its own
-/// choice changed, the other engines' as they were.
-fn with_choice(saved: Option<&Value>, engine: &Engine) -> Value {
+/// What prefs.json keeps under `CHOICES` once the engine `id` has `choice`,
+/// none for its own defaults: the other engines' stay as they were.
+fn with_choice(saved: Option<&Value>, id: &str, choice: Option<Value>) -> Value {
     let mut all = saved
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    match engine.choice() {
-        Some(choice) => all.insert(engine.pref_id(), choice),
-        None => all.remove(&engine.pref_id()),
+    match choice {
+        Some(choice) => all.insert(id.to_owned(), choice),
+        None => all.remove(id),
     };
     Value::Object(all)
+}
+
+/// The choice Settings asks to keep for the engine `id`, checked as a launch
+/// checks it; None with neither a model nor an effort.
+fn choice_asked(
+    id: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Result<Option<Value>, String> {
+    if !pref_id_ok(id) {
+        return Err(format!("That is not an engine: {id}"));
+    }
+    if model.is_none() && effort.is_none() {
+        return Ok(None);
+    }
+    let (engine, account) = match id.split_once(':') {
+        Some((engine, account)) => (engine, Some(account)),
+        None => (id, None),
+    };
+    Ok(engine_of(Some(engine), None, account, model, effort)?.and_then(|e| e.choice()))
 }
 
 /// The saved choices the wall may start on: by engine id, each word one a
@@ -1420,7 +1440,7 @@ fn wait_words(at: i64, now: i64) -> String {
     }
 }
 
-/// The refusal for a Claude account whose newest reading is spent, so a menu
+/// The refusal for a Claude account whose newest reading is spent, so a list
 /// drawn before it ran out starts nothing.
 fn refuse_spent(readings: &[Value], engine: Option<&Engine>, now: i64) -> Result<(), String> {
     if let Some(Engine::Claude { account, .. }) = engine {
@@ -1454,17 +1474,17 @@ fn launch_failed(mut f: Failure) -> Failure {
     f
 }
 
-/// prefs.json's key for the model and effort each engine last started on.
+/// prefs.json's key for the model and effort each engine starts on, as Settings set them.
 pub const CHOICES: &str = "new_session_choices";
 /// prefs.json's key for the engine + New session last started.
 pub const LAST_ENGINE: &str = "new_session_last";
-/// prefs.json's key for the engine the user set as + New session's default.
+/// prefs.json's key for the engine the user set to come first in New session's list.
 pub const DEFAULT_ENGINE: &str = "new_session_default";
 
 /// Start `claude`, or `engine` (Claude on `account`, `model` and `effort`, agy
 /// on `model` or the older `agy_model`, Copilot on `model`), in the
 /// `launch_dir` pref as a window of the fleet session. A launch the wall names
-/// its engine for is remembered as the last used, with its model and effort.
+/// its engine for is remembered as the last used.
 #[tauri::command]
 pub async fn launch_session(
     app: tauri::AppHandle,
@@ -1507,7 +1527,6 @@ pub async fn launch_session(
     .await
     .map_err(|e| format!("Could not run the launch: {e}"))??;
     if let Some(e) = &engine {
-        crate::change_pref(&app, CHOICES, |now| with_choice(now, e));
         crate::write_pref(&app, LAST_ENGINE, Value::String(e.pref_id()));
     }
     Ok(started)
@@ -1515,7 +1534,7 @@ pub async fn launch_session(
 
 /// + New session's saved choices: the user's default and the engine last
 /// started from the wall, each an engine id or null, and the model and effort
-/// each engine last started on.
+/// Settings keeps for each engine.
 #[tauri::command]
 pub fn new_session_prefs(app: tauri::AppHandle) -> Value {
     let prefs = crate::read_prefs(&app).unwrap_or_default();
@@ -1539,8 +1558,23 @@ fn saved_or_say(saved: bool) -> Result<(), String> {
     if saved {
         Ok(())
     } else {
-        Err("prefs.json could not be saved, so the default is not kept.".to_string())
+        Err("prefs.json could not be saved, so the choice is not kept.".to_string())
     }
+}
+
+/// Save the `model` and `effort` that sessions of the engine `id` start on,
+/// for its row in Settings; with neither, it starts on its own defaults.
+#[tauri::command]
+pub fn set_new_session_choice(
+    app: tauri::AppHandle,
+    id: String,
+    model: Option<String>,
+    effort: Option<String>,
+) -> Result<(), String> {
+    let choice = choice_asked(&id, model.as_deref(), effort.as_deref())?;
+    saved_or_say(crate::change_pref(&app, CHOICES, |now| {
+        with_choice(now, &id, choice)
+    }))
 }
 
 /// Save `id` as + New session's default, or with none go back to the last used.
@@ -1679,7 +1713,7 @@ pub fn signin_of(home: &std::path::Path) -> crate::helper::Started {
 }
 
 /// Which engines can start here, asked each time (an engine installed or
-/// signed in since shows at once); the wall asks on load and on opening its menu.
+/// signed in since shows at once); the wall asks on load and when a sign-in changes.
 #[tauri::command]
 pub async fn engines_status(app: tauri::AppHandle) -> Result<Engines, String> {
     let args = list_args(crate::read_prefs(&app).as_ref(), "engines");
@@ -1693,7 +1727,7 @@ pub async fn engines_status(app: tauri::AppHandle) -> Result<Engines, String> {
 }
 
 /// agy's models, asked of the launcher once and kept for the app's run: the
-/// wall's New session menu offers them.
+/// Settings offers them for a new session.
 #[derive(Default)]
 pub struct AgyModels(Mutex<Option<Vec<AgyModel>>>);
 
@@ -2180,26 +2214,50 @@ mod tests {
     }
 
     #[test]
-    fn a_launch_saves_its_engines_model_and_effort_and_leaves_the_others() {
+    fn settings_saves_one_engines_model_and_effort_and_leaves_the_others() {
         let id = format!("claude:{ACCT}");
-        let e = |m, l| claude(m, l).unwrap().unwrap();
-        let one = with_choice(None, &e(Some("opus"), Some("max")));
+        let save = |now: Option<&Value>, id: &str, m, e| {
+            with_choice(now, id, choice_asked(id, m, e).unwrap())
+        };
+        let one = save(None, &id, Some("opus"), Some("max"));
         assert_eq!(one, json!({ &id: {"model": "opus", "effort": "max"} }));
-        let agy = engine_of(Some("agy"), None, None, Some("gemini-helium-low"), None);
-        let two = with_choice(Some(&one), &agy.unwrap().unwrap());
+        let two = save(Some(&one), "agy", Some("gemini-helium-low"), None);
         assert_eq!(two["agy"], json!({"model": "gemini-helium-low"}));
         assert_eq!(two[&id], one[&id]);
         assert_eq!(choices_of(Some(&two)), two, "what is saved is read back");
-        let back = with_choice(Some(&two), &e(None, None));
+        let back = save(Some(&two), &id, None, None);
         assert_eq!(
             back,
             json!({"agy": {"model": "gemini-helium-low"}}),
             "back on Default"
         );
         assert_eq!(
-            with_choice(Some(&json!("junk")), &e(None, Some("low"))),
+            save(Some(&json!("junk")), &id, None, Some("low")),
             json!({ &id: {"effort": "low"} })
         );
+    }
+
+    #[test]
+    fn settings_saves_only_what_a_launch_would_take() {
+        let id = format!("claude:{ACCT}");
+        for (id, model, effort) in [
+            ("codex", Some("opus"), None),
+            ("claude", Some("opus"), None),
+            ("claude:../x", None, None),
+            (id.as_str(), Some("opus;id"), None),
+            (id.as_str(), Some("default"), None),
+            (id.as_str(), None, Some("ultracode")),
+            ("agy", Some("-x"), None),
+            ("agy", Some("gemini-helium-low"), Some("low")),
+            ("agy", None, Some("low")),
+            ("copilot", None, Some("high")),
+        ] {
+            assert!(
+                choice_asked(id, model, effort).is_err(),
+                "{id} {model:?} {effort:?}"
+            );
+        }
+        assert_eq!(choice_asked("agy", None, None), Ok(None));
     }
 
     #[test]

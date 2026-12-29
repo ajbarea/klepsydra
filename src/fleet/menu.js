@@ -1,5 +1,7 @@
 // The keys every menu on the wall answers (ARIA APG's menu and menu button
-// patterns): a card's session menu and the Timeline's More.
+// patterns), and the bar's buttons that open one: More and New session.
+
+import { usable } from "./dom.js";
 
 /** `menu`'s items in order, less those hidden or in a hidden group. */
 export const menuItems = (menu) => [...menu.querySelectorAll('[role^="menuitem"]')].filter((i) => !i.closest("[hidden]"));
@@ -35,4 +37,53 @@ export function wireMenuKeys(menu, close) {
     e.preventDefault();
     e.stopPropagation();
   });
+}
+
+const EDGE = 8; // px kept clear between a menu and the window's edge
+const DROP = 6; // px between a button and its menu
+
+/**
+ * Wire `button` to `menu`, which opens under it: a click opens and shuts it, an arrow key on the button opens it at its
+ * first or last item, and the item under the pointer is the one the keyboard is on, so one is marked at a time. `draw()`
+ * fills it before it shows. `pick(item, close)` does what an item says; one that is off does nothing. `backs()` take the
+ * focus when the button has gone. Returns { open(last), close(refocus), has(node), shown }.
+ * @part Menu button: a button in the bar and the list of actions it opens. Not: a card's own menu, which stays inside its card, or a drawer.
+ */
+export function createMenuButton({ button, menu, draw, pick, backs = () => [] }) {
+  const close = (refocus) => {
+    if (menu.hidden) return;
+    const held = menu.contains(document.activeElement);
+    menu.hidden = true;
+    button.setAttribute("aria-expanded", "false");
+    if (refocus || held) [button, ...backs()].find(usable)?.focus({ preventScroll: true });
+  };
+  const open = (last = false) => {
+    if (button.getAttribute("aria-disabled") === "true") return;
+    draw();
+    menu.hidden = false;
+    button.setAttribute("aria-expanded", "true");
+    const at = button.getBoundingClientRect();
+    const top = at.bottom + DROP;
+    Object.assign(menu.style, { left: `${Math.max(EDGE, Math.min(at.left, innerWidth - menu.offsetWidth - EDGE))}px`, top: `${top}px`, maxHeight: `${innerHeight - top - EDGE}px` });
+    menu.scrollTop = 0;
+    enterMenu(menu, last);
+  };
+  button.addEventListener("click", () => (menu.hidden ? open() : close(true)));
+  button.addEventListener("keydown", (e) => {
+    if (heldEnter(e)) e.preventDefault();
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    open(e.key === "ArrowUp");
+  });
+  wireMenuKeys(menu, close);
+  const itemOf = (e) => e.target.closest("[role^='menuitem']");
+  menu.addEventListener("pointermove", (e) => {
+    const item = itemOf(e);
+    if (item && item !== document.activeElement) item.focus({ preventScroll: true });
+  });
+  menu.addEventListener("click", (e) => {
+    const item = itemOf(e);
+    if (item && item.getAttribute("aria-disabled") !== "true") pick(item, close);
+  });
+  return { open, close, has: (node) => menu.contains(node) || button.contains(node), get shown() { return !menu.hidden; } };
 }

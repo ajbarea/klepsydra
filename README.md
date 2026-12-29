@@ -428,7 +428,7 @@ with every later login.
 
 The wall's buttons need tmux, `xdotool` and `xdg-open`, and `xprop` to restore
 a minimized terminal (`sudo apt install tmux xdotool xdg-utils x11-utils`).
-**+ New session** opens the first of xfce4-terminal, gnome-terminal, konsole,
+**+** (New session) opens the first of xfce4-terminal, gnome-terminal, konsole,
 kitty, alacritty, x-terminal-emulator and xterm on PATH, or only the one
 `KLEPSYDRA_TERMINAL` names. **Open terminal** selects the session's tmux
 window, then raises the terminal that shows it, restoring it when minimized
@@ -727,7 +727,7 @@ status on the left: the counts of sessions that need you, work, are done, and
 are idle or ended (an error count only when one exists), then **CI** and
 **Fleet** only while something there needs a look. Beside the Agents and Timeline switch
 three icons set the cards' size ([density](#density)). Split and Ledger, as icons,
-**+ New session** with its ▾ menu of the engines and the gear that opens
+**+** (New session), with its list of the engines, and the gear that opens
 [Settings](#settings) sit on the right. Each card shows:
 
 - the session's face in a ring showing its background crew (a Comfortable card
@@ -818,7 +818,7 @@ catches a half-written file keeps the line it replaces until that line's end
 and the 600 ms hold; only a removed file stops the waves early.
 
 **Open terminal** (Jump) brings the session's terminal to the front. For a
-session started with **+ New session**, it finds the session's tmux window by
+session started with **+** (New session), it finds the session's tmux window by
 pane id and checks the Claude process is still in that pane, selects the
 window, then selects the Windows Terminal tab titled exactly "klepsydra
 sessions", the fixed title of the fleet tab; a hand-opened session of that name,
@@ -840,7 +840,7 @@ says so and does nothing. When Windows Terminal hides its tabs (full screen or
 focus mode), it says that instead. A tab renamed in Windows Terminal (Rename
 tab) keeps that name and ignores Claude Code's title, so Jump cannot find it.
 Rename the tab by hand to exactly the session's name (right-click the tab,
-Rename tab), or start the session from **+ New session**, which needs no tab
+Rename tab), or start the session from **+** (New session), which needs no tab
 title.
 
 **Clear** on an ended or silent card takes it off the wall now. Its record
@@ -851,7 +851,7 @@ With no session running, Hesychia, Keeper of Quiet, holds the wall in place of
 the cards: "All quiet.", a line on what will appear, and one large **Ignite
 the forge** button. It runs `fleet recover`, which brings back what a restart
 stopped or, with nothing to bring back, starts a fresh orchestrator, and says
-which in the note beside **+**. **+ New session** stays the way to open a plain
+which in the note beside **+**. **+** stays the way to open a plain
 session. While one runs, the other is off. When only ended cards remain, the same view shows with **Clear N
 ended sessions** beside the button. Clicking a strip portrait of an ended
 session shows the ended cards instead, until a session starts or they are all
@@ -953,7 +953,7 @@ title bar.
 ### Split mode
 
 <p align="center">
-  <img src="assets/wall-split.png" alt="The wall at split width, 958 px: the orchestrator's Comfortable card across the full row, workers in two columns under it, with the counts, the view and size switches and New Claude above" width="480">
+  <img src="assets/wall-split.png" alt="The wall at split width, 958 px: the orchestrator's Comfortable card across the full row, workers in two columns under it, with the counts, the view and size switches and the + above" width="480">
 </p>
 
 On Windows, **Split with terminal** (the icon beside **Ledger**'s) puts the wall on the
@@ -968,7 +968,7 @@ on the right, not maximized.
 Pressing it again turns split off and puts both windows back where they were,
 maximized if they were; a window closed meanwhile is skipped. The toggle is
 pressed only once a split has landed. If the fleet terminal is not open, the
-note says so and nothing moves; **+ New session** opens it.
+note says so and nothing moves; **+** (New session) opens it.
 
 While split is on, klepsydra watches both windows. As soon as either one
 leaves its half (dragged or resized by more than 4 px, maximized, minimized
@@ -996,45 +996,46 @@ off does not set it again.
 
 ### Starting sessions
 
-**+ New session**, in the wall's summary bar, names the engine it starts, with
-its logo and, when you have more than one Claude account, the account's short
-name ("New Claude session RIT"); its tooltip gives the room left. That default
-is the one you set, else the engine you last started from the wall, else the
-first one set up here (Claude, then Antigravity, then Copilot). prefs.json
-keeps both (`new_session_default`, `new_session_last`), and the model and effort
-each engine last started on (`new_session_choices`), which the next start uses
-and the tooltip names. It starts in
-`launch_dir` as a window of the tmux session `fleet` on the socket `klepsydra`. The first
-click opens a Windows Terminal window named `fleet` with one tab. Each later
-click adds a tmux window to that tab. Closing the tab leaves the sessions
-running, and the next **+** or Jump reattaches. The tab attaches to the tmux
-server by its socket path.
+**+** (New session), in the wall's summary bar, opens a list of your engines: each
+Claude account (found by its login, whatever its folder is called), Antigravity
+(agy) and Copilot. One click on a line starts a session there. The first line is
+already selected, so **+** and **Enter** start it from the keyboard. Each line has the
+engine, the model and effort it starts on, and the room left from the gauge's
+readings: the window with the least room, or when a spent one comes back.
 
-The ▾ beside it lists every engine, the one the free-first route recommends
-first and the one the button starts last: each Claude account (found by its
-login, whatever its folder is called), Antigravity (agy) and Copilot. An open
-row picks a **Model**, then its **Effort**, in Claude Code's words and lowest
-first; changing the model keeps the effort, or takes the nearest lower one it
-has.
+First stands the engine you set in Settings (**First in the + list**), else the one
+you last started from the wall, else the first that can start. An engine that is
+out stays listed, greyed, with the time it comes back. One that is not set up says
+why, and a click leads to what puts it right: its sign-in button, or its row in
+Settings with the one command to run.
+
+**Model** and **Effort** are in Settings, under **Sessions**, one row per engine, in
+Claude Code's words and lowest first. Changing the model keeps the effort, or takes
+the nearest lower one it has.
 
 | Engine | Model | Effort | What is sent |
 | --- | --- | --- | --- |
-| Claude Code | Default, Opus, Sonnet, Fable | Default, Low, Medium, High, XHigh, Max | `--model` and `--effort`; Default sends neither |
-| Antigravity | what `agy models` lists, one line a model, under its quota group as `/quota` names it (a spent group's are off) | the levels listed for that model; High the first time | `--model` with the id agy lists, which names the level (`gemini-helium-high`) |
+| Claude Code, each account | Default, Opus, Sonnet, Fable | Default, Low, Medium, High, XHigh, Max | `--model` and `--effort`; Default sends neither |
+| Antigravity | what `agy models` lists, one line a model, under its quota group as `/quota` names it | the levels listed for that model; High until you pick one | `--model` with the id agy lists, which names the level (`gemini-helium-high`) |
 | Copilot | none: it starts on Auto | none: Auto ignores one | `--model auto` |
 
 An agy model whose id and label do not name the same level keeps a line of its
-own and shows no Effort. An effort picked for Claude also drops
-`CLAUDE_CODE_EFFORT_LEVEL` from that session, which would outrank it.
+own and shows no Effort. While a saved agy model's quota group is spent, the list
+starts the first model that has room, and says which. An effort picked for Claude
+also drops `CLAUDE_CODE_EFFORT_LEVEL` from that session, which would outrank it.
+prefs.json keeps the first line (`new_session_default`, `new_session_last`) and each
+engine's model and effort (`new_session_choices`).
 
-Each row shows the room left from the gauge's readings: the window with the
-least room, or when a spent one comes back. Start opens the row's
-engine on its account (off while it is spent); **New button starts** in Settings picks the default. An
-engine not installed or not signed in stays listed, off, with the one command
-that fixes it. agy and Copilot start locked: read-only, no shell, in
+A session starts in `launch_dir` as a window of the tmux session `fleet` on the
+socket `klepsydra`. The first opens a Windows Terminal window named `fleet` with one
+tab, and each later one adds a tmux window to that tab. Closing the tab leaves the
+sessions running, and the next session or Jump reattaches. The tab attaches to the
+tmux server by its socket path.
+
+agy and Copilot start locked: read-only, no shell, in
 `launch_dir`. agy starts with Remote Control on, so Google's Antigravity app
 or site can open the session. A spent Claude account (the app, from its readings) or agy quota
-group (the launcher, from agy's `/quota`) is refused even from a menu drawn
+group (the launcher, from agy's `/quota`) is refused even from a list drawn
 before it ran out. A wall launch of Claude runs on your subscription only: it drops
 the variables that sign its requests or send them elsewhere, a proxy's included
 ([how to keep a proxy](docs/headless.md#a-pc-that-needs-a-proxy)), and refuses
@@ -1049,7 +1050,7 @@ terminal before clicking again." A Jump waits 15 seconds, past the 10 seconds a
 failing WSL interop call takes to report, then says "WSL did not answer within
 15 seconds. The window may still come forward; if it does not, try again." On
 Linux both say "The launcher" in place of "WSL". A
-slow Jump holds only its own card: other cards' Jumps and **+ New session**
+slow Jump holds only its own card: other cards' Jumps and **+** (New session)
 still run. A Jump that has to open the terminal tab waits up to 10 seconds for
 another click opening one, then says so. Each `wsl.exe` call adds a line to
 the [log](#logs) with its verb, its session, how long it took and its outcome.
@@ -2054,7 +2055,7 @@ A release ships only when all three hold:
       open the wall: it opens where you left it.
    7. Starting sessions, with `klepsydra-launch.sh` and `klepsydra-tmux.conf`
       in `~/.claude/`:
-      - Press **+ New session** three times: one tab, three windows.
+      - Press **+**, then **Enter**, three times: one tab, three windows.
       - Press **Open terminal** on each card: each hops to its own window.
       - Close the tab, then press **+**: the tab reattaches and adds a window.
       - Press **Clear** on an ended card: it goes.

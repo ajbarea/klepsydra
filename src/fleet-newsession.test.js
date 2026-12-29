@@ -7,13 +7,16 @@ import {
   agyFamilies,
   agyGroups,
   buildEntries,
-  buttonTitle,
+  choiceArgs,
   choiceOf,
   launchArgs,
   limitingRoom,
-  menuEntries,
-  pickDefault,
+  lineOf,
+  linesOf,
   roomWords,
+  setupOf,
+  valueOf,
+  valueWords,
 } from "./fleet/newsession.js";
 
 // Readings as read_usage returns them on a real PC: one file per
@@ -52,6 +55,11 @@ const AGY_MODELS = [
   { id: "claude-opus-4-6-thinking", label: "Claude Opus 4.6 (Thinking)", group: "3p" },
   { id: "gpt-oss-120b-medium", label: "GPT-OSS 120B (Medium)", group: "3p" },
 ];
+// `agy models` on 2026-12-24, in its own order.
+const LIVE = [
+  ["gemini-helium", "Gemini Helium"],
+  ["gemini-4-hydrogen", "Gemini Hydrogen"],
+].flatMap(([id, label]) => ["High", "XHigh", "Medium", "Low"].map((l) => ({ id: `${id}-${l.toLowerCase()}`, label: `${label} (${l})`, group: "gemini" })));
 const ENGINES = { claude: [PERSONAL, RIT], agy: true, copilot: true };
 const entriesOf = (readings = REAL, opts = {}) =>
   buildEntries({ rows: toRows(readings, NOW), engines: ENGINES, agy: { state: "ok", models: AGY_MODELS }, nowMs: NOW, ...opts });
@@ -61,7 +69,6 @@ test("the real readings give one Claude entry per account, named by the account'
   const es = entriesOf();
   assert.deepEqual(es.map((e) => e.id), [`claude:${PERSONAL}`, `claude:${RIT}`, "agy", "copilot"]);
   assert.deepEqual(es.map((e) => e.name), ["Claude on Personal", "Claude on RIT", "Antigravity", "Copilot"]);
-  assert.equal(byId(es, `claude:${RIT}`).badge, "RIT");
   assert.equal(byId(es, `claude:${RIT}`).accountLabel, "RIT-CS-DQL account");
 });
 
@@ -96,10 +103,10 @@ test("a spent window says out and when it comes back", () => {
   })], NOW);
   const r = limitingRoom(rows, NOW);
   assert.equal(r.spent, true);
-  assert.equal(roomWords(r).bold, "out");
+  assert.equal(roomWords(r).bold, "Out");
   assert.match(roomWords(r).detail, /^until \d/);
   assert.equal(limitingRoom([], NOW), null);
-  assert.deepEqual(roomWords(null), { bold: "–", detail: "no reading yet" });
+  assert.deepEqual(roomWords(null), { bold: "", detail: "no reading yet" });
 });
 
 test("agy's models sit in their quota group by agy's own grouping, never by id", () => {
@@ -108,80 +115,110 @@ test("agy's models sit in their quota group by agy's own grouping, never by id",
   assert.deepEqual(groups.map((g) => g.key), ["gemini", "3p", "other"]);
   assert.ok(groups[1].models.some((m) => m.id === "gemini-lookalike"), "a gemini- id in the 3p group stays there");
   assert.deepEqual(groups[0].models.map((m) => m.label), ["Gemini 3.8 Flash"], "one line per model, not per level");
-  assert.equal(groups[0].label, "Gemini · 74% of the session, 68% of the week");
-  assert.equal(groups[1].label, "Claude & GPT · 100% of the session");
+  assert.deepEqual(groups.map((g) => g.label), ["Gemini", "Claude & GPT", "Other models"]);
+  assert.deepEqual(groups.map((g) => g.left), ["74% of the session, 68% of the week", "100% of the session", ""]);
 });
 
-test("a spent Claude & GPT group turns off only its own models", () => {
-  const spent = REAL.map((r) => (r.account === "agy-primary"
-    ? { ...r, windows: { ...r.windows, claude_gpt: { used_percentage: 100, resets_at: S + 3_000 } } }
-    : r));
-  const agy = byId(entriesOf(spent), "agy");
-  const g3p = agy.groups.find((g) => g.key === "3p");
-  assert.ok(g3p.spent && g3p.models.every((m) => m.disabled && m.why === "spent"));
-  assert.match(g3p.label, /^Claude & GPT · spent, back \d/);
-  assert.ok(agy.groups.find((g) => g.key === "gemini").models.every((m) => !m.disabled));
-  assert.equal(launchArgs(agy, choiceOf(agy)).model, "gemini-3.8-flash-high", "Gemini first, on High");
-  assert.equal(launchArgs(agy, choiceOf(agy, { model: "claude-opus-4-6-thinking" })).model, "gemini-3.8-flash-high", "a saved model that is spent is passed over");
-  assert.equal(agy.room.spent, false, "agy's own room is Gemini's");
+const spentAgy = (window) => REAL.map((r) => (r.account === "agy-primary"
+  ? { ...r, windows: { ...r.windows, [window]: { used_percentage: 100, resets_at: S + 3_000 } } }
+  : r));
+const spentRit = () => REAL.map((r) => (r.account === RIT
+  ? { ...r, windows: { ...r.windows, five_hour: { used_percentage: 100, resets_at: S + 3_600 } } }
+  : r));
+
+test("a line says what it starts on and the room of that very model's quota", () => {
+  const agy = byId(entriesOf(), "agy");
+  const line = (want) => lineOf(agy, want);
+  assert.deepEqual([line().on, line().room.pct, line().room.word], ["Gemini 3.8 Flash, High effort", 68, "week"]);
+  const gpt = line({ model: "gpt-oss-120b-medium" });
+  assert.deepEqual([gpt.on, gpt.room.pct, gpt.room.word], ["GPT-OSS 120B, Medium effort", 100, "session"], "not Gemini's");
+  assert.equal(line({ model: "claude-opus-4-6-thinking" }).on, "Claude Opus 4.6 (Thinking)", "a model with no levels names none");
+  const rit = byId(entriesOf(), `claude:${RIT}`);
+  assert.equal(lineOf(rit).on, "Default model and effort");
+  assert.equal(lineOf(rit, { model: "opus", effort: "max" }).on, "Opus, Max effort");
+  assert.equal(lineOf(rit, { model: "opus" }).on, "Opus, default effort");
+  assert.equal(lineOf(rit, { effort: "low" }).on, "Default model, Low effort");
+  assert.equal(lineOf(byId(entriesOf(), "copilot")).on, "Auto model");
 });
 
-test("the default: your choice, else the last engine you started, else the first set up", () => {
-  const es = entriesOf();
-  assert.equal(pickDefault(es, { userDefault: "agy", lastUsed: "copilot" }).entry.id, "agy");
-  assert.equal(pickDefault(es, { userDefault: null, lastUsed: "copilot" }).reason, "the engine you used last");
-  assert.equal(pickDefault(es, {}).entry.id, `claude:${PERSONAL}`);
+test("a spent quota group passes its models over; agy is out only once every group is", () => {
+  const agy = byId(entriesOf(spentAgy("claude_gpt")), "agy");
+  assert.equal(agy.groups.find((g) => g.key === "3p").left.replace(/\d.*/, ""), "out until ");
+  const saved = lineOf(agy, { model: "claude-opus-4-6-thinking" });
+  assert.deepEqual([saved.state, saved.on], ["go", "Gemini 3.8 Flash, High effort"], "the line names what it would start");
+  assert.equal(saved.args.model, "gemini-3.8-flash-high");
+  const other = lineOf(byId(entriesOf(spentAgy("five_hour")), "agy"));
+  assert.deepEqual([other.state, other.on, other.room.pct], ["go", "Claude Opus 4.6 (Thinking)", 100], "Gemini spent: the other group still starts");
+  const both = spentAgy("five_hour").map((r) => ({ ...r, windows: { ...r.windows, ...(r.windows.claude_gpt && { claude_gpt: { used_percentage: 100, resets_at: S + 60 } }) } }));
+  const none = lineOf(byId(entriesOf(both), "agy"));
+  assert.deepEqual([none.state, none.args, none.room.spent], ["out", null, true]);
+});
+
+test("the default stands first: your choice, else the last engine you started, else the first set up", () => {
+  const first = (prefs, es = entriesOf()) => linesOf(es, prefs)[0].id;
+  assert.equal(first({ default: "agy", last: "copilot" }), "agy");
+  assert.equal(first({ default: null, last: "copilot" }), "copilot");
+  assert.equal(first({}), `claude:${PERSONAL}`, "in the gauge's engine order");
+  assert.equal(first({ default: "claude:gone" }), `claude:${PERSONAL}`);
   const noCopilot = entriesOf(REAL, { engines: { ...ENGINES, copilot: false } });
-  assert.equal(pickDefault(noCopilot, { userDefault: "copilot", lastUsed: "agy" }).entry.id, "agy", "a choice not set up now is passed over");
-  assert.equal(pickDefault(es, { userDefault: "claude:gone" }).reason, "the first engine set up here");
+  assert.equal(first({ default: "copilot", last: `claude:${RIT}` }, noCopilot), `claude:${RIT}`, "a choice not set up now is passed over");
+  assert.equal(first({ default: `claude:${RIT}`, last: "copilot" }, entriesOf(spentRit())), "copilot", "and one that is out: Enter always starts something");
 });
 
-test("the menu puts the free-first Recommended engine first and the default last, so its model and effort can be picked too", () => {
-  const es = entriesOf();
-  const rec = es.filter((e) => e.recommended).map((e) => e.id);
-  assert.deepEqual(rec, ["agy"], "the gauge's free-first route picks agy's Gemini");
-  const menu = menuEntries(es, `claude:${RIT}`);
-  assert.deepEqual(menu.map((e) => e.id), ["agy", `claude:${PERSONAL}`, "copilot", `claude:${RIT}`]);
+test("then what can start, then what is out, then what is not set up, each in the gauge's order", () => {
+  const es = entriesOf(spentRit(), { engines: { ...ENGINES, copilot: false } });
+  const lines = linesOf(es, { default: `claude:${PERSONAL}` });
+  assert.deepEqual(lines.map((l) => [l.id, l.state]), [[`claude:${PERSONAL}`, "go"], ["agy", "go"], [`claude:${RIT}`, "out"], ["copilot", "install"]]);
+  assert.deepEqual(linesOf(es, { choices: { agy: { model: "gemini-3.8-flash-low" } } }).find((l) => l.id === "agy").on, "Gemini 3.8 Flash, Low effort", "each on its own saved choice");
 });
 
-test("a missing engine stays listed, off, with the one step that fixes it", () => {
+test("an engine that cannot start stays listed, with the reason and what puts it right", () => {
   const es = buildEntries({
     rows: toRows(REAL, NOW),
     engines: { claude: [RIT], agy: false, copilot: false },
     agy: { state: "missing", models: [] },
     nowMs: NOW,
   });
-  assert.equal(byId(es, "agy").fix, "install");
-  assert.equal(byId(es, "copilot").fix, "install");
-  assert.equal(byId(es, `claude:${PERSONAL}`).fix, "signin", "a reading with no login here");
-  assert.ok(!byId(es, `claude:${PERSONAL}`).usable && byId(es, `claude:${RIT}`).usable);
+  const line = (id) => lineOf(byId(es, id));
+  assert.deepEqual([line("agy").state, line("agy").why, line("agy").fix], ["install", "Not installed on this PC", "How to install"]);
+  assert.equal(line("copilot").state, "install");
+  assert.deepEqual([line(`claude:${PERSONAL}`).state, line(`claude:${PERSONAL}`).why, line(`claude:${PERSONAL}`).fix], ["signin", "Not signed in", "Sign in"], "a reading with no login here");
+  assert.equal(line(`claude:${RIT}`).state, "go");
+  for (const id of ["agy", "copilot", `claude:${PERSONAL}`]) assert.equal(line(id).args, null, `${id} has nothing to start`);
+});
+
+test("the sign-in check the wall already holds greys an engine that is signed out or whose login ran out", () => {
+  const signins = (...rows) => entriesOf(REAL, { signins: rows });
+  const state = (es, id) => [lineOf(byId(es, id)).state, lineOf(byId(es, id)).why];
+  assert.deepEqual(state(signins({ tool: "copilot", state: "out" }), "copilot"), ["signin", "Not signed in"]);
+  assert.deepEqual(state(signins({ tool: "agy", state: "out" }), "agy"), ["signin", "Not signed in"]);
+  const rit = (...rows) => state(signins(...rows.map((r) => ({ tool: "claude", account: RIT, ...r }))), `claude:${RIT}`);
+  assert.deepEqual(rit({ state: "expired" }), ["signin", "Login expired"]);
+  assert.deepEqual(rit({ state: "in", ends: S - 60 }), ["signin", "Login expired"], "it ran out since the check");
+  assert.equal(rit({ state: "in", ends: S + 60 })[0], "go");
+  assert.equal(rit({ state: "out" }, { state: "in" })[0], "go", "signed out of one folder, in to another");
+  for (const s of ["unknown", "other"]) assert.equal(rit({ state: s })[0], "go", `${s} is no sign-out`);
+  assert.equal(state(signins({ tool: "claude", account: PERSONAL, state: "out" }), `claude:${RIT}`)[0], "go", "another account's");
+  assert.equal(state(entriesOf(), "copilot")[0], "go", "no check yet");
 });
 
 test("agy that is installed but fails to list says so and offers a retry, never 'not signed in'", () => {
-  const es = buildEntries({ rows: [], engines: ENGINES, agy: { state: "error", models: [], error: "agy models did not answer." }, nowMs: NOW });
-  const agy = byId(es, "agy");
-  assert.equal(agy.fix, "retry");
-  assert.equal(agy.signedIn, true);
-  assert.equal(agy.failed, "agy models did not answer.");
-  assert.equal(agy.recommended, false, "the free-first route only where a session can start");
-  const ok = buildEntries({ rows: toRows(REAL, NOW), engines: ENGINES, agy: { state: "ok", models: AGY_MODELS }, nowMs: NOW });
-  assert.equal(byId(ok, "agy").recommended, true);
+  const agy = (state, engines = ENGINES) => lineOf(byId(buildEntries({ rows: [], engines, agy: { models: [], ...state }, nowMs: NOW }), "agy"));
+  const bad = agy({ state: "error", error: "agy models did not answer." });
+  assert.deepEqual([bad.state, bad.why, bad.fix], ["retry", "agy models did not answer.", "Try again"]);
+  assert.equal(agy({ state: "missing" }).state, "retry", "the launcher found it: its list is asked for again");
+  assert.deepEqual([agy({ state: "waiting" }).state, agy({ state: "waiting" }).why, agy({ state: "waiting" }).fix], ["wait", "Asking Antigravity for its models…", ""]);
+  assert.equal(agy({ state: "missing" }, null).state, "install");
 });
 
 test("before the launcher answers, Copilot is being checked, and a failed ask is an error to retry, never 'not installed'", () => {
   const waiting = byId(buildEntries({ rows: [], engines: null, nowMs: NOW }), "copilot");
-  assert.ok(waiting.waiting && !waiting.usable && waiting.fix === null);
+  assert.deepEqual([lineOf(waiting).state, lineOf(waiting).why], ["wait", "Checking whether Copilot is installed…"]);
   const failed = byId(buildEntries({ rows: [], engines: null, enginesError: "no wsl", nowMs: NOW }), "copilot");
-  assert.ok(failed.installed && failed.fix === "retry" && failed.failed === "no wsl");
+  assert.deepEqual([lineOf(failed).state, lineOf(failed).why], ["retry", "no wsl"]);
 });
 
-test("a spent account is marked spent, so its Start is off", () => {
-  const spent = [{ ...REAL[2], windows: { ...REAL[2].windows, five_hour: { used_percentage: 100, resets_at: S + 3_600 } } }];
-  const e = byId(entriesOf(spent), `claude:${RIT}`);
-  assert.ok(e.spent && e.usable, "still listed and startable once it returns");
-});
-
-test("Start sends the engine, account and model the launcher takes", () => {
+test("a click sends the engine, account and model the launcher takes", () => {
   const es = entriesOf();
   const claude = byId(es, `claude:${RIT}`);
   const args = (want) => launchArgs(claude, choiceOf(claude, want));
@@ -195,24 +232,63 @@ test("Start sends the engine, account and model the launcher takes", () => {
   const none = buildEntries({ rows: [], engines: null, nowMs: NOW });
   assert.equal(launchArgs(byId(none, "claude"), choiceOf(byId(none, "claude"))), null, "no account known: plain claude, as before");
   assert.deepEqual(byId(none, "claude").models, [], "and it offers no model the launch would drop");
+  assert.deepEqual([lineOf(byId(none, "claude")).state, lineOf(byId(none, "claude")).args], ["go", null], "its line starts it all the same");
+  assert.deepEqual(lineOf(claude, { model: "opus" }).args, args({ model: "opus" }), "a line carries what its click sends");
 });
 
-test("the button's title names the engine and its room", () => {
-  const es = entriesOf();
-  assert.equal(buttonTitle(byId(es, `claude:${RIT}`)), "Claude on RIT: 72% of the week left", "its week has less room than its session");
-  assert.equal(buttonTitle(byId(es, "copilot")), "Start a Copilot session");
-  const titled = (id, want) => buttonTitle(byId(es, id), choiceOf(byId(es, id), want));
-  assert.equal(titled(`claude:${RIT}`), "Claude on RIT: 72% of the week left", "Default names nothing");
-  assert.equal(titled(`claude:${RIT}`, { model: "opus", effort: "max" }), "Claude on RIT, Opus, Max effort: 72% of the week left");
-  assert.equal(titled("agy"), "Antigravity, Gemini 3.8 Flash, High effort: 68% of the week left");
-  assert.equal(titled("copilot"), "Start a Copilot session");
+test("Settings shows each engine's saved model and effort, and saves a change as the launcher takes it", () => {
+  const es = entriesOf(REAL, { agy: { state: "ok", models: [...LIVE, ...AGY_MODELS.slice(2)] } });
+  const [claude, agy] = [byId(es, `claude:${RIT}`), byId(es, "agy")];
+  const lists = (e, want) => setupOf(e, want).parts.map((p) => [p.label, p.value, p.options.map((o) => o.label).join()]);
+  assert.deepEqual(lists(claude), [["Model", "", "Default,Opus,Sonnet,Fable"], ["Effort", "", "Default,Low,Medium,High,XHigh,Max"]]);
+  assert.deepEqual(lists(agy, { model: "gemini-4-hydrogen-low" }), [
+    ["Model", "gemini-4-hydrogen-*", "Gemini Helium,Gemini Hydrogen,Claude Opus 4.6 (Thinking),GPT-OSS 120B"],
+    ["Effort", "low", "Low,Medium,High,XHigh"],
+  ]);
+  assert.deepEqual(setupOf(agy).parts[0].options.map((o) => o.group), ["Gemini", "Gemini", "Claude & GPT", "Claude & GPT"]);
+  assert.deepEqual(lists(agy, { model: "claude-opus-4-6-thinking" }).map((l) => l[0]), ["Model"], "a model with no levels has no Effort");
+  assert.equal(setupOf(agy).description, "Google AI Pro. Left now: Gemini 74% of the session, 68% of the week. Claude & GPT 100% of the session.");
+  assert.match(setupOf(byId(es, "copilot")).description, /Auto picks a model for each task/);
+
+  const saves = (e, model, effort) => choiceArgs(e, valueOf(model, effort));
+  assert.deepEqual(saves(claude, "opus", "max"), { id: `claude:${RIT}`, model: "opus", effort: "max" });
+  assert.deepEqual(saves(claude, "", "max"), { id: `claude:${RIT}`, model: null, effort: "max" });
+  assert.deepEqual(saves(claude, "", ""), { id: `claude:${RIT}`, model: null, effort: null }, "Default keeps nothing");
+  assert.deepEqual(choiceArgs(claude, ""), { id: `claude:${RIT}`, model: null, effort: null }, "and so does a reset");
+  assert.deepEqual(saves(agy, "gemini-4-hydrogen-*", "xhigh"), { id: "agy", model: "gemini-4-hydrogen-xhigh", effort: null }, "agy's id carries the effort");
+  assert.deepEqual(saves(agy, "gemini-helium-*", "high"), { id: "agy", model: null, effort: null }, "what it starts on anyway is not pinned");
+  assert.equal(saves(agy, "gemini-4-hydrogen-*", "").model, "gemini-4-hydrogen-high", "from a model with no levels: High, as the first time");
 });
 
-// `agy models` on 2026-12-24, in its own order.
-const LIVE = [
-  ["gemini-helium", "Gemini Helium"],
-  ["gemini-4-hydrogen", "Gemini Hydrogen"],
-].flatMap(([id, label]) => ["High", "XHigh", "Medium", "Low"].map((l) => ({ id: `${id}-${l.toLowerCase()}`, label: `${label} (${l})`, group: "gemini" })));
+test("a row in Settings is changed only when it differs from what the engine starts on by itself", () => {
+  const es = entriesOf(REAL, { agy: { state: "ok", models: LIVE } });
+  const [claude, agy] = [byId(es, `claude:${RIT}`), byId(es, "agy")];
+  assert.equal(setupOf(claude).value, "");
+  assert.equal(setupOf(agy).value, "");
+  assert.equal(setupOf(agy, { model: "gemini-helium-high" }).value, "", "saved by a start before Settings had it");
+  assert.equal(setupOf(claude, { model: "opus" }).value, valueOf("opus", ""));
+  assert.equal(valueWords(claude, valueOf("opus", "max")), "Opus, Max effort", "as a reset names it");
+  assert.equal(valueWords(agy, ""), "Gemini Helium, High effort");
+});
+
+test("Settings keeps a saved model whose quota is spent, though a start passes it over", () => {
+  const agy = byId(entriesOf(spentAgy("claude_gpt")), "agy");
+  const saved = { model: "claude-opus-4-6-thinking" };
+  assert.equal(setupOf(agy, saved).parts[0].value, "claude-opus-4-6-thinking");
+  assert.equal(lineOf(agy, saved).args.model, "gemini-3.8-flash-high");
+  assert.equal(choiceArgs(agy, valueOf("claude-opus-4-6-thinking", "")).model, "claude-opus-4-6-thinking", "and it can still be picked");
+});
+
+test("a row in Settings says what is wrong with its engine and the step that puts it right", () => {
+  const es = buildEntries({ rows: toRows(REAL, NOW), engines: { claude: [RIT], agy: false, copilot: false }, agy: { state: "missing", models: [] }, nowMs: NOW });
+  const note = (id) => setupOf(byId(es, id)).note;
+  assert.equal(note("copilot"), "Not installed on this PC. To install it, run in a terminal: npm install -g @github/copilot");
+  assert.equal(note(`claude:${PERSONAL}`), "Not signed in. Sign in under Accounts, or in a terminal: claude, then /login");
+  assert.equal(note(`claude:${RIT}`), "");
+  assert.deepEqual([setupOf(byId(es, "agy")).parts, setupOf(byId(es, "agy")).disabled], [[], true], "no list from agy: nothing to pick, and nothing to reset");
+  assert.equal(setupOf(byId(es, `claude:${PERSONAL}`)).parts.length, 2, "an account signed out can still be set up");
+});
+
 const agyOf = (models) => byId(entriesOf(REAL, { agy: { state: "ok", models } }), "agy");
 
 test("agy's eight lines are two models, each with its levels lowest to highest", () => {

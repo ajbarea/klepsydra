@@ -1,14 +1,14 @@
 # IMPL: klepsydra main
 
-## Branch feat/effort-1053 (#1053): + New session picks a model, then an effort
-- **How it goes**: `newsession.js` `agyFamilies` gathers agy's list into models with levels, `choiceOf` turns a pick or the last launch into what a row starts on,
-  `launchArgs` sends it. `launch.rs` checks model and effort against `CLAUDE_MODELS` and `EFFORTS` and keeps each engine's last choice in `new_session_choices`;
-  `klepsydra-launch.sh` checks them again (`CLAUDE_MODEL_RE`, `EFFORT_RE`). A guard test holds the three lists together.
-- **Decided**: agy gets the id it lists, never `--effort`. Copilot has no Effort row, since Auto ignores one (its changelog, 1.0.122). The default engine is in the menu too, last:
-  its choice is remembered, so it needs a place to change it.
-- **Verify**: `node --test src/*.test.js`; `make test-launch`; `KLEPSYDRA_STAGE=klepsydra-build-effort1053 fleet heavy bash scripts/build-windows.sh --check`;
-  `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py new_session_menu new_session_effort`.
-- **Next**: the whole list once, one push, PR, CI. Never merged from here.
+## Branch feat/effort-1053 (#1053, #1075): a + with a one-click list, Model and Effort in Settings
+- **How it goes**: `newsession.js` is the logic, free of the page: `buildEntries` (the engines), `linesOf` (the list), `setupOf`, `choiceArgs` and `valueWords` (an engine's row in Settings), `launchArgs`.
+  `createMenuButton` in `menu.js` opens the list and More. `wall.js` fills the lines from what it holds (`ns`), so an opening asks the app nothing. `settings.js` `syncMade` makes the rows for accounts and engines alike.
+  `launch.rs` `set_new_session_choice` keeps a choice; it and `klepsydra-launch.sh` check model and effort against the lists a guard test holds together.
+- **Decided**: only Settings writes a choice, a launch no longer does: a spent model's stand-in would have replaced the user's own. agy gets the id it lists, never `--effort`. Copilot has nothing to set, since Auto ignores an effort (its changelog, 1.0.122).
+  A line that is out or not set up stays, reachable by keyboard; an open list never moves its lines.
+- **Verify**: `node --test src/*.test.js`; `make test-launch`; `KLEPSYDRA_STAGE=klepsydra-build-newsession fleet heavy bash scripts/build-windows.sh --check`;
+  `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py new_session_list new_session_fixes new_session_fits engine_rows`; `scripts/test_signin_browser.py the_list_leads_to_a_sign_in`.
+- **Next**: review until clean, `make pre-push`, one push, PR #1069. Never merged from here.
 
 ## Branch feat/streams-compact (#1187): Compact in Streams is one line a stream
 - **Slice**: `SIZES.compact`, `lineSeat`, `emptyParts`, `endWord` and `busyTimes` in `calm.js` (pure, `fleet-calm.test.js`); `seatLines`, `speak`, `saysOf` and `addUnsaid` in `clock.js`; `.says` and `.is-lines` in `clock.css`. The picture AJ approved is the spec; its prototype and script are gone.

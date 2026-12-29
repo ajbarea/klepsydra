@@ -529,7 +529,7 @@ locked_workspace() { # dir engine-name: prints the real path
 
 # Refuse an agy model that agy does not list, since its CLI would start another
 # in its place, or whose quota group is spent, by agy's own quota asked now,
-# so a menu drawn before the group ran out starts nothing. When agy does not say
+# so a list drawn before the group ran out starts nothing. When agy does not say
 # (no answer, no group for the model) the launch goes ahead: agy reports a spent
 # quota itself.
 agy_startable() { # model

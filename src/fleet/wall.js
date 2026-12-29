@@ -19,6 +19,7 @@ import { safeHref } from "./queue.js";
 import { TEXT_SIZES, createEdge } from "./sidepanel.js";
 import { showFace } from "./face.js";
 import { MAKER_ICONS } from "./icons.js";
+import { mark } from "./chipview.js";
 import { GOLD, SPEAK_FADE_MS, STILL, Speaker, WAVE, waves } from "./speaking.js";
 import { shortLabels, wearAccounts } from "./accountfit.js";
 import { idleLoops, loopKind, loopVideo, setFullLoop, setLoop, stillness } from "./idle.js";
@@ -27,7 +28,7 @@ import { columnsFor, pickFit, stepsFor, leadBlock, placeWall } from "./cardfit.j
 import { autoWords, parseDensity } from "./density.js";
 import { barTries, collide, pickBar, rowsOf } from "./barfit.js";
 import { radioGroup } from "./radios.js";
-import { enterMenu, heldEnter, wireMenuKeys } from "./menu.js";
+import { createMenuButton, enterMenu, heldEnter, wireMenuKeys } from "./menu.js";
 import { liftRows } from "./rowlift.js";
 import { refit, STEPS as TIGHT_STEPS } from "./tight.js";
 import { carryFit, tighten } from "./tight.js";
@@ -55,8 +56,9 @@ import { subscribeOpacity } from "../opacity.js";
 import { createMeterHand } from "./meterhand.js";
 import { readMode, readStops, syncEntries } from "../gaugeview.js";
 import { createLog } from "../log.js";
-import { FIX_STEPS, buildEntries, buttonTitle, choiceOf, launchArgs, menuEntries, pickDefault, roomWords } from "./newsession.js";
+import { buildEntries, choiceArgs, linesOf, roomWords, setupOf, valueWords } from "./newsession.js";
 import { mountSettings, watchKeys } from "./settings.js";
+import { engineRow } from "../settings/registry.js";
 import { loginsDue, sessionsOn, withSignins } from "./signin.js";
 import { WORKERS } from "./stage.js";
 import { createLook, createLookSheet } from "./phonelook.js";
@@ -118,229 +120,123 @@ const limitRows = limits.querySelector(".limit-rows");
 
 const limitWait = limits.querySelector(".limit-wait");
 const usageSheet = served ? createUsage({ limits }) : null;
-// + New session: the split button names the engine it
-// starts; its caret opens one row per engine with its account, room, models
-// and effort levels. Room comes from read_usage through the gauge's own toRows
+// New session: the + opens a list of the engines, and one click on a line, or
+// Enter on the first, starts a session there. What it lists is already held
+// here: room from read_usage, read each minute through the gauge's own toRows
 // (the desktop snapshot carries no readings), engines and accounts from the
-// launcher, the default, the last used and what each last ran on from prefs.json.
+// launcher, sign-ins from the last check, the default, the last used and each
+// engine's model and effort from prefs.json. Opening it asks nobody anything.
 let sessions = [];
 // The settings page, once it has been opened; what it mirrors tells it of a change.
 let settingsController = null;
 let latestSnapshot = null; // its usage readings draw the limit gauges
-const newKind = document.getElementById("new-kind");
 const newMenu = document.getElementById("new-menu");
-const engList = newMenu.querySelector(".eng-list");
-const footWhy = newMenu.querySelector(".mfoot-why");
-const footSettings = newMenu.querySelector(".eng-settings");
-const engTpl = document.getElementById("eng-tpl");
-const modelTpl = document.getElementById("model-tpl");
-const levelTpl = document.getElementById("level-tpl");
-const USAGE_MS = 60_000; // readings change only as sessions reply; the menu reads again on opening
-const ENGINES_MS = 60_000; // a newly installed engine shows by the next opening after this
+const newLine = document.getElementById("new-line-tpl");
+const USAGE_MS = 60_000; // readings change only as sessions reply
 const ns = {
   rows: [],
   engines: null,
   agy: { state: inTauri ? "waiting" : "missing", models: [] },
   prefs: { default: null, last: null, choices: {} },
   enginesError: null,
+  signins: null, // the rows of the last sign-in check
   ready: !inTauri, // the saved default can be judged: prefs, engines and (when it names agy) agy answered
-  open: null, // the menu row shown open
-  picked: new Map(), // entry id -> the { model, effort } the user picked; else its last launch's
-  fixShown: new Set(), // entry ids whose fix step is shown
-  enginesAt: 0,
 };
 
-// The engine icons as nodes, parsed once from their constant markup.
-const iconCache = new Map();
-function iconNode(key) {
-  if (!iconCache.has(key)) {
-    // The HTML parser puts <svg> in the SVG namespace; the markup carries no xmlns for an XML parse.
-    const doc = new DOMParser().parseFromString(MAKER_ICONS[key] ?? MAKER_ICONS.claude, "text/html");
-    iconCache.set(key, doc.body.firstElementChild);
-  }
-  return document.importNode(iconCache.get(key), true);
-}
+const nsEntries = () => buildEntries({ rows: ns.rows, engines: ns.engines, enginesError: ns.enginesError, agy: ns.agy, signins: ns.signins ?? [], nowMs: Date.now() });
 
-function nsState() {
-  const entries = buildEntries({ rows: ns.rows, engines: ns.engines, enginesError: ns.enginesError, agy: ns.agy, nowMs: Date.now() });
-  const pick = pickDefault(entries, { userDefault: ns.prefs.default, lastUsed: ns.prefs.last });
-  return { entries, pick };
-}
-
-const choiceFor = (entry) => choiceOf(entry, ns.picked.get(entry.id) ?? ns.prefs.choices?.[entry.id]);
-
-async function startSession(button, note, args) {
-  if (button.getAttribute("aria-disabled") === "true") return;
-  const others = [newButton, startButton, newKind].filter((b) => b !== button);
-  for (const b of others) setOff(b, true);
+async function startSession(args) {
+  setOff(startButton, true);
   try {
-    await press(button, note, () => window.__TAURI__.core.invoke("launch_session", args ?? {}), "Starting…");
+    await press(newButton, newNote, () => window.__TAURI__.core.invoke("launch_session", args ?? {}), "Starting…");
   } finally {
-    for (const b of others) setOff(b, false);
+    setOff(startButton, false);
     loadPrefs(); // a launch that started is now the last used
   }
 }
-const startDefault = (button) => {
-  if (!ns.ready) return; // a click before the saved default is known would start the wrong engine
-  const { entry } = nsState().pick;
-  startSession(button, newNote, launchArgs(entry, choiceFor(entry)));
-};
-newButton.hidden = !inTauri;
-newButton.addEventListener("click", () => startDefault(newButton));
 
-function paintButton() {
-  const { entry, reason } = nsState().pick;
-  newButton.querySelector(".ico").replaceChildren(iconNode(entry.engine));
-  const label = newButton.querySelector(".new-label");
-  label.replaceChildren(`New ${entry.shortName}`, Object.assign(document.createElement("span"), { className: "ns-word", textContent: " session" }));
-  const mono = newButton.querySelector(".mono");
-  mono.hidden = !entry.badge;
-  mono.textContent = entry.badge;
-  setWaiting(newButton, !ns.ready);
-  newButton.setAttribute("aria-label", `New ${entry.name} session`);
-  setTip(newButton, buttonTitle(entry));
-  newKind.hidden = !inTauri;
-  footWhy.textContent = `Default: ${entry.name}, ${reason}.`;
+/** Fill one line of the list. Its words are its name for a screen reader: engine, what it starts on, room. */
+function fillLine(item, line) {
+  const words = line.fix ? { bold: "", detail: line.fix } : line.state === "wait" ? { bold: "", detail: "" } : roomWords(line.room);
+  const say = (part, text) => {
+    const el = item.querySelector(part);
+    if (el.textContent !== text) el.textContent = text;
+  };
+  item.dataset.state = line.state;
+  say(".new-name", line.name);
+  say(".new-on", line.why || line.on);
+  say(".new-room b", words.bold);
+  say(".new-room span", words.detail);
+  setOff(item, line.state === "out" || line.state === "wait");
 }
 
-/** One menu row. Keys in data-fk let a redraw put focus back where it was. */
-function engRow(e, openId) {
-  const row = engTpl.content.firstElementChild.cloneNode(true);
-  const head = row.querySelector(".eng-h");
-  row.dataset.id = e.id;
-  row.setAttribute("aria-label", e.name);
-  head.dataset.fk = `h:${e.id}`;
-  row.querySelector(".ico").append(iconNode(e.engine));
-  row.querySelector(".eng-name").textContent = e.name;
-  row.querySelector(".rec").hidden = !e.recommended;
-  const words = roomWords(e.room);
-  row.querySelector(".room b").textContent = e.usable ? words.bold : "";
-  row.querySelector(".room-detail").textContent = e.usable ? words.detail : "";
-  row.querySelector(".eng-acct").textContent = e.usable
-    ? e.accountLabel
-    : e.fix === "install"
-      ? "Not installed on this PC"
-      : e.fix === "signin"
-        ? "Installed, not signed in"
-        : e.failed ?? (e.engine === "copilot" ? "Checking whether Copilot is installed…" : "Asking Antigravity for its models…");
-  if (!e.usable) {
-    row.classList.add("off");
-    head.setAttribute("aria-disabled", "true");
-    head.removeAttribute("aria-expanded");
-    const fixRow = row.querySelector(".eng-fixrow");
-    const fix = row.querySelector(".eng-fix");
-    const step = FIX_STEPS[e.engine]?.[e.fix];
-    fixRow.hidden = !e.fix || (e.fix !== "retry" && !step);
-    fix.dataset.fk = `f:${e.id}`;
-    fix.dataset.fix = e.fix ?? "";
-    fix.textContent = e.fix === "install" ? "How to install" : e.fix === "signin" ? "Sign in" : "Try again";
-    if (step && e.fix !== "retry") {
-      const shown = ns.fixShown.has(e.id);
-      fix.setAttribute("aria-expanded", String(shown));
-      const p = row.querySelector(".eng-step");
-      p.hidden = !shown;
-      p.id = `step-${e.id.replace(/[^A-Za-z0-9-]/g, "-")}`;
-      fix.setAttribute("aria-controls", p.id);
-      p.querySelector("code").textContent = step;
-    } else fix.removeAttribute("aria-expanded");
-    return row;
-  }
-  const open = e.id === openId;
-  head.setAttribute("aria-expanded", String(open));
-  if (!open) return row;
-  row.classList.add("open");
-  const models = row.querySelector(".models");
-  const picked = choiceFor(e);
-  if (e.models.length) {
-    models.hidden = false;
-    const groups = e.groups ?? [{ key: "all", label: "", models: e.models }];
-    for (const g of groups) {
-      if (g.label) models.append(Object.assign(document.createElement("div"), { className: "mgrp", textContent: g.label }));
-      for (const m of g.models) {
-        const lab = modelTpl.content.firstElementChild.cloneNode(true);
-        const input = lab.querySelector("input");
-        input.name = `model-${e.id}`;
-        input.value = m.id;
-        input.checked = m.id === picked.model;
-        input.disabled = m.disabled; // a spent model: arrow keys pass over it
-        input.dataset.fk = `m:${e.id}:${m.id}`;
-        lab.querySelector(".model-name").textContent = m.label;
-        lab.querySelector(".why").textContent = m.why;
-        models.append(lab);
-      }
+/** The list's lines now, by id: a click acts on what its line says. */
+let newLines = new Map();
+const readLines = () => {
+  const lines = linesOf(nsEntries(), ns.prefs);
+  newLines = new Map(lines.map((l) => [l.id, l]));
+  return lines;
+};
+const newList = createMenuButton({
+  button: newButton,
+  menu: newMenu,
+  draw: () => syncChildren(newMenu, readLines(), (l) => l.id, makeLine, fillLine),
+  pick(item, close) {
+    const line = newLines.get(item.dataset.key);
+    if (line.state === "retry") {
+      (line.engine === "copilot" ? readEngines() : readAgy()).then(paintNewSession);
+      paintNewSession(); // "Asking…", in its place
+      return;
+    }
+    close(true);
+    if (line.state === "go") startSession(line.args);
+    else openFix(line);
+  },
+});
+function makeLine(line) {
+  const item = newLine.content.firstElementChild.cloneNode(true);
+  item.prepend(mark({ mark: { icon: line.engine } }));
+  return item;
+}
+
+/** Settings, where the engine of `line` is put right: its account's row with the sign-in button, else its own row, which has the step in words. */
+function openFix(line) {
+  const account = line.state === "signin" && accountList().find((a) => a.signin && a.harness === line.engine && (line.engine !== "claude" || line.id === `claude:${a.id}`));
+  if (account) openSettings(`account-${account.id}`, ".si-acts button");
+  else openSettings(engineRow(line).id);
+}
+
+/** Something the list or its rows in Settings show has changed. An open list keeps its lines where they are, so a click never lands on another. */
+function paintNewSession() {
+  setWaiting(newButton, !ns.ready);
+  if (newList.shown) {
+    readLines();
+    for (const item of newMenu.children) {
+      const line = newLines.get(item.dataset.key);
+      if (line) fillLine(item, line);
+      else setOff(item, true); // gone since the list opened
     }
   }
-  const levels = e.models.find((m) => m.id === picked.model)?.efforts ?? [];
-  if (levels.length) {
-    const efforts = row.querySelector(".efforts");
-    const hint = efforts.querySelector(".effort-hint");
-    efforts.hidden = false;
-    hint.id = "effort-hint"; // one row is open at a time
-    efforts.setAttribute("aria-describedby", hint.id);
-    efforts.querySelector(".levels").append(
-      ...levels.map((l) => {
-        const lab = levelTpl.content.firstElementChild.cloneNode(true);
-        const input = lab.querySelector("input");
-        input.name = `effort-${e.id}`;
-        input.value = l.id;
-        input.checked = l.id === picked.effort;
-        input.dataset.fk = `e:${e.id}:${l.id}`;
-        lab.querySelector("span").textContent = l.label;
-        return lab;
-      }),
-    );
-  }
-  row.querySelector(".eng-actions").hidden = false;
-  const start = row.querySelector(".eng-start");
-  start.textContent = `Start ${e.shortName} session`;
-  start.dataset.fk = `s:${e.id}`;
-  if ((e.engine === "agy" && picked.model === null) || e.spent) start.setAttribute("aria-disabled", "true");
-  return row;
+  settingsController?.syncEngines();
 }
-
-/** Draw the menu, keeping focus on the control that had it. Only while it is open. */
-function paintMenu() {
-  if (!newMenu.matches(":popover-open")) return;
-  const { entries, pick } = nsState();
-  const menu = menuEntries(entries, pick.entry.id);
-  if (!menu.some((e) => e.id === ns.open && e.usable)) ns.open = menu.find((e) => e.usable)?.id ?? null;
-  const active = newMenu.contains(document.activeElement) ? document.activeElement : null;
-  const had = active?.dataset.fk;
-  const hadRow = active?.closest(".eng")?.dataset.id;
-  engList.replaceChildren(...menu.map((e) => engRow(e, ns.open)));
-  if (active) {
-    // The same control, else its row's header, else the footer's button, else the caret: never the page.
-    const same = had && engList.querySelector(`[data-fk="${CSS.escape(had)}"]`);
-    const head = hadRow && engList.querySelector(`.eng[data-id="${CSS.escape(hadRow)}"] .eng-h:not([aria-disabled="true"])`);
-    const keep = active === footSettings ? footSettings : null;
-    (same && same.getAttribute("aria-disabled") !== "true" && !same.disabled ? same : head || keep || newKind).focus();
-  }
-}
-
-function paintNewSession() {
-  paintButton();
-  paintMenu();
-  settingsController?.sync("new_session_default");
-}
+newButton.hidden = !inTauri;
+wearKeys(newButton, inTauri ? keysTo("new", "agents") : [], "New session");
 
 async function readRows() {
   try {
     ns.rows = toRows(await window.__TAURI__.core.invoke("read_usage"), Date.now());
     accountsChanged();
   } catch (err) {
-    log.warnRepeat("read_usage", "read_usage failed, so + New session shows no room", err);
+    log.warnRepeat("read_usage", "read_usage failed, so the + list shows no room", err);
   }
 }
-async function readEngines(force = false) {
-  if (!force && Date.now() - ns.enginesAt < ENGINES_MS) return;
-  ns.enginesAt = Date.now();
+async function readEngines() {
+  ns.enginesError = null;
   try {
     ns.engines = await window.__TAURI__.core.invoke("engines_status");
-    ns.enginesError = null;
   } catch (err) {
-    ns.enginesAt = 0;
     if (!ns.engines) ns.enginesError = `klepsydra could not ask which engines are here: ${err}`;
-    log.warnRepeat("engines_status", "engines_status failed, so + New session lists every engine as it last knew", err);
+    log.warnRepeat("engines_status", "engines_status failed, so the + list has every engine as it last knew", err);
   }
 }
 // agy's models: "not found" alone means not installed; any other failure is
@@ -363,74 +259,12 @@ async function loadPrefs() {
   try {
     ns.prefs = await window.__TAURI__.core.invoke("new_session_prefs");
   } catch (err) {
-    log.warnRepeat("new_session_prefs", "new_session_prefs failed, so + New session uses the first engine set up", err);
+    log.warnRepeat("new_session_prefs", "new_session_prefs failed, so the + list puts the first engine set up first", err);
   }
   paintNewSession();
 }
 
-newKind.addEventListener("click", () => {
-  // Fresh room and engines for the opening menu; the open menu redraws as they land.
-  if (!inTauri) return;
-  readRows().then(paintNewSession);
-  readEngines().then(paintNewSession);
-});
-newMenu.addEventListener("toggle", (e) => {
-  const open = e.newState === "open";
-  newKind.setAttribute("aria-expanded", String(open));
-  if (open) {
-    paintMenu();
-    engList.querySelector('.eng-h:not([aria-disabled="true"]), .eng-fix')?.focus();
-  } else if (newMenu.contains(document.activeElement) || document.activeElement === document.body) {
-    newKind.focus(); // Escape or a click outside: back to the caret, never the page
-  }
-});
-
-newMenu.addEventListener("click", async (e) => {
-  const head = e.target.closest(".eng-h");
-  if (head?.getAttribute("aria-disabled") === "true") return;
-  if (head) {
-    const id = head.closest(".eng").dataset.id;
-    ns.open = ns.open === id ? null : id;
-    paintMenu();
-    return;
-  }
-  const fix = e.target.closest(".eng-fix");
-  if (fix) {
-    const id = fix.closest(".eng").dataset.id;
-    if (fix.dataset.fix === "retry") {
-      if (id === "copilot") await readEngines(true);
-      else await readAgy();
-    } else if (ns.fixShown.has(id)) ns.fixShown.delete(id);
-    else ns.fixShown.add(id);
-    paintNewSession();
-    return;
-  }
-  const start = e.target.closest(".eng-start");
-  if (start?.getAttribute("aria-disabled") === "true") return;
-  if (start) {
-    const entry = nsState().entries.find((x) => x.id === start.closest(".eng").dataset.id);
-    newMenu.hidePopover();
-    if (entry) startSession(newKind, newNote, launchArgs(entry, choiceFor(entry)));
-    return;
-  }
-  if (e.target.closest(".eng-settings")) {
-    newMenu.hidePopover();
-    openSettings("new_session_default");
-  }
-});
-newMenu.addEventListener("change", (e) => {
-  const input = e.target.closest(".model input, .level input");
-  if (!input) return;
-  const id = input.closest(".eng").dataset.id;
-  const entry = nsState().entries.find((x) => x.id === id);
-  if (!entry) return;
-  // The other of the two stays as shown; choiceOf fits it to a new model's levels.
-  ns.picked.set(id, { ...choiceFor(entry), [input.closest(".level") ? "effort" : "model"]: input.value });
-  paintButton(); // the default's row is in the menu too, and its button says what it starts on
-  paintMenu();
-});
-
-/** Save `id` (null: the last used) as + New session's default, for the settings page. */
+/** Save `id` (null: the last used) as the first in the list, for the settings page. */
 async function setDefault(id) {
   try {
     await window.__TAURI__.core.invoke("set_new_session_default", { id });
@@ -439,11 +273,33 @@ async function setDefault(id) {
     paintNewSession();
   }
 }
+/** Save `value` as what sessions of `entry` start on, for its row in Settings; the list says so at once. */
+async function setChoice(entry, value) {
+  const { id, model, effort } = choiceArgs(entry, value);
+  try {
+    await window.__TAURI__.core.invoke("set_new_session_choice", { id, model, effort });
+    const { [id]: _, ...others } = ns.prefs.choices ?? {};
+    ns.prefs = { ...ns.prefs, choices: model || effort ? { ...others, [id]: { model, effort } } : others };
+  } finally {
+    paintNewSession();
+  }
+}
+/** The sign-in check answered: an engine set up or signed in to since is asked for again. */
+async function takeSignins(rows) {
+  const was = ns.signins;
+  ns.signins = rows;
+  paintNewSession();
+  const states = (list) => JSON.stringify(list?.map((r) => [r.key, r.state, r.account]));
+  if (!was || states(was) === states(rows)) return;
+  const agy = rows.find((r) => r.tool === "agy")?.state;
+  await Promise.all([readEngines(), agy === "in" && ns.agy.state !== "ok" ? readAgy() : null]);
+  paintNewSession();
+}
 
 if (inTauri) {
   const agyRead = readAgy();
   agyRead.then(paintNewSession);
-  Promise.all([readRows(), readEngines(true), loadPrefs()])
+  Promise.all([readRows(), readEngines(), loadPrefs()])
     .then(() => ([ns.prefs.default, ns.prefs.last].includes("agy") ? agyRead : null))
     .finally(() => {
       ns.ready = true;
@@ -461,12 +317,11 @@ startButton.addEventListener("click", ignite);
 // the bar's note, which outlives the empty state.
 async function ignite() {
   if (startButton.getAttribute("aria-disabled") === "true") return;
-  const others = [newButton, newKind];
-  for (const b of others) setOff(b, true);
+  setOff(newButton, true);
   try {
     await press(startButton, newNote, () => window.__TAURI__.core.invoke("recover_fleet").then(igniteNote), "Igniting…");
   } finally {
-    for (const b of others) setOff(b, false);
+    setOff(newButton, false);
   }
 }
 // A cleared id stays off the link until the snapshot that drops its card.
@@ -2092,24 +1947,27 @@ menu.addEventListener("click", (e) => {
 
 document.addEventListener("pointerdown", (e) => {
   if (menuFor && !menu.contains(e.target) && !e.target.closest(".menu")) closeMenu(false);
-  if (!moreMenu.hidden && !moreMenu.contains(e.target) && !moreButton.contains(e.target)) closeMore(false);
+  for (const drop of [more, newList]) if (!drop.has(e.target)) drop.close(false);
 });
-const closeMenus = () => { closeMenu(false); closeMore(false); };
+const closeMenus = () => { closeMenu(false); more.close(false); newList.close(false); };
 addEventListener("resize", closeMenus);
-addEventListener("scroll", closeMenus, true);
+addEventListener("scroll", (e) => newMenu.contains(e.target) || closeMenus(), true); // a list longer than its window scrolls itself
 addEventListener("blur", closeMenus);
 
 // More, in a window too narrow for the bar's tools: Split and Ledger press the bar's own buttons, and the density is the one setting, of the view on screen.
 const moreMenu = document.getElementById("more-menu");
-function closeMore(refocus) {
-  if (moreMenu.hidden) return;
-  const held = moreMenu.contains(document.activeElement);
-  moreMenu.hidden = true;
-  moreButton.setAttribute("aria-expanded", "false");
-  // Widened since, the button is gone: a tool it held takes the keyboard.
-  if (refocus || held) [moreButton, ledgerButton, clockRoot].find(usable)?.focus({ preventScroll: true });
-}
-function openMore(last = false) {
+const more = createMenuButton({
+  button: moreButton,
+  menu: moreMenu,
+  backs: () => [ledgerButton, clockRoot], // widened since, the button is gone: a tool it held takes the keyboard
+  draw: drawMore,
+  pick(item, close) {
+    close(true);
+    if (item.dataset.density) sizePicked(item.dataset.density);
+    else document.getElementById(item.dataset.for).click();
+  },
+});
+function drawMore() {
   for (const item of moreMenu.querySelectorAll("[data-for]")) {
     const tool = document.getElementById(item.dataset.for);
     item.hidden = tool.hidden || usable(tool); // in the bar itself
@@ -2122,27 +1980,7 @@ function openMore(last = false) {
     item.setAttribute("aria-checked", String(item.dataset.density === sizeWorn()));
     if (item.dataset.density === "auto") item.textContent = autoWords(sizeWorn(), sizeShown());
   }
-  moreMenu.hidden = false;
-  moreButton.setAttribute("aria-expanded", "true");
-  const at = moreButton.getBoundingClientRect();
-  Object.assign(moreMenu.style, { left: `${Math.max(8, Math.min(at.left, innerWidth - moreMenu.offsetWidth - 8))}px`, top: `${at.bottom + 6}px` });
-  enterMenu(moreMenu, last);
 }
-moreButton.addEventListener("click", () => (moreMenu.hidden ? openMore() : closeMore(true)));
-moreButton.addEventListener("keydown", (e) => {
-  if (heldEnter(e)) e.preventDefault();
-  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-  e.preventDefault();
-  openMore(e.key === "ArrowUp");
-});
-wireMenuKeys(moreMenu, closeMore);
-moreMenu.addEventListener("click", (e) => {
-  const item = e.target.closest("[role^='menuitem']");
-  if (!item || item.getAttribute("aria-disabled") === "true") return;
-  closeMore(true);
-  if (item.dataset.density) sizePicked(item.dataset.density);
-  else document.getElementById(item.dataset.for).click();
-});
 
 // The one confirm dialog, for End on one card and End all ready sessions. `holds()` says whether what it names still stands; a snapshot
 // that breaks it closes the dialog as Cancel would. `bulk`: End all ready,
@@ -2972,7 +2810,7 @@ function fitBar() {
   if (served || !bar.offsetWidth) return;
   const held = bar.contains(document.activeElement) ? document.activeElement : null;
   dressBar();
-  if (bar.dataset.tuck !== tuckSeen) closeMore(false);
+  if (bar.dataset.tuck !== tuckSeen) more.close(false);
   tuckSeen = bar.dataset.tuck;
   markMore();
   if (held && !usable(held)) (moreButton.checkVisibility() ? moreButton : ledgerButton).focus({ preventScroll: true });
@@ -2982,7 +2820,7 @@ function dressBar() {
   if (served || !bar.offsetWidth) return;
   const parts = (end) => [...bar.querySelectorAll(end)].flatMap((box) => [...box.querySelectorAll("button, a, .tally > *, .wrapup-bar > span, #link")]).filter((el) => el.checkVisibility()).map((el) => el.getBoundingClientRect());
   const tools = document.querySelectorAll(".tools > button:not([hidden])").length;
-  const key = [bar.clientWidth, tools, document.body.className, fontsLoaded, ...[...bar.querySelectorAll(".lead *, .new-split *, .day-ctl")].filter((el) => !el.childElementCount || el.hidden).map((el) => (el.hidden ? 0 : el.textContent))].join("|");
+  const key = [bar.clientWidth, tools, document.body.className, fontsLoaded, ...[...bar.querySelectorAll(".lead *, .day-ctl")].filter((el) => !el.childElementCount || el.hidden).map((el) => (el.hidden ? 0 : el.textContent))].join("|");
   const wear = (t) => Object.assign(bar.dataset, { rows: t.rows, tuck: t.tuck });
   const { density } = bar.dataset; // each has its own sizes, and a look may try both
   const same = barFits.get(density)?.key === key;
@@ -3329,20 +3167,29 @@ document.addEventListener("visibilitychange", () => {
 const mainEl = document.getElementById("main");
 const settingsEl = document.getElementById("settings");
 const settingsButton = document.getElementById("settings-open");
-// The engines the menu can start now; a saved one that cannot start now stays
-// listed, with what + New session starts instead.
+// The engines the list can start now; a saved one that cannot start now stays
+// listed, with what comes first instead.
 const nsView = () => {
-  const { entries, pick } = nsState();
+  const entries = nsEntries(); // in an order of their own, which a pick here does not move
+  const lines = linesOf(entries, ns.prefs);
   const saved = ns.prefs.default ?? "";
-  const off = saved && !entries.some((e) => e.id === saved && e.usable);
-  const name = entries.find((e) => e.id === saved)?.name ?? saved;
+  const offered = new Set([saved, ...lines.filter((l) => l.state === "go" || l.state === "out").map((l) => l.id)]);
+  const off = saved && !lines.some((l) => l.id === saved && l.state === "go");
+  const name = lines.find((l) => l.id === saved)?.name ?? saved;
   return {
     value: saved,
-    options: [{ value: "", label: "Last used" }, ...entries.filter((e) => e.usable || e.id === saved).map((e) => ({ value: e.id, label: e.name }))],
+    options: [{ value: "", label: "Last used" }, ...entries.filter((e) => offered.has(e.id)).map((e) => ({ value: e.id, label: e.name }))],
     disabled: !ns.ready,
-    note: off && ns.ready ? `${name} cannot start now, so + New session starts ${pick.entry.name}.` : "",
-    starts: pick.entry.name,
+    note: off && ns.ready ? `${name} cannot start now${lines[0].state === "go" ? `, so ${lines[0].name} comes first` : ""}.` : "",
+    starts: lines[0].name,
   };
+};
+/** The engines Settings has a row for, and what each row shows and saves. */
+const engineRows = {
+  list: () => nsEntries().filter((e) => e.engine !== "claude" || e.account),
+  view: (entry) => setupOf(entry, ns.prefs.choices?.[entry.id]),
+  write: setChoice,
+  said: valueWords,
 };
 // The meter: shown or hidden from here, the tray or M; the app says which.
 let meterShown = true;
@@ -3380,6 +3227,7 @@ function accountsChanged() {
 if (inTauri) {
   follow("signins_subscribe", (state) => {
     signins = state;
+    takeSignins(state?.rows ?? []);
     if (atTerminal) {
       const now = signinRow(atTerminal.key);
       if (now?.state === "in" && JSON.stringify(now) !== atTerminal.was) atTerminal = null; // it came through
@@ -3460,6 +3308,7 @@ const settingsPage = () => (settingsController ??= mountSettings({
     check: () => void (inTauri && !(signins?.at && Date.now() / 1000 - signins.at < SIGNINS_FRESH_S) && checkSignins()),
     using: (a) => sessionsOn(a, latest.cards, signins?.rows ?? []),
   },
+  engines: inTauri ? engineRows : null,
   bindings: {
     density: { view: () => ({ value: choice, labels: { auto: autoWords(choice, measured) } }), write: pickDensity },
     streams: { view: () => ({ value: streamsChoice, labels: { auto: autoWords(streamsChoice, streamsMeasured()) } }), write: pickStreams },
@@ -3586,12 +3435,12 @@ if (inTauri) {
 /** Whether the hash names the settings page: #settings, or #settings/accounts for a section of it. */
 const atSettings = () => /^#settings(\/|$)/.test(location.hash);
 
-/** Open the settings page, on row `row` when one is named. */
-function openSettings(row = null) {
+/** Open the settings page, on row `row` when one is named, with the focus on its `part` where it has that, else on its control. */
+function openSettings(row = null, part = undefined) {
   if (served) return;
   if (!atSettings()) history.pushState(null, "", "#settings");
   showView();
-  if (row) settingsPage().reveal(row);
+  if (row) settingsPage().reveal(row, part);
 }
 
 /**
@@ -3674,6 +3523,11 @@ addEventListener("keydown", (e) => {
   if (act === "keys" && !served) {
     e.preventDefault();
     keySheet.open();
+    return;
+  }
+  if (act === "new" && usable(newButton)) {
+    e.preventDefault();
+    newList.open();
     return;
   }
   if (act !== "meter" || !inTauri) return;
