@@ -475,6 +475,32 @@ test("focused link inside a table keeps focus when that table starts to overflow
   assert.equal(active.textContent, "cell");
 });
 
+test("a redraw gives focus back to the same control, wherever it now stands", async () => {
+  const { renderMarkdown } = await import("./fleet/markdown.js");
+  const h = await openChat([], { ...baseCard, message: "x" });
+  const code = (...lines) => ["```sh", ...lines, "```"].join("\n");
+  const [docs, more] = ["[guide](https://example.org/a)", "[more](https://example.org/b)"];
+  // Focused (nth of a kind) before, the text after it, and what holds focus then.
+  const cases = [
+    ["Copy, a block added above", code("mine"), [".q-copy", 0], `${code("other")}\n\n${code("mine")}`, [".q-copy", 1]],
+    ["Copy just pressed, a block added above", code("mine"), [".q-copy", 0], `${code("other")}\n\n${code("mine")}`, [".q-copy", 1], "Copied"],
+    ["Copy, its own code grown", `${code("one")}\n\n${code("two")}`, [".q-copy", 1], `Intro ${docs}\n\n${code("one")}\n\n${code("two", "three")}`, [".q-copy", 1]],
+    ["the second of two like links", `${docs} and ${docs}`, [".q-link", 1], `${more} first.\n\n${docs} and ${docs}`, [".q-link", 2]],
+    ["a link whose words grew", `${docs} ${more}`, [".q-link", 1], `${docs} [more of it](https://example.org/b) end`, [".q-link", 1]],
+    ["a link that is gone", `${docs}`, [".q-link", 0], "No link here.", null],
+  ];
+  for (const [name, before, [kind, n], after, want, says] of cases) {
+    renderMarkdown(h.msg, before);
+    const was = h.msg.querySelectorAll(kind)[n];
+    if (says) was.textContent = says;
+    was.focus();
+    renderMarkdown(h.msg, after);
+    const active = h.msg.ownerDocument.activeElement;
+    if (want) assert.ok(active === h.msg.querySelectorAll(want[0])[want[1]], name);
+    else assert.ok(active === h.msg.closest(".view-text"), `${name}: the box takes it`);
+  }
+});
+
 test("deeply nested input that throws RangeError falls back to plain text and keeps chat history", async () => {
   const deep = "*a ".repeat(8000) + "b* ".repeat(8000);
   const h = await openChat(

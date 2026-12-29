@@ -341,6 +341,8 @@ const focusKey = (el, tables) => {
   if (kind === "table") return `table:${tables.indexOf(el)}`;
   if (kind === "summary") return `summary:${el.closest?.("details")?.dataset?.key ?? el.textContent}`;
   if (kind === "link") return `link:${el.getAttribute("data-tip") ?? ""}\0${el.textContent}`;
+  const code = el.closest?.(".q-code");
+  if (code) return `code:${code.querySelector("pre")?.textContent}`; // every Copy has the same name, and says Copied once pressed
   return `control:${el.getAttribute("aria-label") ?? ""}\0${el.textContent}`;
 };
 
