@@ -164,7 +164,7 @@ export function buildEntries({ rows = [], engines = null, enginesError = null, a
   // Claude: an account per reading, and any login with no reading yet.
   const claudeRows = byHarness("claude");
   const accounts = new Map();
-  for (const r of claudeRows) if (!accounts.has(r.account)) accounts.set(r.account, r.accountLabel ?? null);
+  for (const r of claudeRows) if (!accounts.has(r.account)) accounts.set(r.account, String(r.accountLabel ?? "").trim() || null);
   const logins = engines?.claude ?? saved.filter((id) => id?.startsWith("claude:")).map((id) => id.slice("claude:".length));
   for (const id of logins) if (!accounts.has(id)) accounts.set(id, null);
   const asking = "Checking which accounts are here…";
@@ -172,12 +172,11 @@ export function buildEntries({ rows = [], engines = null, enginesError = null, a
   // short form is the same, its folder before its first reading, and the meter's number where even that is shared.
   const multi = accounts.size > 1;
   const folders = new Map(signins.filter((r) => r.tool === "claude" && r.folder).map((r) => [r.account, r.folder]));
-  const numbers = numbersOf(new Map([...accounts].map(([id, label]) => [id, chipName("claude", label?.trim() || folders.get(id))])));
-  const nameOf = (id, given) => {
+  const numbers = numbersOf(new Map([...accounts].map(([id, label]) => [id, chipName("claude", label ?? folders.get(id))])));
+  const nameOf = (id, label) => {
     if (!multi) return "Claude";
-    const label = given?.trim();
     const short = accountBadge(label);
-    const shared = [...accounts.values()].some((l) => l?.trim() && l.trim() !== label && accountBadge(l) === short);
+    const shared = [...accounts.values()].some((l) => l && l !== label && accountBadge(l) === short);
     const on = label ? (shared || !short ? label : short) : folders.get(id);
     return `Claude${on ? ` on ${on}` : ""}${numbers.get(id) ?? ""}`;
   };

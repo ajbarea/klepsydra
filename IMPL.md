@@ -9,7 +9,7 @@
   The + waits for prefs.json alone, never for an engine: a default still being asked about stands first and starts nothing. Accounts that share a name get the gauge's own number (`numbersOf`).
 - **Verify**: `node --test src/*.test.js`; `make test-launch`; `KLEPSYDRA_STAGE=klepsydra-build-newsession fleet heavy bash scripts/build-windows.sh --check`;
   `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py new_session_list new_session_fixes new_session_retries new_session_fits engine_rows`; `scripts/test_signin_browser.py the_list_leads_to_a_sign_in`.
-- **Next**: review until clean, `make pre-push`, one push, PR #1069. Never merged from here.
+- **Next**: PR #1069 is open and reviewed clean; the orchestrator merges and installs. Never merged from here.
 
 ## Branch feat/streams-compact (#1187): Compact in Streams is one line a stream
 - **Slice**: `SIZES.compact`, `lineSeat`, `emptyParts`, `endWord` and `busyTimes` in `calm.js` (pure, `fleet-calm.test.js`); `seatLines`, `speak`, `saysOf` and `addUnsaid` in `clock.js`; `.says` and `.is-lines` in `clock.css`. The picture AJ approved is the spec; its prototype and script are gone.

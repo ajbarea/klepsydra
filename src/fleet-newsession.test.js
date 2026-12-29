@@ -78,7 +78,7 @@ test("a badge comes from any account's label, not from a known name or id", () =
   assert.equal(accountBadge(""), "");
   for (const [label, word] of [["Élan Labs", "Élan"], ["\u2764\ufe0f Heart Labs", "Heart"], ["\u{1f680} Rocket Co", "Rocket"], ["हिन्दी समूह", "हिन्दी"], ["ශ්\u200dරී ලංකා", "ශ්\u200dරී"], ["★★", ""], ["\u2600\ufe0f", ""]])
     assert.equal(accountBadge(label), word, "a word in any script, never a mark alone");
-  assert.equal(accountBadge("a𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜"), "a𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜", "cut between characters, never inside one");
+  assert.equal(accountBadge("a𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜"), "a𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜", "cut between code points, never inside one");
   const one = entriesOf([REAL[2]], { engines: { ...ENGINES, claude: [RIT] } });
   assert.equal(byId(one, `claude:${RIT}`).name, "Claude", "one account needs no badge");
 });
@@ -95,6 +95,9 @@ test("no two accounts share a name: the whole label, the folder, or the meter's 
   assert.deepEqual(names([null, null]), ["Claude 1", "Claude 2"], "two logins with no reading");
   assert.deepEqual(names(["日本大学", "★★", null]), ["Claude on 日本大学", "Claude on ★★", "Claude"], "a label with no letters stands whole");
   assert.deepEqual(names(["Acme", " Acme ", "   "]), ["Claude on Acme 1", "Claude on Acme 2", "Claude"], "spaces around a label, or alone, are no name");
+  assert.deepEqual(names([7, "Acme"]), ["Claude on 7", "Claude on Acme"], "a label that is no text does not stop the list");
+  const blank = entriesOf([{ ...REAL[2], label: "   " }], { engines: { ...ENGINES, claude: [RIT] } }).find((e) => e.engine === "claude");
+  assert.equal(blank.accountLabel, "An account with no reading yet", "and Settings says the same of a blank one");
   const signins = ["~/.claude", "~/.claude-team"].map((folder, i) => ({ tool: "claude", state: "in", account: `id${i}`, folder }));
   assert.deepEqual(names([null, null], { signins }), ["Claude on ~/.claude", "Claude on ~/.claude-team"], "by the folder once the check names it");
   assert.deepEqual(names([null], { signins }), ["Claude"], "one account needs none");
