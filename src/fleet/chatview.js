@@ -57,13 +57,13 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     const line = $(".view-acts .note");
     try {
       await copy(value);
-      if (button) button.textContent = "Copied";
+      if (button && label) button.textContent = "Copied";
       say(line, "Copied.");
     } catch (err) {
       failed(err);
       const pre = button?.closest(".q-code")?.querySelector("pre");
       if (pre) globalThis.getSelection?.()?.selectAllChildren(pre);
-      if (button) button.textContent = "Not copied";
+      if (button && label) button.textContent = "Not copied";
       say(line, pre ? "Could not copy. The code is selected: press Ctrl+C." : "The answer was not copied.");
     }
     if (button && label) {
@@ -230,7 +230,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     if (newest.textContent !== words) newest.textContent = words;
     // From the current message Tab goes on to the view's own buttons, not up into the history.
     list.toggleAttribute("data-chat-inert", here);
-    for (const b of list.querySelectorAll(".chat-copy, .q-copy, .q-table[data-scrolls]")) b.tabIndex = here ? -1 : 0;
+    for (const b of list.querySelectorAll(".chat-copy, .q-copy, .q-table[data-scrolls], .q-link[role='button']")) b.tabIndex = here ? -1 : 0;
   }
 
   async function ask(what) {

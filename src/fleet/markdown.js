@@ -1,8 +1,8 @@
 // Shared markdown renderer: parses markdown with the vendored markdown-it,
 // walks its tokens into a plain tree, and builds DOM elements with createElement
 // and text nodes only. Nothing from the text is ever read as markup: raw HTML
-// shows as text, a safe link (https, http, mailto) is its text with the address
-// on hover and a Copy link button, and no link gets an href.
+// shows as text, a safe link (https, http, mailto) copies its address on click
+// or keyboard activation with the address in its tooltip, and no link gets an href.
 import markdownit from "../vendor/markdown-it/markdown-it.esm.min.mjs";
 import { setTip } from "./tips.js";
 
@@ -167,10 +167,11 @@ export function toTree(tokens, { comments = false } = {}) {
 
 /**
  * Build the tree with `doc`'s createElement and text nodes. `copy(text,
- * button, label)` runs for a Copy click; `label` is the button's own text.
- * `linkButtons` false leaves a link's Copy button out, for a list that
- * offers its links itself. Only tags from the tree and the attributes named
- * here are ever set.
+ * button, label)` runs for a Copy click; `label` is the button's own text
+ * (null for inline links, whose text stays part of the sentence).
+ * `linkButtons` false leaves links as plain spans with tooltips, for a list
+ * that offers its links itself. Only tags from the tree and the attributes
+ * named here are ever set.
  */
 export function build(nodes, doc, { copy, linkButtons = true }) {
   const out = [];
@@ -186,7 +187,28 @@ export function build(nodes, doc, { copy, linkButtons = true }) {
     if (n.tag === "details") el.open = Boolean(n.open);
     if (n.text !== undefined) el.textContent = n.text;
     else for (const k of build(n.kids, doc, { copy, linkButtons })) el.append(k);
-    if (n.link) setTip(el, n.link);
+    if (n.link) {
+      if (linkButtons) {
+        const label = textOf(n).trim();
+        el.setAttribute("aria-label", `Copy link: ${label || n.link}`);
+        el.setAttribute("role", "button"); // raw-ok: inline link that copies its URL; <button> cannot wrap across lines
+        el.setAttribute("tabindex", "0");
+        el.addEventListener("click", () => copy(n.link, el, null));
+        el.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            if (e.key === "Enter") el.click();
+          }
+        });
+        el.addEventListener("keyup", (e) => {
+          if (e.key === " ") {
+            e.preventDefault();
+            el.click();
+          }
+        });
+      }
+      setTip(el, n.link);
+    }
     if (n.tag === "table") {
       const wrap = doc.createElement("div");
       wrap.className = "q-table";
@@ -196,7 +218,6 @@ export function build(nodes, doc, { copy, linkButtons = true }) {
       out.push(el);
     }
     if (n.copy !== undefined) el.append(copyButton(doc, "Copy", "Copy code", n.copy, copy));
-    if (n.link && linkButtons) out.push(copyButton(doc, "Copy link", `Copy link: ${n.link}`, n.link, copy));
   }
   return out;
 }
@@ -207,7 +228,6 @@ function copyButton(doc, label, name, text, copy) {
   b.className = "q-copy";
   b.textContent = label;
   b.setAttribute("aria-label", name);
-  if (name.endsWith(text)) setTip(b, text); // a link's address, for the keyboard
   b.addEventListener("click", () => copy(text, b, label));
   return b;
 }
@@ -244,7 +264,7 @@ export function watchTables(root) {
   tableObserver.observe(root);
 }
 
-const FOCUSABLE = "summary, button, .q-table[data-scrolls]";
+const FOCUSABLE = "summary, button, .q-table[data-scrolls], .q-link[tabindex]";
 
 function sameNode(a, b) {
   if (a === b) return true;

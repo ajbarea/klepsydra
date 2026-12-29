@@ -337,20 +337,22 @@ test("lists render as ul/ol items", async () => {
   }
 });
 
-test("links show as safe spans with tooltip and Copy link button, never href", async () => {
+test("links are clickable spans that copy their URL, keep tooltip and screen-reader name, never href", async () => {
   const md = "See [the PR](https://github.com/ajbarea/klepsydra/pull/1) and [bad](javascript:alert(1)).";
   const h = await openChat([{ kind: "agent", text: md, at: null }], { ...baseCard, message: md });
   for (const box of [h.list.querySelector(".chat-agent .chat-words"), h.msg]) {
     assert.equal(box.querySelectorAll("a, [href]").length, 0);
+    assert.equal(box.querySelectorAll("button.q-copy").filter((b) => b.textContent === "Copy link").length, 0, "no extra Copy link button");
     const links = box.querySelectorAll(".q-link");
     assert.equal(links.length, 1);
     assert.equal(links[0].textContent, "the PR");
+    assert.equal(links[0].getAttribute("role"), "button");
+    assert.equal(links[0].getAttribute("aria-label"), "Copy link: the PR");
     assert.equal(links[0].getAttribute("data-tip"), "https://github.com/ajbarea/klepsydra/pull/1");
-    assert.ok(box.querySelectorAll("button.q-copy").some((b) => b.textContent === "Copy link"));
   }
 });
 
-test("Copy gives the original markdown text, and code/link buttons copy their own text", async () => {
+test("Copy gives the original markdown text, and code/link controls copy their own text", async () => {
   const md = "See [docs](https://example.com/a)\n\n```js\nconst x = 1;\n```";
   const h = await openChat([{ kind: "agent", text: md, at: null }], baseCard);
   const copyBtn = h.list.querySelector(".chat-copy");
@@ -358,18 +360,20 @@ test("Copy gives the original markdown text, and code/link buttons copy their ow
   for (const fn of h.list.listeners.click ?? []) await fn({ target: copyBtn });
   assert.deepEqual(h.copied, [md]);
 
-  // Code block Copy button and Copy link button inside the reply
+  // Code block Copy button and inline link inside the reply
   const codeCopy = h.list.querySelector(".q-code .q-copy");
   assert.ok(codeCopy);
   codeCopy.click();
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(h.copied.at(-1), "const x = 1;");
 
-  const linkCopy = h.list.querySelectorAll(".q-copy").find((b) => b.textContent === "Copy link");
-  assert.ok(linkCopy);
-  linkCopy.click();
+  const linkEl = h.list.querySelector(".q-link");
+  assert.ok(linkEl);
+  assert.equal(linkEl.tabIndex, -1, "history link is inert while at current message");
+  linkEl.click();
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(h.copied.at(-1), "https://example.com/a");
+  assert.equal(linkEl.textContent, "docs", "link keeps its sentence text after copying");
 });
 
 test("what a person typed stays as typed, never rendered as markdown", async () => {

@@ -539,7 +539,7 @@ const queueSection = document.getElementById("queue-file");
 let lastHolder = null;
 const repaintKeeper = served
   ? null
-  : createQueueFile({ section: queueSection, cast: () => cast, holder: () => lastHolder && identity(lastHolder, cast).name, onToggle: () => showDensity() });
+  : createQueueFile({ section: queueSection, cast: () => cast, holder: () => lastHolder && identity(lastHolder, cast).name, onToggle: () => showDensity(), toast });
 // Needs you and Agents: one room each, laid out as the settings pick.
 // The water clock: the fleet's day from the app's day logs (history.rs)
 // and the cards. The app pushes each change; the phone wall reads /day.json

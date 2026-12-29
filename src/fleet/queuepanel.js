@@ -64,7 +64,7 @@ export const openByDefault = (title) => /^running now\b/i.test(String(title).tri
  * `onToggle()` runs when the viewer opens or folds it. Returns the keeper
  * line's repaint, for a new theme or a new holder.
  */
-export function createQueueFile({ section, cast = () => null, holder = () => null, onToggle = () => {} }) {
+export function createQueueFile({ section, cast = () => null, holder = () => null, onToggle = () => {}, toast = null }) {
   const content = section.querySelector(".queue-content");
   const pathLine = section.querySelector(".list-path");
   const keeper = section.querySelector(".list-kept");
@@ -93,21 +93,25 @@ export function createQueueFile({ section, cast = () => null, holder = () => nul
   async function copy(text, from, label) {
     try {
       await navigator.clipboard.writeText(text);
-      from.textContent = "Copied";
+      if (label) from.textContent = "Copied";
+      else toast?.show("Copied.", { key: "copy" });
       live.textContent = "Copied";
     } catch {
       const pre = from.closest(".q-code")?.querySelector("pre");
       if (pre) getSelection()?.selectAllChildren(pre);
-      from.textContent = "Not copied";
+      if (label) from.textContent = "Not copied";
+      else toast?.show(`Could not copy. The link is ${text}`, { key: "copy", error: true });
       live.textContent = pre ? "Could not copy. The code is selected: press Ctrl+C." : `Could not copy. The link is ${text}`;
     }
-    clearTimeout(relabel.get(from));
-    relabel.set(
-      from,
-      setTimeout(() => {
-        from.textContent = label;
-      }, COPIED_MS),
-    );
+    if (label) {
+      clearTimeout(relabel.get(from));
+      relabel.set(
+        from,
+        setTimeout(() => {
+          from.textContent = label;
+        }, COPIED_MS),
+      );
+    }
   }
 
   const paintKeeper = () => {

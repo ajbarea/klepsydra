@@ -112,18 +112,21 @@ test("every fenced code block has a Copy button that copies its text", () => {
   assert.deepEqual(c2, ["make all"]);
 });
 
-test("a safe link is its text with the address on hover and a Copy link button; nothing has an href", () => {
+test("a safe link copies its address on click, has its address on hover and a copy name; nothing has an href", () => {
   const { root, copied } = dom(FIXTURE);
-  const link = byText(root, "span", /^help page$/);
-  assert.equal(link.className, "q-link");
-  assert.equal(link.attrs["data-tip"], "https://support.example.com/calendar/export");
-  const buttons = root.all((e) => e.tag === "button" && e.textContent === "Copy link");
+  const links = root.all((e) => e.className === "q-link");
+  assert.equal(root.all((e) => e.tag === "button" && e.textContent === "Copy link").length, 0);
+  const help = links.find((l) => l.textContent === "help page");
+  assert.ok(help);
+  assert.equal(help.attrs["data-tip"], "https://support.example.com/calendar/export");
+  assert.equal(help.attrs.role, "button");
+  assert.equal(help.attrs.tabindex, "0");
   assert.deepEqual(
-    buttons.map((b) => b.attrs["aria-label"]),
-    ["Copy link: https://support.example.com/calendar/export", "Copy link: mailto:desk@example.com", "Copy link: https://tracker.example.com/items/42"],
+    links.map((l) => l.attrs["aria-label"]),
+    ["Copy link: help page", "Copy link: the desk", "Copy link: the tracker"],
   );
-  assert.equal(buttons[1].attrs["data-tip"], "mailto:desk@example.com", "the keyboard reads the address on the button");
-  buttons[1].click();
+  assert.equal(links[1].attrs["data-tip"], "mailto:desk@example.com", "the keyboard reads the address on the link");
+  links[1].click();
   assert.deepEqual(copied, ["mailto:desk@example.com"]);
   assert.ok(root.all((e) => "href" in e.attrs || "src" in e.attrs || Object.keys(e.attrs).some((a) => /^on|^style$/i.test(a))).length === 0);
   assert.ok(root.all((e) => e.tag === "a" || e.tag === "img" || e.tag === "script").length === 0);

@@ -2630,7 +2630,7 @@ def chat_markdown_350(wall):
         older_md = (
             "# Heading one\n\n"
             "## Heading two\n\n"
-            "See [guide](https://example.org/docs) and [bad](javascript:alert(1)).\n\n"
+            "See [guide](https://example.org/docs) and [a very long inline link label that definitely wraps across more than one line at 350 px](https://example.org/wrap) and [bad](javascript:alert(1)).\n\n"
             "| Key | Value |\n|---|---|\n| a\\|b | ok |\n\n"
             "- one\n  - nested\n3. three\n\n"
             "```sh\n| pipe | code |\n|---|---|\n```\n\n"
@@ -2699,7 +2699,8 @@ def chat_markdown_350(wall):
             lists: [agent.querySelectorAll('ul').length, agent.querySelectorAll('ol').length, agent.querySelector('ol')?.getAttribute('start')],
             unsafe: document.querySelectorAll('#portrait .md :is(a, b, script, [href])').length,
             htmlText: agent.textContent.includes('<b>raw</b>') && agent.textContent.includes('<!-- keep-comment -->') && agent.textContent.includes('<script>alert(1)</script>'),
-            links: [...agent.querySelectorAll('.q-link')].map((l) => [l.textContent, l.getAttribute('data-tip')]),
+            links: [...agent.querySelectorAll('.q-link')].map((l) => [l.textContent, l.getAttribute('data-tip'), l.getAttribute('role'), l.getAttribute('aria-label'), l.getClientRects().length]),
+            copyLinkBtns: [...agent.querySelectorAll('button.q-copy')].filter((b) => b.textContent === 'Copy link').length,
             youPlain: [you.querySelectorAll('table, strong, code').length === 0 && you.textContent === typed, prompt.querySelectorAll('table, strong, code').length === 0 && prompt.textContent.length > 0],
             headingSmall: h3Fs !== null && h3Fs <= taskFs,
             thColor: th && getComputedStyle(th).color,
@@ -2725,12 +2726,14 @@ def chat_markdown_350(wall):
           const w = document.querySelector('#portrait .view-message .q-table');
           return { same: w === window.__keptWrap, scrollLeft: w.scrollLeft, focused: document.activeElement === w };
         }""")
-        # Copy raw markdown, code block, and link
+        # Copy raw markdown, code block, and link (via keyboard Enter on the link itself)
         page.evaluate("document.querySelector('#portrait .chat-agent .chat-copy').click()")
         page.evaluate("document.querySelector('#portrait .chat-agent .q-code .q-copy').click()")
-        page.evaluate("[...document.querySelectorAll('#portrait .chat-agent .q-copy')].find((b) => b.textContent === 'Copy link').click()")
+        page.locator("#portrait .chat-agent .q-link").first.focus()
+        page.keyboard.press("Enter")
         page.wait_for_function("window.__copied.length === 3")
         copied = page.evaluate("window.__copied")
+        note_text = page.evaluate("document.querySelector('#portrait .view-acts .note').textContent")
 
         wall.check(
             got["paneScroll"] and got["docScroll"] and got["wrapScrolls"] and got["wrapAttrs"] == [0, "region", "Table"] and scrolled > 0 and after_grow == {"same": True, "scrollLeft": scrolled, "focused": True},
@@ -2743,14 +2746,17 @@ def chat_markdown_350(wall):
             [got["agentCells"], got["codeBlocks"], got["agentTables"]],
         )
         wall.check(
-            got["lists"] == [2, 1, "3"] and got["unsafe"] == 0 and got["htmlText"] and got["links"] == [["guide", "https://example.org/docs"]] and got["headingSmall"] and got["youPlain"] == [True, True],
-            f"350 {scheme}: lists, raw HTML/comments, safe links, small headings, and user text as typed",
+            got["lists"] == [2, 1, "3"] and got["unsafe"] == 0 and got["htmlText"] and got["copyLinkBtns"] == 0
+            and got["links"][0][:4] == ["guide", "https://example.org/docs", "button", "Copy link: guide"]
+            and got["links"][1][4] > 1
+            and got["headingSmall"] and got["youPlain"] == [True, True],
+            f"350 {scheme}: lists, raw HTML/comments, clickable wrapping links, small headings, and user text as typed",
             got,
         )
         wall.check(
-            copied == [older_md, "| pipe | code |\n|---|---|", "https://example.org/docs"] and got["thColor"] != got["tdColor"] and got["preBg"],
-            f"350 {scheme}: copy gives raw reply, code text, and link URL; table and code colours applied",
-            [copied, got["thColor"], got["tdColor"], got["preBg"]],
+            copied == [older_md, "| pipe | code |\n|---|---|", "https://example.org/docs"] and note_text == "Copied." and got["thColor"] != got["tdColor"] and got["preBg"],
+            f"350 {scheme}: copy gives raw reply, code text, and link URL with Copied feedback; table and code colours applied",
+            [copied, note_text, got["thColor"], got["tdColor"], got["preBg"]],
         )
         page.close()
 
@@ -12133,10 +12139,11 @@ def queue_file_renders_as_text_and_copies(wall):
     page.click(f"{QF} .q-code .q-copy >> nth=0")
     page.wait_for_function("[...document.querySelectorAll('#queue-file .q-copy')].some((b) => b.textContent === 'Copied')")
     code = page.evaluate("navigator.clipboard.readText()")
-    page.click(f"{QF} button[aria-label='Copy link: https://tracker.example.com/items/42']")
+    page.click(f"{QF} .q-link[aria-label='Copy link: the tracker']")
     page.wait_for_function("navigator.clipboard.readText().then((t) => t.startsWith('https://'))")
     link = page.evaluate("navigator.clipboard.readText()")
     said = page.inner_text(f"{QF} .queue-live")
+    toast_said = page.inner_text("#room-toast .rt-text")
     opened = [o for _, o in got["open"]]
     ok = (
         got["folded"]
@@ -12147,6 +12154,7 @@ def queue_file_renders_as_text_and_copies(wall):
         and code.startswith("cp ~/.claude/settings.json")
         and link == "https://tracker.example.com/items/42"
         and said == "Copied"
+        and toast_said == "Copied."
     )
     wall.check(ok, "the queue file is folded, renders as text only, opens Running now, and Copy copies code and links", [got, bad, code[:30], link, said])
     page.close()
@@ -12177,25 +12185,22 @@ def queue_file_copy_labels_and_failures(wall):
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=4")
     page.wait_for_selector(f"{QF} .queue-content details", state="attached")
     page.evaluate(OPEN_ALL)
-    link = page.locator(f"{QF} button[aria-label='Copy link: https://tracker.example.com/items/42']")
+    link = page.locator(f"{QF} .q-link[aria-label='Copy link: the tracker']")
     link.click()
     page.wait_for_function("document.querySelector('#queue-file .queue-live').textContent !== ''")
-    failed = page.evaluate("() => ({ selected: getSelection().toString(), said: document.querySelector('#queue-file .queue-live').textContent })")
+    failed = page.evaluate("() => ({ selected: getSelection().toString(), said: document.querySelector('#queue-file .queue-live').textContent, toast: document.querySelector('#room-toast .rt-text')?.textContent })")
     label = link.text_content()
-    page.wait_for_timeout(2600)
-    after = link.text_content()
     page.locator(f"{QF} .q-code > .q-copy").first.click()
     page.wait_for_function("getSelection().toString() !== ''")
     selected = page.evaluate("getSelection().toString()")
     ok = (
         mid == "Copied"
         and twice == "Copy"
-        and failed == {"selected": "", "said": "Could not copy. The link is https://tracker.example.com/items/42"}
-        and label == "Not copied"
-        and after == "Copy link"
+        and failed == {"selected": "", "said": "Could not copy. The link is https://tracker.example.com/items/42", "toast": "Could not copy. The link is https://tracker.example.com/items/42"}
+        and label == "the tracker"
         and selected.startswith("cp ~/.claude/settings.json")
     )
-    wall.check(ok, "queue file: Copy twice keeps its label; a failed link copy selects nothing, a failed code copy selects the code", [mid, twice, failed, label, after, selected[:30]])
+    wall.check(ok, "queue file: Copy twice keeps its label; a failed link copy selects nothing, a failed code copy selects the code", [mid, twice, failed, label, selected[:30]])
     page.close()
 
 

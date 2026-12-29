@@ -14,7 +14,9 @@
 .md .q-plain { white-space: pre-wrap; }
 .md button.q-copy { padding: 3px 8px; min-height: 24px; font-size: 12px; }
 .md .q-link { text-decoration: underline dotted; text-underline-offset: 3px; }
-.md .q-link + .q-copy { margin-left: var(--space-2); vertical-align: baseline; }
+.md .q-link[role="button"] { cursor: pointer; border-radius: 3px; }
+.md .q-link[role="button"]:hover { text-decoration-style: solid; }
+.md .q-link[role="button"]:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px; }
 /* Tables: header row clear, quiet lines, cells wrap; a table too wide for its box scrolls inside its own box. */
 .md .q-table { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
 .md .q-table:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px; border-radius: 4px; }
