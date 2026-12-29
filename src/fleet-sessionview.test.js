@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { CARD_CHARS, VIEW_CHARS, decoded, factsOf, growFrom, isWholeOf, messageText, readable } from "./fleet/sessionview.js";
+import { CARD_CHARS, VIEW_CHARS, decoded, factsOf, growFrom, isMessageCut, isWholeOf, messageSource } from "./fleet/sessionview.js";
 import { card } from "./fleet/model.js";
 
 const hook = readFileSync(new URL("../hooks/klepsydra-fleet.sh", import.meta.url), "utf8");
@@ -11,27 +11,22 @@ test("the view's limits are the hook's", () => {
   assert.equal(Number(hook.match(/^MESSAGE_CHARS=(\d+)$/m)[1]), VIEW_CHARS);
 });
 
-test("readable keeps paragraphs, items and code on their own lines and drops the marks", () => {
-  assert.equal(
-    readable("## Done\n\nThe **fix** is in `a.js`.\n\n\n\n- one\n  * two\n3. three\n```js\nconst **a** = 1;\n```\nlast"),
-    "Done\n\nThe fix is in a.js.\n\n• one\n  • two\n3. three\nconst **a** = 1;\nlast",
-  );
-  assert.equal(readable(null), "");
-  assert.equal(readable("<b>x</b>"), "<b>x</b>", "it is set as text, so markup stays words");
-});
-
 test("a cut message says so until the whole one is read", () => {
-  assert.equal(messageText({ message: "short", messageCut: false }, null), "short");
-  assert.equal(messageText({ message: "long", messageCut: true }, null), "long…");
-  assert.equal(messageText({ message: "long", messageCut: true }, "long and whole"), "long and whole");
-  assert.equal(messageText({ message: "just 300", messageCut: true }, ""), "just 300…", "a file with no more to give may hold a cut message, so the mark stays");
+  assert.equal(messageSource({ message: "short", messageCut: false }, null), "short");
+  assert.equal(isMessageCut({ message: "short", messageCut: false }, null), false);
+  assert.equal(messageSource({ message: "long", messageCut: true }, null), "long");
+  assert.equal(isMessageCut({ message: "long", messageCut: true }, null), true);
+  assert.equal(messageSource({ message: "long", messageCut: true }, "long and whole"), "long and whole");
+  assert.equal(isMessageCut({ message: "long", messageCut: true }, "long and whole"), false);
+  assert.equal(messageSource({ message: "just 300", messageCut: true }, ""), "just 300");
+  assert.equal(isMessageCut({ message: "just 300", messageCut: true }, ""), true, "a file with no more to give may hold a cut message, so the mark stays");
   assert.ok(isWholeOf({ message: "long" }, "long and whole"));
   const sent = `\uFEFF${"y".repeat(VIEW_CHARS - 1)}`;
   const card = { message: sent.slice(0, CARD_CHARS), messageCut: true };
   const got = decoded(new TextEncoder().encode(sent));
-  assert.ok(got === sent && isWholeOf(card, got) && messageText(card, got).endsWith("y…"), "a byte order mark comes through a fetch, so the cut is still counted right");
+  assert.ok(got === sent && isWholeOf(card, got) && messageSource(card, got) === sent && isMessageCut(card, got), "a byte order mark comes through a fetch, so the cut is still counted right");
   for (const other of ["short", "a long", "", null, undefined]) assert.equal(isWholeOf({ message: "long" }, other), false, "another message is never shown as this one");
-  assert.ok(messageText({ message: "x", messageCut: true }, "y".repeat(VIEW_CHARS)).endsWith("y…"), "the hook cut this one too");
+  assert.ok(isMessageCut({ message: "x", messageCut: true }, "y".repeat(VIEW_CHARS)), "the hook cut this one too");
 });
 
 const session = (over) => ({ session_id: "s", status: "working", status_at: 1, ...over });
@@ -63,4 +58,12 @@ test("the view grows out of its card: same corner, same width, cut to the card's
   assert.equal(got.transform, `translate(-200px, -50px) scale(${400 / 1200})`);
   assert.equal(got.clipPath, "inset(0 0 25.00% 0 round 14px)");
   assert.equal(growFrom({ left: 0, top: 0, width: 0, height: 0 }, { left: 0, top: 0, width: 5, height: 5 }), null, "a card not drawn");
+});
+
+test("the view's cut mark uses visually hidden text, not aria-label on <p>", () => {
+  const html = readFileSync(new URL("./wall.html", import.meta.url), "utf8");
+  const line = html.match(/<p class="view-cut"[^>]*>.*?<\/p>/)?.[0];
+  assert.ok(line, "view-cut element present in wall.html");
+  assert.doesNotMatch(line, /aria-label=/);
+  assert.match(line, /<span aria-hidden="true">…<\/span><span class="visually-hidden">Message truncated<\/span>/);
 });

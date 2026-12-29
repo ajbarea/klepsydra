@@ -539,7 +539,7 @@ const queueSection = document.getElementById("queue-file");
 let lastHolder = null;
 const repaintKeeper = served
   ? null
-  : createQueueFile({ section: queueSection, cast: () => cast, holder: () => lastHolder && identity(lastHolder, cast).name, onToggle: () => showDensity() });
+  : createQueueFile({ section: queueSection, cast: () => cast, holder: () => lastHolder && identity(lastHolder, cast).name, onToggle: () => showDensity(), toast });
 // Needs you and Agents: one room each, laid out as the settings pick.
 // The water clock: the fleet's day from the app's day logs (history.rs)
 // and the cards. The app pushes each change; the phone wall reads /day.json
@@ -1459,9 +1459,9 @@ function readWhole(c) {
 }
 const wholeOf = (c) => (whole.key === wholeKey(c) ? whole.text : null);
 function fillPortrait(c) {
-  chat.follow(c, (told) => {
+  chat.follow(c, (told, copy) => {
     readWhole(told);
-    fillTold(portrait, told, wholeOf(told));
+    fillTold(portrait, told, wholeOf(told), copy);
   });
   portrait.toggleAttribute("data-bare", !c.full);
   viewSplit.show(Boolean(c.figure?.stand));

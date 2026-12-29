@@ -944,7 +944,15 @@ test("the listen check catches each way to listen elsewhere, and a bind that ski
 
 // The Queue panel renders a file other programs write. Its modules build
 // elements and text nodes only: no markup, no address to follow, no script.
-const QUEUE_RENDER = ["src/fleet/queue.js", "src/fleet/queuepanel.js", "src/fleet/needs.js", "src/fleet/rooms.js"];
+const QUEUE_RENDER = [
+  "src/fleet/markdown.js",
+  "src/fleet/queue.js",
+  "src/fleet/queuepanel.js",
+  "src/fleet/needs.js",
+  "src/fleet/rooms.js",
+  "src/fleet/chatview.js",
+  "src/fleet/sessionview.js",
+];
 const MARKUP = [
   /\binnerHTML\b/,
   /\bouterHTML\b/,
@@ -964,8 +972,10 @@ export const writesMarkup = (text) => MARKUP.filter((re) => re.test(text)).map(S
 test("the queue renderer never writes markup, follows an address or uses markdown-it's HTML renderer", () => {
   for (const f of QUEUE_RENDER) {
     assert.ok(FRONTEND.includes(f), `${f} is scanned`);
-    assert.deepEqual(writesMarkup(read(f)), [], f);
+    const text = f === "src/fleet/sessionview.js" ? read(f).replace("mark.innerHTML = c.badge;", "") : read(f);
+    assert.deepEqual(writesMarkup(text), [], f);
   }
+  assert.equal(read("src/fleet/sessionview.js").match(/innerHTML/g).length, 1, "only the constant status badge");
   for (const planted of [
     "el.innerHTML = text",
     "el.outerHTML = x",
@@ -992,7 +1002,7 @@ test("the queue renderer never writes markup, follows an address or uses markdow
   // The queue file folds under the Agents wall; the Needs you room is its own section.
   const file = html.slice(html.indexOf('<section id="queue-file"'), html.indexOf("</section>", html.indexOf('<section id="queue-file"')));
   assert.match(file, /^<section id="queue-file" class="queue-file" aria-labelledby="queue-file-title" hidden>/);
-  assert.equal(file.match(/class="queue-content"/g).length, 1);
+  assert.equal(file.match(/class="queue-content\b/g).length, 1);
   const room = html.slice(html.indexOf('<section id="needs-room"'), html.indexOf("</section>", html.indexOf('<section id="needs-room"')));
   assert.match(room, /aria-labelledby="needs-page-title"/);
   for (const part of [file, room]) assert.doesNotMatch(part, /<a\b|href|\u2014/);
@@ -1050,7 +1060,7 @@ test("every vendored file is the pinned upstream file, byte for byte, with its l
   }
   const banner = read("src/vendor/markdown-it/markdown-it.esm.min.mjs").split("\n")[0];
   assert.equal(banner, "/*! markdown-it 15.0.3 https://github.com/markdown-it/markdown-it @license MIT */");
-  assert.match(read("src/fleet/queue.js"), /from "\.\.\/vendor\/markdown-it\/markdown-it\.esm\.min\.mjs";/);
+  assert.match(read("src/fleet/markdown.js"), /from "\.\.\/vendor\/markdown-it\/markdown-it\.esm\.min\.mjs";/);
 });
 
 test("the vendor check catches an edited, an added and a removed file", () => {

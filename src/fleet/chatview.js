@@ -3,7 +3,8 @@
 
 import { above, after, EMPTY, quiet, reached, shows, withPage } from "./chat.js";
 import { say, syncChildren } from "./dom.js";
-import { readable } from "./sessionview.js";
+import { createCopier, renderMarkdown } from "./markdown.js";
+import { shownCut, shownSource } from "./sessionview.js";
 
 /** How near the top of what is read the next older piece is asked for, in heights of the view. */
 const AHEAD = 1.5;
@@ -12,6 +13,21 @@ const AHEAD = 1.5;
 const GAP = 8;
 
 const UNSEEN = { last: -1, words: [], at: -Infinity };
+
+function previewOf(el) {
+  const parts = [];
+  const walk = (n) => {
+    if (!n) return;
+    if (n.text !== undefined && n.tag === undefined) { parts.push(n.text); return; }
+    if (n.nodeType === 3) { parts.push(n.nodeValue); return; }
+    if (n.className?.split?.(/\s+/).includes("q-copy")) return;
+    const block = /^(?:P|H[1-6]|LI|PRE|BLOCKQUOTE|TR|DIV|TD|TH)$/.test(n.tagName ?? "");
+    if (block && parts.length) parts.push(" ");
+    for (const k of n.kids ?? n.childNodes ?? []) walk(k);
+  };
+  walk(el);
+  return parts.join("").replace(/\s+/g, " ").trim().slice(0, 60);
+}
 
 /**
  * `view` is the dialog; `read(id, { before, after })` asks the app for a piece (null: the session has no file to
@@ -35,6 +51,8 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
   let unread = false; // whether the first piece could not be read: the next message asks for it again
   let due = false; // whether a message came while the words were hidden: it is read once they are back
   let laid = ""; // the shape the place was taken in
+  let inert = null; // whether the history list is currently inert to Tab
+  let drew = false; // whether entries in the list changed since inert tab stops were last synced
 
   const on = () => talk !== EMPTY;
   /** Whether the words are there to be read: the character can stand alone, with a question that waits. */
@@ -49,6 +67,15 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
   /** Whether the current message is what is read, from its first line down to its last. */
   const atNow = () => tops()(firstNow()) < 40;
   const shape = () => [text.clientWidth, text.clientHeight, head.offsetHeight, shown()].join();
+
+  const copyNote = createCopier({
+    write: copy,
+    onDone: (msg) => say($(".view-acts .note"), msg),
+    onFail: (err, msg) => {
+      failed(err);
+      say($(".view-acts .note"), msg);
+    },
+  });
 
   /** Take down what is being read. */
   function note() {
@@ -109,13 +136,25 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     const el = document.createElement(item.kind === "tools" ? "p" : "article");
     el.className = `chat-${item.kind}`;
     if (item.kind === "tools") return el;
-    const words = Object.assign(document.createElement("p"), { className: "chat-words" });
+    const words = Object.assign(document.createElement(item.kind === "agent" ? "div" : "p"), {
+      className: item.kind === "agent" ? "chat-words md" : "chat-words",
+    });
     if (item.kind === "you") {
       el.append(Object.assign(document.createElement("h4"), { textContent: "You" }), words);
       return el;
     }
     el.append(words);
-    if (item.carried) return el; // its card may hold it cut: it can be copied once the file has it
+    if (item.carried) {
+      if (item.cut) {
+        const cutEl = Object.assign(document.createElement("p"), { className: "chat-cut" });
+        const glyph = Object.assign(document.createElement("span"), { textContent: "…" });
+        glyph.setAttribute("aria-hidden", "true");
+        const label = Object.assign(document.createElement("span"), { className: "visually-hidden", textContent: "Message truncated" });
+        cutEl.append(glyph, label);
+        el.append(cutEl);
+      }
+      return el; // its card may hold it cut: it can be copied once the file has it
+    }
     const button = Object.assign(document.createElement("button"), { type: "button", className: "chat-copy", textContent: "Copy" }); // raw-ok: one part for every button is #1125's
     el.append(button);
     return el;
@@ -147,19 +186,30 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     const items = above(talk.said, card ?? {}).map(({ item, n }) => ({ item, n: n - prepended, key: `${item.kind}${n - prepended}` }));
     for (const c of carried) {
       const next = items.findIndex((e) => e.n > c.after);
-      items.splice(next < 0 ? items.length : next, 0, { item: { kind: "agent", words: c.words, carried: true }, n: c.after, key: c.key });
+      items.splice(next < 0 ? items.length : next, 0, { item: { kind: "agent", md: c.md, cut: c.cut, carried: true }, n: c.after, key: c.key });
     }
     entries = new Map(items.map((e) => [e.key, e.item]));
     syncChildren(list, items, (e) => e.key, (e) => entry(e.item), (el, { item }) => {
-      const words = item.words ?? (item.kind === "tools" ? quiet(item.count) : item.kind === "you" ? item.text : readable(item.text));
       const line = item.kind === "tools" ? el : el.querySelector(".chat-words");
+      if (item.kind === "agent") {
+        const src = item.md ?? item.text ?? "";
+        if (!renderMarkdown(line, src, { copy: copyNote, comments: true })) return;
+        const preview = previewOf(line) || src.trim().slice(0, 60);
+        el.querySelector(".chat-copy")?.setAttribute("aria-label", `Copy the answer: ${preview}`);
+        return;
+      }
+      const words = item.kind === "tools" ? quiet(item.count) : item.text;
       if (line.textContent === words) return;
       line.textContent = words;
-      el.querySelector(".chat-copy")?.setAttribute("aria-label", `Copy the answer: ${words.slice(0, 60)}`);
     });
     list.hidden = !on();
     view.toggleAttribute("data-chat", on());
     list.dataset.start = talk.start;
+    if (inert) {
+      for (const b of list.querySelectorAll(".chat-copy, .q-copy, .q-table[data-scrolls], .q-link[role='button']")) {
+        if (b.getAttribute("tabindex") !== "-1") b.setAttribute("tabindex", "-1");
+      }
+    } else drew = true;
     fit(); // before the place is held: an observer would tell a frame late
     return became;
   }
@@ -192,7 +242,15 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     const words = here ? "Earlier messages" : n ? `Jump to newest (${n} new)` : "Jump to newest";
     if (newest.textContent !== words) newest.textContent = words;
     // From the current message Tab goes on to the view's own buttons, not up into the history.
-    for (const b of list.querySelectorAll(".chat-copy")) b.tabIndex = here ? -1 : 0;
+    if (here !== inert || drew) {
+      inert = here;
+      drew = false;
+      list.toggleAttribute("data-chat-inert", here);
+      const tab = here ? "-1" : "0";
+      for (const b of list.querySelectorAll(".chat-copy, .q-copy, .q-table[data-scrolls], .q-link[role='button']")) {
+        if (b.getAttribute("tabindex") !== tab) b.setAttribute("tabindex", tab);
+      }
+    }
   }
 
   async function ask(what) {
@@ -260,14 +318,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
   list.addEventListener("click", async (e) => {
     const el = e.target.closest(".chat-copy")?.closest("article");
     if (!el) return;
-    const line = $(".view-acts .note");
-    try {
-      await copy(entries.get(el.dataset.key).text);
-      say(line, "Copied.");
-    } catch (err) {
-      failed(err);
-      say(line, "The answer was not copied.");
-    }
+    await copyNote(entries.get(el.dataset.key).text);
   });
   const sized = new ResizeObserver(() => {
     if ((on() || due) && shape() !== laid) settle();
@@ -277,7 +328,8 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
   function begin(c) {
     opening++;
     [id, card, talk, asking, again, prepended, carried, place] = [c?.id ?? null, c, EMPTY, null, false, 0, [], null];
-    [seen, unread, due] = [UNSEEN, false, false];
+    [seen, unread, due, inert, drew] = [UNSEEN, false, false, true, false];
+    list.setAttribute("data-chat-inert", "");
     list.replaceChildren();
     draw();
     laid = shape();
@@ -303,7 +355,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
       const newer = c.id === id && (c.message !== was.message || c.messageAt !== was.messageAt || c.prompt !== was.prompt);
       if (c.id !== id || !on()) {
         card = c;
-        fill(c);
+        fill(c, copyNote);
         if (newer && unread && shown()) ask("newest");
         else due ||= newer && unread;
         return;
@@ -315,12 +367,15 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
         if (n >= 0) went = `agent${n - prepended}`;
         else {
           went = `carried${end - prepended}-${carried.length}-${was.messageAt}`;
-          carried.push({ raw: was.message, at: was.messageAt, words: shownWas.textContent, after: end - 1 - prepended, key: went });
+          const shown = shownSource(shownWas);
+          const wasMd = shown || (was.message ?? "");
+          const wasCut = shown ? shownCut(shownWas) : Boolean(was.messageCut);
+          carried.push({ raw: was.message, at: was.messageAt, md: wasMd, cut: wasCut, after: end - 1 - prepended, key: went });
         }
       }
       held(() => {
         card = c;
-        fill(c);
+        fill(c, copyNote);
         draw();
       }, (el) => {
         const [to, over] = [drawn(went), now.contains(el) && el.compareDocumentPosition(shownWas) & Node.DOCUMENT_POSITION_FOLLOWING];

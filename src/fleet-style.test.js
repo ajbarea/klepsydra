@@ -443,12 +443,13 @@ test("End <Character> meets 4.5:1 at rest and on hover, and its text wears a tex
 
 test("the queue file's text meets 4.5:1 on the wall it sits on, and its marks 3:1", () => {
   const css = read("./fleet/wall.css");
+  const md = read("./fleet/markdown.css");
   const rooms = read("./fleet/rooms.css");
   const t = (name) => token(css, name);
   assert.doesNotMatch(rooms.match(/\.queue-file \{([^}]*)\}/)[1], /background/, "the queue file sits on the wall itself");
   assert.match(css, /\.queue-content \.q-done \{ color: var\(--text-dim\); \}/, "done reads quieter in a text colour");
-  assert.match(css, /\.queue-content pre \{[^}]*background: var\(--wall-bg\)/);
-  assert.match(css, /\.queue-content code \{[^}]*background: var\(--card-quiet\)/);
+  assert.match(md, /\.md pre \{[^}]*background: var\(--wall-bg\)/);
+  assert.match(md, /\.md code \{[^}]*background: var\(--card-quiet\)/);
   for (const [fg, bg, what] of [
     ["--text", "--wall-bg", "body text"],
     ["--text-dim", "--wall-bg", "done lines, the path, table heads"],

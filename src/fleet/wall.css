@@ -1321,7 +1321,9 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 #portrait[data-chat] .view-text:focus-visible .view-head { background: linear-gradient(var(--card-bg) 0 0) 0 3px no-repeat; } /* the text's focus ring shows over it */
 #portrait .view-chat[hidden] { display: none; }
 #portrait .view-chat[data-start="true"]::before { content: "The conversation begins here."; color: var(--text-dim); font-size: 13px; }
-#portrait .chat-words { font-size: 16px; line-height: 1.6; white-space: pre-wrap; }
+#portrait .chat-words { font-size: 16px; line-height: 1.6; }
+#portrait .chat-agent { contain: layout style; }
+#portrait .chat-you .chat-words { white-space: pre-wrap; }
 #portrait .chat-you { padding: var(--space-4) var(--space-6); border-radius: 8px; background: color-mix(in oklab, var(--text) 7%, transparent); }
 #portrait .chat-tools { color: var(--text-dim); font-size: 13px; }
 /* As quiet as the line of commands, until the pointer or the focus is on its answer. */
@@ -1338,10 +1340,11 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 #portrait .view-task { font-size: clamp(18px, 1.6vw, 24px); line-height: 1.3; font-weight: 600; text-wrap: balance; }
 #portrait .view-ask { padding: var(--space-4) var(--space-6); border-radius: 8px; background: color-mix(in oklab, var(--fill-needs) 18%, transparent); color: var(--text-needs); font-weight: 600; font-size: 16px; }
 #portrait .view-error { color: var(--text-error, var(--tone-error)); font-weight: 600; }
-#portrait .view-message { max-width: 72ch; font-size: 16px; line-height: 1.6; white-space: pre-wrap; }
+#portrait .view-message { max-width: 72ch; font-size: 16px; line-height: 1.6; }
+#portrait .view-cut, #portrait .chat-cut { margin-top: var(--space-1); color: var(--text-dim); font-size: 16px; line-height: 1; }
 #portrait :is(.view-wrapup, .voice) { color: var(--text-dim); }
 #portrait .voice { font-size: 12.5px; }
-#portrait h4 { font-size: 13px; font-weight: 600; color: var(--text-dim); }
+#portrait :is(.view-yours, .chat-you) > h4 { font-size: 13px; font-weight: 600; color: var(--text-dim); }
 #portrait .view-prompt { max-width: 72ch; margin-top: var(--space-1); color: var(--text-dim); line-height: 1.5; }
 #portrait .view-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1) var(--space-7); font-size: 13.5px; }
 #portrait .view-facts dt { color: var(--text-dim); }
@@ -1930,9 +1933,8 @@ button.link:hover:not([aria-disabled="true"]) { background: none; }
 .list-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
 .list-head { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .list-head h2 { font: 650 22px/1.2 var(--display); letter-spacing: -0.01em; }
-.queue-content { display: flex; flex-direction: column; gap: 12px; overflow-wrap: anywhere; font-size: 13.5px; }
-.queue-content h3 { font: 650 17px/1.3 var(--display); }
-.queue-content h4, .queue-content h5, .queue-content h6 { font: 650 15px/1.3 var(--display); }
+.queue-content.md { --md-bg: var(--wall-bg); }
+.queue-content { font-size: 13.5px; }
 .queue-content details { border-top: 1px solid var(--card-line); padding-top: var(--space-4); }
 .queue-content details > * + * { margin-top: var(--space-4); }
 .queue-content summary { display: flex; align-items: center; gap: var(--space-3); min-height: 24px; cursor: pointer; list-style: none; }
@@ -1941,30 +1943,11 @@ button.link:hover:not([aria-disabled="true"]) { background: none; }
 .queue-content details[open] > summary::before { content: "▾"; }
 .queue-content summary > * { display: inline; }
 .queue-content summary:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px; border-radius: 4px; }
-.queue-content ol, .queue-content ul { padding-left: 1.5em; display: flex; flex-direction: column; gap: var(--space-2); }
-.queue-content li > ol, .queue-content li > ul { margin-top: var(--space-2); }
-.queue-content code { font: 12.5px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace; background: var(--card-quiet); border-radius: 4px; padding: 0 3px; }
-/* Copy sits on its own row above the code, so it never covers a command; long lines wrap rather than scroll. */
-.queue-content .q-code { display: grid; grid-template-areas: "copy" "code"; gap: var(--space-1); margin: var(--space-3) 0; }
-.queue-content pre { grid-area: code; font: 12.5px/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace; background: var(--wall-bg); border: 1px solid var(--card-line); border-radius: 8px; padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.queue-content pre code { background: none; padding: 0; }
-.queue-content .q-code > .q-copy { grid-area: copy; justify-self: end; }
-.queue-content .q-html { white-space: pre-wrap; color: var(--text-dim); }
-.queue-content button.q-copy { padding: 3px 8px; min-height: 24px; font-size: 12px; }
-.queue-content .q-link { text-decoration: underline dotted; text-underline-offset: 3px; }
-.queue-content .q-link + .q-copy { margin-left: var(--space-2); vertical-align: baseline; }
 /* Done reads quieter (still 4.5:1); pending carries the working tone as a mark, the text stays full. */
 .queue-content .q-done { color: var(--text-dim); }
 .queue-content .q-done strong { color: var(--text-dim); }
 .queue-content li.q-pending::marker { color: var(--tone-working); }
 .queue-content p.q-pending { border-left: 3px solid var(--tone-working); padding-left: var(--space-3); }
-.queue-content table { width: 100%; border-collapse: collapse; }
-.queue-content th { padding: 4px 8px 6px 0; font-size: 12px; font-weight: 600; color: var(--text-dim); border-bottom: 1px solid var(--card-line); text-align: left; }
-.queue-content td { padding: 6px 8px 6px 0; border-bottom: 1px solid var(--card-line); }
-.queue-content .q-align-right { text-align: right; }
-.queue-content .q-align-center { text-align: center; }
-.queue-content blockquote { border-left: 3px solid var(--card-line); padding-left: var(--space-5); color: var(--text-dim); }
-.queue-content hr { border: 0; border-top: 1px solid var(--card-line); }
 
 /* The phone wall (html.served: the page came from the phone wall server).
    Read-only: every button but the ones marked data-phone is gone, so no

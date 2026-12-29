@@ -99,7 +99,8 @@ test("every fenced code block has a Copy button that copies its text", () => {
   const blocks = root.all((e) => e.className === "q-code");
   assert.equal(blocks.length, 2);
   for (const b of blocks) {
-    const button = b.kids.find((k) => k.tag === "button");
+    assert.deepEqual(b.kids.map((k) => k.tag), ["button", "pre"], "Copy button sits before pre in reading and Tab order");
+    const button = b.kids[0];
     assert.equal(button.textContent, "Copy");
     assert.equal(button.attrs["aria-label"], "Copy code");
     button.click();
@@ -112,18 +113,21 @@ test("every fenced code block has a Copy button that copies its text", () => {
   assert.deepEqual(c2, ["make all"]);
 });
 
-test("a safe link is its text with the address on hover and a Copy link button; nothing has an href", () => {
+test("a safe link copies its address on click, has its address on hover and a copy name; nothing has an href", () => {
   const { root, copied } = dom(FIXTURE);
-  const link = byText(root, "span", /^help page$/);
-  assert.equal(link.className, "q-link");
-  assert.equal(link.attrs["data-tip"], "https://support.example.com/calendar/export");
-  const buttons = root.all((e) => e.tag === "button" && e.textContent === "Copy link");
+  const links = root.all((e) => e.className === "q-link");
+  assert.equal(root.all((e) => e.tag === "button" && e.textContent === "Copy link").length, 0);
+  const help = links.find((l) => l.textContent === "help page");
+  assert.ok(help);
+  assert.equal(help.attrs["data-tip"], "https://support.example.com/calendar/export");
+  assert.equal(help.attrs.role, "button");
+  assert.equal(help.attrs.tabindex, "0");
   assert.deepEqual(
-    buttons.map((b) => b.attrs["aria-label"]),
-    ["Copy link: https://support.example.com/calendar/export", "Copy link: mailto:desk@example.com", "Copy link: https://tracker.example.com/items/42"],
+    links.map((l) => l.attrs["aria-label"]),
+    ["Copy link: help page", "Copy link: the desk", "Copy link: the tracker"],
   );
-  assert.equal(buttons[1].attrs["data-tip"], "mailto:desk@example.com", "the keyboard reads the address on the button");
-  buttons[1].click();
+  assert.equal(links[1].attrs["data-tip"], "mailto:desk@example.com", "the keyboard reads the address on the link");
+  links[1].click();
   assert.deepEqual(copied, ["mailto:desk@example.com"]);
   assert.ok(root.all((e) => "href" in e.attrs || "src" in e.attrs || Object.keys(e.attrs).some((a) => /^on|^style$/i.test(a))).length === 0);
   assert.ok(root.all((e) => e.tag === "a" || e.tag === "img" || e.tag === "script").length === 0);
@@ -397,6 +401,130 @@ test("#276: the Needs you file counts its section's asks, else every top-level l
   assert.equal(asks("# Title\n\nNothing waiting.\n"), 0, "a file with no list asks nothing");
   assert.equal(asksCount([]), null);
   assert.equal(asks(readFileSync(new URL("../scripts/fixtures/needs-demo.md", import.meta.url), "utf8")), 7, "the sample");
+});
+
+test("createQueueFile announces Copied and Could not copy in live region and toast", async () => {
+  class QEl extends El {
+    constructor(tag, cls = "") {
+      super(tag);
+      this.className = cls;
+      this.hidden = false;
+      this.open = false;
+      this.parent = null;
+      this.scrollLeft = 0;
+      this.scrollWidth = 600;
+      this.clientWidth = 600;
+      this.classList = { toggle: () => {} };
+    }
+    get ownerDocument() { return qDoc; }
+    get isConnected() { return this._root || Boolean(this.parent?.isConnected); }
+    get children() { return this.kids.filter((k) => k instanceof El); }
+    append(...nodes) {
+      for (const n of nodes) {
+        if (n instanceof QEl && n.tag === "frag") this.append(...n.kids);
+        else {
+          if (n instanceof El) n.parent = this;
+          this.kids.push(n);
+        }
+      }
+    }
+    replaceChildren(...nodes) {
+      for (const k of this.kids) if (k instanceof El) k.parent = null;
+      this.kids = [];
+      this.append(...nodes);
+    }
+    contains(other) {
+      for (let cur = other; cur; cur = cur.parent) if (cur === this) return true;
+      return false;
+    }
+    closest(sel) {
+      const cls = sel.startsWith(".") ? sel.slice(1) : null;
+      for (let cur = this; cur; cur = cur.parent) {
+        if (cls ? cur.className?.split(/\s+/).includes(cls) : cur.tag === sel) return cur;
+      }
+      return null;
+    }
+    querySelectorAll(sel) {
+      const cls = sel.startsWith(".") ? sel.slice(1).split("[")[0] : null;
+      return this.all((e) => (cls ? e.className.split(/\s+/).includes(cls) : e.tag === sel));
+    }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
+  }
+  const qDoc = {
+    createElement: (t) => new QEl(t),
+    createTextNode: (text) => ({ text }),
+    createDocumentFragment: () => new QEl("frag"),
+    write() { throw new Error("document.write"); },
+  };
+  const saved = {
+    window: globalThis.window,
+    document: globalThis.document,
+    location: globalThis.location,
+    fetch: globalThis.fetch,
+    clipboard: Object.getOwnPropertyDescriptor(navigator, "clipboard"),
+  };
+  let allowCopy = true;
+  const copied = [];
+  const toasts = [];
+  const queueMd = "## Running now\n\nSee [guide](https://example.org/docs).\n\n```sh\nls\n```\n";
+  try {
+    globalThis.window ??= {};
+    globalThis.document = qDoc;
+    globalThis.location = { search: "?demo", pathname: "/" };
+    globalThis.fetch = async () => ({ ok: true, text: async () => queueMd });
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (v) => {
+          if (!allowCopy) throw new Error("denied");
+          copied.push(v);
+        },
+      },
+    });
+    const { createQueueFile } = await import("./fleet/queuepanel.js");
+    const section = new QEl("section", "queue-file");
+    section._root = true;
+    const fold = new QEl("details", "qf-fold");
+    const head = new QEl("summary", "qf-head");
+    const pathLine = new QEl("span", "list-path");
+    const kept = new QEl("span", "list-kept");
+    const content = new QEl("div", "queue-content");
+    const problem = new QEl("p", "list-problem");
+    const live = new QEl("p", "queue-live");
+    head.append(new QEl("h2"), pathLine, kept);
+    fold.append(head, content);
+    section.append(fold, problem, live);
+
+    createQueueFile({ section, toast: { show: (msg, opts) => toasts.push([msg, opts]) } });
+    await new Promise((r) => setTimeout(r, 10));
+
+    const link = content.querySelector(".q-link");
+    const codeCopy = content.querySelector(".q-copy");
+    assert.ok(link && codeCopy);
+
+    link.click();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(copied, ["https://example.org/docs"]);
+    assert.equal(live.textContent, "Copied");
+    assert.deepEqual(toasts.at(-1), ["Copied.", { key: "copy" }]);
+
+    allowCopy = false;
+    link.click();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(live.textContent, "Could not copy. The link is https://example.org/docs");
+    assert.deepEqual(toasts.at(-1), ["Could not copy. The link is https://example.org/docs", { key: "copy", error: true }]);
+
+    codeCopy.click();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(live.textContent, "Could not copy. The code is selected: press Ctrl+C.");
+  } finally {
+    if (saved.window === undefined) delete globalThis.window; else globalThis.window = saved.window;
+    if (saved.document === undefined) delete globalThis.document; else globalThis.document = saved.document;
+    if (saved.location === undefined) delete globalThis.location; else globalThis.location = saved.location;
+    if (saved.fetch === undefined) delete globalThis.fetch; else globalThis.fetch = saved.fetch;
+    if (saved.clipboard) Object.defineProperty(navigator, "clipboard", saved.clipboard);
+    else delete navigator.clipboard;
+  }
 });
 
 test("#568: a Needs you file titled by its H1 counts the open items of every H2 section", () => {
