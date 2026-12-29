@@ -412,37 +412,31 @@ fn snapped(was: Option<isize>, now: Option<isize>, reopened: bool, same_screens:
 #[cfg_attr(not(windows), allow(dead_code))]
 const STEADY_AFTER: Duration = Duration::from_millis(if cfg!(test) { 2000 } else { 8000 });
 
-/// What the screens are taken to be: a change is one until it has been seen for
-/// [`STEADY_AFTER`].
+/// The screens as last read, and when they last changed. One that went and came
+/// back changed too: Windows moves windows both times.
 #[cfg_attr(not(windows), allow(dead_code))]
 struct Steady<T> {
-    now: T,
-    next: Option<(T, Instant)>,
+    seen: T,
+    changed: Option<Instant>,
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
 impl<T: PartialEq> Steady<T> {
-    fn new(now: T) -> Self {
-        Steady { now, next: None }
+    /// The screens are `seen` at `at`; `announced` when Windows said they
+    /// changed. Whether they did.
+    fn note(&mut self, seen: T, announced: bool, at: Instant) -> bool {
+        let news = announced || seen != self.seen;
+        if news {
+            self.seen = seen;
+            self.changed = Some(at);
+        }
+        news
     }
 
-    /// Whether `seen` at `at` is no change, or one that has settled.
-    fn same(&mut self, seen: T, at: Instant) -> bool {
-        match &self.next {
-            _ if seen == self.now => self.next = None,
-            Some((next, since)) if *next == seen => {
-                if at.saturating_duration_since(*since) < STEADY_AFTER {
-                    return false;
-                }
-                self.now = seen;
-                self.next = None;
-            }
-            _ => {
-                self.next = Some((seen, at));
-                return false;
-            }
-        }
-        true
+    /// Whether the last change is [`STEADY_AFTER`] ago.
+    fn settled(&self, at: Instant) -> bool {
+        self.changed
+            .is_none_or(|t| at.saturating_duration_since(t) >= STEADY_AFTER)
     }
 }
 
@@ -564,8 +558,8 @@ mod win {
     };
     use crate::geometry::{frame_insets, halves, widen, Insets, Rect};
     use std::sync::Mutex;
-    use windows::core::BOOL;
-    use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+    use windows::core::{w, BOOL};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
     use windows::Win32::Graphics::Gdi::{
         EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO,
@@ -579,10 +573,12 @@ mod win {
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowPlacement, GetWindowRect,
-        IsIconic, IsWindow, IsZoomed, SendMessageTimeoutW, SetForegroundWindow, SetWindowPlacement,
-        SetWindowPos, GUITHREADINFO, GUI_INMOVESIZE, SET_WINDOW_POS_FLAGS, SMTO_ABORTIFHUNG,
-        WINDOWPLACEMENT, WINDOWPLACEMENT_FLAGS, WM_NULL,
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClassNameW, GetForegroundWindow,
+        GetGUIThreadInfo, GetMessageW, GetWindowPlacement, GetWindowRect, IsIconic, IsWindow,
+        IsZoomed, RegisterClassW, SendMessageTimeoutW, SetForegroundWindow, SetWindowPlacement,
+        SetWindowPos, GUITHREADINFO, GUI_INMOVESIZE, MSG, SET_WINDOW_POS_FLAGS, SMTO_ABORTIFHUNG,
+        WINDOWPLACEMENT, WINDOWPLACEMENT_FLAGS, WM_DISPLAYCHANGE, WM_NULL, WM_SETTINGCHANGE,
+        WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
     };
 
     const HUNG: &str = "The fleet terminal is not responding, so nothing moved.";
@@ -703,19 +699,85 @@ mod win {
         all
     }
 
-    /// The screens are those of the last look, or the change has settled. One
-    /// for all threads: the watcher that sees the first window Windows moves
+    /// One for all threads: the watcher that sees the first window Windows moves
     /// ends there, and the next must know the second for Windows' too.
-    fn same_screens() -> bool {
-        static SCREENS: Mutex<Option<Steady<Screens>>> = Mutex::new(None);
+    static SCREENS: Mutex<Option<Steady<Screens>>> = Mutex::new(None);
+
+    /// Read the screens; whether their last change has settled. After a change
+    /// no window is known ([`NORMAL`]): Windows may put it away.
+    fn read_screens(announced: bool) -> bool {
         let was =
             unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
         let seen = screens();
         unsafe { SetThreadDpiAwarenessContext(was) };
-        let mut known = SCREENS.lock().unwrap_or_else(|e| e.into_inner());
-        known
-            .get_or_insert_with(|| Steady::new(seen.clone()))
-            .same(seen, std::time::Instant::now())
+        let at = std::time::Instant::now();
+        let (news, settled) = {
+            let mut known = SCREENS.lock().unwrap_or_else(|e| e.into_inner());
+            let known = known.get_or_insert_with(|| Steady {
+                seen: seen.clone(),
+                changed: None,
+            });
+            (known.note(seen, announced, at), known.settled(at))
+        };
+        if news {
+            NORMAL.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
+        settled
+    }
+
+    /// The screens have been the same for a while. From the first call on,
+    /// Windows' word of a change is heard too, so one that comes and goes
+    /// between two calls counts.
+    fn same_screens() -> bool {
+        static HEARD: std::sync::Once = std::sync::Once::new();
+        HEARD.call_once(|| {
+            let spawned = std::thread::Builder::new()
+                .name("split-screens".into())
+                .spawn(hear_screens);
+            if let Err(e) = spawned {
+                log::warn!(event = "klepsydra.split.screens_unheard"; "split: changes of the screens are not heard: {e}");
+            }
+        });
+        read_screens(false)
+    }
+
+    /// The window that hears of the screens, 0 before it is there.
+    static EAR: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+    /// Hold a window that is never shown, for as long as klepsydra runs:
+    /// Windows tells top-level windows of a change of the screens
+    /// (WM_DISPLAYCHANGE) or of a work area (WM_SETTINGCHANGE), and
+    /// message-only ones not.
+    fn hear_screens() {
+        unsafe extern "system" fn heard(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            match m {
+                WM_DISPLAYCHANGE => drop(read_screens(true)),
+                WM_SETTINGCHANGE => drop(read_screens(false)),
+                _ => {}
+            }
+            unsafe { DefWindowProcW(h, m, w, l) }
+        }
+        let name = w!("klepsydra_split_screens");
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(heard),
+            lpszClassName: name,
+            ..Default::default()
+        };
+        unsafe { RegisterClassW(&class) };
+        let (ex, style) = (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WS_POPUP);
+        let made =
+            unsafe { CreateWindowExW(ex, name, name, style, 0, 0, 0, 0, None, None, None, None) };
+        match made {
+            Ok(h) => EAR.store(h.0 as isize, std::sync::atomic::Ordering::SeqCst),
+            Err(e) => {
+                log::warn!(event = "klepsydra.split.screens_unheard"; "split: changes of the screens are not heard: {e}");
+                return;
+            }
+        }
+        let mut msg = MSG::default();
+        while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
+            unsafe { DispatchMessageW(&msg) };
+        }
     }
 
     /// The window being dragged or resized on `thread` (0: the foreground's).
@@ -770,10 +832,10 @@ mod win {
 
     /// Split was chosen or taken apart: from now on, see [`NORMAL`].
     fn chosen_anew(wall: isize) {
-        let mut known = NORMAL.lock().unwrap_or_else(|e| e.into_inner());
         if !same_screens() {
-            return known.clear(); // Windows may put them away yet
+            return; // none is known, and Windows may put them away yet
         }
+        let mut known = NORMAL.lock().unwrap_or_else(|e| e.into_inner());
         known.retain(|h| normal(&seen(hwnd(*h))));
         drop(known);
         put_away(wall);
@@ -788,7 +850,10 @@ mod win {
         if !w.exists || !w.visible {
             return Look::Not(CLOSED.into());
         }
-        put_away(wall); // seen, also while no terminal is open
+        if !same_screens() {
+            return Look::Busy;
+        }
+        put_away(wall); // known, also while no terminal is open
         match crate::jump::fleet_window_quiet() {
             Ok(terminal) => look_at(wall, terminal),
             Err(e) => Look::Not(lookup_error(e)),
@@ -797,9 +862,7 @@ mod win {
 
     fn look_at(wall: isize, terminal: isize) -> Look {
         if !same_screens() {
-            // Windows is moving them, or may be: neither placed nor known.
-            NORMAL.lock().unwrap_or_else(|e| e.into_inner()).clear();
-            return Look::Busy;
+            return Look::Busy; // Windows is moving them, or may be
         }
         let away = [wall, terminal].map(put_away).contains(&true);
         if in_split_now(wall, terminal) {
@@ -1129,14 +1192,6 @@ mod win {
         /// a window crossing to another DPI resizes itself once more.
         const ARM_AFTER_MS: u64 = 500;
 
-        /// How often (ms) the screens are read while a watcher runs, so a change
-        /// that moved neither window is not taken for the cause of a later move.
-        const SCREENS_MS: u32 = if cfg!(test) { 300 } else { 5000 };
-
-        fn screens_timer() -> usize {
-            unsafe { SetTimer(None, 0, SCREENS_MS, None) }
-        }
-
         /// Bumped by every split, unsplit and leave; a watcher whose
         /// generation is not current has nothing to watch.
         static GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -1453,18 +1508,11 @@ mod win {
             };
             if named {
                 log::debug!(event = "klepsydra.split.watching_snap"; "split: watching for a hand-made split");
-                let every = screens_timer();
                 while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
-                    if msg.message != WM_TIMER || !msg.hwnd.is_invalid() {
-                        continue;
-                    }
-                    if msg.wParam.0 != every {
+                    if msg.message == WM_TIMER && msg.hwnd.is_invalid() {
                         settled(&find);
-                        continue;
                     }
-                    same_screens();
                 }
-                let _ = unsafe { KillTimer(None, every) };
             }
             let left = SNAP.with(|s| s.borrow_mut().take());
             for hook in left.map(|s| [s.hooks, s.any].concat()).unwrap_or_default() {
@@ -1544,7 +1592,10 @@ mod win {
                         Some(Found::Snapped((snap.wall, t)))
                     }
                     // Windows put them back, or the wall opened there.
-                    Some(_) if now != was && chosen.is_some() => Some(Found::Back),
+                    Some(_) if now != was && chosen.is_some() => chosen.map(|c| {
+                        (c.missing, c.shown) = (false, false);
+                        Found::Back
+                    }),
                     _ => chosen.and_then(|c| c.settled(snap.wall, snap.terminal, same)),
                 };
                 found.map(|f| (snap.generation, f))
@@ -1702,13 +1753,7 @@ mod win {
             }
             if named && hooks.len() == 4 {
                 log::debug!(event = "klepsydra.split.watching"; "split: watching both windows");
-                let every = screens_timer();
-                while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
-                    if msg.message == WM_TIMER && msg.hwnd.is_invalid() {
-                        same_screens();
-                    }
-                }
-                let _ = unsafe { KillTimer(None, every) };
+                while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {}
             }
             for hook in hooks {
                 let _ = unsafe { UnhookWinEvent(hook) };
@@ -1990,6 +2035,11 @@ mod win {
             snap: impl FnOnce(HWND, HWND),
         ) -> Vec<Event> {
             let _one = alone();
+            snap_seen(start, snap)
+        }
+
+        /// `snap_watched` for a test that is `alone` already.
+        fn snap_seen(start: impl FnOnce(HWND, HWND), snap: impl FnOnce(HWND, HWND)) -> Vec<Event> {
             let (wall, terminal) = (throwaway(100), throwaway(520));
             start(wall.0, terminal.0);
             let t = terminal.0 .0 as isize;
@@ -2184,16 +2234,25 @@ mod win {
                 let mut all = screens();
                 all.push((Rect::new(9000, 0, 800, 600), Rect::new(9000, 0, 800, 560)));
                 *PRETEND.lock().unwrap() = Some(all);
+                Self::announce();
                 Pretend
+            }
+            /// As Windows does, to our own window alone.
+            fn announce() {
+                use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+                let ear = || EAR.load(std::sync::atomic::Ordering::SeqCst);
+                while ear() == 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                unsafe { SendMessageW(hwnd(ear()), WM_DISPLAYCHANGE, None, None) };
             }
         }
         impl Drop for Pretend {
             fn drop(&mut self) {
                 *PRETEND.lock().unwrap() = None;
-                // Back to the real ones for the next test.
-                same_screens();
+                // Back to the real ones, and settled, for the next test.
+                Self::announce();
                 std::thread::sleep(super::super::STEADY_AFTER);
-                same_screens();
             }
         }
 
@@ -2233,18 +2292,27 @@ mod win {
             assert_eq!(told_within(0), [], "it moved neither");
             let _ = unsafe { ShowWindow(terminal.0, SW_MINIMIZE) };
             assert_eq!(told_within(1000), [BY_USER], "so this is the user's");
+
+            // The screen went and came back before anything read it.
+            place(terminal.0, Rect::new(520, 120, 400, 300), None).unwrap();
+            watch::arm(watch::disarm(), w, t);
+            std::thread::sleep(ms(1200));
+            Pretend::announce();
+            nudge(wall.0, 60, 0);
+            assert_eq!(told_within(1000), [NOT_BY_USER], "a blink");
             watch::disarm();
         }
 
         #[test]
         fn a_snap_counts_once_a_screen_change_is_over_and_not_as_it_comes() {
             use std::time::Duration;
+            let _one = alone();
             let more = std::cell::Cell::new(None);
             for (wait, counts) in [
                 (super::super::STEADY_AFTER * 2, true),
                 (Duration::ZERO, false),
             ] {
-                let got = snap_watched(
+                let got = snap_seen(
                     |_, _| assert!(same_screens()),
                     |w, t| {
                         more.set(Some(Pretend::one_more()));
@@ -2690,23 +2758,22 @@ mod tests {
 
     #[test]
     fn a_change_of_the_screens_is_one_until_it_has_been_there_a_while() {
-        let mut s = Steady::new(1);
         let start = Instant::now();
         let at = |n: u32| start + STEADY_AFTER * n / 4;
-        assert!(s.same(1, at(0)));
-        assert!(
-            !s.same(2, at(1)),
-            "just changed: Windows may still move windows"
-        );
-        assert!(!s.same(2, at(4)));
-        assert!(s.same(2, at(5)), "settled: what moves next is the user's");
-        assert!(s.same(2, at(6)));
-        assert!(!s.same(1, at(7)));
-        assert!(s.same(2, at(8)), "a screen that blinked is as it was");
-        assert!(!s.same(1, at(12)), "and starts anew");
-        assert!(!s.same(3, at(16)), "still changing");
-        assert!(!s.same(3, at(19)));
-        assert!(s.same(3, at(20)));
+        let mut s = Steady {
+            seen: 1,
+            changed: None,
+        };
+        assert!(!s.note(1, false, at(0)) && s.settled(at(0)));
+        assert!(s.note(2, false, at(1)));
+        assert!(!s.settled(at(4)), "Windows may still move windows");
+        assert!(s.settled(at(5)), "what moves next is the user's");
+        assert!(!s.note(2, false, at(5)) && s.settled(at(5)));
+        assert!(s.note(1, false, at(6)) && s.note(2, false, at(8)));
+        assert!(!s.settled(at(11)), "one that came back changed too");
+        assert!(s.settled(at(12)));
+        assert!(s.note(2, true, at(13)), "it blinked, unseen but announced");
+        assert!(!s.settled(at(16)));
     }
 
     fn prefs(v: Value) -> Map<String, Value> {
