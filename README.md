@@ -947,7 +947,7 @@ for the system menu (Alt+Space opens it too). Hovering over Maximize offers
 Windows 11's snap layouts. The bar stays at the top as the cards scroll. In
 the background only its three window buttons fade, since the counts are often
 read from the terminal beside it. In a window too narrow for all of it, **More** (three dots) holds
-what does not fit: Split and Ledger first, then the sizes, and What's new last. On Linux the window keeps the desktop's own
+what does not fit: Split and Ledger first, then the sizes, and What's new last (the Timeline's *Compact* bar goes [further](#timeline-the-water-clock)). On Linux the window keeps the desktop's own
 title bar.
 
 ### Split mode
@@ -1710,16 +1710,21 @@ portrait, how long it has waited and an **Answer** button that opens its termina
 **Details** opens the rest under the streams, and stays as you left it: time lost to the lock, to long
 tool calls and to waiting on you, what shipped, **Gone still** (the agents on the wall
 quiet for an hour or more), the button that unfolds the headless runs, and what each shape means. The bar's
-[size icons](#density) size the streams too. *Compact* is one line a stream: the face, the name, the task and
-how it is, or how it ended and when ("PR merged 2 h ago"). It is never stretched: 56 px for the orchestrator, 40 for a
+[size icons](#density) size the streams too. *Compact* is one line a stream: the face and the name, and for a live one
+the task and how it is. A finished one says its task and how it ended ("PR merged 2 h ago") while the pointer or the keyboard is on
+its row (**Esc** puts it away) or once you tap it. Its bar is one row of 32 px, as high as Windows' own title bar, with every
+option of the larger one: "working" is its number alone, as every count is where they do not all fit (its tooltip has the word, but in the narrowest bar), and in a window too narrow for the rest, Split, Ledger, the sizes, What's new and at last the range and **Details** go under **More**. Only an evening's wrap-up can take more rows.
+Compact is never stretched: 56 px for the orchestrator, 40 for a
 live stream and 24 for a finished one, so eight streams take a third of the height they have in Comfortable, and the
 room left stays at the foot. What the line has no room for (each ask, each long tool call, who handed over) is in the
 stream's card, under the pointer, on **Tab** or with a tap, and in the panel of a stream you pin. *Comfortable* has taller
-streams, with the task beside each live name and its state and time at the now edge. *Auto* is comfortable while every
-stream fits that way, and compact once they would scroll; past that the streams scroll under the hours and the lock.
+streams, with the task beside each live name and its state and time at the now edge. There a live stream's row is as high as its
+water and no higher: all of them stand by one scale, the room of a tall window makes the water larger up to a point, and what is left stays at the foot.
+A long ask, a queue or a short spike rises towards the edges of its row and never makes it taller. *Auto* is comfortable while every
+stream has room that way, and compact before they would scroll; past that the streams scroll under the hours and the lock.
 The bar leaves out a count of none, the idle count and a chip that is all well while the Timeline shows.
 
-On the [phone wall](#fleet-on-your-phone) the streams are the same, under the range and **Details**, in one page
+On the [phone wall](#fleet-on-your-phone) the streams are the same (in *Compact* a finished one keeps its words there, with no pointer to ask for them), under the range and **Details**, in one page
 that scrolls. Every agent's row is at least 44 px tall, for a finger. On its side the phone shows an ask beside the range. Tap a stream for its sheet: the task, the state, how the
 day was spent and, tapped on the past, a button that replays that moment. The streams wear the
 Density chosen on that phone.

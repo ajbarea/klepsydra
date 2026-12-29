@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ONE_ROW, barTries, collide, pickBar, rowsOf } from "./fleet/barfit.js";
+import { ONE_ROW, barTries, collide, pickBar, rowsOf, slimTries } from "./fleet/barfit.js";
 
 const box = (top, bottom) => ({ top, bottom });
 
@@ -25,6 +25,16 @@ test("one row from 1360 px, two under it, and More only when the rest is not eno
   assert.deepEqual(barTries(ONE_ROW, 2), [{ rows: 1, tuck: "none" }, { rows: 1, tuck: "tools" }, { rows: 1, tuck: "all" }, { rows: 1, tuck: "news" }]);
   assert.deepEqual(barTries(ONE_ROW - 1, 2).map((t) => `${t.rows} ${t.tuck}`), ["1 none", "1 tools", "2 none", "2 tools", "2 all", "2 news"]);
   assert.ok(!barTries(900, 1).some((t) => t.tuck === "tools"), "More for one icon alone would save nothing");
+});
+
+test("#1244: Compact's slim bar stays one row while anything can still go under More", () => {
+  const all = slimTries(2).map((t) => `${t.rows} ${t.tuck}`);
+  assert.deepEqual(all.slice(0, 8), ["1 none", "1 bare", "1 snug", "1 tools", "1 all", "1 news", "1 ranges", "1 tight"]);
+  assert.deepEqual(all.slice(8), all.slice(0, 8).map((t) => t.replace("1", "2")), "two rows only after all of them");
+  assert.ok(!slimTries(1).some((t) => t.tuck === "tools"), "More for one icon alone would save nothing");
+  const wide = { none: 900, bare: 800, snug: 770, tools: 750, all: 670, news: 640, ranges: 460, tight: 330 };
+  const at = (room) => pickBar(slimTries(2), ({ rows, tuck }) => ({ rows, clear: wide[tuck] <= room }));
+  assert.deepEqual([920, 815, 780, 760, 500, 340].map((room) => at(room).tuck), ["none", "bare", "snug", "tools", "ranges", "tight"]);
 });
 
 test("the first that fits is taken, and none that puts a control under the window's buttons", () => {
