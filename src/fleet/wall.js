@@ -2315,6 +2315,22 @@ function wallCards() {
 }
 
 /**
+ * The first card's words, grown past their own size, shrink a little, three steps at most, before its labels lose a line or its place
+ * goes (tight.js, steps 2 and 3), and stay as large as they were where that does not bring the row back.
+ */
+function keepLabels(p, cut, lay) {
+  const gone = () => wall.querySelector(':scope > .card[data-spare][data-tight~="2"]');
+  const was = cut.first;
+  for (let step = 0; step < 3 && gone() && p.first.words * cut.first > 1; step++) {
+    cut.first -= 0.08;
+    lay();
+  }
+  if (cut.first === was || !gone()) return;
+  cut.first = was;
+  lay();
+}
+
+/**
  * The full cards grown to fill the window, worn at once, or null where they would not read. Where the cards go and how large they are
  * is reckoned (placeWall); only whether each card holds its words is measured, on the wall itself: a card gives up its steps
  * (tight.js), then the words of its kind shrink together, to their own size at least.
@@ -2327,18 +2343,25 @@ function growWall(held, settled) {
   const { outside, ...room } = wallRoom([queueSection]); // nothing folds here
   const p = placeWall({ ...wallCards(), ...room });
   if (!p) return null;
-  const cut = held?.grown && held.columns === p.cols && settled ? { ...held.cut } : { cell: 1, first: 1 };
+  const same = Boolean(held?.grown && held.columns === p.cols && settled); // a message came: the words keep the size they have
+  const cut = same ? { ...held.cut } : { cell: 1, first: 1 };
   shownFit = { size: "comfortable", packed: true, fold: 0, columns: p.cols, fits: true, grown: p, cut };
   if (!was?.grown) repaintRest();
   shown = "comfortable";
   wearFit(wall, shownFit);
   wall.dataset.hero = "short";
-  for (;;) {
+  const lay = () => {
     wearPlacing(p, outside, cut);
     seeAccounts();
     liftRows(wall);
+  };
+  for (;;) {
+    lay();
     const small = [["cell", ":not([data-spare])"], ["first", "[data-spare]"]].filter(([, of]) => spilling(of));
-    if (!small.length) return shownFit;
+    if (!small.length) {
+      if (!same) keepLabels(p, cut, lay);
+      return shownFit;
+    }
     const able = small.filter(([kind]) => p[kind].words * cut[kind] > 1);
     if (able.length < small.length) break; // at their own size already
     for (const [kind] of able) cut[kind] -= 0.08;
@@ -2919,7 +2942,7 @@ if (inTauri) tauri("get_drawer_width").then((w) => edge.setWidth(w), () => {});
 // a scroll both run once a frame, before its paint: waiting for a frame would show
 // the panel over a bar that wraps as it opens.
 const placeDoor = () => document.documentElement.style.setProperty("--bar-foot", `${Math.max(0, Math.round(bar.getBoundingClientRect().bottom))}px`);
-new ResizeObserver(placeDoor).observe(bar);
+new ResizeObserver(placeDoor).observe(bar, { box: "border-box" }); // Streams' bar may differ from Agents' in its padding alone
 addEventListener("scroll", placeDoor, { passive: true });
 
 // Characters: the settings page's row, the wall and the phone all wear one

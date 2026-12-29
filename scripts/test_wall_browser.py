@@ -4184,7 +4184,7 @@ def orchestrator_as_large_as_they(wall):
 
     poor, plain = {}, []
     for scheme in ("dark", "light"):
-        for n, width, height, density, face in ((6, 961, 1030, "auto", "am_michael"), (4, 961, 1030, "auto", "bf_emma"), (4, 1280, 800, "auto", "am_michael"), (4, 700, 1000, "comfortable", "am_michael")):
+        for n, width, height, density, face in ((6, 961, 1030, "auto", "am_michael"), (4, 961, 1030, "auto", "bf_emma"), (4, 1280, 800, "auto", "am_michael"), (4, 1280, 784, "auto", "am_michael"), (4, 700, 1000, "comfortable", "am_michael")):
             page = working_wall(wall, n, width, height, density, scheme=scheme, face=face, scale=2)
             low = ringed_low(page)
             if low:
@@ -7765,12 +7765,15 @@ def drag(page, grip, to_x, steps=15):
 
 def ledger_docks_wide_and_is_a_dialog_narrow(wall):
     """At 1920 the Ledger button docks the Ledger beside the wall, which gives
-    up its room; at 945 it is a 600 px modal dialog. Either way it opens with
-    focus on its title and Esc shuts it with focus back on the button."""
-    for width, modal in ((1920, False), (945, True)):
+    up its room; at 945, where More holds the button, and at 860 it is a 600 px modal dialog.
+    Either way it opens with focus on its title and Esc shuts it with focus back on the button pressed."""
+    for width, modal, button in ((1920, False, "ledger-open"), (945, True, "more-open"), (860, True, "ledger-open")):
         page = wall.open(width, 1000, 16 if width == 1920 else 8)
-        page.focus("#ledger-open")
+        page.focus(f"#{button}")
         page.keyboard.press("Enter")
+        if button == "more-open":
+            page.focus("#more-menu [data-for=ledger-open]")
+            page.keyboard.press("Enter")
         page.wait_for_selector(LEDGER_READ)
         page.wait_for_timeout(SETTLE_MS)
         st = page.evaluate(LEDGER_STATE)
@@ -7786,7 +7789,7 @@ def ledger_docks_wide_and_is_a_dialog_narrow(wall):
         page.wait_for_function(LEDGER_SHUT)
         shut = page.evaluate(LEDGER_STATE)
         wall.check(
-            shut["active"] == "ledger-open" and not shut["docked"] and shut["view"] == "shut",
+            shut["active"] == button and not shut["docked"] and shut["view"] == "shut",
             f"at {width} px Esc shuts the Ledger, the wall gets its room back and focus returns to the button",
             shut,
         )
@@ -11691,6 +11694,25 @@ def account_in_sight(wall):
             for i, x in enumerate(page.snapshot_all[:n])]})
         page.wait_for_timeout(SETTLE_MS)
 
+    def check(at):
+        got = page.evaluate("""() => { const wall = document.getElementById('wall'), c = wall.querySelector(':scope > .card.orchestrator'), row = c.querySelector('.where'), box = row.getBoundingClientRect();
+          return { wall: wall.dataset.placed, words: wall.style.getPropertyValue('--first-t'), tight: c.dataset.tight ?? '',
+            whole: row.checkVisibility() && ['.repo', '.acct', '.branch'].every((s) => { const e = row.querySelector(s), r = e.getBoundingClientRect(); return e.checkVisibility() && r.height > 0 && r.bottom <= box.bottom + 1; }) }; }""")
+        wall.check(got["wall"] == "grown" and got["whole"], f"{at}: on the grown wall the orchestrator's repo, branch and account are whole", got)
+
+    # The orchestrator's words, grown to fill a high window, shrink a little before his branch or his place goes, however high it is.
+    for n, sizes in ((3, ((1920, 1040), (1920, 1080), (1920, 1200))), (5, ((1280, 1000), (1280, 1040), (1280, 1200), (1440, 1080), (1440, 1200)))):
+        show(n, "feat/a-branch-name-as-long-as-they-come")
+        for width, height in sizes:
+            resized(page, width, height)
+            check(f"{n} cards at {width}x{height}")
+            press_ledger(page)
+            page.wait_for_timeout(SETTLE_MS)
+            page.keyboard.press("Escape")
+            page.wait_for_function(LEDGER_SHUT)
+            page.wait_for_timeout(SETTLE_MS)
+            check(f"{n} cards at {width}x{height}, the Ledger opened and shut")
+
     forms = set()
     for branch in ("fix/short", "feat/two-line-labels", "feat/a-branch-name-as-long-as-they-come"):
         show(3, branch)
@@ -12765,7 +12787,7 @@ def theme_list_is_dark(wall):
     page's scheme (#151, #247). Windows draws it from the options' own
     colours, so each wears the card's, its text at 4.5:1 or more: a dark list
     in the dark scheme, a light one in the light."""
-    page = open_settings(wall)
+    page = open_settings(wall, init=f"window.__engines = {json.dumps(ENGINES)}; window.__agy = {json.dumps(AGY)}; window.__usage = {json.dumps(readings())};")
     for scheme in ("dark", "light"):
         wear_scheme(page, scheme)
         page.wait_for_timeout(100)
@@ -12785,7 +12807,7 @@ def theme_list_is_dark(wall):
         lists = {}
         for o in got["options"]:
             lists.setdefault(o["list"], []).append(o["chosen"])
-        wall.check(len(lists) == 2 and all(len(chosen) >= 2 and sum(chosen) == 1 for chosen in lists.values()) and fits,
+        wall.check({"label-drawer_text", "label-new_session_default"} < set(lists) and len(lists) > 4 and all(len(chosen) >= 2 and sum(chosen) == 1 for chosen in lists.values()) and fits,
                    f"{scheme}: every line of each native list wears the card's colour, its text at 4.5:1 or more",
                    [lists, got["options"], tokens])
     page.close()

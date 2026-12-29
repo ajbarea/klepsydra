@@ -890,6 +890,8 @@ button.menu svg { width: 16px; height: 16px; fill: currentColor; }
     1px 0 0 var(--ring), -1px 1px 0 var(--ring), 0 1px 0 var(--ring), 1px 1px 0 var(--ring),
     0 0 4px var(--ring), 0 0 9px var(--ring);
 }
+/* A chip's words cut short at their own box, which would cut the first letter's ring off with them. */
+.wall:not([data-density="compact"]) > .card.orchestrator.has-stand:not(.slim) > .meta :is(.branch, .acct, .browser-chip) span { min-width: 0; overflow: clip; overflow-clip-margin: 4px; }
 .wall:not([data-density="compact"]) > .card.orchestrator.has-stand[data-tight].asking:not(.slim) > .said:not(:has(.play:not([hidden]))) { position: absolute; } /* given up for the ask (above): for a screen reader alone */
 video.loop { display: none; }
 
