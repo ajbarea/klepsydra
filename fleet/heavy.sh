@@ -54,7 +54,7 @@
 # Kept from the single lock: it refuses to wait on a slot one of its own
 # callers holds (an outer flock on the same file would wait forever). The slot
 # stays with this script, never with COMMAND, so nothing COMMAND leaves running
-# keeps it (as flock -o). COMMAND runs under timeout in its own process group:
+# keeps it (as flock -o). COMMAND runs under timeout in a session of its own:
 # at the limit every process in it gets TERM, then KILL after FLEET_HEAVY_KILL_S.
 # INT, TERM or HUP here (Ctrl-C, a stopped tool call) is passed on to that group
 # as TERM, which a script's background job never ignores; setpriv --pdeathsig
@@ -783,7 +783,12 @@ fi
 export FLEET_HEAVY_HELD=1
 unset FLEET_HEAVY_MIN_MIB FLEET_HEAVY_TRY FLEET_HEAVY_TRY_FILE
 
-# Without job control a background job's stdin is /dev/null: keep the caller's.
+# Without job control a background job's stdin is /dev/null: keep the caller's, unless it is a
+# terminal, whose keys belong to the program in front (a read of them here used to freeze).
+[[ -t 0 ]] && exec </dev/null
+# With job control (SHELLOPTS, BASH_ENV) the job would lead a group, and setsid below would fork:
+# its parent's 0 at once would be read as the run's status.
+set +m
 # The trap is set first, so a signal before the job starts still stops it.
 job="" stopping=0
 # shellcheck disable=SC2329 # run by the trap below
@@ -792,8 +797,8 @@ trap stop INT TERM HUP
 me=$BASHPID
 # Arm PR_SET_PDEATHSIG=TERM so even SIGKILL on this script triggers timeout's
 # group cleanup; checking PPID closes the fork-to-prctl race if this script died first.
-# setsid (which keeps the pid here, as no group's leader) takes the terminal away: in a
-# background group of one, a command that sets the terminal's modes is stopped for good (#1232).
+# setsid (which keeps the pid here, as the job leads no group) takes the terminal away: in a
+# background group there, a command that sets the terminal's modes is stopped for good (#1232).
 # shellcheck disable=SC2016 # expanded by the inner sh
 (
   for x in "${kept[@]}"; do exec {x}>&-; done
