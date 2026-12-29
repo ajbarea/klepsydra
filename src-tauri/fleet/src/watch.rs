@@ -80,6 +80,7 @@ pub struct Reader {
     watched: Option<u64>,
     reporter: Reporter,
     scanner: Scanner,
+    wraps: crate::wrapup::Reader,
     last: Option<Snapshot>,
     ledger: Option<Shared>,
     who: crate::who::Who,
@@ -102,6 +103,7 @@ impl Reader {
             watched: None,
             reporter: Reporter::default(),
             scanner: Scanner::default(),
+            wraps: crate::wrapup::Reader::default(),
             last: None,
             ledger: None,
             who: crate::who::Who::default(),
@@ -238,15 +240,16 @@ impl Reader {
             }
         }
         let problems = self.reporter.fresh(&broken);
+        let clips = crate::reply::written(&self.dir);
         for v in &mut snap.sessions {
-            v.reply_at = crate::reply::written_at(&self.dir, &v.session_id);
+            v.reply_at = clips.get(&v.session_id).copied();
         }
-        crate::wrapup::forget_expired(&self.dir, t);
-        snap.wrapup = crate::wrapup::request(&self.dir, t);
-        if let Some(r) = &snap.wrapup {
+        let ids = snap.sessions.iter().map(|v| v.session_id.as_str());
+        if let Some((request, mut answers)) = self.wraps.step(&self.dir, t, ids) {
             for v in &mut snap.sessions {
-                v.wrapup = crate::wrapup::answer(&self.dir, r, &v.session_id);
+                v.wrapup = answers.remove(&v.session_id);
             }
+            snap.wrapup = Some(request);
         }
         let shown = self.last.as_ref().and_then(|s| s.speaking.as_ref());
         snap.speaking = speaking(&read_speaking(&self.fleet), shown, &snap.sessions, t);

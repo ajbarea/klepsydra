@@ -85,6 +85,25 @@ impl Stamp {
         })
     }
 
+    /// The stamp of the regular file at `path`, asked of the file itself and
+    /// never of a link's target, for a reader of one file rather than a folder.
+    /// `None` for anything else, or when it cannot be asked. Unlike a listing
+    /// it shows the length of a file another program still holds open.
+    #[cfg(unix)]
+    pub fn at(path: &Path) -> Option<Self> {
+        Stamp::of(&std::fs::symlink_metadata(path).ok()?)
+    }
+
+    #[cfg(windows)]
+    pub fn at(path: &Path) -> Option<Self> {
+        win::stamp_at(path)
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    pub fn at(_: &Path) -> Option<Self> {
+        None
+    }
+
     /// The stamp of the open file `file` (a regular file), as its directory
     /// entry would show it once nothing writes to it.
     #[cfg(unix)]
@@ -189,7 +208,7 @@ mod win {
         FileBasicInfo, FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo,
         GetFileInformationByHandle, GetFileInformationByHandleEx, BY_HANDLE_FILE_INFORMATION,
         FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO,
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_BOTH_DIR_INFO,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_BOTH_DIR_INFO,
     };
 
     /// A FILETIME (100 ns ticks since 1601) as a SystemTime.
@@ -212,6 +231,18 @@ mod win {
     /// placeholders) are the file itself.
     pub(super) fn is_link(attributes: u32, tag: u32) -> bool {
         attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 && tag & 0x2000_0000 != 0
+    }
+
+    /// The stamp of the regular file at `path`, opened as std's
+    /// `symlink_metadata` opens it: for its attributes alone, which no sharing
+    /// mode refuses, and a link as itself.
+    pub(super) fn stamp_at(path: &Path) -> Option<Stamp> {
+        let file = std::fs::OpenOptions::new()
+            .access_mode(0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+            .ok()?;
+        file.metadata().ok()?.is_file().then(|| stamp_of(&file))?
     }
 
     pub(super) fn stamp_of(file: &std::fs::File) -> Option<Stamp> {
@@ -362,6 +393,23 @@ impl<T: Clone> Memo<T> {
     /// last listing.
     pub fn pass(&mut self) -> Pass<'_, T> {
         Pass { memo: self }
+    }
+
+    /// The value of the one file at `path`, for a memo that keeps no other:
+    /// a pass of its own, over the stamp the file itself gives.
+    pub fn one<E>(
+        &mut self,
+        path: &Path,
+        read: impl FnOnce() -> Result<(T, Option<Stamp>), E>,
+    ) -> Result<T, E> {
+        let listed = Stamp::at(path);
+        self.pass().get(path, listed, now(), read)
+    }
+
+    /// Drop every value kept.
+    pub fn forget(&mut self) {
+        self.kept.clear();
+        self.seen.clear();
     }
 
     /// How many times a value was read rather than kept.
@@ -670,5 +718,21 @@ mod tests {
         assert_eq!(after.map(|s| s.len), Some(6));
         let held = Stamp::of_file(&std::fs::File::open(dir.0.join("f")).unwrap());
         assert_eq!(held, after);
+    }
+
+    #[test]
+    fn one_file_is_stamped_as_its_listing_and_never_through_a_link() {
+        let dir = crate::scan::tests::Scratch::new("memo-at");
+        dir.write("f", "xyz");
+        let listed = list(&dir.0).unwrap()[0].stamp;
+        assert!(listed.is_some());
+        assert_eq!(Stamp::at(&dir.0.join("f")), listed);
+        assert_eq!(Stamp::at(&dir.0), None, "a folder");
+        assert_eq!(Stamp::at(&dir.0.join("none")), None);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.0.join("f"), dir.0.join("l")).unwrap();
+            assert_eq!(Stamp::at(&dir.0.join("l")), None, "a link");
+        }
     }
 }

@@ -14,7 +14,8 @@ use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::bounded::{read_text, Refused};
+use crate::bounded::{read_text, read_text_stamped, Follow, Refused};
+use crate::memo::Memo;
 use crate::watch::incarnation;
 
 /// The default file's name, in the Desktop folder.
@@ -75,10 +76,6 @@ pub const MAX_BYTES: u64 = 256 * 1024;
 const QUIET: Duration = Duration::from_millis(250);
 /// ...or this long after the first event, should the writes never pause.
 const SETTLE_CAP: Duration = Duration::from_secs(1);
-/// A file last written this long before it was read has the words it had then
-/// while its time and length stay the same; a younger one may have been written
-/// twice within one tick of its folder's clock, and is read again.
-const SETTLED: Duration = Duration::from_secs(2);
 
 /// What the panel shows: the file's text, or one line saying why there is none.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -137,33 +134,82 @@ fn is_voice(v: &str) -> bool {
         })
 }
 
-/// The `queue.json` in the data folder `dir`, or None when there is none.
-pub fn kept(dir: Option<&Path>) -> Option<Kept> {
-    kept_in(dir, List::Queue)
+/// The small files that name the two lists' paths, each read again only when
+/// it changed: a follower keeps one for as long as it runs, a click makes its own.
+#[derive(Debug, Default)]
+pub struct Sources {
+    queue: Memo<Kept>,
+    needs: Memo<Kept>,
+    pref: Memo<Result<Option<Value>, String>>,
 }
 
-/// `list`'s keeper file (`queue.json`, `needs.json`) in the data folder `dir`,
-/// or None when there is none. One that will not read or parse names no file,
-/// so the panel says so rather than quietly following another. A `by` that is
-/// not a short plain name is dropped.
-pub fn kept_in(dir: Option<&Path>, list: List) -> Option<Kept> {
-    let keeper = list.keeper();
-    let file = dir?.join(keeper);
-    let broken = |why: &str| Kept {
+impl Sources {
+    /// `list`'s keeper file (`queue.json`, `needs.json`) in the data folder
+    /// `dir`, or None when there is none. One that will not read or parse names
+    /// no file, so the panel says so rather than quietly following another.
+    pub fn kept(&mut self, dir: Option<&Path>, list: List) -> Option<Kept> {
+        let file = dir?.join(list.keeper());
+        let memo = match list {
+            List::Queue => &mut self.queue,
+            List::Needs => &mut self.needs,
+        };
+        let kept = memo.one(&file, || {
+            read_text_stamped(&file, KEEPER_MAX_BYTES).map(|(t, s)| (kept_of(&t, list), s))
+        });
+        match kept {
+            Ok(kept) => Some(kept),
+            Err(Refused::Missing) => None,
+            Err(_) => Some(broken(list, "could not be read")),
+        }
+    }
+
+    /// The `queue_path` pref from the prefs.json at `prefs`, or None when there
+    /// is no such file or key. A prefs.json that will not read or parse is an
+    /// error: the panel says so rather than quietly reading the Desktop file.
+    pub fn pref(&mut self, prefs: Option<&Path>) -> Result<Option<Value>, String> {
+        let Some(prefs) = prefs else {
+            return Ok(None);
+        };
+        let read = self.pref.one(prefs, || {
+            read_text_stamped(prefs, PREFS_MAX_BYTES).map(|(t, s)| (pref_of(&t), s))
+        });
+        match read {
+            Ok(pref) => pref,
+            Err(Refused::Missing) => Ok(None),
+            Err(why) => {
+                let reason = match why {
+                    Refused::Unreadable(e) => e.to_string(),
+                    Refused::TooLarge => format!("over {} KB", PREFS_MAX_BYTES / 1024),
+                    Refused::NotUtf8 => "not UTF-8 text".into(),
+                    Refused::Missing | Refused::NotFile => "not a regular file".into(),
+                };
+                Err(format!(
+                    "prefs.json could not be read ({reason}), so the queue path is unknown."
+                ))
+            }
+        }
+    }
+}
+
+/// A keeper file of `list` that names no path, and `why`.
+fn broken(list: List, why: &str) -> Kept {
+    Kept {
         path: Err(format!(
-            "{keeper} {why}, so the {} is unknown.",
+            "{} {why}, so the {} is unknown.",
+            list.keeper(),
             list.path_noun()
         )),
         by: None,
         voice: None,
-    };
-    let text = match read_text(&file, KEEPER_MAX_BYTES) {
-        Ok(t) => t,
-        Err(Refused::Missing) => return None,
-        Err(_) => return Some(broken("could not be read")),
-    };
-    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&text) else {
-        return Some(broken("could not be parsed"));
+    }
+}
+
+/// What the keeper file's `text` says. A `by` that is not a short plain name
+/// is dropped.
+fn kept_of(text: &str, list: List) -> Kept {
+    let keeper = list.keeper();
+    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(text) else {
+        return broken(list, "could not be parsed");
     };
     let by = map
         .get("by")
@@ -181,7 +227,7 @@ pub fn kept_in(dir: Option<&Path>, list: List) -> Option<Kept> {
         Some(v) => absolute(v, &format!("path in {keeper}")),
         None => Err(format!("{keeper} names no path.")),
     };
-    Some(Kept { path, by, voice })
+    Kept { path, by, voice }
 }
 
 /// Write `queue.json` in `dir` naming `path`, kept by `by`: a new file renamed
@@ -200,29 +246,9 @@ pub fn keep_in(dir: &Path, path: &Path, by: Option<&str>, list: List) -> std::io
     std::fs::rename(&tmp, dir.join(keeper))
 }
 
-/// The `queue_path` pref from the prefs.json at `prefs`, or None when there
-/// is no such file or key. A prefs.json that will not read or parse is an
-/// error: the panel says so rather than quietly reading the Desktop file.
-pub fn pref(prefs: Option<&Path>) -> Result<Option<Value>, String> {
-    let Some(prefs) = prefs else {
-        return Ok(None);
-    };
-    let text = match read_text(prefs, PREFS_MAX_BYTES) {
-        Ok(t) => t,
-        Err(Refused::Missing) => return Ok(None),
-        Err(why) => {
-            let reason = match why {
-                Refused::Unreadable(e) => e.to_string(),
-                Refused::TooLarge => format!("over {} KB", PREFS_MAX_BYTES / 1024),
-                Refused::NotUtf8 => "not UTF-8 text".into(),
-                Refused::Missing | Refused::NotFile => "not a regular file".into(),
-            };
-            return Err(format!(
-                "prefs.json could not be read ({reason}), so the queue path is unknown."
-            ));
-        }
-    };
-    match serde_json::from_str::<Value>(crate::bounded::without_bom(&text)) {
+/// The `queue_path` key in prefs.json's `text`.
+fn pref_of(text: &str) -> Result<Option<Value>, String> {
+    match serde_json::from_str::<Value>(crate::bounded::without_bom(text)) {
         Ok(Value::Object(map)) => Ok(map.get(PREF).cloned()),
         _ => Err("prefs.json could not be parsed, so the queue path is unknown.".into()),
     }
@@ -269,21 +295,23 @@ pub fn view(path: &Result<PathBuf, String>) -> QueueView {
 
 /// Read `list`'s file at `path`, or say why there is nothing to show.
 pub fn view_of(path: &Result<PathBuf, String>, list: List) -> QueueView {
-    let path = match path {
-        Ok(p) => p,
-        Err(why) => {
-            return QueueView {
-                path: None,
-                text: None,
-                problem: Some(why.clone()),
-                missing: false,
-                kept_by: None,
-                kept_voice: None,
-            }
-        }
-    };
+    match path {
+        Ok(p) => shown(p, read_text(p, MAX_BYTES), list),
+        Err(why) => QueueView {
+            path: None,
+            text: None,
+            problem: Some(why.clone()),
+            missing: false,
+            kept_by: None,
+            kept_voice: None,
+        },
+    }
+}
+
+/// `list`'s file at `path`, as `read` came back.
+fn shown(path: &Path, read: Result<String, Refused>, list: List) -> QueueView {
     let mut missing = false;
-    let (text, problem) = match read_text(path, MAX_BYTES) {
+    let (text, problem) = match read {
         Ok(t) => (Some(crate::bounded::without_bom(&t).to_owned()), None),
         Err(why) => {
             missing = matches!(why, Refused::Missing);
@@ -334,17 +362,9 @@ fn touches(name: &str, res: &notify::Result<notify::Event>) -> bool {
     })
 }
 
-/// When a file was last written, and its length. None when it cannot be told.
-type Stamp = Option<(SystemTime, u64)>;
-
-fn stamp(path: &Result<PathBuf, String>) -> Stamp {
-    let meta = std::fs::symlink_metadata(path.as_ref().ok()?).ok()?;
-    Some((meta.modified().ok()?, meta.len()))
-}
-
 /// Follows one list's file: a watch on its folder for prompt updates, and a
-/// look at its time and length every time `step` times out, for a folder the
-/// watcher cannot see. The file is read only when one of them says it changed.
+/// look at its stamp every time `step` times out, for a folder the watcher
+/// cannot see. The file is read only when one of them says it changed.
 pub struct Follower {
     list: List,
     tx: Sender<()>,
@@ -358,10 +378,7 @@ pub struct Follower {
     kept_by: Option<String>,
     kept_voice: Option<String>,
     last: Option<QueueView>,
-    /// The file's stamp just before the last read, and whether it is one to go by.
-    read: (Stamp, bool),
-    #[cfg(test)]
-    reads: usize,
+    follow: Follow,
 }
 
 impl Default for Follower {
@@ -377,9 +394,7 @@ impl Default for Follower {
             kept_by: None,
             kept_voice: None,
             last: None,
-            read: (None, false),
-            #[cfg(test)]
-            reads: 0,
+            follow: Follow::default(),
         }
     }
 }
@@ -444,19 +459,17 @@ impl Follower {
                 }
             }
         }
-        let now = stamp(path);
-        let same = !moved && !woken && self.read.1 && now == self.read.0;
-        let view = match &self.last {
-            // One that did not read is tried again: what held it may be gone.
-            Some(last) if same && last.text.is_some() => last.clone(),
-            _ => {
-                // Taken before the read: a write during it changes the next one.
-                let settled = now.is_some_and(|(at, _)| at.elapsed().is_ok_and(|a| a >= SETTLED));
-                self.read = (now, settled);
-                #[cfg(test)]
-                {
-                    self.reads += 1;
-                }
+        if moved || woken {
+            // The watch's word, or another path: read whatever the stamp says.
+            self.follow.forget();
+        }
+        let view = match path {
+            Ok(p) => match (self.follow.look(p, MAX_BYTES), &self.last) {
+                (None, Some(last)) => last.clone(),
+                (read, _) => shown(p, read.unwrap_or(Err(Refused::Missing)), self.list),
+            },
+            Err(_) => {
+                self.follow = Follow::default();
                 view_of(path, self.list)
             }
         };
@@ -474,7 +487,11 @@ impl Follower {
 
     /// When the file was last written as it was last read, in epoch seconds.
     pub fn written_at(&self) -> Option<i64> {
-        let at = self.read.0?.0.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+        let at = self
+            .follow
+            .written()?
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .ok()?;
         i64::try_from(at.as_secs()).ok()
     }
 }
@@ -482,6 +499,7 @@ impl Follower {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::memo;
     use crate::scan::tests::Scratch;
     use serde_json::json;
 
@@ -740,6 +758,18 @@ mod tests {
         assert_eq!(f.step(&path, Duration::from_millis(50)), None);
     }
 
+    fn kept(dir: Option<&Path>) -> Option<Kept> {
+        kept_in(dir, List::Queue)
+    }
+
+    fn kept_in(dir: Option<&Path>, list: List) -> Option<Kept> {
+        Sources::default().kept(dir, list)
+    }
+
+    fn pref(prefs: Option<&Path>) -> Result<Option<Value>, String> {
+        Sources::default().pref(prefs)
+    }
+
     /// Set `file`'s time to `ago` before now, as a file written then has.
     fn aged(file: &Path, ago: u64) -> SystemTime {
         let at = SystemTime::now() - Duration::from_secs(ago);
@@ -769,14 +799,17 @@ mod tests {
         let epoch = at.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs();
         assert_eq!(f.written_at(), Some(epoch as i64));
         while f.rx.recv_timeout(Duration::from_millis(100)).is_ok() {}
-        let reads = f.reads;
+        let reads = f.follow.reads();
         for _ in 0..5 {
             assert_eq!(f.step(&path, Duration::ZERO), None);
         }
-        assert_eq!(f.reads, reads, "five polls, no read");
+        assert_eq!(f.follow.reads(), reads, "five polls, no read");
         f.keep(Some("Mara".into()), None);
         let named = f.step(&path, Duration::ZERO).unwrap();
-        assert_eq!((named.text.as_deref(), f.reads), (Some(QUEUE), reads));
+        assert_eq!(
+            (named.text.as_deref(), f.follow.reads()),
+            (Some(QUEUE), reads)
+        );
     }
 
     #[test]
@@ -811,6 +844,7 @@ mod tests {
         let got = f.step(&Ok(other), Duration::ZERO).and_then(|v| v.text);
         assert_eq!(got.as_deref(), Some("LONGER\n"), "another path");
         // Written twice in one tick: same time, same length, other words.
+        memo::REAL_CLOCK.with(|c| c.set(true));
         std::fs::write(&file, "aaaa\n").unwrap();
         let at = aged(&file, 0);
         let mut f = deaf(&path);
@@ -819,6 +853,7 @@ mod tests {
         again.set_modified(at).unwrap();
         let got = f.step(&path, Duration::ZERO).and_then(|v| v.text);
         assert_eq!(got.as_deref(), Some("bbbb\n"), "a young file is read again");
+        memo::REAL_CLOCK.with(|c| c.set(false));
         // The same time and length, as a tool that keeps a file's time leaves it: the watch tells.
         let at = aged(&file, 60);
         let mut f = deaf(&path);
@@ -1073,5 +1108,28 @@ mod tests {
             "an unknown queue path is no clash"
         );
         assert_eq!(not_the_queue(Err("x".into()), &Ok(q)), Err("x".into()));
+    }
+
+    #[test]
+    fn an_unchanged_keeper_or_pref_is_not_opened_again() {
+        let dir = Scratch::new("queue-sources");
+        let (here, prefs) = (Some(dir.0.as_path()), dir.0.join("prefs.json"));
+        let named = |p: &str| serde_json::json!({ "path": dir.0.join(p) }).to_string();
+        dir.write(KEEPER, &named("q.md"));
+        dir.write("needs.json", &named("n.md"));
+        dir.write("prefs.json", &format!(r#"{{"{PREF}":"/a"}}"#));
+        let mut s = Sources::default();
+        let mut look = |q: &str| {
+            let got = s.kept(here, List::Queue).unwrap().path;
+            assert_eq!(got, Ok(dir.0.join(q)));
+            let got = s.kept(here, List::Needs).unwrap().path;
+            assert_eq!(got, Ok(dir.0.join("n.md")));
+            assert_eq!(s.pref(Some(&prefs)), Ok(Some("/a".into())));
+            [s.queue.reads(), s.needs.reads(), s.pref.reads()]
+        };
+        assert_eq!(look("q.md"), [1, 1, 1]);
+        assert_eq!(look("q.md"), [1, 1, 1]);
+        keep(&dir.0, &dir.0.join("z.md"), None).unwrap();
+        assert_eq!(look("z.md"), [2, 1, 1], "the one that changed, alone");
     }
 }
