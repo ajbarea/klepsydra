@@ -54,8 +54,8 @@
 # Kept from the single lock: it refuses to wait on a slot one of its own
 # callers holds (an outer flock on the same file would wait forever). The slot
 # stays with this script, never with COMMAND, so nothing COMMAND leaves running
-# keeps it (as flock -o). COMMAND runs under timeout in a session of its own:
-# at the limit every process in it gets TERM, then KILL after FLEET_HEAVY_KILL_S.
+# keeps it (as flock -o). COMMAND runs under timeout, in a session and process group
+# of its own: at the limit all of that group gets TERM, then KILL after FLEET_HEAVY_KILL_S.
 # INT, TERM or HUP here (Ctrl-C, a stopped tool call) is passed on to that group
 # as TERM, which a script's background job never ignores; setpriv --pdeathsig
 # TERM delivers the same TERM to timeout if this script dies by SIGKILL.
@@ -786,6 +786,8 @@ unset FLEET_HEAVY_MIN_MIB FLEET_HEAVY_TRY FLEET_HEAVY_TRY_FILE
 # Without job control a background job's stdin is /dev/null: keep the caller's, unless it is a
 # terminal, whose keys belong to the program in front (a read of them here used to freeze).
 [[ -t 0 ]] && exec </dev/null
+# Nobody can press a pager's keys there, so it would keep the slot until the limit.
+[[ -t 1 ]] && export PAGER=cat GIT_PAGER=cat
 # With job control (SHELLOPTS, BASH_ENV) the job would lead a group, and setsid below would fork:
 # its parent's 0 at once would be read as the run's status.
 set +m

@@ -210,8 +210,10 @@ in_tty() { # COMMAND LINE: heavy.sh COMMAND LINE in a terminal of its own, and i
 check "#1232: in a terminal, a command that sets the terminal's modes runs to its end" "$(in_tty "bash -c 'stty -echo <&1 && echo ran'")" $'ran\nexit 0'
 check "#1232: in a terminal, an interactive shell runs to its end" "$(in_tty "bash --norc -ic 'echo ran'")" $'ran\nexit 0'
 check "#1232: a terminal's keys are not the command's: its input is no terminal" "$(in_tty "bash -c '[[ ! -t 0 && -t 1 ]] && echo ran'")" $'ran\nexit 0'
+check "#1232: in a terminal, a pager waits for no key" "$(in_tty "env LESS= git -C '$root' -p log -1 --format=tformat:ran")" $'ran\nexit 0'
 check "#1232: job control on in heavy.sh: still the command's own exit status, after it ends" \
   "$(env SHELLOPTS=monitor FLEET_HEAVY_LOCK="$hl" "$root/fleet/heavy.sh" bash -c 'sleep 0.5; exit 37' 2>/dev/null; echo $?)" "37"
+freed() { for _ in $(seq 100); do [[ $(held) == free ]] && break; sleep 0.05; done; held; } # (heavy.sh logs the run, then lets go)
 started() { for _ in $(seq 100); do pgrep -fx "$1" >/dev/null && { echo started; return; }; sleep 0.05; done; echo never; }
 mkfifo "$work/keys"
 for how in "Ctrl-C typed" "the terminal closed"; do
@@ -220,7 +222,7 @@ for how in "Ctrl-C typed" "the terminal closed"; do
   exec {keys}>"$work/keys"
   check "#1232: in a terminal, the command runs, holding the lock" "$(started 'sleep 31.6') $(held)" "started held"
   if [[ $how == Ctrl* ]]; then printf '\003' >&"$keys"; else kill -KILL "$sj" 2>/dev/null; fi
-  check "#1232: $how: the command is gone and the lock is free" "$(gone 'sleep 31.6') $(held)" "gone free"
+  check "#1232: $how: the command is gone and the lock is free" "$(gone 'sleep 31.6') $(freed)" "gone free"
   exec {keys}>&-
   wait "$sj" 2>/dev/null
 done
