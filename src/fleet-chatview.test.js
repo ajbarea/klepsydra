@@ -502,6 +502,22 @@ test("cut mark shows outside markdown at every cut point, and vanishes once whol
   assert.ok(!h.list.querySelector(".chat-agent .chat-words").textContent.includes("…"));
 });
 
+test("a reply read whole (>300 chars) keeps no cut mark when carried into history", async () => {
+  const whole = `${"More words to read here. ".repeat(20)}THE END.`;
+  const h = setupHarness([], { ...baseCard, message: whole.slice(0, 300), messageCut: true, messageAt: 101 });
+  h.chat.open(h.c);
+  await new Promise((r) => setTimeout(r, 0));
+  h.chat.follow(h.c, (told) => fillTold(h.view, told, whole));
+  assert.equal(h.cut.hidden, true);
+  assert.ok(h.msg.textContent.endsWith("THE END."));
+
+  h.chat.follow({ ...h.c, message: "Next reply.", messageCut: false, messageAt: 102 }, (told) => fillTold(h.view, told, null));
+  const agents = h.list.querySelectorAll(".chat-agent");
+  const carried = agents.find((a) => a.querySelector(".chat-words").textContent.endsWith("THE END."));
+  assert.ok(carried, "whole reply carried into history");
+  assert.equal(carried.querySelector(".chat-cut"), null, "complete carried reply has no cut mark");
+});
+
 test("deep blockquotes and nested lists past parser limit render as plain text without dropping text", async () => {
   const quote = `${">".repeat(120)} deep`;
   const list = Array.from({ length: 300 }, (_, i) => `${"  ".repeat(i)}- L${i}`).join("\n");

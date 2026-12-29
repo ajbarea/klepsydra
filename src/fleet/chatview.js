@@ -364,8 +364,10 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
         if (n >= 0) went = `agent${n - prepended}`;
         else {
           went = `carried${end - prepended}-${carried.length}-${was.messageAt}`;
-          const wasMd = shownSource(shownWas) || (was.message ?? "");
-          carried.push({ raw: was.message, at: was.messageAt, md: wasMd, cut: shownCut(shownWas) || Boolean(was.messageCut), after: end - 1 - prepended, key: went });
+          const shown = shownSource(shownWas);
+          const wasMd = shown || (was.message ?? "");
+          const wasCut = shown ? shownCut(shownWas) : Boolean(was.messageCut);
+          carried.push({ raw: was.message, at: was.messageAt, md: wasMd, cut: wasCut, after: end - 1 - prepended, key: went });
         }
       }
       held(() => {
