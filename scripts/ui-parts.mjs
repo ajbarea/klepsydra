@@ -18,6 +18,7 @@ export const MAX_LINES = 150;
 /** What two or more files share from a module that draws, and that is no part: a helper, with its reason. */
 export const NO_PART = {
   "src/fleet/dom.js": { NOTE_MS: "how long a note stays", OVERLAYS: "what page-wide keys yield to", usable: "asks whether the focus can go there", focusLost: "asks whether the focus is lost" },
+  "src/fleet/markdown.js": { createCopier: "shared clipboard helper for markdown views; draws nothing" },
   "src/fleet/sidepanel.js": { createEdge: "the one edge the side drawers share; the page makes it once" },
   "src/gaugeview.js": { readMode: "reads the ramp's setting", readStops: "reads the ramp's colours" },
   "src/settings/choices.js": { make: "builds any element" },
