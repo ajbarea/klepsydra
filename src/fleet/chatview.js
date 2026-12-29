@@ -146,8 +146,11 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     el.append(words);
     if (item.carried) {
       if (item.cut) {
-        const cutEl = Object.assign(document.createElement("p"), { className: "chat-cut", textContent: "…" });
-        cutEl.setAttribute("aria-label", "Message truncated");
+        const cutEl = Object.assign(document.createElement("p"), { className: "chat-cut" });
+        const glyph = Object.assign(document.createElement("span"), { textContent: "…" });
+        glyph.setAttribute("aria-hidden", "true");
+        const label = Object.assign(document.createElement("span"), { className: "visually-hidden", textContent: "Message truncated" });
+        cutEl.append(glyph, label);
         el.append(cutEl);
       }
       return el; // its card may hold it cut: it can be copied once the file has it

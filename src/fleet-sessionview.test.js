@@ -59,3 +59,11 @@ test("the view grows out of its card: same corner, same width, cut to the card's
   assert.equal(got.clipPath, "inset(0 0 25.00% 0 round 14px)");
   assert.equal(growFrom({ left: 0, top: 0, width: 0, height: 0 }, { left: 0, top: 0, width: 5, height: 5 }), null, "a card not drawn");
 });
+
+test("the view's cut mark uses visually hidden text, not aria-label on <p>", () => {
+  const html = readFileSync(new URL("./wall.html", import.meta.url), "utf8");
+  const line = html.match(/<p class="view-cut"[^>]*>.*?<\/p>/)?.[0];
+  assert.ok(line, "view-cut element present in wall.html");
+  assert.doesNotMatch(line, /aria-label=/);
+  assert.match(line, /<span aria-hidden="true">…<\/span><span class="visually-hidden">Message truncated<\/span>/);
+});

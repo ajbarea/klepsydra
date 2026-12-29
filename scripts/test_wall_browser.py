@@ -2632,7 +2632,8 @@ def chat_markdown_350(wall):
             "## Heading two\n\n"
             "See [guide](https://example.org/docs) and [a very long inline link label that definitely wraps across more than one line at 350 px](https://example.org/wrap) and [bad](javascript:alert(1)).\n\n"
             "| Key | Value |\n|---|---|\n| a\\|b | ok |\n\n"
-            "- one\n  - nested\n3. three\n\n"
+            "- one\n\n  second para\n  - nested\n3. three\n\n"
+            "> quote one\n>\n> quote two\n\n"
             "```sh\n| pipe | code |\n|---|---|\n```\n\n"
             "inline <b>raw</b> <!-- keep-comment -->\n\n"
             "<script>alert(1)</script>"
@@ -2713,6 +2714,9 @@ def chat_markdown_350(wall):
               const r1 = second?.getBoundingClientRect();
               return box ? [first?.className, second?.tagName, r0 && r1 ? Math.round(r1.top - r0.bottom) : null] : null;
             }),
+            paraGaps: [agent.querySelectorAll('li > p'), agent.querySelectorAll('blockquote > p')].map((ps) =>
+              ps.length >= 2 ? Math.round(ps[1].getBoundingClientRect().top - ps[0].getBoundingClientRect().bottom) : null,
+            ),
           };
         }""", typed)
         # Keyboard focus and scroll on the overflowing wide table, then grow the reply below it
@@ -2762,9 +2766,10 @@ def chat_markdown_350(wall):
         )
         wall.check(
             copied == [older_md, "| pipe | code |\n|---|---|", "https://example.org/docs"] and note_text == "Copied." and got["thColor"] != got["tdColor"] and got["preBg"]
-            and got["codeCopyPos"] == [["q-copy", "PRE", 4], ["q-copy", "PRE", 4]],
-            f"350 {scheme}: copy gives raw reply, code text, and link URL with Copied feedback; table and code colours applied; Copy sits 4 px above pre",
-            [copied, note_text, got["thColor"], got["tdColor"], got["preBg"], got["codeCopyPos"]],
+            and got["codeCopyPos"] == [["q-copy", "PRE", 4], ["q-copy", "PRE", 4]]
+            and all(isinstance(g, int) and g > 0 for g in got["paraGaps"]),
+            f"350 {scheme}: copy gives raw reply, code text, and link URL with Copied feedback; table and code colours applied; Copy sits 4 px above pre; paragraphs in list/quote spaced",
+            [copied, note_text, got["thColor"], got["tdColor"], got["preBg"], got["codeCopyPos"], got["paraGaps"]],
         )
         page.close()
 
@@ -3024,7 +3029,7 @@ def session_view(wall):
     page.locator("#wall > .card .task").nth(1).click()
     page.wait_for_function("window.__calls.some(([c]) => c === 'session_message')")
     page.wait_for_timeout(50)
-    failed = page.evaluate("[document.querySelector('.view-message').textContent, document.querySelector('#portrait .view-cut').hidden, document.querySelector('#portrait .view-cut').textContent]")
+    failed = page.evaluate("[document.querySelector('.view-message').textContent, document.querySelector('#portrait .view-cut').hidden, document.querySelector('#portrait .view-cut').textContent, document.querySelector('#portrait .view-cut').getAttribute('aria-label')]")
     page.evaluate("(t) => { window.__whole = () => t; }", words + "First ending. " + "More of it. " * 300)
     page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
     page.wait_for_function(f"{says}.includes('First ending.')")
@@ -3045,7 +3050,7 @@ def session_view(wall):
     page.wait_for_function("window.__calls.some(([c]) => c === 'session_message')")
     page.wait_for_timeout(50)
     other = page.evaluate(says)
-    wall.check(failed == [words[:300], False, "\u2026"] and cut_gone and top == 0 and other.startswith("The same first words.") and "another" not in other,
+    wall.check(failed == [words[:300], False, "\u2026Message truncated", None] and cut_gone and top == 0 and other.startswith("The same first words.") and "another" not in other,
                "a failed read is asked again, a newer message with the same start shows its own end, and another message's words never show", [failed[0][-20:], failed[1:], cut_gone, top, other[-40:]])
     page.close()
 

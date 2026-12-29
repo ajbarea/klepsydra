@@ -452,6 +452,29 @@ test("when a focused wide table itself grows, repaint restores its scrollLeft an
   assert.equal(h.msg.ownerDocument.activeElement, nextWrap, "focus restored to redrawn table");
 });
 
+test("focused link inside a table keeps focus when that table starts to overflow", async () => {
+  const md = "See [one](https://example.org/1).\n\n| A | B |\n|---|---|\n| short | [cell](https://example.org/cell) |\n| a | b |";
+  const h = await openChat([], { ...baseCard, message: md });
+  const cellLink = h.msg.querySelectorAll(".q-link")[1];
+  assert.equal(cellLink.textContent, "cell");
+  cellLink.focus();
+  assert.equal(h.msg.ownerDocument.activeElement, cellLink);
+
+  const origAppend = h.msg.append.bind(h.msg);
+  const origReplace = h.msg.replaceChildren.bind(h.msg);
+  const widen = () => {
+    const w = h.msg.querySelector(".q-table");
+    if (w) { w.scrollWidth = 900; w.clientWidth = 300; }
+  };
+  h.msg.replaceChildren = (...n) => { origReplace(...n); widen(); };
+  h.msg.append = (...n) => { origAppend(...n); widen(); };
+
+  h.chat.follow({ ...h.c, message: `${md}\n| wide | row |` }, (told) => fillTold(h.view, told, null));
+  const active = h.msg.ownerDocument.activeElement;
+  assert.equal(active.className, "q-link", "focus stays on the link rather than moving to the newly overflowing table wrapper");
+  assert.equal(active.textContent, "cell");
+});
+
 test("deeply nested input that throws RangeError falls back to plain text and keeps chat history", async () => {
   const deep = "*a ".repeat(8000) + "b* ".repeat(8000);
   const h = await openChat(
@@ -498,7 +521,12 @@ test("cut mark shows outside markdown at every cut point, and vanishes once whol
   h.chat.follow({ ...h.c, message: doc.slice(0, 40), messageCut: true, messageAt: 101 }, (told) => fillTold(h.view, told, null));
   h.chat.follow({ ...h.c, message: "Next reply.", messageCut: false, messageAt: 102 }, (told) => fillTold(h.view, told, null));
   const carriedCut = h.list.querySelector(".chat-agent .chat-cut");
-  assert.ok(carriedCut && !carriedCut.hidden && carriedCut.textContent === "…");
+  assert.ok(carriedCut && !carriedCut.hidden);
+  assert.equal(carriedCut.getAttribute("aria-label"), null, "cut mark uses visually hidden text instead of aria-label on <p>");
+  assert.equal(carriedCut.children[0]?.getAttribute("aria-hidden"), "true");
+  assert.equal(carriedCut.children[0]?.textContent, "…");
+  assert.equal(carriedCut.children[1]?.className, "visually-hidden");
+  assert.equal(carriedCut.children[1]?.textContent, "Message truncated");
   assert.ok(!h.list.querySelector(".chat-agent .chat-words").textContent.includes("…"));
 });
 

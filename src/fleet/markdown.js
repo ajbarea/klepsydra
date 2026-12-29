@@ -330,6 +330,49 @@ export function sameNode(a, b) {
   return true;
 }
 
+const hasClass = (el, cls) => el.className?.split?.(/\s+/).includes(cls);
+const focusKind = (el) => {
+  if (hasClass(el, "q-table")) return "table";
+  if (hasClass(el, "q-link")) return "link";
+  return el.tagName === "SUMMARY" ? "summary" : "control";
+};
+const focusKey = (el, tables) => {
+  const kind = focusKind(el);
+  if (kind === "table") return `table:${tables.indexOf(el)}`;
+  if (kind === "summary") return `summary:${el.closest?.("details")?.dataset?.key ?? el.textContent}`;
+  if (kind === "link") return `link:${el.getAttribute("data-tip") ?? ""}\0${el.textContent}`;
+  return `control:${el.getAttribute("aria-label") ?? ""}\0${el.textContent}`;
+};
+
+function focusTarget(root, active, tables) {
+  const list = [...root.querySelectorAll(FOCUSABLE)];
+  const at = list.indexOf(active);
+  if (at < 0) return null;
+  const kind = focusKind(active);
+  const key = focusKey(active, tables);
+  let occ = 0;
+  let kindAt = 0;
+  for (let i = 0; i < at; i++) {
+    if (focusKey(list[i], tables) === key) occ++;
+    if (focusKind(list[i]) === kind) kindAt++;
+  }
+  return { kind, key, occ, kindAt };
+}
+
+function findFocused(root, saved, tables) {
+  const list = [...root.querySelectorAll(FOCUSABLE)];
+  let seenKey = 0;
+  for (const el of list) {
+    if (focusKey(el, tables) === saved.key && seenKey++ === saved.occ) return el;
+  }
+  if (saved.kind === "table" || saved.kind === "summary") return null;
+  let seenKind = 0;
+  for (const el of list) {
+    if (focusKind(el) === saved.kind && seenKind++ === saved.kindAt) return el;
+  }
+  return null;
+}
+
 /**
  * Run `draw()` inside `root` while preserving sideways scroll on `.q-table`
  * wrappers and keyboard focus inside `root` (falling back to `fallback` if
@@ -338,8 +381,9 @@ export function sameNode(a, b) {
 export function repaint(root, draw, { doc = root.ownerDocument, fallback = null } = {}) {
   const active = doc?.activeElement;
   const inside = Boolean(active && root.contains?.(active));
-  const at = inside ? [...root.querySelectorAll(FOCUSABLE)].indexOf(active) : -1;
-  const scrolls = [...root.querySelectorAll(".q-table")].map((w) => w.scrollLeft ?? 0);
+  const oldTables = [...root.querySelectorAll(".q-table")];
+  const saved = inside ? focusTarget(root, active, oldTables) : null;
+  const scrolls = oldTables.map((w) => w.scrollLeft ?? 0);
   draw();
   watchTables(root);
   const tables = [...root.querySelectorAll(".q-table")];
@@ -347,8 +391,7 @@ export function repaint(root, draw, { doc = root.ownerDocument, fallback = null 
     if (scrolls[i] > 0 && tables[i].scrollLeft !== scrolls[i]) tables[i].scrollLeft = scrolls[i];
   }
   if (inside && (!active.isConnected || doc?.activeElement !== active)) {
-    const list = [...root.querySelectorAll(FOCUSABLE)];
-    (list[at] ?? fallback)?.focus?.({ preventScroll: true });
+    ((saved && findFocused(root, saved, tables)) ?? fallback)?.focus?.({ preventScroll: true });
   }
 }
 
