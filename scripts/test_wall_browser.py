@@ -10934,7 +10934,7 @@ def calm_empty_phone(wall):
     got = {}
     for density in ("comfortable", "compact"):
         page.evaluate("(d) => document.querySelector(`#size-switch [data-value=${d}]`).click()", density)
-        page.wait_for_timeout(SETTLE_MS)
+        rows_rest(page)
         got[density] = page.evaluate("""() => { const r = (id) => document.getElementById(id).getBoundingClientRect(), w = r('wc-no-rivers'), n = r('wc-newcomer');
           return { shown: document.getElementById('water-clock').dataset.density, whole: w.bottom <= r('wc-stage').bottom + 1, gap: Math.round(n.top - w.bottom), seen: n.height > 0 && n.bottom < innerHeight }; }""")
     wall.check(all(g["shown"] == d and g["whole"] and g["seen"] and -1 <= g["gap"] <= 40 for d, g in got.items()), "a phone's empty day has its words and the first visit's line in view, one under the other", got)
@@ -12102,6 +12102,7 @@ def water_clock(wall):
     painted(page, "document.querySelectorAll('#wall > .card').length === 16")
     page.keyboard.press("t")
     painted(page, "document.querySelectorAll('#water-clock .src').length > 3")
+    painted(page, """[...document.querySelectorAll('#water-clock .src[data-key^="r:"]')].some((m) => /, ended .* ago$/.test(m.getAttribute('aria-label')))""")
     page.wait_for_timeout(1000)
     errors = [x for x in page.seen["said"] if x.startswith("pageerror")]
     dry = page.evaluate(
@@ -14959,6 +14960,125 @@ def tooltip_rules(wall):
     page.close()
 
 
+# Every word on the floating strip, as the browser renders it: its own and its
+# ancestors' opacity, any filter: opacity(), and its fill colour's alpha (rgb(... /
+# a), rgba, color-mix with transparent), multiplied. Text that is drawn reads
+# at full alpha, with no mask, blend mode or other filter on it or above it;
+# #zoom (opacity 0 until a scroll) is not drawn.
+STRIP_INK = """() => {
+  const alphaOf = (c) => {
+    const slash = c.match(/\\/\\s*([\\d.]+)(%?)\\s*\\)\\s*$/);
+    if (slash) return Number(slash[1]) / (slash[2] ? 100 : 1);
+    const rgba = c.match(/^rgba\\(([^)]*)\\)/);
+    if (rgba) return Number(rgba[1].split(',')[3]);
+    return c === 'transparent' || c === 'none' ? 0 : 1;
+  };
+  // The filter's own functions, not the colours inside them: drop-shadow(rgb(...) ...) is one drop-shadow.
+  const topFunctions = (f) => {
+    let flat = f === 'none' ? '' : f;
+    for (let prev = ''; prev !== flat; ) { prev = flat; flat = flat.replace(/\\([^()]*\\)/g, '[]'); }
+    return [...flat.matchAll(/([\\w-]+)\\[\\]/g)].map((m) => m[1]);
+  };
+  const filterOf = (f) => [...f.matchAll(/opacity\\(([\\d.]+)(%?)\\)/g)].reduce((a, m) => a * Number(m[1]) / (m[2] ? 100 : 1), 1);
+  const panel = document.getElementById('panel');
+  const walk = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT);
+  const els = new Set();
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) if (n.textContent.trim()) els.add(n.parentElement);
+  const faded = [];
+  let drawn = 0; // only a word that is drawn counts as checked
+  const unseen = []; // the others by name: the case knows which may be
+  for (const e of els) {
+    if (!e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) {
+      unseen.push(e.closest('[id]').id);
+      continue;
+    }
+    drawn++;
+    const name = `${e.getAttribute('class') || e.tagName} '${e.textContent.trim().slice(0, 20)}'`;
+    // The fill colour paints the glyphs; it computes to `color` unless set. SVG text (a badge's "!") is painted by `fill`.
+    const own = getComputedStyle(e);
+    let a = e instanceof SVGElement ? alphaOf(own.fill) * Number(own.fillOpacity) : alphaOf(own.webkitTextFillColor);
+    for (let n = e; n; n = n.parentElement) {
+      const cs = getComputedStyle(n);
+      a *= Number(cs.opacity) * filterOf(cs.filter);
+      // Routes that wash a word out without an alpha to multiply: a mask, a blend
+      // mode, any filter but opacity() and the halo's drop-shadow on its marks.
+      const at = n === e ? '' : ` (on ${n.getAttribute('class') || n.tagName})`;
+      if ((cs.maskImage || cs.webkitMaskImage || 'none') !== 'none') faded.push(`${name}: mask${at}`);
+      if (cs.mixBlendMode !== 'normal') faded.push(`${name}: ${cs.mixBlendMode}${at}`);
+      const other = topFunctions(cs.filter).filter((f) => f !== 'opacity');
+      const halo = n.matches('#panel :is(.mark, .pip, .face)') && other.every((f) => f === 'drop-shadow');
+      if (other.length && !halo) faded.push(`${name}: filter ${other.join(' ')}${at}`);
+    }
+    if (a < 0.999) faded.push(`${name} ${a.toFixed(2)}`);
+  }
+  return { words: drawn, unseen: [...new Set(unseen)], faded };
+}"""
+# The speaking ring's gap as rendered, and the panel's solid colour where the face is, which must itself be solid
+# (Chromium writes a plain colour with no alpha as rgb()).
+SPEAKING_RING = """() => {
+  const faces = [...document.querySelectorAll('#panel .face.speaking')];
+  if (!faces.length) return null;
+  const probe = document.createElement('i');
+  probe.style.color = 'var(--panel-solid)';
+  faces[0].parentElement.append(probe);
+  const solid = getComputedStyle(probe).color;
+  probe.remove();
+  const gaps = faces.map((f) => getComputedStyle(f).boxShadow.match(/^rgba?\\([^)]*\\)/)?.[0]);
+  return { count: faces.length, gaps, solid, ok: solid.startsWith('rgb(') && gaps.every((g) => g === solid) };
+}"""
+
+
+def strip_words_keep_their_ink(wall):
+    """#498: no word on the floating strip is faded by any route (opacity,
+    filter, colour alpha, mask, blend mode), in either layout and scheme, at 0,
+    50, 70, 85 and 100%, so each ink renders (0: halo; 50: halo dark, full
+    light; 70: full in both; 85, 100: none):
+    a fresh chip, a stale one with a monogram, a spent week (the Full layout's
+    "hidden" word) and the Copilot placeholder. The speaking ring's gap is the
+    panel's solid colour as rendered, at 0% too."""
+    import time
+
+    now = int(time.time())
+    win = lambda pct, secs: {"used_percentage": pct, "resets_at": now + secs}  # noqa: E731
+    readings = [
+        {"account": "a1", "label": "Personal", "written_at": now - 60, "observed_at": now - 60,
+         "windows": {"five_hour": win(57, 530), "seven_day": win(27, 540000)}},
+        {"account": "a2", "label": "Team", "written_at": now - 4 * 3600, "observed_at": now - 4 * 3600,
+         "windows": {"five_hour": win(12, 7800)}},
+        {"account": "a3", "label": "Lab", "written_at": now - 60, "observed_at": now - 60,
+         "windows": {"five_hour": win(5, 3600), "seven_day": win(100, 86400)}},
+    ]
+    fixture = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
+    at = fixture.pop("at")
+    fleet = shifted(fixture, now - at)
+    for layout in ("compact", "full"):
+        for scheme in ("dark", "light"):
+            pal = "&palette=paper" if scheme == "light" else ""
+            for op in (0, 50, 70, 85, 100):
+                page = wall.browser.new_page(viewport={"width": 1600, "height": 300}, color_scheme=scheme)
+                page.route("**/dev-fixture.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(readings)))
+                page.route("**/dev-fleet.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(fleet)))
+                page.goto(f"http://127.0.0.1:{wall.port}/src/index.html?still=1&layout={layout}&opacity={op}{pal}")
+                page.wait_for_selector("#chips > .chip")
+                page.wait_for_selector("#panel .face.speaking", timeout=5000)
+                page.wait_for_timeout(300)
+                want = {0: "halo", 50: "halo" if scheme == "dark" else "full", 70: "full"}.get(op)
+                worn = page.evaluate("document.documentElement.dataset.ink ?? null")
+                wall.check(worn == want, f"the strip wears its ink ({layout}, {scheme}, {op}%)", {"ink": worn, "want": want})
+                ink = page.evaluate(STRIP_INK)
+                states = page.evaluate("[...document.querySelectorAll('#chips > .chip')].map((c) => Object.keys(c.dataset).filter((k) => !['harness', 'key'].includes(k)).join('+') || 'fresh')")
+                at_ = f"{layout}, {scheme}, {op}%"
+                # Only the empty meter's words, its button and the zoom readout may be out of sight.
+                wall.check(ink["words"] > 8 and set(ink["unseen"]) <= {"empty", "stub", "zoom"} and not ink["faded"] and any("stale" in x for x in states) and any("placeholder" in x for x in states),
+                           f"every word on the strip at full alpha ({at_})", {"states": states, **ink})
+                ring = page.evaluate(SPEAKING_RING)
+                wall.check(ring and ring["ok"], f"the speaking ring's gap is the panel's solid colour ({at_})", ring)
+                if layout == "full":
+                    hidden = page.evaluate("[...document.querySelectorAll('#chips .cell.hidden-win .t')].map((e) => e.textContent)")
+                    wall.check(hidden == ["hidden"], f"the spent week's session reads hidden ({at_})", hidden)
+                page.close()
+
+
 def main() -> int:
     handler = functools.partial(Quiet, directory=str(ROOT))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)  # a free port
@@ -15137,6 +15257,7 @@ def main() -> int:
             work_icon_costs_no_row,
             themes_switch_live,
             gauge_opacity_slider,
+            strip_words_keep_their_ink,
             themes_keeper_and_portrait,
             themes_fit,
             gear_costs_no_height,
