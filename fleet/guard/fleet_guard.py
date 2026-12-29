@@ -547,33 +547,6 @@ def parse_only(words, pi):
     return base(words[ei]) in SHELLS and "-n" in opts and all(re.fullmatch(r"-[nvx]+", w) for w in opts) and len(words) > ei + 1 + len(opts)
 
 
-# Programs that start none, whatever they are given (beside XARGS_READS).
-STARTS_NONE = XARGS_READS | {"cd", "true", "false", "exit", "sleep", "date", "pwd", "wait"}
-RUN_PYTHON = re.compile(r"python[0-9.]*(?: -[IBsuE]+)* (?!-)[\w./~${}-]+\.py(?: |$)")
-
-
-def only_checks_others(segs, cmd):
-    """Whether each shell in CMD only checks the syntax of a file CMD holds nowhere else, beside
-    Python files CMD writes and runs (cat > e.py <<'E' ..; python3 e.py; bash -n other.sh, #1034):
-    no shell then reads a text CMD writes. Whatever else may start a file (./a.sh, make, tmux, a
-    name for a program) or be one (a text sent to a file that is not .py) leaves it False."""
-    checked = []
-    for s in segs:
-        w, i = s.words, program_index(s.words)
-        if i > 0 or not w:
-            return False
-        if parse_only(w, i):
-            checked.append(w[-1])
-        elif not (w[0] in STARTS_NONE or RUN_PYTHON.match(" ".join(w)) or (w[0] == "git" and w[1:2] and w[1] in ("diff", "status", "log", "show"))):
-            return False
-        if any(op.startswith(">") and not re.search(r"\.py$|^/dev/null$|^&?[0-9]$", t) for op, t in s.redirs):
-            return False
-        if s.bodies and not (w[0] == "cat" and any(op.startswith(">") and t.endswith(".py") for op, t in s.redirs)):
-            return False
-    names = [os.path.basename(x) for x in checked]
-    return bool(names) and all(re.fullmatch(r"[\w./~-]+", x) and cmd.count(n) == names.count(n) for x, n in zip(checked, names, strict=True))
-
-
 @functools.lru_cache(maxsize=4096)
 def is_data(text, home):
     """Whether TEXT, a word read as a command only in case something runs it, is data: a
@@ -757,29 +730,6 @@ def follows_main(ctx):
     return ["origin", "main"] if keys == [("merge", "refs/heads/main"), ("remote", "origin")] else None
 
 
-# What Python code can start or end a process with, or reach such a call by.
-STARTS = re.compile(r"\b(subprocess|system|[Pp]open\w*|exec\w*|\w*spawn\w*|\w*fork\w*|pty|runpy|importlib|__\w+__|eval|compile|ctypes|getattr|asyncio|multiprocessing|signal|\w*kill\w*|startfile)\b")
-
-
-def code_refused(texts, ctx, bases, env):
-    """Whether one of TEXTS, Python the command writes and runs, can start or end a process,
-    or the guard refuses it as Python."""
-    if any(STARTS.search(code_strings(t, keep=True)) for t in texts):
-        return True
-    n, posix, ctx.posix = len(ctx.findings), ctx.posix, True  # (os.system runs sh)
-    for text in texts:
-        check_code(text, ctx, bases, 0, env, {"python3"})
-    refused = len(ctx.findings) > n
-    del ctx.findings[n:], ctx.details[n:]
-    ctx.posix = posix
-    return refused
-
-
-# git apply's options that change no file beside --check, which only says whether the patch fits.
-# (--apply, --reject and --build-fake-ancestor write: https://git-scm.com/docs/git-apply)
-APPLY_READS = re.compile(r"--(check|stat|numstat|summary|index|cached|3way|reverse|recount|verbose|quiet|unidiff-zero|ignore-whitespace|ignore-space-change|(whitespace|directory|include|exclude)=.*)|-[3Rvqz]|-[pC]\d+")
-
-
 def main_git_ok(sub, after):
     """Whether git SUB with arguments AFTER leaves the main checkout following
     main: reads, a fetch that moves no local branch, branches without a new
@@ -788,9 +738,6 @@ def main_git_ok(sub, after):
     ops = [x for x in after if not x.startswith("-")]
     if sub == "hash-object":
         return not has_opt(after, ("-w",))
-    if sub == "apply":
-        # (a word bash builds, *, {--apply,x} or an unset $X, may be an option)
-        return "--check" in after and not any(re.search(r"[$`*?\[{]", x) or (x.startswith("-") and not APPLY_READS.fullmatch(x)) for x in after)
     if sub == "fetch":
         return "--update-head-ok" not in after and not any(":" in x for x in ops) and not has_opt(after, SHALLOW + ("--set-upstream",))
     if sub == "reflog":
@@ -912,9 +859,6 @@ def run_code(s, pi):
     return ep, code, fed, found
 
 
-BASH_FILE = re.compile(r"#!\s*(/usr/bin/env\s+|(/usr)?/bin/)bash(\s+-[eux]+)?[ \t]*\n")
-
-
 def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     """Every finding for Bash command CMD, into ctx.findings. START: the folders
     it may stand in (the call's cwd at the top); ENV: the variables an outer
@@ -995,8 +939,6 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         progs = [(s.words, program_index(s.words)) for s in segs if s.words]
         # (bash -n FILE runs nothing, so beside programs that only read, the text is no command)
         reads = all(i < len(w) and (parse_only(w, i) or w[i] in XARGS_READS) for w, i in progs)
-        if not reads and depth == 0 and not ctx.renames and "bash -n" in cmd:
-            reads = only_checks_others([s for s in segs if s.words], cmd) and not code_refused([b for s in segs for b in s.bodies], ctx, start, env)
         runner = not reads and any(base(w[i]) in RUNNERS for w, i in progs if i < len(w))
     texty = {}
 
@@ -1128,8 +1070,6 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 for text in texts:
                     real_text = text in code or text in fed or whole or (text in s.bodies and (ep in RUNNERS or found))
                     ctx.posix = posix or ((real_text or not free) and ep not in ("bash", "zsh", "eval"))  # (watch, at and tmux run sh)
-                    if not posix and text in s.bodies and ep in ("cat", "tee") and BASH_FILE.match(text):
-                        ctx.posix = False  # (a file that names bash is run by it: no sh is named in the command)
                     analyze(text, ctx, depth + 1, here, env_s, real=real_text, rdepth=rdepth + 1 if real_text else rdepth)
                     ctx.at, ctx.careful = here, s.careful or here
                 ctx.script, ctx.posix = script, posix
@@ -1472,36 +1412,135 @@ WRITE_MODE = re.compile(
 )
 
 
-# Python's words that a ( may follow without a call.
-NO_CALL = {"for", "if", "elif", "else", "in", "and", "or", "not", "return", "yield", "while"}
-PYTHON_DEF = re.compile(r"\bdef\s+([A-Za-z_]\w*)\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)\s*(?:->[^:\n]*)?:|\blambda\b([^:\n]*):")
+# The modules that Python code which only reads may import, and the names it may hold, called
+# or not (tree_reads_only).
+TREE_MODULES = set("collections csv datetime difflib glob hashlib html itertools json math os os.path pathlib re statistics string sys textwrap time tomllib".split())
+TREE_HELD = (READ_CALLS | set("__name__ argv days environ name parent parents parts path sep st_mtime st_size stderr stdin stdout stem suffix timezone utc".split())) - {"open", "getattr"}
+TREE_ERROR = re.compile(r"[A-Z]\w*(Error|Exception|Exit|Interrupt|Iteration)|__file__|__name__")
 
 
-def own_calls(text):
-    """The functions that Python code TEXT defines itself (def walk(o): ..) and only ever calls
-    by that name: what one does is in TEXT, read as the rest is. A name TEXT also binds, passes
-    or holds another way (rm = os.remove; import *) may be another function."""
-    code = code_strings(text, keep=True)
-    # (from os import remove; def f(g): return g; f(remove)(p): a writer handed on by its name)
-    if re.search(r"\bimport\s*\*|\bfrom\s+(os|posix|shutil|subprocess|sh)\b|\b(exec|eval|globals|locals|vars|setattr|getattr)\b|__|\)\s*\(|@", code):
-        return set()
-    defs = PYTHON_DEF.findall(code)
-    # (def f(print, p): print(p): a parameter that is called may be any function)
-    params = {x for _, d, la in defs for x in re.findall(r"(?:^|,)[\s*]*([A-Za-z_]\w*)", d or la)}
-    if params & set(re.findall(r"(?<![\w.])([A-Za-z_]\w*)\s*\(", code)):
-        return set()
-    return {n for n, _, _ in defs if n} - set(re.findall(r"(?<![\w.])([A-Za-z_]\w*)\b(?!\s*\()", code))
+def kind(node):
+    return type(node).__name__
 
 
-def code_reads_only(text, langs=()):
-    """Whether code TEXT, in the languages LANGS, calls nothing but READ_CALLS, and opens no
-    file for writing."""
-    named = set(re.findall(r"([A-Za-z_][\w.]*)\s*\(", text))
-    if langs and all(x.startswith(("python", "pypy")) for x in langs):
-        named -= NO_CALL
-        if "def " in text and any(c.rsplit(".", 1)[-1] not in READ_CALLS for c in named):
-            named -= own_calls(text)
-    calls = {c.rsplit(".", 1)[-1] for c in named}
+@functools.lru_cache(maxsize=64)
+def python_tree(text):
+    """The nodes of Python code TEXT, parsed. No node for code that Python may be given in
+    another form (a $ or ` that bash fills in, a coding line), or that does not parse here."""
+    import ast  # (here: few calls hold Python, and the guard starts anew for each call)
+    import warnings
+
+    if not 0 < len(text) <= 20_000 or re.search(r"[$`\0]|^[ \t\f]*#.*coding[:=]", text, re.M):
+        return ()
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # ("\d" in a string)
+            return tuple(ast.walk(ast.parse(text)))
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return ()
+
+
+def tree_reads_only(text, others):
+    """Whether Python code TEXT can only read, by its parsed tree, where OTHERS, the names before
+    a ( that are no READ_CALLS, are Python's own words (for (a, b) in x) or names TEXT gives.
+    Each function TEXT defines is read as the rest is. Every other name and attribute TEXT holds,
+    called or not, is one that reads, so no name in it can come to stand for one that writes."""
+    import ast
+    import builtins
+    import keyword
+
+    nodes = python_tree(text)
+    bound, called = set(), {n.func for n in nodes if isinstance(n, ast.Call)}
+    for n in nodes:
+        if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load):
+            bound.add(n.id)
+        elif isinstance(n, ast.arg):
+            bound.add(n.arg)
+        elif isinstance(n, (ast.FunctionDef, ast.ExceptHandler)):
+            bound.add(n.name)
+        elif isinstance(n, ast.Import):
+            if any(a.name not in TREE_MODULES for a in n.names):
+                return False
+            bound |= {a.asname or a.name.split(".")[0] for a in n.names}
+        elif isinstance(n, ast.ImportFrom):
+            if n.level or n.module not in TREE_MODULES or any(a.name not in TREE_HELD for a in n.names):
+                return False
+            bound |= {a.asname or a.name for a in n.names}
+    # (def g(open): .. leaves open itself to the rest of the code)
+    if not nodes or any(hasattr(builtins, x) and x not in TREE_HELD for x in bound - {None}) or not all(keyword.iskeyword(x) or x in bound for x in others):
+        return False
+    for n in nodes:
+        if isinstance(n, ast.Call) and "open" in (getattr(n.func, "id", ""), getattr(n.func, "attr", "")) and not opens_to_read(n):
+            return False
+        if isinstance(n, ast.Attribute) and n.attr not in TREE_HELD and not (n.attr == "open" and n in called):
+            return False
+        if isinstance(n, ast.Name) and not (n.id in bound or n.id in TREE_HELD or TREE_ERROR.fullmatch(n.id) or (n.id == "open" and n in called)):
+            return False
+    return True
+
+
+def opens_to_read(call):
+    """Whether CALL, open(FILE, ..) or FILE.open(..), names no mode but one that reads."""
+    given = call.args[hasattr(call.func, "id") :] + [k.value for k in call.keywords if k.arg not in ("encoding", "errors", "newline")]
+    return all(kind(x) == "Constant" and re.fullmatch(r"[rbt]+", str(x.value)) for x in given) and not any(kind(x) == "Starred" for x in call.args)
+
+
+# A git argv that only looks: its subcommands, and its options, each spelled in full
+# (git takes --outp for --output, and git grep -O starts a program).
+GIT_LOOK_SUBS = {"log", "show", "diff", "grep", "ls-files", "ls-tree", "rev-parse", "rev-list", "status", "merge-base", "cat-file", "for-each-ref"}
+GIT_LOOK_OPTION = re.compile(
+    r"--|-[EFIPceilnprstwz]+|-U?\d+|--(all|cached|count|git-common-dir|git-dir|is-ancestor|name-only|name-status|no-merges|numstat|oneline|patch|porcelain|short|show-toplevel|stat|verify)"
+    r"|--(abbrev|author|date|diff-filter|format|grep|max-count|path-format|pretty|since|until)=.*", re.S
+)  # fmt: skip
+
+
+def without_git_looks(text):
+    """Python code TEXT with [] for each argv in which git only looks, in a folder the code holds
+    (subprocess.run(["git", "-C", repo, "log"])): of the strings alone, log would be the folder.
+    Every other argv stays as it is."""
+    if not ("subprocess" in text and "git" in text and "-C" in text) or ENV_SET.search(text):
+        return text
+    import ast
+
+    def silent(e):  # code that holds no string: nothing the guard reads is lost with the argv
+        return kind(e) != "Starred" and not any(kind(x) == "JoinedStr" or (kind(x) == "Constant" and not isinstance(x.value, int)) for x in ast.walk(e))
+
+    def word(e):  # what a word starts with, and a NUL where code follows; "-" when that is unknown
+        parts = [e.left, e.right] if kind(e) == "BinOp" and kind(e.op) == "Add" else e.values if kind(e) == "JoinedStr" else [e]
+        if not parts or not isinstance(getattr(parts[0], "value", None), str) or not all(silent(x) or kind(x) == "Constant" for x in parts[1:]):
+            return "-"
+        return (parts[0].value or "-") + "\0" * (len(parts) > 1)
+
+    looks = []
+    for n in python_tree(text):
+        if not (kind(n) == "Call" and kind(n.func) == "Attribute" and kind(n.func.value) == "Name" and n.func.value.id == "subprocess"):
+            continue
+        if [kind(a) for a in n.args] != ["List"] or any(k.arg not in ("capture_output", "check", "cwd", "encoding", "errors", "text", "timeout") for k in n.keywords):
+            continue
+        elts, i, held = n.args[0].elts, 1, False
+        while i < len(elts) and word(elts[i]) in ("-C", "--no-optional-locks", "--no-pager"):
+            if word(elts[i]) == "-C":
+                i += 1
+                held = i < len(elts) and silent(elts[i])
+                if not held:
+                    break
+            i += 1
+        words = [word(e) for e in elts[:1] + elts[i:]]
+        if held and words[0] == "git" and words[1:2] and words[1] in GIT_LOOK_SUBS and all(w[0] != "-" or GIT_LOOK_OPTION.fullmatch(w) for w in words[2:]):
+            looks.append(n.args[0])
+    if not looks:
+        return text
+    raw = text.encode("utf-8", "surrogatepass")
+    at = [0, *itertools.accumulate(len(x) for x in raw.splitlines(keepends=True))]  # (a node's column counts bytes)
+    for start, end in sorted(((at[e.lineno - 1] + e.col_offset, at[e.end_lineno - 1] + e.end_col_offset) for e in looks), reverse=True):
+        raw = raw[:start] + b"[]" + raw[end:]
+    return raw.decode("utf-8", "surrogatepass")
+
+
+def code_reads_only(text, python=""):
+    """Whether code TEXT calls nothing but READ_CALLS, and opens no file for writing. PYTHON:
+    the same code as Python reads it, whose own functions its tree can vouch for."""
+    calls = {c.rsplit(".", 1)[-1] for c in re.findall(r"([A-Za-z_][\w.]*)\s*\(", text)}
     # str.replace(old, new) reads; Path.replace(target) renames: one argument.
     if len(re.findall(r"\.replace\(", text)) == len(re.findall(r"""\.replace\(\s*(["'])(?:(?!\1).)*\1\s*,""", text)):
         calls.discard("replace")
@@ -1510,13 +1549,13 @@ def code_reads_only(text, langs=()):
     # A mode held in a name that open then takes: m = "w"; open(p, m).
     held = any(re.search(r"\bopen\s*\((?:[^()]|\([^()]*\))*,\s*(mode\s*=\s*)?" + re.escape(v) + r"\b", text)
                for v in re.findall(r"""\b(\w+)\s*=\s*["'][rbtU]*[wax+][rwaxbtU+]*["']""", text))  # fmt: skip
-    return calls <= READ_CALLS and not WRITE_MODE.search(text) and not bare and not held
+    return not WRITE_MODE.search(text) and not bare and not held and (calls <= READ_CALLS or tree_reads_only(python, calls - READ_CALLS))
 
 
-def code_writes(text, langs=()):
-    """Whether code TEXT, in the languages LANGS, may write: a write call, a write mode, or any call off
-    READ_CALLS (one test for every check that asks)."""
-    return bool(WRITES.search(text)) or not code_reads_only(text, langs)
+def code_writes(text, python=""):
+    """Whether code TEXT may write: a write call, a write mode, or any call off
+    READ_CALLS (one test for every check that asks). PYTHON: see code_reads_only."""
+    return bool(WRITES.search(text)) or not code_reads_only(text, python)
 
 
 # Strings in code, every way the languages spell them: python's triple quotes
@@ -1593,72 +1632,6 @@ def code_env_names(text):
     return set(re.findall(r"\b(GIT_\w+|HOME|XDG_CONFIG_HOME)\b", text)) if ENV_SET.search(text) else set()
 
 
-# One element of an argv, up to its comma or closing bracket: a string, or code with no string in it.
-ARGV_STRING = re.compile(r"""[\s,(\[]*[rbfuRBFU]{0,2}(["'])((?:\\.|(?!\1)[^\\\n])*)\1(?=\s*[,\])])""")
-ARGV_CODE = re.compile(r"""([\s,(\[]*)(\$?[A-Za-z_](?:[^"'`,\[\](){}\n]|\((?:[^"'`()\n]|\([^"'`()\n]*\))*\)|\[[^"'`\[\]\n]*\])*)(?=\s*[,\])])""")
-GIT_ARGV = re.compile(r"""(["'])(?:[^"'\s]*/)?git\1(?=\s*,)""")
-GIT_WORD = re.compile(GIT_ARGV.pattern.removesuffix(r"(?=\s*,)"))  # git as a string, an argv's or not
-# git's subcommands that change nothing, whatever follows but an --output (git grep -O runs a pager).
-GIT_LOOKS_ONLY = {"log", "show", "diff", "grep", "ls-files", "ls-tree", "rev-parse", "rev-list", "status", "merge-base", "cat-file", "describe", "blame", "for-each-ref", "shortlog", "name-rev"}
-
-
-def git_values(args):
-    """ARGS, an argv's text, with "${_}" for each value of git's own options that is code and
-    no string (["git", "-C", repo, "log"]): read without it, -C would take "log", and the
-    word after that would be the subcommand."""
-    out, last = [], 0
-    for m in GIT_ARGV.finditer(args):
-        i, value, held, until = m.end(), False, [], last
-        while True:
-            e = ARGV_STRING.match(args, i)
-            if e:
-                if not value and not e[2].startswith("-"):
-                    out += held  # (the subcommand: the values before it hide nothing)
-                    last = until
-                    break
-                value = not value and e[2] in GIT_GLOBAL_VALUED and e[2] != "--exec-path"
-            else:
-                e = ARGV_CODE.match(args, i) if value else None
-                if not e:
-                    break
-                held += [args[until : e.end(1)], '"${_}"']
-                until, value = e.end(), False
-            i = e.end()
-    return "".join(out) + args[last:]
-
-
-# The call an argv is written into, so that no later line changes the list.
-SPAWN_LIST = re.compile(r"\bsubprocess\s*\.\s*(run|check_output|check_call|call|Popen)\(\s*\[\s*$")
-# git's -c settings that run no program.
-GIT_C_LOOKS = re.compile(r"core\.(fsmonitor=(false|0)|quotepath=\w+)|(color|column)\.[\w.]+=\w+", re.I)
-
-
-def git_only_looks(text, strs, lits):
-    """Whether each git that code TEXT names is an argv typed out in full, in the subprocess call
-    itself, whose subcommand changes nothing (["git", "-C", repo, "log", "--all"]): STRS its
-    strings, LITS the words in them."""
-    if sum(base(x) == "git" for x in strs) != sum(base(x) == "git" for x in lits):
-        return False  # (one in the lines of a longer string)
-    if any(x.startswith(("--output", "--open-files", "--ext-diff", "--textconv", "GIT_")) for x in lits):
-        return False
-    filled = git_values(text)
-    for m in GIT_WORD.finditer(filled):
-        i, words = m.end(), []
-        while e := ARGV_STRING.match(filled, i):
-            words.append(e[2])
-            i = e.end()
-        k = git_split(words)
-        if k is None or words[k : k + 1] == [] or words[k] not in GIT_LOOKS_ONLY:
-            return False
-        if not SPAWN_LIST.search(filled, max(0, m.start() - 200), m.start()) or not re.match(r"\s*,?\s*\]\s*[,)]", filled[i:]):
-            return False  # (code among its words, or added to them, may be an --output)
-        if any(x == "-c" and not GIT_C_LOOKS.fullmatch(v) or x.startswith(("--exec-path", "--config-env", "--git-dir")) for x, v in zip(words[:k], words[1 : k + 1], strict=True)):
-            return False
-        if any(x.startswith(("-O", "{")) for x in words[k + 1 :]):
-            return False
-    return True
-
-
 def spawn_args(text):
     """The argument text of each process start in TEXT: what follows
     subprocess.run(, os.system(, Popen(, spawnSync( and kin, up to its closing
@@ -1719,7 +1692,8 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
     if any(not q for q, _ in moves):
         bases.append(UNKNOWN_DIR)  # a chdir to a folder built at run time
     bases = list(dict.fromkeys(bases))
-    text = re.sub(r"""(?<!["'])(["'])\s*(?:[+.~&|^]{1,2})?\s*\1(?=\w)""", "", text)  # "cl"+"aude", "cl"."aude", "cl" "aude"
+    python = text if langs and all(x.startswith(("python", "pypy")) for x in langs) else ""
+    text, started = (re.sub(r"""(?<!["'])(["'])\s*(?:[+.~&|^]{1,2})?\s*\1(?=\w)""", "", x) for x in (text, without_git_looks(python) or text))  # "cl"+"aude", "cl"."aude", "cl" "aude"
     ctx.env_names |= code_env_names(text)
     # The needs-you writer's own functions are no route for an agent's code, and
     # code that names needs-you writes its strings there as lines.
@@ -1730,7 +1704,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
     ):
         return ctx.deny("needs-you", "this code calls the fleet's needs-you writer (ci_watch, add_line) itself, past its choice check.", TELL_AJ)
     # (a string that is a needs-you.md path, not an edit script's text that names one)
-    if any(re.fullmatch(r"\S*needs-you\.md", x) for x in strs) and code_writes(text, langs):
+    if any(re.fullmatch(r"\S*needs-you\.md", x) for x in strs) and code_writes(text, python):
         why = needs_you_refusal([ln for x in strs for ln in re.split(r"\\n|\n", x)])
         if why:
             return ctx.deny("needs-you", why, SETTLE, TELL_AJ)
@@ -1783,14 +1757,14 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
             kills = any(x.startswith(("kill-", "respawn-")) for x in named)
             what = "closes or replaces a pane" if kills else "types into a pane"
             ctx.deny("send", f"this code runs a tmux command that {what} on the fleet's tmux server.", *([own_tmux(), message()] if not kills else [CLOSE, own_tmux()] if any(re.match(r"%\d", x) for x in lits) else [own_tmux(), CLOSE]))
-    for args in spawn_args(text):
+    for args in spawn_args(started):
         # A string outside a list is a whole command (os.system, shell=True); and
         # every string of the call in order is one argv: run(["git", "pull"]),
         # system("rm", "-rf", X), spawnSync("rm", ["-rf", X]), execlp, a tuple.
         # A keyword's value (cwd="...", input="...") is no command, nor part of one.
         args = re.sub(r"""\b\w+\s*=\s*(["'])[^"'\n]*\1""", " ", args)
         strings = code_strings(re.sub(r"\[[^\]]*\]", " ", args), langs=langs)
-        argv = " ".join(shlex.quote(x) for x in code_strings(git_values(args), langs=langs))
+        argv = " ".join(shlex.quote(x) for x in code_strings(args, langs=langs))
         for cmd in dict.fromkeys(x for x in strings + [argv] if x.strip()):
             analyze(cmd, ctx, depth + 1, bases, env, real=True)  # a process start runs it
     # perl's two-argument open glues its mode to the path (">>path", "+<path").
@@ -1798,7 +1772,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
         # A process start named but called some other way (x = (subprocess.Popen),
         # {"go": subprocess.Popen}, functools.partial): each string with a space,
         # and each list of strings joined, is read as a command.
-        lists = [" ".join(shlex.quote(x) for x in code_strings(git_values(m), langs=langs)) for m in re.findall(r"\[([^\]]*)\]", text)]
+        lists = [" ".join(shlex.quote(x) for x in code_strings(m, langs=langs)) for m in re.findall(r"\[([^\]]*)\]", text)]
         # (a command is short: an edit script's long texts are what it writes)
         for cmd in list(dict.fromkeys(x for x in [y for y in strs if re.search(r"\s", y.strip()) and len(y) < 400] + lists if x.strip()))[:200]:
             analyze(cmd, ctx, depth + 1, bases, env, real=True)
@@ -1806,11 +1780,10 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
     lits = [x for x in lits if x]  # (a "|" or ">" on its own names no file, and is no piece of a path)
     # A writer started with its argv built elsewhere (a = ["rm", "-rf", X]; run(a)):
     # any string naming a protected path, or a folder holding one, is its target.
-    writers = {base(x) for x in lits} & SPAWN_WRITERS if procs else set()
-    spawned = bool(writers) and not (writers == {"git"} and git_only_looks(text, strs, lits))
+    spawned = procs and any(base(x) in SPAWN_WRITERS for x in lits)
     # Refused by default: code naming a protected path does anything but read
     # it (rmSync, renameSync, Path.rename, copy, File::Copy: no list of writes).
-    if not (spawned or code_writes(text, langs)):
+    if not (spawned or code_writes(text, python)):
         return
     strict = not (WRITES.search(text) or spawned)
     wipes = spawned or re.search(r"rmtree|removedirs|rimraf|fs\.rm(Sync)?\(|recursive\s*:\s*true", text)
@@ -4134,7 +4107,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                     *([UPDATE_MAIN] if updates_main(sub, after, ctx) else []),
                     CHANGE,
                 )
-        if not main_git_ok(sub, [expand_home(x, ctx, env) for x in after] if sub == "apply" else after) and not pull_ok and any(in_main_checkout(b, ctx) for b in bases):
+        if not main_git_ok(sub, after) and not pull_ok and any(in_main_checkout(b, ctx) for b in bases):
             return ctx.deny(
                 "protected",
                 f"`git {sub}` changes the files of the main checkout ({tilde(ctx.checkout, ctx)}), whose fleet/ and "

@@ -1,5 +1,12 @@
 # IMPL: klepsydra main
 
+## Branch fix/guard-text (#1034, #1216, PR #1221): harmless text the fleet guard misread
+- **Slice**: of 135 calls marked wrong and still refused, 13 now pass. `docs/fleet-guard.md` says what passes, `test_guard.py` holds it from `# Harmless text and commands` on.
+- **Decided after the first review**: a rule that needed one more condition went, instead of getting it. `bash -n` beside a Python file (no logged call needed it), a file whose first line names bash, and `git apply --check` are judged as on main again.
+- **Python**: its parsed tree (`tree_reads_only`, `without_git_looks`), an allowlist that can only turn main's refusal into a pass. Text that does not parse, or that bash may fill in, is judged as on main. No Python call is refused that main lets pass.
+- **Verify**: `make test-guard`; `GUARD_MUTANT_TEXTS_ONLY=1` first, it names a stale mutant in seconds.
+- **Next**: a fresh review until a round is clean, green CI, merge and install by the orchestrator.
+
 ## Branch fix/ci-503 (#1138): one case of the root helpers' CI run downloads, the others read the checkout
 - **Slice**: `ci-root.sh checkout|GitHub`, two machines of one matrix job. The checkout half runs the same paste text; `ci-served.sh`, read through `BASH_ENV`, defines bash functions named `/usr/bin/curl` and
   `/usr/local/sbin/fleet-guard-update` that serve the tested commit from disk, and the runner's `/etc/hosts` sends GitHub nowhere, so a new download in those cases fails on every run. `ci-lib.sh` reads the installer's output for the `::error::` line.
