@@ -193,16 +193,22 @@ export function build(nodes, doc, { copy, linkButtons = true }) {
         el.setAttribute("aria-label", `Copy link: ${label || n.link}`);
         el.setAttribute("role", "button"); // raw-ok: inline link that copies its URL; <button> cannot wrap across lines
         el.setAttribute("tabindex", "0");
-        el.addEventListener("click", () => copy(n.link, el, null));
+        el.addEventListener("click", (e) => {
+          e?.preventDefault?.();
+          e?.stopPropagation?.();
+          copy(n.link, el, null);
+        });
         el.addEventListener("keydown", (e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
+            e.stopPropagation?.();
             if (e.key === "Enter") el.click();
           }
         });
         el.addEventListener("keyup", (e) => {
           if (e.key === " ") {
             e.preventDefault();
+            e.stopPropagation?.();
             el.click();
           }
         });

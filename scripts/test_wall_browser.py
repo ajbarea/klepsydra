@@ -12540,12 +12540,12 @@ def queue_file_renders_as_text_and_copies(wall):
 
     # At 350 px, a five-column table in the Queue panel keeps whole words, scrolls in its box, shows edge shadows only on overflowing sides, and drops scroll attributes when widened
     wide_q = (
-        "# Queue\n\n## Running now\n\n"
+        "# Queue\n\n## Running now [run](https://example.org/r)\n\n"
         "| Pane | Work | PR | State | Next step for whoever picks this up |\n"
         "|---|---|---|:-:|--:|\n"
         "| %12 | feat/chat-tables | [#1229](https://example.org/1229) | review | read src/fleet/markdown.js and scripts/test_wall_browser.py |\n"
     )
-    page = wall.browser.new_page(viewport={"width": 350, "height": 900})
+    page = wall.browser.new_page(viewport={"width": 350, "height": 900}, permissions=["clipboard-read", "clipboard-write"])
     page.route("**/queue-demo.md", lambda r: r.fulfill(status=200, content_type="text/markdown", body=wide_q))
     page.goto(f"http://127.0.0.1:{wall.port}/src/wall.html?demo=4")
     page.wait_for_selector(f"{QF} .queue-content table", state="attached")
@@ -12593,6 +12593,28 @@ def queue_file_renders_as_text_and_copies(wall):
         and wide_attrs == [None, None, None],
         "queue file: wide table keeps whole words, watches resize, and shows edge shadow only on overflowing sides",
         [narrow_q, at_left, at_right, wide_attrs],
+    )
+    heading_link = page.locator(f"{QF} .queue-content summary .q-link")
+    page.evaluate("() => navigator.clipboard.writeText('')")
+    heading_link.click()
+    page.wait_for_timeout(150)
+    after_click = [page.evaluate("document.querySelector('#queue-file .queue-content details').open"), page.evaluate("navigator.clipboard.readText()")]
+    page.evaluate("() => navigator.clipboard.writeText('')")
+    heading_link.focus()
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(150)
+    after_enter = [page.evaluate("document.querySelector('#queue-file .queue-content details').open"), page.evaluate("navigator.clipboard.readText()")]
+    page.evaluate("() => navigator.clipboard.writeText('')")
+    heading_link.focus()
+    page.keyboard.press("Space")
+    page.wait_for_timeout(150)
+    after_space = [page.evaluate("document.querySelector('#queue-file .queue-content details').open"), page.evaluate("navigator.clipboard.readText()")]
+    wall.check(
+        after_click == [True, "https://example.org/r"]
+        and after_enter == [True, "https://example.org/r"]
+        and after_space == [True, "https://example.org/r"],
+        "queue file: a link in a section heading copies without folding the section on click, Enter, or Space",
+        [after_click, after_enter, after_space],
     )
     page.close()
 
