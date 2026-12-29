@@ -14970,7 +14970,7 @@ STRIP_INK = """() => {
     if (slash) return Number(slash[1]) / (slash[2] ? 100 : 1);
     const rgba = c.match(/^rgba\\(([^)]*)\\)/);
     if (rgba) return Number(rgba[1].split(',')[3]);
-    return c === 'transparent' ? 0 : 1;
+    return c === 'transparent' || c === 'none' ? 0 : 1;
   };
   // The filter's own functions, not the colours inside them: drop-shadow(rgb(...) ...) is one drop-shadow.
   const topFunctions = (f) => {
@@ -14984,11 +14984,15 @@ STRIP_INK = """() => {
   const els = new Set();
   for (let n = walk.nextNode(); n; n = walk.nextNode()) if (n.textContent.trim()) els.add(n.parentElement);
   const faded = [];
+  let drawn = 0, readings = 0; // only a word that is drawn counts as checked
   for (const e of els) {
     if (!e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    drawn++;
+    if (e.matches('.val, .cell b')) readings++;
     const name = `${e.getAttribute('class') || e.tagName} '${e.textContent.trim().slice(0, 20)}'`;
-    // The fill colour paints the glyphs; it computes to `color` unless set.
-    let a = alphaOf(getComputedStyle(e).webkitTextFillColor);
+    // The fill colour paints the glyphs; it computes to `color` unless set. SVG text (a badge's "!") is painted by `fill`.
+    const own = getComputedStyle(e);
+    let a = e instanceof SVGElement ? alphaOf(own.fill) * Number(own.fillOpacity) : alphaOf(own.webkitTextFillColor);
     for (let n = e; n; n = n.parentElement) {
       const cs = getComputedStyle(n);
       a *= Number(cs.opacity) * filterOf(cs.filter);
@@ -15003,9 +15007,10 @@ STRIP_INK = """() => {
     }
     if (a < 0.999) faded.push(`${name} ${a.toFixed(2)}`);
   }
-  return { words: els.size, faded };
+  return { words: drawn, readings, faded };
 }"""
-# The speaking ring's gap as rendered, and the panel's solid colour where the face is.
+# The speaking ring's gap as rendered, and the panel's solid colour where the face is, which must itself be solid
+# (Chromium writes a colour with no alpha as rgb(), any other as rgba()).
 SPEAKING_RING = """() => {
   const faces = [...document.querySelectorAll('#panel .face.speaking')];
   if (!faces.length) return null;
@@ -15015,7 +15020,7 @@ SPEAKING_RING = """() => {
   const solid = getComputedStyle(probe).color;
   probe.remove();
   const gaps = faces.map((f) => getComputedStyle(f).boxShadow.match(/^rgba?\\([^)]*\\)/)?.[0]);
-  return { count: faces.length, gaps, solid, ok: gaps.every((g) => g === solid) };
+  return { count: faces.length, gaps, solid, ok: solid.startsWith('rgb(') && gaps.every((g) => g === solid) };
 }"""
 
 
@@ -15059,7 +15064,7 @@ def strip_words_keep_their_ink(wall):
                 ink = page.evaluate(STRIP_INK)
                 states = page.evaluate("[...document.querySelectorAll('#chips > .chip')].map((c) => Object.keys(c.dataset).filter((k) => !['harness', 'key'].includes(k)).join('+') || 'fresh')")
                 at_ = f"{layout}, {scheme}, {op}%"
-                wall.check(ink["words"] > 8 and not ink["faded"] and any("stale" in x for x in states) and any("placeholder" in x for x in states),
+                wall.check(ink["words"] > 8 and ink["readings"] >= 3 and not ink["faded"] and any("stale" in x for x in states) and any("placeholder" in x for x in states),
                            f"every word on the strip at full alpha ({at_})", {"states": states, **ink})
                 ring = page.evaluate(SPEAKING_RING)
                 wall.check(ring and ring["ok"], f"the speaking ring's gap is the panel's solid colour ({at_})", ring)

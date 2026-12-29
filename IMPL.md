@@ -1,11 +1,5 @@
 # IMPL: klepsydra main
 
-## Branch fix/fade-guard-498 (#498): gauge no-fade and speaking-ring guards
-- **Slice**: `src/opacity.test.js` and `scripts/test_wall_browser.py` (`strip_words_keep_their_ink`) only; CI runs the case via `browser.yml` (`scripts/ci-gate-browser.sh`).
-- **Updated after merging main**: `strip_words_keep_their_ink` passes `&palette=paper` in light scheme (`schemeOf` reads `data-scheme`), checks all `#panel .face.speaking` faces (`SPEAKING_RING`), and uses `browser_suite.chosen` (10.7 s).
-- **Verified**: all 13 bypasses (6 from #498 + 7 from round 1) turn both `src/opacity.test.js` and `strip_words_keep_their_ink` red; clean tree passes (`node=0`, 70/0 in 10.7 s).
-- **Next**: `make pre-push`, push `fix/fade-guard-498`, update PR #504, wait for green CI.
-
 ## Branch feat/streams-compact (#1187): Compact in Streams is one line a stream
 - **Slice**: `SIZES.compact`, `lineSeat`, `emptyParts`, `endWord` and `busyTimes` in `calm.js` (pure, `fleet-calm.test.js`); `seatLines`, `speak`, `saysOf` and `addUnsaid` in `clock.js`; `.says` and `.is-lines` in `clock.css`. The picture AJ approved is the spec; its prototype and script are gone.
 - **Decided**: 56, 40 and 24 px, never stretched, the free room at the foot of the stage, where a card may stand. The names' column is 152 px. Words take the first empty part of the row that holds them, else the widest. A strip of 16 px over the water holds them, with no change of the row's height, on a live stream with less than 240 px empty and on any other row where the task or the words would go. On a touch page rows stay 44 px and the words stay in the strip.

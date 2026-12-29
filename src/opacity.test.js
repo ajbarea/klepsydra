@@ -96,16 +96,17 @@ test("the speaking ring's gap is the panel's solid colour, so it shows at 0% too
     assert.match(body, /box-shadow: 0 0 0 calc\(1\.5px \* var\(--scale\)\) var\(--panel-solid\), /, sel);
     assert.doesNotMatch(body, /--panel-bg/, `${sel}: the see-through colour vanishes as the panel thins`);
   }
-  // The browser test (strip_words_keep_their_ink) reads the rendered gap.
+  // That the colour itself is solid is the next test's; the browser test (strip_words_keep_their_ink) reads the rendered gap.
 });
 
 test("no text colour carries alpha and no filter fades: words keep their ink by every route", () => {
   const rules = ["./style.css", "./fleet/badge.css"].flatMap((f) => rulesOf(readFileSync(new URL(f, import.meta.url), "utf8")));
-  // Any alpha a colour can carry: a slash alpha (0.5, 50%, 50.5%), rgba/hsla, 4- and 8-digit hex, transparent, a mix.
-  const alpha = /\/\s*[\d.]+%?|rgba\(|hsla\(|#[0-9a-f]{4}\b|#[0-9a-f]{8}\b|transparent|color-mix\(/i;
+  // Any alpha a colour can carry: a slash alpha (0.5, 50%, 50.5%, a variable), rgba/hsla, 4- and 8-digit hex, transparent, a mix.
+  const alpha = /\/\s*(?:[\d.]+%?|var\()|rgba\(|hsla\(|#[0-9a-f]{4}\b|#[0-9a-f]{8}\b|transparent|color-mix\(/i;
   const varsOf = (value) => [...value.matchAll(/var\(\s*(--[\w-]+)/g)].map(([, v]) => v);
   const tokens = new Map(); // every custom property's values, by name
-  const inks = new Set(["--text", "--text-dim", "--route"]);
+  const base = ["--text", "--text-dim", "--route", "--panel-solid"]; // the last is the speaking ring's gap
+  const inks = new Set(base);
   for (const [sel, body] of rules) {
     for (const [, prop, value] of body.matchAll(/(?:^|[;\s])(color|-webkit-text-fill-color|filter|mix-blend-mode|(?:-webkit-)?mask(?:-image)?):\s*([^;]+)/g)) {
       // Only the halo's drop-shadow filters: brightness(), opacity() and the rest wash a word out.
@@ -128,7 +129,7 @@ test("no text colour carries alpha and no filter fades: words keep their ink by 
       for (const v of varsOf(value)) inks.add(v);
     }
   }
-  for (const token of ["--text", "--text-dim", "--route"]) assert.ok(tokens.has(token), `${token} is set`);
+  for (const token of base) assert.ok(tokens.has(token), `${token} is set`);
   // The browser test (strip_words_keep_their_ink) multiplies what the page renders.
 });
 
