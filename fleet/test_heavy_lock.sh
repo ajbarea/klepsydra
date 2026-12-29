@@ -201,6 +201,24 @@ cpid=$(<"$work/k3.pid")
 kill -KILL "$hp" 2>/dev/null; wait "$hp" 2>/dev/null
 check "SIGKILL on heavy.sh: a command ignoring TERM is killed after the grace" "$(pid_gone "$cpid") $(held)" "gone free"
 
+# In a terminal (a free engine's pane), timeout's group is a background one there: a command that
+# sets the terminal's modes was stopped (state T) and kept its slot until the limit (#1232).
+in_tty() { # COMMAND LINE: heavy.sh COMMAND LINE in a terminal of its own, and its exit status
+  timeout 20 script -qec "env FLEET_HEAVY_TIMEOUT=4 FLEET_HEAVY_KILL_S=1 FLEET_HEAVY_LOCK='$hl' '$root/fleet/heavy.sh' $1" /dev/null </dev/null 2>/dev/null | tr -d '\r' | grep -x ran
+  echo "exit ${PIPESTATUS[0]}"
+}
+check "#1232: in a terminal, a command that sets the terminal's modes runs to its end" "$(in_tty "bash -c 'stty -echo && echo ran'")" $'ran\nexit 0'
+check "#1232: in a terminal, an interactive shell runs to its end" "$(in_tty "bash --norc -ic 'echo ran'")" $'ran\nexit 0'
+{ for _ in $(seq 100); do pgrep -fx 'sleep 31.6' >/dev/null && break; sleep 0.05; done; printf '\003'; sleep 3; } |
+  timeout 20 script -qec "env FLEET_HEAVY_LOCK='$hl' '$root/fleet/heavy.sh' sleep 31.6" /dev/null >/dev/null 2>&1
+check "#1232: Ctrl-C typed in the terminal ends the command and frees the lock" "$(gone 'sleep 31.6') $(held)" "gone free"
+sleep 20 | script -qec "env FLEET_HEAVY_LOCK='$hl' '$root/fleet/heavy.sh' sleep 31.5" /dev/null >/dev/null 2>&1 &
+sj=$!
+for _ in $(seq 100); do pgrep -fx 'sleep 31.5' >/dev/null && break; sleep 0.05; done
+check "#1232: the command runs in the terminal, holding the lock" "$(held)" "held"
+kill -KILL "$sj" 2>/dev/null; wait "$sj" 2>/dev/null
+check "#1232: the terminal closed under it: the command is gone and the lock is free" "$(gone 'sleep 31.5') $(held)" "gone free"
+
 echo "fleet/heavy.sh: the pool (#423)"
 unset FLEET_HEAVY_SLOTS FLEET_HEAVY_MEMINFO FLEET_HEAVY_CGROUP
 # A pool on private files: a fake meminfo, cgroup tree and PSI, so admission

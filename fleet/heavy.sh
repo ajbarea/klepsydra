@@ -792,10 +792,12 @@ trap stop INT TERM HUP
 me=$BASHPID
 # Arm PR_SET_PDEATHSIG=TERM so even SIGKILL on this script triggers timeout's
 # group cleanup; checking PPID closes the fork-to-prctl race if this script died first.
+# setsid (which keeps the pid here, as no group's leader) takes the terminal away: in a
+# background group of one, a command that sets the terminal's modes is stopped for good (#1232).
 # shellcheck disable=SC2016 # expanded by the inner sh
 (
   for x in "${kept[@]}"; do exec {x}>&-; done
-  exec setpriv --pdeathsig TERM sh -c '[ "$PPID" = "$1" ] || exit 1; g=$2 l=$3; shift 3; exec timeout -k "$g" -- "$l" "$@"' _ "$me" "$grace" "$limit" "$@"
+  exec setpriv --pdeathsig TERM sh -c '[ "$PPID" = "$1" ] || exit 1; g=$2 l=$3; shift 3; exec setsid timeout -k "$g" -- "$l" "$@"' _ "$me" "$grace" "$limit" "$@"
 ) 0<&0 &
 job=$!
 (( stopping )) && kill -TERM -- "$job" 2>/dev/null
