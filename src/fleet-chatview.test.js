@@ -25,11 +25,22 @@ class MockEl {
     this.style = { setProperty() {}, removeProperty() {} };
     this.hidden = false;
     this.scrollTop = 0;
+    this.scrollLeft = 0;
+    this.scrollWidth = 600;
     this.clientWidth = 600;
     this.clientHeight = 700;
     this.offsetWidth = 600;
     this.offsetHeight = 40;
     this.parent = null;
+  }
+  get isConnected() {
+    return this._connected || Boolean(this.parent?.isConnected);
+  }
+  set tabIndex(v) {
+    this.attrs.tabindex = String(v);
+  }
+  get tabIndex() {
+    return this.attrs.tabindex === undefined ? -1 : Number(this.attrs.tabindex);
   }
   get ownerDocument() {
     return this._doc ?? globalThis.document;
@@ -59,6 +70,7 @@ class MockEl {
     }
   }
   replaceChildren(...nodes) {
+    for (const k of this.kids) if (k instanceof MockEl) k.parent = null;
     this.kids = [];
     this.append(...nodes);
   }
@@ -135,7 +147,9 @@ class MockEl {
   compareDocumentPosition() {
     return 0;
   }
-  focus() {}
+  focus() {
+    if (this._doc) this._doc.activeElement = this;
+  }
 }
 
 function matches(el, sel) {
@@ -148,8 +162,9 @@ function matches(el, sel) {
       if (!String(node.className ?? "").split(/\s+/).includes(c)) return false;
     }
     for (const [, k, v] of s.matchAll(/\[([^=\]]+)(?:="([^"]*)")?\]/g)) {
-      if (k === "data-key") {
-        if (v !== undefined && node.dataset.key !== v) return false;
+      if (k.startsWith("data-")) {
+        const dk = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+        if (v === undefined ? !(dk in node.dataset) : node.dataset[dk] !== v) return false;
       } else if (v === undefined ? !(k in node.attrs) : node.attrs[k] !== v) return false;
     }
     return true;
@@ -203,6 +218,10 @@ function setupHarness(said, currentCard) {
   for (const el of [view, text, head, list, now, msg, ask, err, wrapup, yours, prompt, facts, state, mark, words, task, acts, newest, note]) {
     el._doc = doc;
   }
+  view._connected = true;
+  doc.body = new MockEl("body");
+  doc.body._doc = doc;
+  doc.activeElement = doc.body;
   mark.dataset.badge = "workingfalse";
   state.append(mark, words);
   head.append(state, task);
@@ -378,4 +397,50 @@ test("unchanged messages are not redrawn", async () => {
   h.chat.follow(h.c, (told) => fillTold(h.view, told, null));
   assert.equal(h.list.querySelector(".chat-agent table"), agentTable);
   assert.equal(h.msg.querySelector("table"), msgTable);
+});
+
+test("a growing reply keeps unchanged blocks, table scrollLeft, and keyboard focus", async () => {
+  const headMd = "Paragraph zero.\n\n```sh\nmake test\n```\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n";
+  const h = await openChat([], { ...baseCard, message: `${headMd}Tail one.` });
+  const firstP = h.msg.children[0];
+  const codeCopy = h.msg.querySelector(".q-code .q-copy");
+  const wrap = h.msg.querySelector(".q-table");
+  wrap.scrollLeft = 60;
+  codeCopy.focus();
+  assert.equal(h.msg.ownerDocument.activeElement, codeCopy);
+
+  h.chat.follow({ ...h.c, message: `${headMd}Tail one.\n\nTail two.` }, (told) => fillTold(h.view, told, null));
+  assert.equal(h.msg.children[0], firstP, "unchanged leading paragraph element is kept");
+  assert.equal(h.msg.querySelector(".q-code .q-copy"), codeCopy, "unchanged code Copy button is kept");
+  assert.equal(h.msg.querySelector(".q-table"), wrap, "unchanged table wrapper is kept");
+  assert.equal(wrap.scrollLeft, 60, "table sideways scroll survives");
+  assert.equal(h.msg.ownerDocument.activeElement, codeCopy, "focus survives");
+});
+
+test("when a focused wide table itself grows, repaint restores its scrollLeft and focus", async () => {
+  const tableMd = "| A | B |\n|---|---|\n| 1 | 2 |";
+  const h = await openChat([], { ...baseCard, message: tableMd });
+  const wrap = h.msg.querySelector(".q-table");
+  wrap.scrollWidth = 900;
+  wrap.clientWidth = 300;
+  const { watchTables } = await import("./fleet/markdown.js");
+  watchTables(h.msg);
+  wrap.scrollLeft = 75;
+  wrap.focus();
+  assert.equal(h.msg.ownerDocument.activeElement, wrap);
+
+  // Simulate another row appended to the same table, keeping overflow after redraw
+  const origAppend = h.msg.append.bind(h.msg);
+  const origReplace = h.msg.replaceChildren.bind(h.msg);
+  const widen = () => {
+    const w = h.msg.querySelector(".q-table");
+    if (w) { w.scrollWidth = 900; w.clientWidth = 300; }
+  };
+  h.msg.replaceChildren = (...n) => { origReplace(...n); widen(); };
+  h.msg.append = (...n) => { origAppend(...n); widen(); };
+
+  h.chat.follow({ ...h.c, message: `${tableMd}\n| 3 | 4 |` }, (told) => fillTold(h.view, told, null));
+  const nextWrap = h.msg.querySelector(".q-table");
+  assert.equal(nextWrap.scrollLeft, 75, "table sideways scroll restored across redraw");
+  assert.equal(h.msg.ownerDocument.activeElement, nextWrap, "focus restored to redrawn table");
 });

@@ -4,7 +4,7 @@
 import { keeperName } from "./theme.js";
 import { follow } from "../ipc.js";
 import { inTauri } from "./feed.js";
-import { EMPTY, present, render, watchTables } from "./queue.js";
+import { EMPTY, present, render, repaint } from "./queue.js";
 import { setTip } from "./tips.js";
 
 const COPIED_MS = 2000;
@@ -130,12 +130,9 @@ export function createQueueFile({ section, cast = () => null, holder = () => nul
     problem.hidden = !shown.problem;
     problem.classList.toggle("empty", shown.empty === true);
     problem.textContent = shown.problem ?? "";
-    const at = [...content.querySelectorAll("summary, button")].indexOf(document.activeElement);
     const fragment = document.createDocumentFragment();
     for (const child of shown.children) fragment.append(child);
-    content.replaceChildren(fragment);
-    watchTables(content);
-    if (at >= 0) ([...content.querySelectorAll("summary, button")][at] ?? section.querySelector("h2"))?.focus({ preventScroll: true });
+    repaint(content, () => content.replaceChildren(fragment), { fallback: section.querySelector(".qf-head") ?? section.querySelector("h2") });
   }
 
   followQueue(paint);

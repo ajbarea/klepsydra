@@ -1,9 +1,9 @@
 // The Queue panel's renderer: builds on the shared markdown renderer
 // (markdown.js) with queue-specific ✅/📋 status marks, collapsible ## sections,
 // and Needs you open-ask counting.
-import { build, node, parse, safeHref, textOf, toTree as toMarkdownTree, watchTables } from "./markdown.js";
+import { build, node, parse, repaint, safeHref, textOf, toTree as toMarkdownTree, watchTables } from "./markdown.js";
 
-export { build, parse, safeHref, textOf, watchTables };
+export { build, parse, repaint, safeHref, textOf, watchTables };
 
 const DONE = "✅";
 const PENDING = "📋";

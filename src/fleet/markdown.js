@@ -228,24 +228,81 @@ export function watchTables(root) {
   tableObserver.observe(root);
 }
 
+const FOCUSABLE = "summary, button, .q-table[data-scrolls]";
+
+function sameNode(a, b) {
+  if (a === b) return true;
+  if (typeof a !== typeof b || !a || !b || typeof a === "string") return false;
+  if (a.tag !== b.tag || a.cls !== b.cls || a.text !== b.text || a.link !== b.link || a.copy !== b.copy || a.start !== b.start || a.key !== b.key || a.open !== b.open) return false;
+  const ak = a.kids ?? [];
+  const bk = b.kids ?? [];
+  if (ak.length !== bk.length) return false;
+  for (let i = 0; i < ak.length; i++) if (!sameNode(ak[i], bk[i])) return false;
+  return true;
+}
+
+/**
+ * Run `draw()` inside `root` while preserving sideways scroll on `.q-table`
+ * wrappers and keyboard focus inside `root` (falling back to `fallback` if
+ * the focused control disappears). Keeps wide-table observers synced after redraw.
+ */
+export function repaint(root, draw, { doc = root.ownerDocument, fallback = null } = {}) {
+  const active = doc?.activeElement;
+  const inside = Boolean(active && root.contains?.(active));
+  const at = inside ? [...root.querySelectorAll(FOCUSABLE)].indexOf(active) : -1;
+  const scrolls = [...root.querySelectorAll(".q-table")].map((w) => w.scrollLeft ?? 0);
+  draw();
+  watchTables(root);
+  const tables = [...root.querySelectorAll(".q-table")];
+  for (let i = 0; i < tables.length && i < scrolls.length; i++) {
+    if (scrolls[i] > 0 && tables[i].scrollLeft !== scrolls[i]) tables[i].scrollLeft = scrolls[i];
+  }
+  if (inside && (!active.isConnected || doc?.activeElement !== active)) {
+    const list = [...root.querySelectorAll(FOCUSABLE)];
+    (list[at] ?? fallback)?.focus?.({ preventScroll: true });
+  }
+}
+
 const rendered = new WeakMap();
 
 /**
  * Render markdown `text` into `target` as elements and text nodes only, never markup or href.
- * Skips redrawing when `text` and options match what `target` already shows; returns whether it redrew.
+ * Skips redrawing when `text` and options match what `target` already shows; keeps unchanged
+ * leading blocks in place and restores focus and table scroll across redraws. Returns whether it redrew.
  * @part Markdown: renders markdown text as DOM elements using text nodes only. Not: one-line card previews, which use plainText.
  */
 export function renderMarkdown(target, text, { copy = () => {}, linkButtons = true, comments = false, doc = target.ownerDocument } = {}) {
   const raw = text ?? "";
-  const key = `${comments ? 1 : 0}\0${linkButtons ? 1 : 0}\0${raw}`;
-  if (rendered.get(target) === key) return false;
-  rendered.set(target, key);
+  const optsKey = `${comments ? 1 : 0}\0${linkButtons ? 1 : 0}`;
+  const key = `${optsKey}\0${raw}`;
+  const prev = rendered.get(target);
+  if (prev?.key === key) return false;
+  const fallback = target.closest?.(".view-text");
   if (!raw) {
-    target.replaceChildren();
+    repaint(target, () => target.replaceChildren(), { doc, fallback });
+    rendered.set(target, { key, optsKey, nodes: [], els: [] });
     return true;
   }
   const nodes = toTree(parse(raw), { comments });
-  target.replaceChildren(...build(nodes, doc, { copy, linkButtons }));
-  watchTables(target);
+  let same = 0;
+  if (prev && prev.optsKey === optsKey && !prev.plain) {
+    const kids = target.children;
+    if (kids.length === prev.els.length && prev.els.every((el, i) => kids[i] === el)) {
+      while (same < prev.nodes.length && same < nodes.length && sameNode(prev.nodes[same], nodes[same])) same++;
+    }
+  }
+  let els;
+  repaint(target, () => {
+    const tail = build(nodes.slice(same), doc, { copy, linkButtons });
+    if (same > 0) {
+      for (const el of [...target.children].slice(same)) el.remove();
+      target.append(...tail);
+      els = [...prev.els.slice(0, same), ...tail];
+    } else {
+      target.replaceChildren(...tail);
+      els = tail;
+    }
+  }, { doc, fallback });
+  rendered.set(target, { key, optsKey, nodes, els });
   return true;
 }

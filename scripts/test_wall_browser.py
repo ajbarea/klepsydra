@@ -2643,6 +2643,7 @@ def chat_markdown_350(wall):
             "|---|---|---|---|---|---|\n"
             "| klepsydra | Render | 165 ms | 163 ms | a\\|b | Wraps prose cleanly inside cells |\n"
             "| sessionview | Scroll | 5274 ms | 3834 ms | c\\|d | Scrolls horizontally at 350 px |\n"
+            "| queuepanel | Repaint | 14 ms | 11 ms | e\\|f | Preserves focus and horizontal scroll |\n"
         )
         typed = "| not | table |\n|---|---|\n| **raw** | `code` |"
         card = snap["sessions"][1]
@@ -2706,12 +2707,24 @@ def chat_markdown_350(wall):
             preBg: pre && getComputedStyle(pre).backgroundColor,
           };
         }""", typed)
-        # Keyboard focus and scroll on the overflowing wide table
+        # Keyboard focus and scroll on the overflowing wide table, then grow the reply below it
         page.locator("#portrait .view-message .q-table").focus()
         page.keyboard.press("ArrowRight")
         page.keyboard.press("ArrowRight")
         laid(page)
         scrolled = page.evaluate("document.querySelector('#portrait .view-message .q-table').scrollLeft")
+        page.evaluate("""([snap, grown]) => {
+          window.__keptWrap = document.querySelector('#portrait .view-message .q-table');
+          window.__answers.session_message = async () => grown;
+          snap.sessions[1].reply.at += 1;
+          window.__channel.onmessage(snap);
+        }""", [snap, wide_md + "\n\nMore words after the table."])
+        page.wait_for_function("document.querySelector('#portrait .view-message').textContent.includes('More words after the table.')")
+        laid(page)
+        after_grow = page.evaluate("""() => {
+          const w = document.querySelector('#portrait .view-message .q-table');
+          return { same: w === window.__keptWrap, scrollLeft: w.scrollLeft, focused: document.activeElement === w };
+        }""")
         # Copy raw markdown, code block, and link
         page.evaluate("document.querySelector('#portrait .chat-agent .chat-copy').click()")
         page.evaluate("document.querySelector('#portrait .chat-agent .q-code .q-copy').click()")
@@ -2720,9 +2733,9 @@ def chat_markdown_350(wall):
         copied = page.evaluate("window.__copied")
 
         wall.check(
-            got["paneScroll"] and got["docScroll"] and got["wrapScrolls"] and got["wrapAttrs"] == [0, "region", "Table"] and scrolled > 0,
-            f"350 {scheme}: wide table scrolls inside its own box by keyboard without scrolling the pane",
-            [got["paneScroll"], got["docScroll"], got["wrapScrolls"], got["wrapAttrs"], scrolled],
+            got["paneScroll"] and got["docScroll"] and got["wrapScrolls"] and got["wrapAttrs"] == [0, "region", "Table"] and scrolled > 0 and after_grow == {"same": True, "scrollLeft": scrolled, "focused": True},
+            f"350 {scheme}: wide table scrolls inside its own box by keyboard and keeps focus and scroll when reply grows",
+            [got["paneScroll"], got["docScroll"], got["wrapScrolls"], got["wrapAttrs"], scrolled, after_grow],
         )
         wall.check(
             got["agentCells"] == ["a|b", "ok"] and "a|b" in got["msgCells"] and got["codeBlocks"] == ["| pipe | code |\n|---|---|"] and got["agentTables"] == 1,
