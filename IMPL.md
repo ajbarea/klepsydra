@@ -2,7 +2,7 @@
 
 ## Branch headless-rules (part of #1255, its first item): headless jobs on today's rules
 - **Slice**: `fleet accounts sync --headless` (`fleet/accounts-sync.sh`) links the headless folder's `CLAUDE.md` to the main one and adds the main `permissions.deny` rules it lacks. `fleet/install.sh` runs it, also with `--hooks`, and so does the `fleet-accounts-sync` service (a change of the main settings, and hourly); `fleet/doctor.sh` has a line `headless folder DIR` that names each difference and that command.
-- **Decided**: the whole deny list goes, not only what looks like a credential rule: no pattern tells them apart, and a rule too many only refuses. But a path rule with `!` opens what the rules before it refuse (Claude Code's permissions page), so it is left out and said; one anchored to the main folder (`Read(/x)`) goes by its whole path. Missing rules go last, in the main list's order; the folder's own are never removed or moved, its own `!` rules included.
+- **Decided**: the whole deny list goes, not only what looks like a credential rule: no pattern tells them apart, and a rule too many only refuses. But a path rule with `!` opens what the rules before it refuse (Claude Code's permissions page), so it is left out and said; one anchored to the main folder (`Read(/x)`) goes by its whole path. Missing rules go last, in the main list's order; the folder's own are never removed or moved. A main rule counts as there only after the folder's own last `!` rule, so all that the main folder refuses stays refused.
   An old `CLAUDE.md` is kept in the same folder as `CLAUDE.md.<time>.<pid>`, and said. A link that ends at the main file by another road is in step.
   Settings that cannot be read are left alone and said, with no value shown. An install goes on after a folder it cannot mend (a warning); the doctor fails.
   The failed units check (#963) leaves out a unit whose file is the system's and that a D-Bus service file starts on demand (`unit_on_demand`); `Type=dbus` alone does not say so.
@@ -11,6 +11,7 @@
 - **Verify**: `make test-headless`; `make test-fleet FLEET_SHARD=doctor`, `accounts` and `misc`; `make test-accounts`. Throwaway folders only, never the real `~/.claude-api`.
 - **Reviewed**: `/code-review medium` on 430b2ec2: 2 important (the service that follows the main settings left the headless folder out; settings that link into `~/.claude` were written there), both fixed.
   r1 (fresh Opus, 81a8e754): 2 Should-fix (a copied `!` rule loosened the folder's own; the service and the timed doctor ignored `FLEET_HEADLESS_CONFIG`), 7 Minor, all fixed but one: two syncs at the same moment can make one of them fail and say so; the folder ends up right.
+  r2 (fresh Opus, 06f8e615): 1 Should-fix (the folder's own `!` rule after a shared one opened it, unsaid), 5 Minor; all fixed.
 - **Next**: PR #1259's review rounds, then green CI.
 
 ## Branch fix/split-stays-1249 (#1249): Split stays on until the user turns it off

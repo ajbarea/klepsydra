@@ -82,6 +82,7 @@ goes in the same block.
    `permissions.deny` rules it lacks go at the end of its own list. A rule that
    opens a path (`Read(!sample.env)`) is left out and said: put last, it would
    [open what the rules before it refuse](https://code.claude.com/docs/en/permissions).
+   For the same reason a main rule is added again after a `!` rule of the folder's own.
    One about the main folder's own files (`Read(/x)`) goes by its whole path. A
    `CLAUDE.md` that stood there is kept beside the link, under a name the
    command prints. Nothing else in the folder changes.

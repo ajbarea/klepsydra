@@ -3260,9 +3260,9 @@ sync_runs() { # ACCOUNTS-RC HEADLESS-RC
 }
 check "#1255: the service that syncs the second folder syncs the headless one too; a failure of either is told, and does not stop the other" \
   "$(sync_runs 0 0)|$(sync_runs 1 0)|$(sync_runs 0 1)|$(sync_runs 1 1)" "sync ,sync --headless 0|sync ,sync --headless 1|sync ,sync --headless 1|sync ,sync --headless 1"
-check "#1255: the sync and the timed doctor look at the headless folder this install knows, not at the default one" \
-  "$(grep -ho '"FLEET_HEADLESS_CONFIG=[^"]*"' "$inst/units/fleet-accounts-sync.service" "$inst/units/fleet-doctor.service" | tr '\n' ' ')" \
-  "\"FLEET_HEADLESS_CONFIG=$FLEET_HEADLESS_CONFIG\" \"FLEET_HEADLESS_CONFIG=$FLEET_HEADLESS_CONFIG\" "
+check "#1255: every service that runs the sync or the doctor looks at the headless folder this install knows, not at the default one" \
+  "$(grep -ho '"FLEET_HEADLESS_CONFIG=[^"]*"' "$inst/units"/fleet-{accounts-sync,doctor,resume-at-reset}.service | uniq -c | xargs)" \
+  "3 FLEET_HEADLESS_CONFIG=$FLEET_HEADLESS_CONFIG"
 check "#326: a retired script's link is removed (agora.py, digest.py)" "$(for r in agora.py digest.py; do [[ -L $inst/state/$r ]] && echo "kept $r"; done)" ""
 printf 'mine\n' >"$inst/state/agora.py"
 FLEET_STATE="$inst/state" FLEET_UNITS="$inst/units" FLEET_BIN="$inst/bin" FLEET_HOOK_DIR="$inst/claude" \

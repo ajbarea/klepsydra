@@ -231,7 +231,7 @@ unit fleet-resume-at-reset.service "[Unit]
 Description=klepsydra fleet: resume panes stopped on a usage limit
 
 [Service]
-Environment=\"PATH=$service_path\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
+Environment=\"PATH=$service_path\" \"HOME=$HOME\" \"FLEET_HEADLESS_CONFIG=$FLEET_HEADLESS_CONFIG\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
 ExecStart=/usr/bin/bash $FLEET_STATE/resume-at-reset.sh
 Restart=always
 RestartSec=30

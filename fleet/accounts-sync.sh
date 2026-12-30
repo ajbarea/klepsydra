@@ -151,28 +151,32 @@ settings() {
   tmp=$(mktemp "$dst.XXXXXX") && printf '%s\n' "$want" >"$tmp" && mv -f -- "$tmp" "$dst"
 }
 
-# permissions.deny holds each of the source's rules: the missing ones go last, and nothing else in
-# the file changes. No message shows a setting, since one can name a key helper.
+# A path rule with ! opens what the rules before it in its list refuse, and reaches none after it
+# (https://code.claude.com/docs/en/permissions). A jq test.
+OPENS='test("^\\s*(Read|Edit|Write|NotebookEdit|Cd)\\s*[(]\\s*!")'
+# permissions.deny holds each of the source's rules, after the folder's own last rule with !: the missing
+# ones go last, and nothing else in the file changes. No message shows a setting, since one can name a key helper.
 deny_rules() {
   local src=$SRC/settings.json dst=$DST/settings.json have=$DST/settings.json all rules missing want real tmp n
-  [[ -e $src ]] || return 0
-  all=$(jq -cse 'if length == 1 then .[0].permissions.deny // [] | arrays else empty end' "$src" 2>/dev/null) || { unusable "the deny rules of $src cannot be read"; return 0; }
+  [[ -e $src && ! $dst -ef $src ]] || return 0
+  all=$(jq -cse 'if length == 1 then .[0].permissions.deny // [] | arrays | map(strings) else empty end' "$src" 2>/dev/null) || { unusable "the deny rules of $src cannot be read"; return 0; }
   # A path after one slash is under the settings' own folder: it goes by its whole path (// in a rule).
-  rules=$(jq -c --arg src "$SRC" 'map(strings | select(test("^(Read|Edit|Write|NotebookEdit)[(]!") | not) | sub("^(?<tool>Read|Edit|Write|NotebookEdit)[(]/(?!/)"; "\(.tool)(/\($src)/"))' <<<"$all")
-  n=$(jq 'map(strings | select(test("^(Read|Edit|Write|NotebookEdit)[(]!"))) | length' <<<"$all")
+  rules=$(jq -c --arg src "$SRC" "map(select($OPENS | not)"' | sub("^(?<tool>Read|Edit|Write|NotebookEdit|Cd)[(]/(?!/)"; "\(.tool)(/\($src)/"))' <<<"$all")
+  n=$(jq "map(select($OPENS)) | length" <<<"$all")
   (( check || ! n )) || echo "left out $n deny rules of $src that open a path (!): put last, they would open what $dst refuses"
   [[ -e $dst || -L $dst ]] || have=/dev/null
   missing=$(jq -cse --argjson rules "$rules" --arg file "$have" '
     if $file == "/dev/null" then {} elif length == 1 then .[0] | objects else empty end
-    | .permissions.deny // [] | arrays | . as $has
+    | .permissions.deny // [] | arrays
+    | .[(map(strings // "" | '"$OPENS"') | rindex(true) // -1) + 1:] as $has
     | $rules | map(select(. as $rule | any($has[]; . == $rule) | not))' "$have" 2>/dev/null) ||
     { unusable "it holds no settings that rules can be added to"; return 0; }
   [[ $missing != '[]' ]] || return 0
+  real=$(readlink -f -- "$dst") || { drift=1; return 0; }
+  if [[ $real == "$SRC_REAL"/* ]]; then unusable "it links into $SRC"; return 0; fi
   n=$(jq length <<<"$missing")
   if (( check )); then differs "$dst lacks $n of $src's deny rules"; return 0; fi
   # At the path it resolves to, so a link stays one; with its own mode, or its owner's alone when new.
-  real=$(readlink -f -- "$dst") || { drift=1; return 0; }
-  if [[ $real == "$SRC_REAL"/* ]]; then err "$dst resolves into $SRC; not written"; drift=1; return 0; fi
   tmp=$(mktemp -- "$real.XXXXXX") || { drift=1; return 0; }
   want=$(if [[ $have == /dev/null ]]; then echo '{}'; else cat -- "$have"; fi | jq --argjson missing "$missing" '.permissions.deny += $missing')
   if [[ -n $want ]] && { [[ ! -e $real ]] || chmod --reference="$real" -- "$tmp"; } && printf '%s\n' "$want" >"$tmp" && mv -f -- "$tmp" "$real"; then

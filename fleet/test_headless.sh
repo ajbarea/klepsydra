@@ -630,7 +630,7 @@ check "a folder with no settings yet gets the rules alone, readable by its owner
 folders; mv "$h/settings.json" "$work/dot.json"; chmod 640 "$work/dot.json"; ln -s "$work/dot.json" "$h/settings.json"; hsync >/dev/null
 check "settings that are a link stay one, with their mode" "$(readlink "$h/settings.json") $(stat -c %a "$work/dot.json") $(jq -c .permissions.deny "$work/dot.json")" "$work/dot.json 640 [\"own\",\"B\",\"A\",\"C\"]"
 folders; mv "$h/settings.json" "$m/api.json"; ln -s "$m/api.json" "$h/settings.json"; before=$(tree "$m"); out=$(hsync 2>&1); rc=$?
-check "settings that are a link into the main folder are not written there, and said" "$rc $([[ $(tree "$m") == "$before" ]] && echo same) $(grep -c "$h/settings.json resolves into $m; not written" <<<"$out") $(grep -c SECRET <<<"$out")" "1 same 1 0"
+check "settings that are a link into the main folder are not written there, and said" "$rc $([[ $(tree "$m") == "$before" ]] && echo same) $(grep -c "it links into $m; $h/settings.json is left as it is" <<<"$out") $(grep -c SECRET <<<"$out") $(hsync --check | grep -c "^differs: $h/settings.json cannot be compared: it links into $m")" "1 same 1 0 1"
 folders; ln -sfn "$m/settings.json" "$h/settings.json"; before=$(tree "$m")
 check "settings that are the main ones by a link are in step" "$(hsync >/dev/null; echo $?) $([[ $(tree "$m") == "$before" ]] && echo same) $(hsync --check; echo $?)" "0 same 0"
 for v in '{"apiKeyHelper": "print-SECRET"' '' '[]' '{"permissions": "SECRET"}' '{"permissions": {"deny": "SECRET"}}' '{} {}'; do
@@ -639,13 +639,23 @@ for v in '{"apiKeyHelper": "print-SECRET"' '' '[]' '{"permissions": "SECRET"}' '
     "$rc $([[ $(cat "$h/settings.json") == "$v" ]] && echo same) $(grep -c "$h/settings.json" <<<"$out") $(grep -c SECRET <<<"$out") $(hsync --check | grep -c '^differs: .*settings.json cannot be compared')" "1 same 1 0 1"
 done
 # A ! rule opens paths that the rules before it close, so one put last would open what the folder's own rules refuse.
-folders; printf '{"permissions": {"deny": ["Read(sample.env)", "Read(!sample.env)", "Edit(!x)", "Read(/keys/**)", "Read(//etc/k)", "Bash(/bin/x)", "Bash(!x)"]}}' >"$m/settings.json"
+folders; printf '{"permissions": {"deny": ["Read(sample.env)", "Read(!sample.env)", "Edit(!x)", "Read( !y)", "Read(/keys/**)", "Edit(/y)", "Cd(/z)", "Read(//etc/k)", "Bash(/bin/x)", "Bash(!x)"]}}' >"$m/settings.json"
 printf '{"permissions": {"deny": ["Read(*.env)"]}}' >"$h/settings.json"; out=$(hsync 2>&1); rc=$?
 check "a rule that opens a path is left out and said; one about the main folder's own files still names them" \
-  "$rc $(jq -c .permissions.deny "$h/settings.json") $(grep -c "^left out 2 deny rules of $m/settings.json that open a path (!)" <<<"$out")" \
-  "0 [\"Read(*.env)\",\"Read(sample.env)\",\"Read(/$m/keys/**)\",\"Read(//etc/k)\",\"Bash(/bin/x)\",\"Bash(!x)\"] 1"
+  "$rc $(jq -c .permissions.deny "$h/settings.json") $(grep -c "^left out 3 deny rules of $m/settings.json that open a path (!)" <<<"$out")" \
+  "0 [\"Read(*.env)\",\"Read(sample.env)\",\"Read(/$m/keys/**)\",\"Edit(/$m/y)\",\"Cd(/$m/z)\",\"Read(//etc/k)\",\"Bash(/bin/x)\",\"Bash(!x)\"] 1"
 before=$(tree "$h")
 check "and such a rule is no difference: --check is clean, and a second sync changes nothing" "$(hsync --check; echo $?) $(hsync >/dev/null 2>&1; echo $?) $([[ $(tree "$h") == "$before" ]] && echo same)" "0 0 same"
+# In one list a ! rule reaches only the rules before it, so a main rule counts as there only after the folder's last one.
+for v in '["Read(*.env)","Read(!prod.env)"]' '["Read(!prod.env)"]' '["Read(!prod.env)","Read(*.env)"]' '["Read(*.env)","Read(!prod.env)","Read(*.env)"]'; do
+  folders; printf '{"permissions": {"deny": ["Read(*.env)", "B"]}}' >"$m/settings.json"; printf '{"permissions": {"deny": %s}}' "$v" >"$h/settings.json"
+  hsync --check >/dev/null; rc=$?; hsync >/dev/null 2>&1; before=$(tree "$h"); hsync >/dev/null 2>&1
+  check "what the main folder refuses, the folder's own ! rule does not open: $v" \
+    "$rc $(jq -c '.permissions.deny | [(rindex("Read(*.env)") > rindex("Read(!prod.env)")), (rindex("B") != null)]' "$h/settings.json") $(jq -c --argjson v "$v" '.permissions.deny[:($v | length)] == $v' "$h/settings.json") $([[ $(tree "$h") == "$before" ]] && echo settled) $(hsync --check; echo $?)" \
+    "1 [true,true] true settled 0"
+done
+folders; printf '{"permissions": {"deny": ["Read(/k)"]}}' >"$work/one.json"; ln -sfn "$work/one.json" "$m/settings.json"; ln -sfn "$work/one.json" "$h/settings.json"; before=$(cat "$work/one.json")
+check "one settings file behind both folders is in step, and is not written" "$(hsync >/dev/null; echo $?) $([[ $(cat "$work/one.json") == "$before" ]] && echo same) $(hsync --check; echo $?)" "0 same 0"
 folders; printf '{} {}' >"$m/settings.json"
 check "main settings that hold two documents are the file named" "$(hsync 2>&1 | grep -c "the deny rules of $m/settings.json cannot be read")" "1"
 for v in '{"permissions"' '{"permissions": {"deny": "A"}}'; do
