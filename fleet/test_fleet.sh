@@ -3251,12 +3251,12 @@ check "#988: what an organization sends a second folder is watched, beside the f
   "$HOME/.claude/settings.json $HOME/.claude/plugins/installed_plugins.json $HOME/.claude/plugins/known_marketplaces.json $(for d in $FLEET_ACCOUNTS; do [[ $d == "$FLEET_DEFAULT_CONFIG" ]] || printf '%s ' "$d/remote-settings.json"; done)Unit fleet-accounts-sync.service "
 # The service's own command, run on a stand-in for the script: what ran, then whether the service failed.
 sync_runs() { # ACCOUNTS-RC HEADLESS-RC
-  local cmd rc
-  mkdir -p "$inst/ran"; rm -f -- "${inst:?}/ran/log"
-  printf 'echo "sync $*" >>"%s"\n[[ ${1-} == --headless ]] && exit %s\nexit %s\n' "$inst/ran/log" "$2" "$1" >"$inst/ran/accounts-sync.sh"
+  local cmd rc ran=$work/sync-ran  # not in $inst: the dry-run case lists what that holds
+  mkdir -p "$ran"; rm -f -- "${ran:?}/log"
+  printf 'echo "sync $*" >>"%s"\n[[ ${1-} == --headless ]] && exit %s\nexit %s\n' "$ran/log" "$2" "$1" >"$ran/accounts-sync.sh"
   cmd=$(sed -n 's/^ExecStart=//p' "$inst/units/fleet-accounts-sync.service")
-  bash -c "${cmd//"$inst/state"/"$inst/ran"}"; rc=$?
-  echo "$(paste -sd, "$inst/ran/log") $((rc != 0))"
+  bash -c "${cmd//"$inst/state"/"$ran"}"; rc=$?
+  echo "$(paste -sd, "$ran/log") $((rc != 0))"
 }
 check "#1255: the service that syncs the second folder syncs the headless one too; a failure of either is told, and does not stop the other" \
   "$(sync_runs 0 0)|$(sync_runs 1 0)|$(sync_runs 0 1)|$(sync_runs 1 1)" "sync ,sync --headless 0|sync ,sync --headless 1|sync ,sync --headless 1|sync ,sync --headless 1"
