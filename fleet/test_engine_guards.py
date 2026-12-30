@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -142,6 +143,10 @@ class Hook(Machine):
     def test_an_install_whose_folder_is_empty_refuses(self) -> None:
         self.plugins.write_text('{"plugins": {"phylax@techne": [{"scope": "user", "installPath": ""}]}}')
         self.refused("claude plugin update phylax@techne")
+        # not one that the call's own folder holds
+        (self.home / "nowhere/hooks").mkdir(parents=True)
+        shutil.copy(self.adapter, self.home / "nowhere/hooks")
+        self.refused("claude plugin update phylax@techne")
 
     def test_a_list_in_the_other_settings_folder(self) -> None:
         shutil.move(self.home / ".claude/plugins", self.home / "other/plugins")
@@ -232,6 +237,12 @@ class Check(Machine):
         at.write_text('{\n  // quiet\n  "url": "https://x", "disableAllHooks": true,\n}')
         self.told("copilot", "FAIL", "unguarded: disableAllHooks")
 
+    def test_a_string_that_never_ends_is_read_once(self) -> None:
+        started = time.monotonic()
+        for text in ('"' + '\\"' * 200000, '"' + '\\"' * 200000 + "\\"):
+            self.assertEqual(eg.plain(text), text)
+        self.assertLess(time.monotonic() - started, 5)
+
     def test_copilots_settings_that_do_not_parse(self) -> None:
         at = self.home / ".copilot/settings.json"
         for text in ("{", "", "[]", '{"disableAllHooks": true'):
@@ -249,9 +260,13 @@ class Check(Machine):
     def test_another_tools_hooks_do_not_stop_the_check(self) -> None:
         (self.home / ".copilot/hooks/other.json").write_text("{")
         (self.home / ".copilot/hooks/shape.json").write_text('{"hooks": {"preToolUse": [3, {"bash": 3}, {"matcher": "("}]}}')
+        (self.home / ".copilot/hooks/folder.json").mkdir()
+        (self.home / ".copilot/hooks/loop.json").symlink_to("loop.json")
+        (self.home / ".copilot/hooks/deep.json").write_text("[" * 200000)
+        (self.home / ".copilot/hooks/args.json").write_text('{"hooks": {"preToolUse": [{"bash": "x", "args": 3}]}}')
         self.told("copilot", "ok", "")
         at = self.home / ".gemini/config/hooks.json"
-        more = {"a": {"PreToolUse": 3}, "b": {"PreToolUse": [3, {"hooks": 3}, {"matcher": "(", "hooks": [3, {}, {"command": "x"}]}]}}
+        more = {"a": {"PreToolUse": 3}, "b": {"PreToolUse": [3, {"hooks": 3}, {"matcher": "(", "hooks": [3, {}, {"args": [1]}, {"command": "x", "args": 3}]}]}}
         at.write_text(json.dumps(more | json.loads(at.read_text())))
         self.told("agy", "ok", "")
         (self.home / ".copilot/hooks/other.json").write_text('{"bash": "~/.claude/klepsydra-guards.sh"')
@@ -498,7 +513,11 @@ BROKEN = [
     ("kept whatever changed", "if was[:1] == [key]:", "if was:", P),
     ("phylax's files do not count", 'yield from sorted(p for p in (root / "hooks").glob("*") if p.is_file())', "pass", P),
     ("the engines do not count", "str(datetime.date.today()), engines", "str(datetime.date.today()), 0", P),
-    ("no folder named", 'if . == "" then "nowhere" else . end', ".", H),
+    ("no folder named", 'if . == "" then "/nowhere" else . end', ".", H),
+    ("a folder beside the call", '"/nowhere"', '"nowhere"', H),
+    ("arguments of any kind", 'isinstance(hook.get("args"), list)', 'hook.get("args")', P),
+    ("a file too deep", ", RecursionError)", ")", P),
+    ("a file that cannot be opened", "    except OSError:\n        return False", "    except ZeroDivisionError:\n        return False", P),
     ("only the home folder's list", '|| folders+=("$CLAUDE_CONFIG_DIR")', "|| true", H),
     ("the other folder's list first", '|| folders+=("$CLAUDE_CONFIG_DIR")', '|| folders=("$CLAUDE_CONFIG_DIR" "${folders[@]}")', H),
     ("a folder with no root", '[[ ${CLAUDE_CONFIG_DIR:-} != /* ]] ||', '[[ -z ${CLAUDE_CONFIG_DIR:-} ]] ||', H),
@@ -513,8 +532,8 @@ BROKEN = [
     ("a comment in a string", "lambda m: m[1] or \" \"", 'lambda m: " "', P),
     ("a comma in a string", 'lambda m: m[1] or "", text)', 'lambda m: "", text)', P),
     ("unread settings pass", '    if engine == "copilot" and machine.unread:', "    if False:", P),
-    ("another tool's broken file", '                if path.name.startswith("klepsydra") or WIRED', "                if True or WIRED", P),
-    ("a broken file of ours", '                if path.name.startswith("klepsydra") or WIRED.search(path.read_text(errors="replace")):', "                if False:", P),
+    ("another tool's broken file", "                if ours(path):", "                if True:", P),
+    ("a broken file of ours", "                if ours(path):", "                if False:", P),
     ("an engine that never started", 'f"start {engine} once, then "', '""', P),
     ("a program to install", "(?:claude plugin|mend|install)", "(?:claude plugin|mend)", P),
     ("Claude's row names phylax", '("" if engine == "claude" else ", nor phylax with its option on")', '", nor phylax with its option on"', P),

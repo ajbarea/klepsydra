@@ -253,6 +253,7 @@ everything or does not answer, and how to mend it. An all-clear is kept for the 
 made of changes (`fleet/engine_guards.py`; its refusals are in the fleet's log under the session `fleet-doctor`).
 The check reads the user's own settings, with their off switches (`enabled` in agy's file, `disableAllHooks` in
 Copilot's), not a repository's: a repository can switch Copilot's hooks off too, and the check does not see that.
+Nor does it judge whether a hook file someone edited by hand still meets each engine's own rules for such a file.
 
 agy was seen refusing live (1.6.6, December 2026). Copilot's side is built from
 [its reference](https://docs.github.com/en/copilot/reference/hooks-reference) and tested on made-up calls.

@@ -317,7 +317,7 @@ TimeoutStartSec=120
 SuccessExitStatus=1
 # What it prints is in the report; the journal would keep a Remote Control link each run.
 StandardOutput=null
-Environment=\"PATH=$service_path\" \"HOME=$HOME\" \"FLEET_HEADLESS_CONFIG=$FLEET_HEADLESS_CONFIG\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
+Environment=\"PATH=$service_path\" \"HOME=$HOME\" \"FLEET_HEADLESS_CONFIG=$FLEET_HEADLESS_CONFIG\"${GEMINI_CONFIG_DIR:+ \"GEMINI_CONFIG_DIR=$GEMINI_CONFIG_DIR\"}${COPILOT_HOME:+ \"COPILOT_HOME=$COPILOT_HOME\"}${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
 ExecStart=/usr/bin/bash $FLEET_STATE/doctor.sh --json \"$KLEPSYDRA_DIR/fleet-health.json\""
 unit fleet-doctor.timer "[Unit]
 Description=klepsydra fleet: fleet doctor every 5 min

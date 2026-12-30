@@ -10,7 +10,8 @@ KIND is one word for the trouble, "unread" when the check could not look (fleet/
 - ok: the stand-in was refused by every guard this machine has, and the harmless call was not; or there is none.
 - FAIL: no guard is wired, the stand-in passed (this engine is unguarded), every call is refused, no answer came, or a
   file the guards need cannot be read.
-- warn: the engine's hooks could not be asked.
+- warn: the engine's hooks could not be asked, or they refused the stand-in and Copilot's own settings, which can
+  switch them off, do not parse.
 
 FILE keeps an answer in which every engine is ok, for the day, until a file the hooks are made of changes.
 
@@ -55,8 +56,9 @@ class Late(Exception):
 
 def plain(text: str) -> str:
     """JSON with comments and trailing commas as JSON; a string keeps what looks like either."""
-    text = re.sub(r'("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/', lambda m: m[1] or " ", text, flags=re.DOTALL)
-    return re.sub(r'("(?:\\.|[^"\\])*")|,(?=\s*[}\]])', lambda m: m[1] or "", text)
+    # A string that never ends runs to the end of the text, so that it is read once.
+    text = re.sub(r'("(?:\\.|[^"\\])*(?:"|\\?\Z))|//[^\n]*|/\*.*?\*/', lambda m: m[1] or " ", text, flags=re.DOTALL)
+    return re.sub(r'("(?:\\.|[^"\\])*(?:"|\\?\Z))|,(?=\s*[}\]])', lambda m: m[1] or "", text)
 
 
 def load(path: Path, then: str = "", comments: bool = False) -> dict:
@@ -68,9 +70,17 @@ def load(path: Path, then: str = "", comments: bool = False) -> dict:
             raise TypeError("no object")
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError, TypeError) as exc:
+    except (OSError, ValueError, TypeError, RecursionError) as exc:
         raise Unread(f"{path} cannot be read ({type(exc).__name__})", f"mend {path}{then}") from exc
     return data
+
+
+def ours(path: Path) -> bool:
+    """Whether PATH, a file that does not parse, is or may be the fleet's own hook file."""
+    try:
+        return path.name.startswith("klepsydra") or WIRED.search(path.read_text(errors="replace")) is not None
+    except OSError:
+        return False
 
 
 def guards(groups: object, tool: str, key: str = "command") -> Iterator[dict]:
@@ -78,7 +88,8 @@ def guards(groups: object, tool: str, key: str = "command") -> Iterator[dict]:
     for group in groups if isinstance(groups, list) else []:
         hooks = group.get("hooks", [group]) if isinstance(group, dict) else []
         for hook in hooks if isinstance(hooks, list) else []:
-            words = [hook.get(key), *(hook.get("args") or [])] if isinstance(hook, dict) else [None]
+            words = [hook.get(key)] if isinstance(hook, dict) else [None]
+            words += hook["args"] if words[0] and isinstance(hook.get("args"), list) else []
             if isinstance(words[0], str) and WIRED.search(" ".join(map(str, words))) and takes(group.get("matcher"), tool):
                 yield hook
 
@@ -119,7 +130,7 @@ class Machine:
             try:
                 files.append(load(path, AGAIN))
             except Unread:  # Copilot leaves such a file out and loads the others
-                if path.name.startswith("klepsydra") or WIRED.search(path.read_text(errors="replace")):
+                if ours(path):
                     raise
         parts = [f.get("hooks") for f in files if f.get("disableAllHooks") is not True]
         groups = [part.get("preToolUse") for part in parts if isinstance(part, dict)]
