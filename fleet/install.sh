@@ -4,7 +4,8 @@
 # installs from a git worktree). Each script is
 # linked into the state folder (so a pull updates the fleet), the `fleet`
 # command into ~/.local/bin, the hooks, status line, launcher and cast copied
-# into ~/.claude (FLEET_HOOK_DIR), and the fleet's services into
+# into ~/.claude (FLEET_HOOK_DIR), the headless folder given ~/.claude's rules
+# (accounts-sync.sh --headless), and the fleet's services into
 # ~/.config/systemd/user as enabled user units, which come back after a
 # restart. A copy a link replaces is kept in archive/fleet-scripts-<date>/.
 # When the resume service is running, ends with `fleet cutover`, so the
@@ -110,6 +111,14 @@ if [[ -d ${cop_hooks%/*} ]]; then
       failed=1
     fi
   fi
+fi
+
+# The headless folder keeps ~/.claude's rules (#1255). One it cannot mend holds up nothing here:
+# fleet doctor names it until it is mended.
+if (( dry )); then
+  bash "$here/accounts-sync.sh" --headless --check | sed -n 's/^differs: /would mend: /p'
+elif ! bash "$here/accounts-sync.sh" --headless; then
+  ilog WARN "the headless config folder is not in step with ~/.claude" event=fleet.install.headless_not_synced folder="$FLEET_HEADLESS_CONFIG"
 fi
 
 # A running fleet server read its conf when it started, so it never sees a new

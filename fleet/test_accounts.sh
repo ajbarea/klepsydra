@@ -459,7 +459,7 @@ check "numbers stay numbers" "$(jq -c '[.[0].five_hour_room, .[2].windows.seven_
 check "an unknown source is a record with its reason" "$(echo 404 >"$REC/gh-mode"; acc --json | jq -r '.[] | select(.source == "copilot") | .unknown')" \
   "GitHub's ai_credit usage API answered: gh: Not Found (HTTP 404)"
 rm -f "$REC/gh-mode"
-usage="usage: fleet accounts [--json] | fleet accounts sync [--check] [DIR...]"
+usage="usage: fleet accounts [--json] | fleet accounts sync [--check] [--headless] [DIR...]"
 check "an unknown flag is refused, named, with the usage" "$(acc --bogus; echo "rc $?")" "error: unknown option: --bogus
 error: $usage
 rc 2"

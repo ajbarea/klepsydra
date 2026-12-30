@@ -585,6 +585,91 @@ check "a keyed interactive folder fails" "$(FLEET_ACCOUNTS="$work/sub $work/api"
 
 check "a keyed worker settings file fails" "$(FLEET_SETTINGS="$work/keyed.json" doc | cut -c1-15)" "FAIL auth mode:"
 
+echo "the headless folder keeps ~/.claude's rules (#1255)"
+m=$work/main h=$work/hl
+hsync() { FLEET_DEFAULT_CONFIG="$m" FLEET_HEADLESS_CONFIG="$h" bash "$here/accounts-sync.sh" --headless "$@"; }
+# A main folder whose deny list is A B C, and a headless one with a key helper, rules of its own and an old CLAUDE.md.
+folders() {
+  rm -rf -- "${m:?}" "${h:?}"; mkdir -p "$m" "$h"
+  printf 'new rules\n' >"$m/CLAUDE.md"; printf 'old rules\n' >"$h/CLAUDE.md"
+  printf '{"permissions": {"deny": ["A", "B", "C"], "defaultMode": "x"}, "model": "m"}\n' >"$m/settings.json"
+  printf '{"zeta": 1, "apiKeyHelper": "print-SECRET", "permissions": {"deny": ["own", "B"], "allow": ["w"]}, "env": {"E": "1"}}\n' >"$h/settings.json"
+  printf 'login' >"$h/.credentials.json"; printf '{"oauthAccount": 1}' >"$h/.claude.json"
+}
+tree() { (cd "$1" && find . -printf '%p %y %l %T@\n' | sort; find . -type f -exec sha256sum {} + | sort); } # every name, link, time and content
+
+rm -rf -- "${h:?}"; mkdir -p "$m"
+check "no headless folder: nothing said, nothing made" "$(hsync 2>&1; echo $?)$(hsync --check 2>&1; echo $?) $([[ -e $h ]] && echo made)" "00 "
+folders; before=$(tree "$h")
+out=$(hsync --check 2>&1); rc=$?
+check "--check names both differences and writes nothing" "$rc $([[ $(tree "$h") == "$before" ]] && echo same) $out" \
+  "1 same differs: $h/CLAUDE.md is not a link to $m/CLAUDE.md
+differs: $h/settings.json lacks 2 of $m/settings.json's deny rules"
+out=$(hsync 2>&1); rc=$?
+kept=("$h"/CLAUDE.md.*)
+check "a sync links CLAUDE.md, and the file that stood there is kept beside it, said by name" \
+  "$rc $(readlink "$h/CLAUDE.md") ${#kept[@]} $(cat "${kept[0]}") $(grep -cxF "kept the old $h/CLAUDE.md as ${kept[0]}" <<<"$out")" "0 $m/CLAUDE.md 1 old rules 1"
+check "the missing deny rules go last; the folder's own keep their order, and every other setting stays" \
+  "$(jq -c . "$h/settings.json")" '{"zeta":1,"apiKeyHelper":"print-SECRET","permissions":{"deny":["own","B","A","C"],"allow":["w"]},"env":{"E":"1"}}'
+check "it says how many, and shows no setting" "$(grep -c "^added 2 deny rules of $m/settings.json to $h/settings.json$" <<<"$out") $(grep -c SECRET <<<"$out")" "1 0"
+check "the login, plugins, skills and the rest of the folder are left alone" \
+  "$(cat "$h/.credentials.json" "$h/.claude.json") $(find "$h" -mindepth 1 -maxdepth 1 ! -name 'CLAUDE.md*' -printf '%f\n' | sort | xargs)" 'login{"oauthAccount": 1} .claude.json .credentials.json settings.json'
+before=$(tree "$h"); out=$(hsync 2>&1); rc=$?
+check "a second sync changes nothing, and --check is clean" "$rc $([[ $(tree "$h") == "$before" ]] && echo same) $(hsync --check 2>&1; echo $?)" "0 same 0"
+
+ln -sfn "$h" "$work/other"; rm -f -- "$h/CLAUDE.md"; mkdir -p "$work/via"; ln -sfn "$m/CLAUDE.md" "$work/via/CLAUDE.md"; ln -s "$work/via/CLAUDE.md" "$h/CLAUDE.md"
+check "a link that reaches the main file through another folder is in step" "$(hsync --check; echo $?) $(hsync >/dev/null; readlink "$h/CLAUDE.md")" "0 $work/via/CLAUDE.md"
+folders; rm -f -- "$m/CLAUDE.md"; ln -s "$h/CLAUDE.md" "$m/CLAUDE.md"
+check "a main CLAUDE.md that links to the headless one is not turned into a loop" "$(hsync >/dev/null; echo $?) $(cat "$m/CLAUDE.md") $(stat -c %F "$h/CLAUDE.md")" "0 old rules regular file"
+folders; ln -sfn /elsewhere "$h/CLAUDE.md"; hsync >/dev/null; kept=("$h"/CLAUDE.md.*)
+check "a link to elsewhere is kept too" "$(readlink "$h/CLAUDE.md") $(readlink "${kept[0]}")" "$m/CLAUDE.md /elsewhere"
+folders; rm -f -- "$m/CLAUDE.md" "$m/settings.json"; before=$(tree "$h")
+check "a main folder with neither file asks for nothing" "$(hsync >/dev/null; echo $?) $([[ $(tree "$h") == "$before" ]] && echo same)" "0 same"
+folders; rm -f -- "$h/settings.json"; hsync >/dev/null
+check "a folder with no settings yet gets the rules alone, readable by its owner only" "$(jq -c . "$h/settings.json") $(stat -c %a "$h/settings.json")" '{"permissions":{"deny":["A","B","C"]}} 600'
+folders; mv "$h/settings.json" "$work/dot.json"; chmod 640 "$work/dot.json"; ln -s "$work/dot.json" "$h/settings.json"; hsync >/dev/null
+check "settings that are a link stay one, with their mode" "$(readlink "$h/settings.json") $(stat -c %a "$work/dot.json") $(jq -c .permissions.deny "$work/dot.json")" "$work/dot.json 640 [\"own\",\"B\",\"A\",\"C\"]"
+for v in '{"apiKeyHelper": "print-SECRET"' '' '[]' '{"permissions": "SECRET"}' '{"permissions": {"deny": "SECRET"}}' '{} {}'; do
+  folders; printf '%s' "$v" >"$h/settings.json"; out=$(hsync 2>&1); rc=$?
+  check "headless settings it cannot add to are left as they are, said without showing them: ${v:-an empty file}" \
+    "$rc $([[ $(cat "$h/settings.json") == "$v" ]] && echo same) $(grep -c "$h/settings.json" <<<"$out") $(grep -c SECRET <<<"$out") $(hsync --check | grep -c '^differs: .*settings.json cannot be compared')" "1 same 1 0 1"
+done
+for v in '{"permissions"' '{"permissions": {"deny": "A"}}'; do
+  folders; printf '%s' "$v" >"$m/settings.json"; before=$(cat "$h/settings.json")
+  check "main settings whose rules cannot be read fail the sync and change none: $v" "$(hsync >/dev/null 2>&1; echo $?) $([[ $(cat "$h/settings.json") == "$before" ]] && echo same) $(hsync --check >/dev/null; echo $?)" "1 same 1"
+done
+folders; chmod a-w "$h"
+check "a folder it cannot write to fails the sync, with its files as they were" "$(hsync >/dev/null 2>&1; echo $?) $(cat "$h/CLAUDE.md") $(jq -c .permissions.deny "$h/settings.json")" '1 old rules ["own","B"]'
+chmod u+w "$h"
+folders; before=$(tree "$m")
+check "the main folder as the headless one: nothing to do, nothing changed" "$(FLEET_DEFAULT_CONFIG="$m" FLEET_HEADLESS_CONFIG="$m" bash "$here/accounts-sync.sh" --headless 2>&1; echo $?) $([[ $(tree "$m") == "$before" ]] && echo same)" "0 same"
+mkdir -p "$m/in"
+check "a headless folder inside the main one is refused, and one named that is not there" "$(hsync "$m/in" >/dev/null 2>&1; echo $?) $(hsync "$work/none" >/dev/null 2>&1; echo $?) $([[ -e $work/none ]] && echo made)" "2 2 "
+folders; mkdir -p "$work/hl2"; hsync "$work/hl2" >/dev/null
+check "another headless folder is synced by name, and only it" "$(readlink "$work/hl2/CLAUDE.md") $(cat "$h/CLAUDE.md")" "$m/CLAUDE.md old rules"
+
+echo "fleet install and fleet doctor on the headless folder (#1255)"
+hinstall() { FLEET_DEFAULT_CONFIG="$m" FLEET_HEADLESS_CONFIG="$h" FLEET_HOOK_DIR="$work/hooks" FLEET_LIVE_CONF=0 GEMINI_CONFIG_DIR="$work/no/gemini" FLEET_COPILOT_HOOKS="$work/no/copilot/hooks" \
+  bash "$here/install.sh" --hooks --force "$@" 2>&1; }
+folders; before=$(tree "$h"); out=$(hinstall --dry-run)
+check "install --hooks --dry-run says what it would mend and writes nothing" "$(grep -c "^would mend: $h/" <<<"$out") $([[ $(tree "$h") == "$before" ]] && echo same)" "2 same"
+out=$(hinstall); rc=$?
+check "install --hooks brings the folder in step and says what it kept" "$rc $(readlink "$h/CLAUDE.md") $(jq -c .permissions.deny "$h/settings.json") $(grep -c "^kept the old $h/CLAUDE.md as " <<<"$out")" "0 $m/CLAUDE.md [\"own\",\"B\",\"A\",\"C\"] 1"
+folders; printf '{' >"$h/settings.json"
+check "settings it cannot mend are a warning, and the install goes on" "$(hinstall >/dev/null; echo $?) $(hinstall | grep -c 'WARN.*headless')" "0 1"
+rm -rf -- "${h:?}"
+check "install on a PC with no headless folder says nothing of one" "$(hinstall | grep -c -e "$h" -e "headless config") $([[ -e $h ]] && echo made)" "0 "
+hdoc() { FLEET_DEFAULT_CONFIG="$m" FLEET_HEADLESS_CONFIG="${1:-$h}" FLEET_SYSTEMCTL=false FLEET_CURL=false FLEET_TAILSCALE=false bash "$here/doctor.sh" 2>/dev/null | grep '^[a-zA-Z]* *headless folder'; }
+check "doctor with no headless folder has no line for it" "$(hdoc)" ""
+folders
+check "doctor names each difference and the command that mends it" "$(hdoc)" \
+  "FAIL headless folder $h: $h/CLAUDE.md is not a link to $m/CLAUDE.md; $h/settings.json lacks 2 of $m/settings.json's deny rules: fleet accounts sync --headless"
+FLEET_DEFAULT_CONFIG="$m" FLEET_HEADLESS_CONFIG="$h" bash "$here/fleet" accounts sync --headless >/dev/null 2>&1
+check "and that command mends it" "$(hdoc)" "ok   headless folder $h: the same CLAUDE.md and deny rules as $m"
+check "a folder the sync will not run on is said to be that, not a difference of nothing" "$(mkdir -p "$m/in"; hdoc "$m/in")" \
+  "FAIL headless folder $m/in: it cannot be compared, and the sync says why: fleet accounts sync --headless"
+rm -rf -- "${h:?}" "${m:?}" "$work/hl2" "$work/other" "$work/via" "$work/hooks" "$work/dot.json"
+
 echo "doctor: the heavy lock's holder (#260, 11-13)"
 lock=$work/heavy.lock
 # The stand-in holders run until they are ended, or this suite is (--pid, cleanup): one that slept

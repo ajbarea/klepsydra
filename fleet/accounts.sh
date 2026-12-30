@@ -18,7 +18,7 @@ here=$(dirname "$(readlink -f "$0")")
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
 json=0
-usage="usage: fleet accounts [--json] | fleet accounts sync [--check] [DIR...]"
+usage="usage: fleet accounts [--json] | fleet accounts sync [--check] [--headless] [DIR...]"
 for a in "$@"; do
   case $a in -h | --help) echo "$usage"; exit 0 ;; esac
 done

@@ -75,9 +75,18 @@ goes in the same block.
    }
    ```
 
-   Put your `CLAUDE.md` there too. A helper renews the token during a long
-   job, which a fixed `ANTHROPIC_AUTH_TOKEN` would not.
-3. `fleet doctor` then reports `auth mode: subscription + headless credit`.
+   A helper renews the token during a long job, which a fixed
+   `ANTHROPIC_AUTH_TOKEN` would not.
+3. Run `fleet accounts sync --headless`. The folder then has the rules of
+   `~/.claude`: its `CLAUDE.md` is a link to the main one, and the main
+   `permissions.deny` rules it lacks go at the end of its own list. A
+   `CLAUDE.md` that stood there is kept beside the link, under a name the
+   command prints. Nothing else in the folder changes.
+4. `fleet doctor` then reports `auth mode: subscription + headless credit`.
+
+Step 3 needs no repeat: each `fleet install` runs it, and `fleet doctor` fails
+while the folder is out of step, with that command. A second headless folder is
+not known to the fleet: name it, `fleet accounts sync --headless DIR`.
 
 `FLEET_HEADLESS_CONFIG` and `FLEET_HEADLESS_PROFILE` change the folder and the
 profile.

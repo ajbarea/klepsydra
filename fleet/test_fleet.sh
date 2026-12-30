@@ -2050,6 +2050,8 @@ case $* in
   # DOC_FAILED (#963): the user units that failed, one a line; "none answers" when systemctl cannot say.
   *--state=failed*) [[ ${DOC_FAILED:-} != "none answers" ]] || exit 1
     [[ -z ${DOC_FAILED:-} ]] || awk '{ print $1 " loaded failed failed x" }' <<<"$DOC_FAILED"; exit 0 ;;
+  # DOC_UNIT (#963): where the file of the failed unit it names is, and every name it has.
+  *FragmentPath*) [[ ${DOC_UNIT:-} != *"${*: -1}"* ]] || printf '%b' "$DOC_UNIT"; exit 0 ;;
   # DOC_SHOW (#963): what backup.service, which had failed, does now; any other unit succeeded.
   *TriggeredBy*) [[ $* == *" backup.service" ]] || DOC_SHOW=""
     printf '%b' "${DOC_SHOW:-ActiveState=inactive\nLoadState=loaded\nTriggeredBy=x.timer\nExecMainStartTimestampMonotonic=5\n}"; exit 0 ;;
@@ -3076,6 +3078,18 @@ for said in "token ghp_abc" "fatal: https://aj:hunter2@example.org/x" "db passwo
     "warn failed units: backup.service (for 0 s: its last line may hold a secret, so it is not shown)"
 done
 check "#963: many are all named" "$(DOC_FAILED=$'a.service\nb.service\nc.service\nd.service\ne.service\nf.service\ng.service' DOC_SAID=x fu | grep -o 'also .*')" "also f.service, g.service"
+# One the system ships and D-Bus starts again when a program asks for it is no work left undone; what nothing starts is.
+mkdir -p "$work/dbus"
+printf '[D-BUS Service]\nName=org.x.Portal\nExec=/usr/libexec/portal\nSystemdService=portal.service\n' >"$work/dbus/org.x.Portal.service"
+fud() { DOC_FAILED=$1 DOC_UNIT="FragmentPath=$2\nNames=${3:-$1}\n" DOC_SAID=x FLEET_DBUS_SERVICES="$work/none $work/dbus" fu; } # UNIT FILE [NAMES]
+check "#963: a system unit D-Bus starts on demand is no failure, and the line says it was seen" "$(fud portal.service /usr/lib/systemd/user/portal.service)" \
+  "ok   failed units: no user unit has failed, but for what D-Bus starts again when it is asked for: portal.service"
+check "#963: also under the other name D-Bus knows it by" "$(fud gtk.service /usr/lib/systemd/user/gtk.service "gtk.service portal.service" | cut -d: -f1)" "ok   failed units"
+check "#963: a unit of that name from the user's own folder still counts" "$(fud portal.service "$HOME/.config/systemd/user/portal.service")" "warn failed units: portal.service (for 0 s: \"x\")"
+check "#963: so does a system unit that nothing starts again" "$(fud porta.service /usr/lib/systemd/user/porta.service)" "warn failed units: porta.service (for 0 s: \"x\")"
+check "#963: and one whose file systemctl does not tell" "$(fud portal.service "")" "warn failed units: portal.service (for 0 s: \"x\")"
+check "#963: beside a unit of the fleet's, that one alone is told" \
+  "$(DOC_FAILED=$'fleet-tidy.service\nportal.service' DOC_UNIT='FragmentPath=/usr/lib/systemd/user/portal.service\nNames=portal.service\n' DOC_SAID=x FLEET_DBUS_SERVICES="$work/dbus" fu)" "warn failed units: fleet-tidy.service (for 0 s: \"x\")"
 check "#963: a systemctl that does not answer is unknown, never ok" "$(DOC_FAILED="none answers" fu)" "warn failed units: unknown: systemctl --user did not answer"
 
 # The timer's run tells the orchestrator of each new problem once (#1247); doctor_tell.py's own tests hold the
@@ -10322,6 +10336,7 @@ FLAG_CASES=(
   "accounts-json|$here/fleet accounts --json"
   "accounts-sync|$here/fleet accounts sync"
   "accounts-sync-dir|$here/fleet accounts sync $scratch/flagcase-dir"
+  "accounts-sync-headless|$here/fleet accounts sync --headless"
   "delegate-opt|$here/fleet delegate --kind research"
   "headless-pos|$here/fleet headless flagjob -"
   "prs|$here/fleet prs"

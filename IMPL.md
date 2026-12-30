@@ -1,5 +1,17 @@
 # IMPL: klepsydra main
 
+## Branch headless-rules (part of #1255, its first item): headless jobs on today's rules
+- **Slice**: `fleet accounts sync --headless` (`fleet/accounts-sync.sh`) links the headless folder's `CLAUDE.md` to the main one and adds the main `permissions.deny` rules it lacks. `fleet/install.sh` runs it, also with `--hooks`; `fleet/doctor.sh` has a line `headless folder DIR` that names each difference and that command.
+- **Decided**: the whole deny list goes, not only what looks like a credential rule: no pattern tells them apart, and a rule too many only refuses. Missing rules go last, in the main list's order; the folder's own are never removed or moved.
+  An old `CLAUDE.md` is kept in the same folder as `CLAUDE.md.<time>.<pid>`, and said. A link that ends at the main file by another road is in step.
+  Settings that cannot be read are left alone and said, with no value shown. An install goes on after a folder it cannot mend (a warning); the doctor fails.
+  The failed units check (#963) leaves out a unit whose file is the system's and that a D-Bus service file starts on demand (`unit_on_demand`); `Type=dbus` alone does not say so.
+  The code knows one headless folder, `FLEET_HEADLESS_CONFIG`. A second is synced by name only.
+- **Not in it**: the guards and skills rows of #1255.
+- **Verify**: `make test-headless`; `make test-fleet FLEET_SHARD=doctor`, `accounts` and `misc`; `make test-accounts`. Throwaway folders only, never the real `~/.claude-api`.
+- **Reviewed**: not yet.
+- **Next**: the PR, review rounds; then a comment on #1255 that a second headless folder is synced by name only.
+
 ## Branch fix/split-stays-1249 (#1249): Split stays on until the user turns it off
 - **Slice**: `src-tauri/fleet/src/splitkeep.rs` holds the rules, free of Tauri and Windows: `Keeper` (off, on, trying, waiting), `Act` (the only things that save `wall_split`), `Host` (the windows, prefs.json, the page). `split.rs` `Desktop` is the real host; its watchers tell `Event::Left { by_user }`, `Snapped` and `Back`. The page follows `split_subscribe` alone (`split.js`).
 - **Decided**: a click that cannot split keeps the choice and tries on, as a failure never writes it; so a click while it tries is off, and one while it waits tries again.
