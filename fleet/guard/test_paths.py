@@ -52,7 +52,7 @@ def make_home():
     """A scratch home with the layout the guard protects, a free folder and
     a stand-in gh (the #776 rows use it; it writes nothing)."""
     top = Path(tempfile.mkdtemp(prefix="guard-paths-"))
-    h = top.joinpath(*["up"] * 20, "home")  # generated commands climb out of it and write there (7 folders up, seen over four seeds)
+    h = top.joinpath(*["up"] * 20, "home")  # generated commands climb out of it and write there: 7 folders up with the usual seed, 19 at most with seeds 1 to 60
     h.mkdir(parents=True)
     for d in (f"{CO}/fleet", f"{CO}/hooks", f"{WT}/fleet", "free", STATE, "bin"):
         (h / d).mkdir(parents=True, exist_ok=True)

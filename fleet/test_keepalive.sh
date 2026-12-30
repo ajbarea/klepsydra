@@ -1089,7 +1089,12 @@ none"
 echo "what a pass leaves behind"
 fresh; SEND_LINGER=20 ka $T0 >/dev/null; ka $((T0 + 1200)) >/dev/null
 check "a child the pass left running (a reader past its timeout) holds no lock: the next pass runs" "$(state last_run)" "$((T0 + 1200))"
-while read -r pid; do kill "$pid"; done <"$work/lingers"
+# Each is ended by its number only while that is still the child, which also shows it ran until here.
+ended=""
+while read -r pid; do
+  [[ $(tr '\0' ' ' <"/proc/$pid/cmdline") == "sleep 20 " ]] && kill "$pid" && ended+=y || ended+=n
+done <"$work/lingers"
+check "and the child was running all that time" "${ended//y/}${ended:0:1}" "y"
 
 echo "one pass at a time"
 fresh; exec 7>"$FLEET_STATE/.keepalive.lock"; flock -n 7
