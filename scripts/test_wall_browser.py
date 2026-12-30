@@ -51,10 +51,16 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import browser_suite  # noqa: E402  (before Playwright starts: it sets its environment)
 from browser_suite import luminance, png_rgb, ringed  # noqa: E402
 
-from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright  # noqa: E402
+from playwright.sync_api import (  # noqa: E402
+    ElementHandle, Keyboard, Locator, Mouse, Page, TimeoutError as PlaywrightTimeout, Touchscreen, sync_playwright)
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SETTLE_MS = 350  # past the wall's resize settle and a frame
+# The times that a test judges itself (browser_suite.WAIT_MS holds for every other wait), each with room for a slow runner.
+JUDGED_HINT_MS = 10_000  # clock.js HINT_MS is 2.2 s: the zoom hint goes by itself, and soon
+JUDGED_LABEL_MS = 10_000  # markdown.js COPIED_MS is 2 s: a Copy button reads Copy again then
+JUDGED_SAVE_MS = 10_000  # wall.js PALETTE_SAVE_MS is 0.4 s: a palette is saved soon after the last change
+JUDGED_END_MS = 10_000  # end.js UNDO_MS is 5 s: a session is ended then, not long after
 FIT = [  # (width, height, cards, columns)
     (1920, 1000, 16, 4),
     (945, 1000, 7, 2),  # the orchestrator's row, then three of two (#951)
@@ -130,6 +136,30 @@ def watch(page):
     page.seen = seen
 
 
+def time_from(page, event, state):
+    """From now on, time by the page's own clock how long after its last `event` it is until `state` (an expression) comes,
+    counted from where it did not hold. The test's own steps may be late; the page's clock tells what the app did."""
+    page.evaluate(f"""([event]) => {{
+      const t = window.__timed = {{ took: null }};
+      let tick = 0;
+      addEventListener(event, () => {{
+        const from = performance.now();
+        let away = false;
+        clearInterval(tick);
+        t.took = null;
+        tick = setInterval(() => {{
+          if (!({state})) away = true;
+          else if (away) {{ t.took = Math.round(performance.now() - from); clearInterval(tick); }}
+        }}, 10);
+      }}, true);
+    }}""", [event])
+
+
+def timed(page):
+    """What time_from() measured, in ms, once the state has come. Judge both ends of it: the least and a JUDGED_... most."""
+    return page.wait_for_function("window.__timed.took").json_value()
+
+
 def painted(page, expression):
     """Wait for `expression`; on a timeout, print what the page still waited on, then fail as before."""
     try:
@@ -139,6 +169,7 @@ def painted(page, expression):
         if seen and any("ERR_NETWORK_CHANGED" in m for m in seen["said"]):  # the PC's network, not the page: Chromium drops what it was loading
             print(f"  the network changed under an open, loaded again: {seen['said'][:8]}", file=sys.stderr)
             seen["said"].clear()
+            browser_suite.forget_misses()
             page.reload()
             return page.wait_for_function(expression)
         if seen:
@@ -348,7 +379,7 @@ def picks_alike(wall, width):
         for h in (first, height):
             resized(page, width, h)
             if h == 300:  # it did shrink first, or growing proves nothing
-                page.wait_for_function("document.getElementById('wall').dataset.density === 'compact'", timeout=5000)
+                page.wait_for_function("document.getElementById('wall').dataset.density === 'compact'")
         return page.evaluate(look)
 
     holds = {"full cards": lambda worn: worn.startswith("comfortable")}
@@ -622,7 +653,7 @@ def cards_beside_a_drawer(wall):
             clear = at["room"][1] >= width - edge
             press_ledger(page)
             try:  # in its own time on a busy machine; the check says if it never does
-                page.wait_for_function(f"(start) => {WEARS} === start", arg=start, timeout=5000)
+                page.wait_for_function(f"(start) => {WEARS} === start", arg=start)
             except PlaywrightTimeout:
                 pass
             back = page.evaluate(WEARS)
@@ -817,7 +848,7 @@ def fold_spares_the_busy(wall):
     refill(page, with_done(24))
     counted = "[[...document.querySelectorAll('#wall > .card.tone-done')].filter((c) => !c.checkVisibility()).length, parseInt(document.querySelector('#done-strip .fold-count').textContent)]"
     kept = [card.is_visible(), *page.evaluate(counted)]
-    page.wait_for_function("(key) => !document.querySelector(`#wall > .card[data-key='${key}']`).checkVisibility()", arg=key, timeout=10000)
+    page.wait_for_function("(key) => !document.querySelector(`#wall > .card[data-key='${key}']`).checkVisibility()", arg=key)
     page.wait_for_timeout(50)
     gone = page.evaluate(counted)
     want = {"with its note": {"card shown": True, "cards folded": 5, "line counts": 5}, "note run out": {"cards folded": 6, "line counts": 6}}
@@ -870,10 +901,18 @@ def fit_keeps_focus_and_stop(wall):
     page.close()
 
 
+def with_scrollbars(wall):
+    """A second browser, which shows the scrollbars that a headless one hides; its pages wait as the first one's do."""
+    seen = wall.browser.browser_type.launch(executable_path=os.environ.get("KLEPSYDRA_CHROME") or None, ignore_default_args=["--hide-scrollbars"])
+    plain = seen.new_page
+    seen.new_page = lambda *args, **kwargs: browser_suite.patient(plain(*args, **kwargs))
+    return seen
+
+
 def fit_with_scrollbars(wall):
     """With the scrollbars Windows shows, which a headless browser hides: a wall that fits lets go of the bar an
     earlier, shorter window left, and the narrow page fits over its tabs."""
-    seen = wall.browser.browser_type.launch(executable_path=os.environ.get("KLEPSYDRA_CHROME") or None, ignore_default_args=["--hide-scrollbars"])
+    seen = with_scrollbars(wall)
     beside = Wall(seen, wall.port)
     try:
         page = app_wall(beside, 880, 400, crowd(16), "B")
@@ -1594,17 +1633,21 @@ def drawer_states(wall):
     page.close()
 
 
+def reads_again(wall, page, seen):
+    """Wait until the page has asked for the ledger more than `seen` times; whether it did."""
+    waited = 0
+    while wall.ledger_requests <= seen and waited < browser_suite.WAIT_MS:
+        page.wait_for_timeout(250)
+        waited += 250
+    return wall.ledger_requests > seen
+
+
 def drawer_follows_snapshots(wall):
     """Each snapshot reads the ledger again while the drawer is open, and not once it is shut."""
     page = wall.open(960, 1600, 8)  # tall enough that no card folds or hides its ledger line
     open_drawer(page)
     seen = wall.ledger_requests
-    deadline = 20000
-    waited = 0
-    while wall.ledger_requests <= seen and waited < deadline:
-        page.wait_for_timeout(250)
-        waited += 250
-    again = wall.ledger_requests > seen
+    again = reads_again(wall, page, seen)
     page.keyboard.press("Escape")
     page.wait_for_function(DRAWER_SHUT)
 
@@ -1613,10 +1656,7 @@ def drawer_follows_snapshots(wall):
     page.wait_for_selector("#ledger-show-all")
     page.focus("#ledger-show-all")
     seen = wall.ledger_requests
-    waited = 0
-    while wall.ledger_requests <= seen and waited < deadline:
-        page.wait_for_timeout(250)
-        waited += 250
+    reads_again(wall, page, seen)
     page.wait_for_timeout(300)
     kept = page.evaluate("document.activeElement?.id")
     wall.check(wall.ledger_requests > seen and kept == "ledger-show-all", "a snapshot keeps focus inside the open drawer", [seen, wall.ledger_requests, kept])
@@ -1635,7 +1675,6 @@ OPENER = ".card .look:visible"
 def comfortable(wall, width, cards):
     """A Comfortable wall too low for its cards, which scrolls: each card as tall as its content (#968)."""
     page = wall.open(width, 500, cards)
-    page.set_default_timeout(5000)
     pick(page, "comfortable")
     page.wait_for_timeout(SETTLE_MS)
     return page
@@ -1980,6 +2019,17 @@ VIEW = """() => {
     moving: v.getAnimations().length, focus: document.activeElement.className || document.activeElement.id }; }"""
 
 
+# What an app's answer on its way waits for, until the test lets it go: what the test does meanwhile comes before the answer
+# on any machine. With an answer due after a fixed time, a slow one acts too late (#1253).
+HOLD = "new Promise((r) => { window.__letGo = r; })"
+LET_GO = "() => window.__letGo()"
+
+
+def on_hold(command, answer="(a) => ({ tick: a.mode, says: '' })"):
+    """JS: from here on the app's `command` answers as `answer` says, but not before LET_GO."""
+    return f"(() => {{ const go = {HOLD}; window.__answers.{command} = (a) => go.then(() => ({answer})(a)); }})();"
+
+
 # A transcript of 90 turns behind `session_chat`, in pieces of 20 entries as chat.rs gives them; an offset is an index in `t`.
 CHAT = """([message, prompt]) => {
   const t = window.__talk = [];
@@ -1988,7 +2038,7 @@ CHAT = """([message, prompt]) => {
   window.__reads = [];
   window.__answers = { ...window.__answers, session_chat: async ({ id, before, after }) => {
     window.__reads.push([before ?? null, after ?? null]);
-    if (window.__late) await new Promise((r) => setTimeout(r, window.__late));
+    if (window.__late) await (window.__late.then ? window.__late : new Promise((r) => setTimeout(r, window.__late))); // HOLD, or so many ms
     if (window.__noFile) return null;
     if (window.__broken) throw new Error('not read');
     if (after !== null && after !== undefined) return { said: t.slice(after), older: null, newer: t.length, more: false, anew: false };
@@ -2276,15 +2326,17 @@ def chat_keeps_its_place(wall):
     settled(page)
 
     # One read at a time: a message that comes while an older piece is read is asked for after it.
-    page.evaluate("() => { window.__late = 300; document.querySelector('.view-text').scrollTop = 0; }")
-    settled(page)
-    count = page.evaluate("window.__reads.length")
+    count = page.evaluate("() => { const n = window.__reads.length; window.__late = " + HOLD + "; document.querySelector('.view-text').scrollTop = 0; return n + 1; }")
+    page.wait_for_function("(n) => window.__reads.length === n", arg=count)
     card["reply"] = {"text": "Fourth answer.", "at": card["reply"]["at"] + 9}
     page.evaluate("() => { window.__talk.push({ kind: 'agent', text: 'Fourth answer.', at: null }); }")
     sends(page, snap)
+    settled(page)
+    during = page.evaluate("window.__reads.length")
+    page.evaluate(LET_GO)
     page.wait_for_function("(n) => window.__reads.slice(n).some((r) => r[1] !== null)", arg=count)
     page.close()
-    wall.check(True, "a message that comes during an older read is asked for after it", count)
+    wall.check(during == count, "a message that comes during an older read is asked for after it", [count, during])
 
     # While a tool runs the file is ahead of the card. The view goes with the card: each message is there once, in its place.
     page, snap, card = made()
@@ -2516,7 +2568,7 @@ def chat_keeps_its_place(wall):
             sends(page, snap)
             page.wait_for_timeout(100)
         page.locator("#portrait .view-back").click()
-        page.wait_for_function("document.querySelector('.view-newest').textContent.includes('(2 new)')", timeout=5000)
+        page.wait_for_function("document.querySelector('.view-newest').textContent.includes('(2 new)')")
         settled(page)
         got = page.evaluate(where, "Paragraph 0")
         if abs(got - was) > 1:
@@ -2530,7 +2582,7 @@ def chat_keeps_its_place(wall):
     for case in ("shown anew", "a question came and went", "an error", "first piece while hidden", "a little above"):
         page, snap, card = made()
         if case == "first piece while hidden":
-            page.evaluate("() => { window.__late = 1200; }")
+            page.evaluate("() => { window.__late = " + HOLD + "; }")
         opens(page, card)
         first = "The current an"
         if case != "first piece while hidden":
@@ -2560,6 +2612,7 @@ def chat_keeps_its_place(wall):
         sends(page, snap)
         page.wait_for_timeout(100)
         if case == "first piece while hidden":
+            page.evaluate(LET_GO)
             page.wait_for_function("document.querySelector('.view-chat').children.length > 5")
         if case != "a little above":
             page.locator("#portrait .view-back").click()
@@ -2593,14 +2646,14 @@ def chat_keeps_its_place(wall):
     settled(page)
     wall.check(hidden == 1 and page.evaluate(CHAT_AT)["all"][-1] == "Step 2.", "a first read that failed is asked for again only once the words are back", hidden)
     page.evaluate("() => { document.querySelector('.view-text').scrollTop = 0; }")
-    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 12", timeout=5000)  # and the older ones come as ever
+    page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 12")  # and the older ones come as ever
     page.close()
 
     # Shut and opened again while an older piece is on its way: it belongs to the opening that asked for it.
     page, snap, card = made()
     opens(page, card)
     page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
-    page.evaluate("() => { window.__late = 1500; document.querySelector('.view-text').scrollTop = 0; }")
+    page.evaluate("() => { window.__late = " + HOLD + "; document.querySelector('.view-text').scrollTop = 0; }")
     page.wait_for_function("window.__reads.length > 1")
     page.keyboard.press("Escape")
     page.wait_for_function("document.querySelector('.view-chat').children.length === 0")
@@ -2609,7 +2662,8 @@ def chat_keeps_its_place(wall):
     page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
     page.evaluate("() => { document.querySelector('.view-text').scrollTop = 0; }")
     page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 12")  # the same piece, read by this opening
-    page.wait_for_timeout(1500)
+    page.evaluate(LET_GO)
+    settled(page)
     said = [w for w in page.evaluate(CHAT_AT)["all"] if not w.startswith("ran ")]
     wall.check(len(said) > 12 and len(said) == len(set(said)), "a read left over from the last opening adds nothing", [len(said), len(set(said))])
 
@@ -2885,7 +2939,7 @@ def session_view(wall):
         bad = []
         for key in ids:
             page.evaluate("(k) => [...document.querySelectorAll('#wall > .card')].find((c) => c.dataset.key === k).querySelector('.task').click()", key)
-            page.wait_for_function("document.querySelector('.view-message').textContent.includes('the last item') || !document.getElementById('portrait').open", timeout=5000)
+            page.wait_for_function("document.querySelector('.view-message').textContent.includes('the last item') || !document.getElementById('portrait').open")
             got = page.evaluate(VIEW)
             card = page.evaluate("(k) => { const c = [...document.querySelectorAll('#wall > .card')].find((c) => c.dataset.key === k); return { name: c.querySelector('.name').textContent, task: c.querySelector('.task').textContent, asking: c.classList.contains('asking') }; }", key)
             placed = got["art"] is None or height < 520 or (got["art"]["above"] if width <= 760 else got["art"]["left"])
@@ -3312,7 +3366,7 @@ def session_split(wall):
 
     # A finger that takes the handle while a palm rests on the page is not the browser's primary one: it drags as any other, and lets go.
     context = wall.browser.new_context(viewport={"width": 1920, "height": 1050}, has_touch=True)
-    page = context.new_page()
+    page = browser_suite.patient(context.new_page())
     watch(page)
     page.add_init_script("window.__layout = 'E';")
     page.add_init_script(TAURI_STUB % json.dumps(crowd(3)))
@@ -3563,13 +3617,14 @@ def waves_move_again_once_shown(wall):
     page = open_app(wall, 1920, 1000)
     snap = page.snapshot
     now = time.time()
-    line = {"session_id": snap["sessions"][0]["session_id"], "envelope": [0.5] * 200, "started_at": now, "ends_at": now + 8}
+    lasts = browser_suite.WAIT_MS // 1000 + 10  # longer than the wait below, a sample each 50 ms
+    line = {"session_id": snap["sessions"][0]["session_id"], "envelope": [0.5] * (lasts * 20), "started_at": now, "ends_at": now + lasts}
     page.evaluate("Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange'))")
     page.evaluate("(s) => window.__channel.onmessage(s)", {**snap, "speaking": line})
     page.wait_for_timeout(300)
     hidden = page.evaluate(waves)
     page.evaluate("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))")
-    page.wait_for_function(f"{waves} === 'wave'", timeout=3000)
+    page.wait_for_function(f"{waves} === 'wave'")
     shown = page.evaluate(waves)
     wall.check([hidden, shown] == ["still", "wave"], "a reply begun while the wall rests moves again once it shows", [hidden, shown])
     page.close()
@@ -4603,7 +4658,7 @@ def hero_loop_by_size(wall):
         pick(page, "auto")
         page.wait_for_timeout(SETTLE_MS)
         try:  # the observer starts it in its own time; the check says if it never does
-            page.wait_for_function("!document.querySelector('.card.has-loop video.loop').paused", timeout=3000)
+            page.wait_for_function("!document.querySelector('.card.has-loop video.loop').paused")
         except PlaywrightTimeout:
             pass
         got = page.evaluate("""() => { const v = document.querySelector('.card.has-loop video.loop');
@@ -4626,7 +4681,7 @@ def hero_arrives_scaled(wall):
     others = page.snapshot["sessions"][:3]
     send(page, {"sessions": [heph] + others, "speaking": None})
     try:  # the observer starts it in its own time; the check says if it never does
-        page.wait_for_function("!document.querySelector('.card.has-loop video.loop').paused", timeout=3000)
+        page.wait_for_function("!document.querySelector('.card.has-loop video.loop').paused")
     except PlaywrightTimeout:
         pass
     got = page.evaluate("""() => { const v = document.querySelector('.card.has-loop video.loop');
@@ -5012,7 +5067,7 @@ def idle_loop(wall):
     page.set_viewport_size({"width": 1920, "height": 180})  # two rows of cards: the first scrolls out
     page.evaluate("[...document.querySelectorAll('.card')].at(-1).scrollIntoView({ block: 'end' })")
     try:  # the observer hears of it in its own time; the check below says if it never does
-        page.wait_for_function("document.querySelector('.card.has-loop video.loop').paused", timeout=3000)
+        page.wait_for_function("document.querySelector('.card.has-loop video.loop').paused")
     except PlaywrightTimeout:
         pass
     off = page.evaluate(LOOPS)[0]
@@ -5030,7 +5085,7 @@ def idle_loop(wall):
     page = comfortable(wall, 1920, 8)
     try:  # the observer hears of it in its own time; the check below says if it never does
         # Dressed again at each look: the demo's next beat paints the card as it was.
-        page.wait_for_function("(() => { const c = document.querySelector('.card.has-loop'); c.classList.remove('orchestrator'); c.classList.add('slim', 'tone-done'); return c.querySelector('video.loop').paused; })()", timeout=3000)
+        page.wait_for_function("(() => { const c = document.querySelector('.card.has-loop'); c.classList.remove('orchestrator'); c.classList.add('slim', 'tone-done'); return c.querySelector('video.loop').paused; })()")
     except PlaywrightTimeout:
         pass
     slim = page.evaluate(LOOPS)[0]
@@ -5800,7 +5855,7 @@ def one_bar(wall):
 def beside_a_scrollbar(wall):
     """#1051 with the scrollbars Windows shows, which a headless browser hides: the app hears where the
     buttons are beside one, and nothing that is pointed at, tabbed to or stuck lies behind the bar."""
-    seen = wall.browser.browser_type.launch(executable_path=os.environ.get("KLEPSYDRA_CHROME") or None, ignore_default_args=["--hide-scrollbars"])
+    seen = with_scrollbars(wall)
     beside = Wall(seen, wall.port)
     plain = seen.new_page
 
@@ -6026,14 +6081,16 @@ def separate_notes(wall):
     """Start and the clear link each answer in their own note."""
     page = open_app(wall, keep=lambda s: s["status"] == "ended")
     page.evaluate(
-        """() => { const inv = window.__TAURI__.core.invoke; window.__TAURI__.core.invoke = (c, a) => {
-          if (c === 'recover_fleet') return new Promise((r, j) => setTimeout(() => j('no distro'), 300));
+        "() => { const go = " + HOLD + """, inv = window.__TAURI__.core.invoke; window.__TAURI__.core.invoke = (c, a) => {
+          if (c === 'recover_fleet') return go.then(() => Promise.reject('no distro'));
           if (c === 'clear_session') return Promise.reject('running again');
           return inv(c, a); }; }"""
     )
     page.locator("#start-session").click()
     page.locator("#clear-ended").click()
-    page.wait_for_timeout(500)
+    page.wait_for_function("document.getElementById('clear-note').textContent !== ''")
+    page.evaluate(LET_GO)
+    page.wait_for_function("/^(?!Igniting)./.test(document.querySelector('#room-toast .rt-text')?.textContent ?? '')")
     got = page.evaluate("[document.querySelector('#room-toast .rt-text')?.textContent ?? '', document.getElementById('clear-note').textContent]")
     wall.check(got == ["no distro", "1 of 1 not cleared: running again"], "Start's note and the clear link's note stay apart", got)
     page.close()
@@ -6768,21 +6825,19 @@ def deliberate_end_sends_once(wall):
         "the confirm names the character and says a working card is mid-turn",
         [title, text],
     )
+    time_from(page, "click", f"{ENDS}.length > 0")
     confirm_end(page, name)
     page.wait_for_timeout(500)
-    shown = card.locator(".ending-text").inner_text()
-    focus = page.evaluate("document.activeElement.className")
-    sent_early = page.evaluate(ENDS)
+    shown, focus, sent_early = card.evaluate(f"(c) => [c.querySelector('.ending-text')?.innerText ?? '', document.activeElement.className, {ENDS}]")
     wall.check(
         shown.startswith(f"Ending {name} in ") and focus == "undo" and not sent_early,
         "confirming shows the countdown with focus on Undo and sends nothing yet",
         [shown, focus, sent_early],
     )
-    page.wait_for_timeout(4000)
-    still = page.evaluate(ENDS)
+    took = timed(page)
     page.wait_for_timeout(1500)
     sent = page.evaluate(ENDS)
-    wall.check(not still and sent == [["end_session", {"id": key}]], "after 5 s exactly one end_session goes out, with the card's id", [still, sent])
+    wall.check(4990 < took < JUDGED_END_MS and sent == [["end_session", {"id": key}]], "after 5 s exactly one end_session goes out, with the card's id", {"ms from the click to the send": took, "sent": sent, "card": key})
     note = card.locator(".note").inner_text()
     wall.check(note == "", "its card says that it ended, and no note does", note)
     page.close()
@@ -8144,11 +8199,7 @@ def ledger_chip_opens_on_a_session(wall):
     page.wait_for_selector(LEDGER_READ)
     unfiltered = page.evaluate(LEDGER_STATE)["scope"]
     seen = wall.ledger_requests
-    waited = 0
-    while wall.ledger_requests <= seen and waited < 20000:
-        page.wait_for_timeout(250)
-        waited += 250
-    read_again = wall.ledger_requests > seen
+    read_again = reads_again(wall, page, seen)
     press_ledger(page)
     page.wait_for_function(LEDGER_SHUT)
     toggled = page.evaluate(LEDGER_STATE)
@@ -10631,7 +10682,7 @@ def water_clock_fits(wall):
     box = page.locator("#wc-plot").bounding_box()
     page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] - 40)
     page.mouse.wheel(0, 200)
-    page.wait_for_function("document.getElementById('wc-scroll').scrollTop > 0", timeout=3000)
+    page.wait_for_function("document.getElementById('wc-scroll').scrollTop > 0")
     page.wait_for_timeout(SETTLE_MS)
     b = page.evaluate(pins)
     wall.check(abs(b["gate"] - a["gate"]) < 1 and abs(b["orch"] - a["orch"]) < 1 and b["first"] < a["first"] and b["scroll"] > 0,
@@ -10839,7 +10890,9 @@ def open_calm(wall, width, height, data, query="", motion="no-preference", init=
     painted(page, "!document.getElementById('empty').hidden" if ended else f"document.querySelectorAll('#wall > .card').length === {len(fleet['sessions'])}")
     page.evaluate("() => { for (const id of ['new-session', 'split']) document.getElementById(id).hidden = false; }")
     page.keyboard.press("t")
-    painted(page, f"document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]').length === {len(fleet['sessions'])}")
+    # At least: the day's file, which comes after the first draw, can add the orchestrator's row, and a count that
+    # stands only until then is missed by a slow step.
+    painted(page, f"document.querySelectorAll('#water-clock .src[data-key^=\"r:\"]').length >= {len(fleet['sessions'])}")
     day_drawn(page)
     return page
 
@@ -11281,9 +11334,9 @@ def live_rows(wall):
 
 
 def comes(page, expression, want):
-    """What `expression` says once it says `want`, or after three seconds, however slow the machine."""
+    """What `expression` says once it says `want`, or when the wait gives up."""
     with contextlib.suppress(PlaywrightTimeout):
-        page.wait_for_function(f"(want) => JSON.stringify({expression}) === JSON.stringify(want)", arg=want, timeout=3000)
+        page.wait_for_function(f"(want) => JSON.stringify({expression}) === JSON.stringify(want)", arg=want)
     return page.evaluate(expression)
 
 
@@ -12343,6 +12396,7 @@ def account_in_sight(wall):
     short = ("main", "fix/x", "fix/short", "feat/two-line-labels", "docs/scads-2026")
     resized(page, 974, 1040)
     page.evaluate("() => { const e = document.createElement('style'); e.id = 'stand'; document.body.append(e); }")
+    page.clock.set_fixed_time(time.time())  # a minute that turns writes new ages on the cards: other words, fitted afresh
     jumps, lost = [], []
     # With a branch, and without one beside a repo whose name is whole only while the icon is not there.
     long_tree = "a-worktree-with-a-name-longer-than-any-line-of-a-card"
@@ -12358,7 +12412,7 @@ def account_in_sight(wall):
                                                                 for i, x in enumerate(sessions)]})
             for i, paints in enumerate(zip(*seen)):
                 if any(x != paints[-1] for x in paints[2:]):
-                    jumps.append([bare, stand, i, paints])
+                    jumps.append({"no branch": bare, "--stand-w": stand, "card": i, "each paint's steps, form, up, height, in its row": paints})
                 if not all(x[4] for x in paints):
                     lost.append([bare, stand, i, paints])
     wall.check(not jumps, "the same words again and again, and no card changes its height, its rows or its account's form", jumps[:3])
@@ -12749,24 +12803,21 @@ def water_clock_wheel(wall):
     box = page.locator("#wc-plot").bounding_box()
     page.mouse.move(box["x"] + box["width"] / 2, 300)
     before = page.evaluate(state)
+    time_from(page, "wheel", "document.getElementById('wc-zoomhint').hidden")
     page.mouse.wheel(0, 300)
     # Headless Chromium scrolls on its compositor, a beat after the event.
     try:
-        page.wait_for_function("scrollY + document.getElementById('wc-scroll').scrollTop > 0", timeout=3000)
+        page.wait_for_function("scrollY + document.getElementById('wc-scroll').scrollTop > 0")
     except PlaywrightTimeout:
         pass
     plain = page.evaluate(state)
     wall.check(plain["y"] > before["y"] and plain["page"] == 0, "a plain wheel over the clock scrolls the river band, and the page stays put", [before, plain])
     wall.check(plain["day"] == "true", "a plain wheel leaves the zoom at the whole day", plain)
     wall.check(plain["hint"] and "Ctrl" in page.locator("#wc-zoomhint").inner_text(), "the first plain wheel shows Ctrl + scroll to zoom", plain)
-    # It goes after about 2.5 s; a loaded machine runs timers late, so wait on the state.
-    try:
-        page.wait_for_function("document.getElementById('wc-zoomhint').hidden", timeout=6000)
-    except PlaywrightTimeout:
-        pass
-    wall.check(not page.evaluate(state)["hint"], "the hint goes by itself", None)
+    took = timed(page)
+    wall.check(2190 < took < JUDGED_HINT_MS, "the hint goes by itself", took)
     page.mouse.wheel(0, -300)
-    page.wait_for_function("scrollY + document.getElementById('wc-scroll').scrollTop === 0", timeout=3000)
+    page.wait_for_function("scrollY + document.getElementById('wc-scroll').scrollTop === 0")
     page.wait_for_timeout(SETTLE_MS)
     wall.check(not page.evaluate(state)["hint"], "and does not come back that session", None)
     box = page.locator("#wc-plot").bounding_box()
@@ -13496,13 +13547,10 @@ def queue_file_copy_labels_and_failures(wall):
     page.wait_for_selector(f"{QF} .queue-content details", state="attached")
     page.evaluate(OPEN_ALL)
     code = page.locator(f"{QF} .q-code > .q-copy").first
-    code.click()
-    page.wait_for_timeout(300)
-    code.click()
-    page.wait_for_timeout(1900)  # past the first click's 2 s, inside the second's
-    mid = code.text_content()
-    page.wait_for_timeout(700)
-    twice = code.text_content()
+    # Both clicks from the page, 300 ms apart: two of the test's own may be more than the label's 2 s apart.
+    time_from(page, "click", f"document.querySelector({json.dumps(f'{QF} .q-code > .q-copy')}).textContent === 'Copy'")
+    said = code.evaluate("(b) => new Promise((done) => { b.click(); setTimeout(() => { const first = b.textContent; b.click(); done(first); }, 300); })")
+    took = timed(page)
     page.close()
 
     both = "## Queued\n\n1. Read [the tracker](https://tracker.example.com/items/42), then run:\n   ```bash\n   cp ~/.claude/settings.json /tmp/x\n   ```\n"
@@ -13521,13 +13569,14 @@ def queue_file_copy_labels_and_failures(wall):
     page.wait_for_function("getSelection().toString() !== ''")
     selected = page.evaluate("getSelection().toString()")
     ok = (
-        mid == "Copied"
-        and twice == "Copy"
+        said == "Copied"
+        and 1990 < took < JUDGED_LABEL_MS
         and failed == {"selected": "", "said": "Could not copy. The link is https://tracker.example.com/items/42", "toast": "Could not copy. The link is https://tracker.example.com/items/42"}
         and label == "the tracker"
         and selected.startswith("cp ~/.claude/settings.json")
     )
-    wall.check(ok, "queue file: Copy twice keeps its label; a failed link copy selects nothing, a failed code copy selects the code", [mid, twice, failed, label, selected[:30]])
+    wall.check(ok, "queue file: Copy twice keeps its label; a failed link copy selects nothing, a failed code copy selects the code",
+               {"after the first click": said, "ms from the second to Copy again": took, "a link's failed copy": failed, "its label": label, "a code's failed copy selects": selected[:30]})
     page.close()
 
 
@@ -14108,11 +14157,12 @@ def settings_rows_show_answers(wall):
     wall.check(got == ["/picked/needs-you.md", "Not changed: needs-you.md was not saved: denied"], "a refused pick keeps the path and says why", got)
 
     # A slow app: arrow keys held over Voices send the first mode and the last, not one a step.
-    page.evaluate("""() => { window.__answers.set_voices_mode = (a) => new Promise((r) => setTimeout(() => r({ tick: a.mode, says: '' }), 300)); window.__calls = []; }""")
+    page.evaluate(on_hold("set_voices_mode") + " window.__calls = [];")
     page.focus("#row-voices_mode [aria-checked='true']")
     for key in ("ArrowLeft", "ArrowLeft", "ArrowRight", "ArrowLeft", "End"):
         page.keyboard.press(key)
-    page.wait_for_timeout(900)
+    page.evaluate(LET_GO)
+    page.wait_for_function("!document.querySelector('#row-voices_mode [aria-busy]')")
     sent = page.evaluate("window.__calls.filter(([c]) => c === 'set_voices_mode').map(([, a]) => a.mode)")
     got = page.evaluate("document.querySelector('#row-voices_mode [aria-checked=\"true\"]').dataset.value")
     wall.check(len(sent) == 2 and sent[-1] == "off" and got == "off", "a held key over Voices runs fleet voices twice at most, ending on the last mode", [sent, got])
@@ -14227,9 +14277,9 @@ def settings_preview_after_click(wall):
       held: document.querySelector('#row-needs_layout').contains(document.activeElement) })"""
 
     def seen(lit):
-        """The state once door and fill (which fades) both read `lit`, or as it is after 3 s."""
+        """The state once door and fill (which fades) both read `lit`, or as it is when the wait gives up."""
         try:
-            page.wait_for_function(f"(lit) => {{ const s = ({state})(); return s.door === lit && (s.row !== '{TRANSPARENT}') === lit && !document.querySelector('#row-needs_layout').getAnimations().length; }}", arg=lit, timeout=3000)
+            page.wait_for_function(f"(lit) => {{ const s = ({state})(); return s.door === lit && (s.row !== '{TRANSPARENT}') === lit && !document.querySelector('#row-needs_layout').getAnimations().length; }}", arg=lit)
         except PlaywrightTimeout:
             pass
         return page.evaluate(state)
@@ -14258,11 +14308,11 @@ def settings_preview_after_click(wall):
     # A control that keeps the focus on itself when a key is pressed, and the two
     # a browser gives `:focus-visible` to after a mouse click.
     def lit(row, part, want):
-        """Whether `part` and the fill of `row` read `want`, waited for up to 3 s; then what they read."""
+        """Whether `part` and the fill of `row` read `want`, waited for; then what they read."""
         read = f"""() => {{ const r = document.querySelector('#row-{row}');
           return [document.querySelector('.set-stage [data-part~={part}]').classList.contains('lit'), getComputedStyle(r).backgroundColor !== '{TRANSPARENT}', r.contains(document.activeElement)]; }}"""
         try:
-            page.wait_for_function(f"(want) => {{ const s = ({read})(); return s[0] === want && s[1] === want; }}", arg=want, timeout=3000)
+            page.wait_for_function(f"(want) => {{ const s = ({read})(); return s[0] === want && s[1] === want; }}", arg=want)
         except PlaywrightTimeout:
             pass
         return page.evaluate(read)
@@ -14441,9 +14491,10 @@ def settings_by_hash(wall):
 def settings_late_read(wall):
     """A read still on its way when a choice is made never undoes it: keryx
     can take over a second to answer (#493 round 3)."""
-    page = open_app(wall, init=SETTINGS_ANSWERS + "window.__answers.get_voices_mode = () => new Promise((r) => setTimeout(() => r({ tick: 'heph', says: 'old' }), 1200));", path="src/wall.html#settings")
+    page = open_app(wall, init=SETTINGS_ANSWERS + on_hold("get_voices_mode", "() => ({ tick: 'heph', says: 'old' })"), path="src/wall.html#settings")
     page.click("#row-voices_mode [data-value=everyone]")
-    page.wait_for_timeout(1500)
+    page.evaluate(LET_GO)
+    page.wait_for_timeout(SETTLE_MS)
     got = page.evaluate("[document.querySelector('#row-voices_mode [aria-checked=true]')?.dataset.value, document.getElementById('note-voices_mode').textContent, [...document.querySelectorAll('.set-stage .speaks')].length]")
     wall.check(got == ["everyone", "", 5], "a slow read that began before the click changes nothing, on the row or the preview", got)
     page.close()
@@ -14735,24 +14786,30 @@ def settings_reset_refused(wall):
     page.keyboard.press("Enter")
     page.wait_for_function("document.querySelector('#row-voices_mode [aria-checked=true]').dataset.value === 'everyone'")
 
-    page.evaluate("() => { window.__answers.set_voices_mode = (a) => new Promise((ok) => setTimeout(() => ok({ tick: a.mode, says: '' }), 300)); }")
+    page.evaluate(on_hold("set_voices_mode"))
     page.click("#row-ping .tog")
     page.click("#row-compact .tog")
     page.wait_for_timeout(100)
     page.click("#sec-voices .bulk-reset")
     page.click("#sec-meter .bulk-reset")
+    page.evaluate(LET_GO)  # side by side, the slower save would now offer its own Undo
     page.wait_for_selector("#sec-meter .bulk-undo:not([hidden])")
-    page.wait_for_timeout(500)  # past the slower save, which would offer its own Undo if the two ran side by side
+    page.wait_for_function("!document.querySelector('#settings [aria-busy]')")
     undos = page.evaluate("[...document.querySelectorAll('.bulk-undo')].filter((b) => b.checkVisibility()).map((b) => b.closest('section')?.id ?? 'foot')")
     wall.check(undos == ["sec-meter"], "two resets at once run in turn, and only the last offers Undo", undos)
 
     # A save on its way holds Reset all's question back; the page left meanwhile, it never opens.
-    page.evaluate("() => { window.__answers.set_voices_mode = (a) => new Promise((ok) => setTimeout(() => ok({ tick: a.mode, says: '' }), 600)); }")
+    page.evaluate(on_hold("set_voices_mode"))
     page.click("#row-voices_mode [data-value=everyone]")
-    # One script, so a slow machine's clicks cannot fall behind the save.
-    busy = page.evaluate("() => { document.querySelector('.settings-foot .bulk-reset').click(); const b = document.querySelector('.settings-foot').getAttribute('aria-busy'); document.getElementById('settings-back').click(); return b; }")
-    page.wait_for_timeout(900)
-    wall.check(busy == "true" and not page.evaluate("document.querySelector('.reset-dialog').open"), "the question waits for a save, and never opens on a page that was left", busy)
+    page.click(".settings-foot .bulk-reset")
+    page.wait_for_timeout(100)
+    asks = "[document.querySelector('.settings-foot').getAttribute('aria-busy'), document.querySelector('.reset-dialog').open]"
+    waits = page.evaluate(asks)
+    page.evaluate("document.getElementById('settings-back').click()")
+    page.evaluate(LET_GO)
+    page.wait_for_function("!document.querySelector('.settings-foot').hasAttribute('aria-busy')")
+    left = page.evaluate(asks)
+    wall.check([waits, left] == [["true", False], [None, False]], "the question waits for a save, and never opens on a page that was left", [waits, left])
     page.close()
 
     page = open_settings(wall, scheme="dark", init="window.__answers.get_voices_mode = { tick: null, says: 'on for 2 other sessions only' }; window.__answers.set_ping = (a) => a.on;")
@@ -15050,11 +15107,13 @@ def settings_text_and_reset(wall):
     sent()
     bad = page.get_attribute(sel, "aria-invalid")
     wall.check(state()[:2] == ["~/work", ""] and bad is None, "back at the window, the saved folder shows and the old refusal is gone", [state(), bad])
-    page.evaluate("() => { const set = window.__answers.set_launch_folder; window.__set = set; window.__answers.set_launch_folder = (a) => new Promise((ok) => setTimeout(() => ok(set(a)), 300)); }")
+    page.evaluate("() => { window.__set = window.__answers.set_launch_folder; }")
+    page.evaluate(on_hold("set_launch_folder", "window.__set"))
     page.fill(sel, "~/slow/")
     page.keyboard.press("Enter")
     page.fill(sel, "~/slower")
-    page.wait_for_timeout(500)
+    page.evaluate(LET_GO)
+    page.wait_for_function("(q) => !document.querySelector(q).hasAttribute('aria-busy')", arg=sel)
     wall.check(state()[0] == "~/slower", "words typed while a save runs stay in the field", state())
     page.keyboard.press("Escape")
     wall.check(state()[0] == "~/slow", "Escape then shows what that save kept", state())
@@ -15099,7 +15158,7 @@ def palette_studio(wall):
     def saved(times):
         """What shows once `times` saves were sent, and long enough after for one too many."""
         with contextlib.suppress(PlaywrightTimeout):
-            page.wait_for_function("(n) => window.__calls.filter(([c]) => c === 'set_palette').length >= n", arg=times, timeout=10_000)
+            page.wait_for_function("(n) => window.__calls.filter(([c]) => c === 'set_palette').length >= n", arg=times, timeout=JUDGED_SAVE_MS)
         page.wait_for_timeout(700)  # past wall.js PALETTE_SAVE_MS
         return page.evaluate(PALETTE_NOW)
 
@@ -15510,10 +15569,11 @@ def cut_texts(page):
         page.mouse.move(x, y)
         with contextlib.suppress(PlaywrightTimeout):
             # Asked at the pointer: a paint meanwhile may have put a new element where the marked one was.
-            page.wait_for_function("([x, y]) => Boolean(document.elementFromPoint(x, y)?.closest('[data-tip-on]'))", arg=[x, y], timeout=1500)
+            page.wait_for_function("([x, y]) => Boolean(document.elementFromPoint(x, y)?.closest('[data-tip-on]'))", arg=[x, y])
         tip = page.evaluate(browser_suite.TIP)
         if not tip or not tip["whole"] or " ".join(tip["says"].split()) != " ".join(words.split()):
             bad.append([name, words, tip])
+            break  # one is enough to go red, and a tooltip that never shows costs a whole wait for each text
     return [name for _, name, *_ in found], bad
 
 
@@ -15539,10 +15599,11 @@ def tooltips_at(wall, width):
                 page.wait_for_timeout(160)
                 page.mouse.move(x, y)
                 with contextlib.suppress(PlaywrightTimeout):
-                    page.wait_for_function(on, arg=str(n), timeout=1500)
+                    page.wait_for_function(on, arg=str(n))
             tip = page.evaluate(browser_suite.TIP) if page.evaluate(on, str(n)) else None
             if not tip or not tip["whole"]:
                 bad.append([name, x, y, tip])
+                break  # as in cut_texts
         some = len(got["at"]) > 0 or state == "a session's view"  # whose buttons all have words
         wall.check(some and not bad, f"{state} at {width}: each of {len(got['at'])} tooltips shows, whole, inside the window", bad)
         cut, bad = cut_texts(page)
@@ -15664,7 +15725,6 @@ def tooltip_rules(wall):
     wall.check(seen == [[True, "Ledger", True], [True, "Ledger: 3 new"], True, False], "a redraw under the pointer keeps the tip, new words show in it, and a button that goes takes it along", seen)
     page.close()
     page = open_app(wall, 945, 1000, motion="reduce")
-    page.set_default_timeout(5000)
     # A key works while a tip shows, and a dialog that it opens over the page takes the tip away: the next Escape is the dialog's.
     tip = browser_suite.tip(page, "#split")
     page.mouse.move((tip["box"][0] + tip["box"][2]) / 2, (tip["box"][1] + tip["box"][3]) / 2, steps=8)  # on the tip, which holds it
@@ -15721,7 +15781,6 @@ def tooltip_rules(wall):
     page.close()
     # A tip takes no press: one on it, over another button, presses that button and takes the tip away.
     page = open_app(wall, 1920, 1000, motion="reduce")
-    page.set_default_timeout(5000)
     page.evaluate("() => { window.__pressed = []; addEventListener('click', (e) => window.__pressed.push(e.target.closest('button')?.className ?? e.target.className), true); }")
     aims = page.evaluate("""() => [...document.querySelectorAll('#wall > .card')].map((c) => [c.querySelector('.where[data-tip]'), c.querySelector('button.play')]).filter(([w, p]) => w?.checkVisibility() && p?.checkVisibility())
       .map(([w, p]) => { const a = w.getBoundingClientRect(), b = p.getBoundingClientRect(); return [a.left + 12, a.top + a.height / 2, b.left + b.width / 2, b.top + b.height / 2]; })""")
@@ -15791,7 +15850,7 @@ def tooltip_rules(wall):
     by_key = now()
     page.evaluate("""() => { let e = document.activeElement; while (e && !(e.scrollHeight > e.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(e).overflowY))) e = e.parentElement; e.scrollTop = e.scrollHeight; }""")
     with contextlib.suppress(PlaywrightTimeout):  # the browser says so when it has the time
-        page.wait_for_function("document.querySelector('[data-tip-on]') === null", timeout=10_000)
+        page.wait_for_function("document.querySelector('[data-tip-on]') === null")
     gone = [page.evaluate("document.querySelector('[data-tip-on]') === null"), page.evaluate("document.activeElement.getBoundingClientRect().bottom < 0")]
     page.keyboard.press("Escape")
     page.wait_for_timeout(SETTLE_MS)
@@ -15899,7 +15958,7 @@ def strip_words_keep_their_ink(wall):
                 page.route("**/dev-fleet.json", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(fleet)))
                 page.goto(f"http://127.0.0.1:{wall.port}/src/index.html?still=1&layout={layout}&opacity={op}{pal}")
                 page.wait_for_selector("#chips > .chip")
-                page.wait_for_selector("#panel .face.speaking", timeout=5000)
+                page.wait_for_selector("#panel .face.speaking")
                 page.wait_for_timeout(300)
                 want = {0: "halo", 50: "halo" if scheme == "dark" else "full", 70: "full"}.get(op)
                 worn = page.evaluate("document.documentElement.dataset.ink ?? null")
@@ -15923,9 +15982,11 @@ def main() -> int:
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)  # a free port
     threading.Thread(target=server.serve_forever, daemon=True).start()
     with sync_playwright() as p:
-        browser = p.chromium.launch(
-            executable_path=os.environ.get("KLEPSYDRA_CHROME") or None
-        )
+        # KLEPSYDRA_LAG=100 holds each step of a test back 100 ms, a read of the page too, as a busy runner does: a case that must act before a
+        # clock of the page runs out goes red here before it does on CI (#1253).
+        if lag := float(os.environ.get("KLEPSYDRA_LAG") or 0):
+            browser_suite.late(lag, Page, Locator, ElementHandle, Keyboard, Mouse, Touchscreen)
+        browser = p.chromium.launch(executable_path=os.environ.get("KLEPSYDRA_CHROME") or None)
         # These cases measure the wall itself, so every page wears Amber Door,
         # the layout without status lanes; scripts/test_rooms_browser.py
         # checks the lanes of the other two.
@@ -15938,6 +15999,7 @@ def main() -> int:
             page = plain_page(*args, **kwargs)
             if slow > 1:
                 page.context.new_cdp_session(page).send("Emulation.setCPUThrottlingRate", {"rate": slow})
+            browser_suite.patient(page)
             page.add_init_script("window.__layout ??= 'E'; try { localStorage.getItem('klepsydra.needs.layout') ?? localStorage.setItem('klepsydra.needs.layout', 'E'); } catch {}")
             return page
 
@@ -16191,6 +16253,7 @@ def main() -> int:
         for case in cases:
             if case.__name__ in only:
                 checked, began = wall.passed + wall.failed, time.monotonic()
+                browser_suite.forget_misses()
                 try:
                     case(wall)
                     if wall.passed + wall.failed == checked:
