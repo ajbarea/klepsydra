@@ -2,9 +2,11 @@
 Run: python3 -I fleet/tests/test_box.py [--mutate]   (--mutate breaks each guard in turn: a test must then fail)
 
 Every test works in a folder of its own, given to the box as TMPDIR. The box under test is BOX_SRC
-when that is set, so a mutant runs as a copy."""
+when that is set, so a mutant runs as a copy.
 
-raise SystemExit("test_box.py: do not run: LostServers can end the live fleet server (IMPL.md, test-leftovers)")
+These tests start real tmux servers and end processes, and a mutant's box ends the wrong ones. Once a
+case here ended the live fleet's server (#1182). So the file runs only where it can reach none: in a
+bwrap sandbox it starts itself, with its own /tmp and process numbers, or on GitHub's runner."""
 
 import importlib.util
 import os
@@ -16,11 +18,34 @@ import sys
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 SRC = Path(os.environ.get("BOX_SRC", HERE / "box.py"))
+# A machine thrown away after the run (ci-root.sh asks the same): GITHUB_ACTIONS alone may be set by hand.
+ON_CI = os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" and "microsoft" not in Path("/proc/version").read_text().lower()
+MUTATE = __name__ == "__main__" and "--mutate" in sys.argv  # starts this file once a mutant, and no test itself
+
+
+def contain():
+    """Start this file again in a sandbox, where the live fleet's processes and sockets are not."""
+    sockets = Path(f"/tmp/tmux-{os.getuid()}")
+    if MUTATE or ON_CI or (Path("/proc/1/comm").read_text() == "bwrap\n" and not sockets.exists()):
+        return
+    if __name__ != "__main__" or not shutil.which("bwrap"):
+        sys.exit("test_box.py: run it as a program, with bwrap installed: outside a sandbox it could reach live processes")
+    own = ["--unshare-pid", "--proc", "/proc", "--die-with-parent"]
+    # /run/user has the user's systemd, which tmux asks to move each new pane by its number: here a
+    # number of the sandbox, there another process's. /mnt/wslg shows WSL's own /tmp a second time.
+    for folder in ("/tmp", "/var/tmp", "/dev/shm", "/run/user", "/mnt/wslg"):
+        own += ["--tmpfs", folder] if os.path.isdir(folder) else []
+    env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE", "TMUX_TMPDIR", "TMPDIR", "TEST_BOX")}
+    os.execvpe("bwrap", ["bwrap", "--dev-bind", "/", "/", *own, "--ro-bind", str(SRC), str(SRC), sys.executable, "-I", *sys.argv], env)
+
+
+contain()
 spec = importlib.util.spec_from_file_location("box_under_test", SRC)
 box = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(box)
@@ -50,7 +75,9 @@ class Case(unittest.TestCase):
         self.mine = self.tmp / "tmp.theirs"  # as another run would leave it
         self.mine.mkdir()
         (self.mine / "file").write_text("keep")
-        self.env = {k: v for k, v in os.environ.items() if k != "TEST_BOX"} | {"TMPDIR": str(self.tmp), "OUT": str(self.top)}
+        # TMUX names the caller's server, and tmux takes it before TMUX_TMPDIR.
+        env = {k: v for k, v in os.environ.items() if k not in ("TEST_BOX", "TMUX", "TMUX_PANE")}
+        self.env = env | {"TMPDIR": str(self.tmp), "OUT": str(self.top)}
 
     def argv(self, *args):
         return [sys.executable, "-I", str(SRC), *args]
@@ -126,7 +153,10 @@ class Ends(Case):
                 if which == "outer":
                     os.killpg(p.pid, signal.SIGKILL)
                 else:
-                    os.kill(self.pid("inner"), signal.SIGKILL)
+                    inner = box.Handle(self.pid("inner"))
+                    self.addCleanup(inner.close)
+                    self.assertEqual(box.stat_of(inner.pid)[1], str(p.pid), "not this box's inner process")
+                    inner.send(signal.SIGKILL)
                 p.wait(20)
                 self.assertTrue(wait_for(lambda: len(list(self.tmp.iterdir())) == 1), list(self.tmp.iterdir()))
                 self.assertFalse(alive(self.pid("pid")) or alive(self.pid("run")))
@@ -184,12 +214,28 @@ class Ends(Case):
         r = self.box('grep ^SigIgn /proc/$$/status', "--sigpipe=default")
         self.assertEqual(r.stdout.split()[1], "0" * 16)
 
+    def test_the_command_cannot_reach_the_callers_tmux_server(self):
+        env = self.env | {"TMUX": "/x/klepsydra,1,0", "TMUX_PANE": "%1", "TMUX_TMPDIR": "/x"}
+        r = self.box('echo "${TMUX-none} ${TMUX_PANE-none}"; [[ $TMUX_TMPDIR == "$TEST_BOX"/* && -d $TMUX_TMPDIR ]]', env=env)
+        self.assertEqual((r.returncode, r.stdout), (0, "none none\n"))
+
+    def test_a_number_used_again_between_two_looks_is_let_go(self):
+        """A process found by its number may end before it is held, and another get the number."""
+        stays, reused = (subprocess.Popen(["sleep", "300"]) for _ in range(2))
+        for p in (stays, reused):
+            self.addCleanup(p.wait)
+            self.addCleanup(p.kill)
+        looks = [{stays.pid, reused.pid}, {stays.pid}]
+        held = box.pinned(lambda: looks.pop(0))
+        self.assertEqual([h.pid for h in held], [stays.pid])
+        held[0].close()
+
     def test_a_callers_lock_goes_with_the_run(self):
         """The cleaner outlives a killed box by a moment: it must not hold on to the lock of a run that is gone."""
         lock = self.top / "lock"
         with lock.open("w") as f:
             p = self.start('echo $PPID >"$OUT/inner"; touch "$OUT/up"; sleep 300', pass_fds=[f.fileno()])
-            held = [os.readlink(l) for l in Path(f"/proc/{self.pid('inner')}/fd").iterdir()]
+            held = [os.readlink(fd) for fd in Path(f"/proc/{self.pid('inner')}/fd").iterdir()]
             self.assertNotIn(str(lock), held)
             p.terminate()
 
@@ -346,38 +392,134 @@ class Check(Case):
         self.assertEqual(self.box('touch "$TMPDIR/x"; exit 5', "--check").returncode, 5)
 
 
-@unittest.skipUnless(shutil.which("tmux"), "no tmux")
-class LostServers(Case):
+REAL_TMUX = shutil.which("tmux", path="/usr/bin:/bin:/usr/local/bin")
+
+
+@unittest.skipUnless(REAL_TMUX, "no tmux")
+class Tmux(Case):
+    """Real tmux servers, each proved to be this test's own before anything may end it."""
+
+    def folder(self):
+        path = Path(os.path.realpath(tempfile.mkdtemp(prefix="bx", dir="/tmp")))  # a socket's path has room for 107 bytes
+        self.addCleanup(shutil.rmtree, path, ignore_errors=True)
+        return path
+
+    def setUp(self):
+        super().setUp()
+        self.sockets = self.folder()
+
+    def new_session(self, env, *args):
+        """Open a session on whatever server ENV and ARGS lead to. Its pid, its pane's pid, its socket,
+        and each process there was before the call (number and start time)."""
+        before = {(pid, fields[19]) for pid in box.pids() if (fields := box.stat_of(pid))}
+        out = subprocess.run([REAL_TMUX, *args, "new-session", "-dP", "-F", "#{pid} #{pane_pid} #{socket_path}", "sleep 400"], env=env, capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        pid, pane, socket = out.stdout.rstrip("\n").split(" ", 2)
+        return int(pid), int(pane), socket, before
+
+    def prove(self, pid, socket, before, folder):
+        """A handle on server PID, given only when it started after BEFORE and its socket is in FOLDER."""
+        handle = box.Handle(pid)  # held first, so what is read next is about this very process
+        try:
+            fields = box.stat_of(pid)
+            self.assertTrue(fields and (pid, fields[19]) not in before, f"server {pid} ran before this test")
+            self.assertIn(folder, Path(os.path.realpath(socket)).parents, f"server {pid} has its socket elsewhere")
+            self.assertEqual(Path(f"/proc/{pid}/comm").read_text(), "tmux: server\n")
+        except BaseException:
+            handle.close()
+            raise
+        return handle
+
+    def end_later(self, handle):
+        self.addCleanup(handle.close)
+        self.addCleanup(handle.send, signal.SIGKILL)
+
+    def server(self, *args, folder=None):
+        """A real tmux server of this test's own, ended when the test ends; its pid and its pane's."""
+        self.assertFalse({"TMUX", "TMUX_PANE"} & self.env.keys(), "TMUX would lead to the caller's server")
+        folder = folder or self.sockets
+        pid, pane, socket, before = self.new_session(self.env | {"TMUX_TMPDIR": str(folder)}, *args)
+        self.end_later(self.prove(pid, socket, before, folder))
+        child = box.Handle(pane)
+        if (box.stat_of(pane) or ["", ""])[1] != str(pid):
+            child.close()
+            self.fail(f"pane {pane} is no child of server {pid}")
+        self.end_later(child)
+        return pid, pane
+
+
+class LiveServer(Tmux):
+    """What these tests must never do again (#1182): end the server of the fleet that runs them. A
+    stand-in plays that server: its socket is outside the test's folder, and TMUX names it. After a
+    change to Case or Tmux run it first, and alone: python3 -I fleet/tests/test_box.py LiveServer"""
+
+    def setUp(self):
+        super().setUp()
+        self.live = self.folder()
+        self.socket = self.live / "klepsydra"
+        self.stand_in, _ = self.server("-S", str(self.socket), folder=self.live)
+        self.tmux = {"TMUX": f"{self.socket},{self.stand_in},0", "TMUX_PANE": "%0"}
+
+    def sessions(self):
+        out = subprocess.run([REAL_TMUX, "-S", str(self.socket), "list-sessions"], env=self.env, capture_output=True, text=True)
+        return len(out.stdout.splitlines())
+
+    def test_no_test_starts_with_the_callers_server(self):
+        """The case that did it: a server with neither -L nor -S, by a test whose caller sits in a pane."""
+        os.environ.update(self.tmux)
+        self.addCleanup(lambda: [os.environ.pop(k, None) for k in self.tmux])
+        other = Tmux()
+        other.setUp()
+        try:
+            self.assertFalse(self.tmux.keys() & other.env.keys())
+            pid, pane = other.server()
+            self.assertNotEqual(pid, self.stand_in)
+        finally:
+            other.doCleanups()
+        self.assertTrue(wait_for(lambda: not alive(pid) and not alive(pane)))
+        self.assertEqual((alive(self.stand_in), self.sessions()), (True, 1))
+
+    def test_a_server_the_test_did_not_start_is_refused_and_lives(self):
+        other = Tmux()
+        other.setUp()
+        before = len(other._cleanups)
+        other.env |= self.tmux
+        with self.assertRaises(AssertionError):
+            other.server()
+        self.assertEqual(self.sessions(), 1, "a session was opened on it")
+        pid, _pane, socket, ran = other.new_session(other.env | {"TMUX_TMPDIR": str(other.sockets)})
+        self.assertEqual((pid, self.sessions()), (self.stand_in, 2), "TMUX was not taken, so this test shows nothing")
+        for what, args in {"both": (ran, other.sockets), "it ran before": (ran, self.live), "its socket": (set(), other.sockets)}.items():
+            with self.subTest(what), self.assertRaises(AssertionError):
+                other.prove(pid, socket, *args)
+        with self.assertRaises(AssertionError, msg="this process is no tmux server"):
+            other.prove(os.getpid(), socket, set(), self.live)
+        self.assertEqual(len(other._cleanups), before, "something would be ended")
+        other.doCleanups()
+        time.sleep(0.2)
+        self.assertEqual((alive(self.stand_in), self.sessions()), (True, 2))
+
+    def test_a_box_leaves_it_alone(self):
+        """Started from a pane of it: the look for lost servers, a bare tmux in the run, and the run's end."""
+        r = self.box('[[ -z ${TMUX-} ]] && tmux new-session -d "sleep 300"', env=self.env | self.tmux)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((alive(self.stand_in), self.sessions()), (True, 1))
+
+
+class LostServers(Tmux):
     """A server is ended only when it is named fleet-test-PID and that PID is gone."""
 
     def setUp(self):
         super().setUp()
-        self.sockets = Path(tempfile.mkdtemp(prefix="bx", dir="/tmp"))  # a socket's path has room for 107 bytes
-        self.addCleanup(shutil.rmtree, self.sockets, ignore_errors=True)
         gone = subprocess.Popen(["true"])
         gone.wait()
         self.gone = gone.pid
-
-    def server(self, *args):
-        """A real tmux server, its socket in this test's folder; its process."""
-        real = shutil.which("tmux", path="/usr/bin:/bin:/usr/local/bin")
-        env = self.env | {"TMUX_TMPDIR": str(self.sockets)}
-        out = subprocess.run([real, *args, "new-session", "-dP", "-F", "#{pid} #{pane_pid}", "sleep 400"], env=env, capture_output=True, text=True)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        pid, pane = map(int, out.stdout.split())
-        self.addCleanup(self.kill, pid)
-        self.addCleanup(self.kill, pane)
-        return pid, pane
-
-    def kill(self, pid):
-        if alive(pid):
-            os.kill(pid, signal.SIGKILL)
 
     def test_a_server_whose_suite_is_gone_goes_with_its_panes(self):
         pid, pane = self.server("-L", f"fleet-test-{self.gone}")
         r = self.box("exit 0")
         self.assertEqual(r.returncode, 0)
-        self.assertIn(f"ended a tmux server whose suite is gone: {pid} tmux", r.stderr)
+        self.assertIn(f"ended a tmux server whose suite is gone: {pid} {REAL_TMUX} ", r.stderr)
         self.assertTrue(wait_for(lambda: not alive(pid) and not alive(pane)))
 
     def test_every_other_server_stays(self):
@@ -469,7 +611,10 @@ MUTANTS = [
     ("another process namespace", 'if os.stat(f"/proc/{pid}/ns/pid").st_ino != os.stat("/proc/self/ns/pid").st_ino:', "if False:"),
     ("a process that is no server", '.strip() != "tmux: server"', '.strip() == ""'),
     ("a socket by its path", '            if flag == "S":\n                return None', '            if flag == "S":\n                continue'),
-    ("panes of a lost server", "panes = handles(below(pid))", "panes = []"),
+    ("panes of a lost server", "panes = pinned(lambda: below(pid))", "panes = []"),
+    ("a number used again between two looks", "return [h for h in held if h.pid in still]", "return held"),
+    ("the caller's tmux server", 'if k not in ("TMUX", "TMUX_PANE")}', "}"),
+    ("the caller's tmux folder", '"TMUX_TMPDIR": box.sockets, ', ""),
     ("the root folder", "if not path or not os.path.isabs(path) or os.path.dirname(path) == path:", "if False:"),
     ("a link in its place", "if not stat.S_ISDIR(now.st_mode):", "if False:"),
     ("another user's", "if now.st_uid != os.getuid():", "if False:"),
@@ -500,19 +645,32 @@ MUTANTS = [
 
 
 def mutate():
+    """Caught is a mutant the tests ran against and failed on: a run that could not start proves nothing."""
     source = SRC.read_text()
-    survived = []
     with tempfile.TemporaryDirectory(prefix="box-mutant-") as d:
-        for n, (what, old, new) in enumerate(MUTANTS):
-            if source.count(old) != 1:
-                survived.append(f"{what}: its text is there {source.count(old)} times")
-                continue
+
+        def failed(n, text):
             copy = Path(d) / f"box{n}.py"
-            copy.write_text(source.replace(old, new))
-            r = subprocess.run([sys.executable, "-I", __file__, "-f"], env=os.environ | {"BOX_SRC": str(copy)}, capture_output=True, text=True)
-            print(f"  {'ok  ' if r.returncode else 'FAIL'} {what}", flush=True)
-            if r.returncode == 0:
-                survived.append(f"{what}: no test fails")
+            copy.write_text(text.replace("GRACE = 10.0", "GRACE = 1.0"))
+            r = subprocess.run([sys.executable, "-I", __file__, "-f"], env=os.environ | {"BOX_SRC": str(copy)}, capture_output=True, text=True, timeout=600)
+            if r.returncode != 0 and "\nFAILED (" not in r.stderr:
+                raise RuntimeError(f"the tests did not run: {r.stderr[-2000:]}")
+            return r.returncode != 0
+
+        if failed("", source):
+            sys.exit("the tests fail with no mutant")
+
+        def one(job):
+            n, (what, old, new) = job
+            if source.count(old) != 1:
+                return f"{what}: its text is there {source.count(old)} times"
+            caught = failed(n, source.replace(old, new))
+            print(f"  {'ok  ' if caught else 'FAIL'} {what}", flush=True)
+            return None if caught else f"{what}: no test fails"
+
+        # With no sandbox around each, one mutant's box would end another's servers.
+        with ThreadPoolExecutor(1 if ON_CI else 3) as pool:
+            survived = [s for s in pool.map(one, enumerate(MUTANTS)) if s]
     print(f"{len(MUTANTS)} mutants, {len(survived)} survived")
     for s in survived:
         print(f"  {s}", file=sys.stderr)

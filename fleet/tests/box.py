@@ -2,7 +2,8 @@
 
   python3 -I fleet/tests/box.py [--check | --alone] [--sigpipe=default] COMMAND [ARGS...]
 
-COMMAND gets TMPDIR, a new empty folder. However the run ends (passed, failed, TERM, Ctrl-C, or this
+COMMAND gets TMPDIR, a new empty folder, and no way to the tmux server of the caller: TMUX and
+TMUX_PANE are gone, and TMUX_TMPDIR is in the box. However the run ends (passed, failed, TERM, Ctrl-C, or this
 program killed), the processes COMMAND left are ended, then the folder is removed. The exit status is
 COMMAND's own. Inside a box COMMAND just runs: the outer box cleans up.
 
@@ -131,6 +132,17 @@ def handles(numbers) -> list[Handle]:
     return out
 
 
+def pinned(find) -> list[Handle]:
+    """Handles of the processes FIND names. It is asked again once they are held: a number whose
+    process ended in between, and which another has now, is let go."""
+    held = handles(find())
+    still = find()
+    for h in held:
+        if h.pid not in still:
+            h.close()
+    return [h for h in held if h.pid in still]
+
+
 def reap() -> dict[int, int]:
     """Every child that ended, with its status: the box is the parent of what lost its own."""
     out = {}
@@ -204,7 +216,7 @@ def end_lost_servers() -> None:
             try:
                 if not lost_server(pid):  # asked again now that the handle holds this very process
                     continue
-                panes = handles(below(pid))
+                panes = pinned(lambda: below(pid))
                 say(f"ended a tmux server whose suite is gone: {shown(pid)}")
                 end([server, *panes])
             finally:
@@ -257,6 +269,8 @@ class Box:
         (Path(self.path) / MARK).write_text(self.token)
         self.tmp = os.path.join(self.path, "t")
         os.mkdir(self.tmp, 0o700)
+        self.sockets = os.path.join(self.path, "s")  # beside it: a tmux folder there is no leftover
+        os.mkdir(self.sockets, 0o700)
         made = os.lstat(self.path)
         self.id = (made.st_dev, made.st_ino)
 
@@ -327,7 +341,7 @@ class Box:
         seen = [shown(pid) for pid in sorted(left)]
         until = time.monotonic() + 10
         while left and time.monotonic() < until:  # again, for what one of them started meanwhile
-            these = handles(left)
+            these = pinned(self.members)
             end(these)
             for h in these:
                 h.close()
@@ -384,7 +398,8 @@ def begin(command: list[str], box: Box, mask, sigpipe: int, ignored: set[int]) -
         signal.signal(signal.SIGPIPE, sigpipe)  # Python ignores these two for itself
         signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
         signal.pthread_sigmask(signal.SIG_SETMASK, mask)
-        os.execvpe(command[0], command, {**os.environ, "TMPDIR": box.tmp, VAR: box.path})
+        env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}  # tmux takes TMUX before TMUX_TMPDIR
+        os.execvpe(command[0], command, env | {"TMPDIR": box.tmp, "TMUX_TMPDIR": box.sockets, VAR: box.path})
     except OSError as e:
         say(f"cannot run {command[0]}: {e.strerror}")
         os._exit(126 if isinstance(e, PermissionError) else 127)
