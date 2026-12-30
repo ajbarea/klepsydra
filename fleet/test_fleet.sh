@@ -3249,6 +3249,17 @@ check "#531: the CI watch unit carries the briefing folder, so its needs-you lin
 check "#988: what an organization sends a second folder is watched, beside the first folder's settings, and starts the sync" \
   "$(sed -n "s|^PathChanged=||p; s|^Unit=|Unit |p" "$inst/units/fleet-accounts-sync.path" | tr '\n' ' ')" \
   "$HOME/.claude/settings.json $HOME/.claude/plugins/installed_plugins.json $HOME/.claude/plugins/known_marketplaces.json $(for d in $FLEET_ACCOUNTS; do [[ $d == "$FLEET_DEFAULT_CONFIG" ]] || printf '%s ' "$d/remote-settings.json"; done)Unit fleet-accounts-sync.service "
+# The service's own command, run on a stand-in for the script: what ran, then whether the service failed.
+sync_runs() { # ACCOUNTS-RC HEADLESS-RC
+  local cmd rc
+  mkdir -p "$inst/ran"; rm -f -- "${inst:?}/ran/log"
+  printf 'echo "sync $*" >>"%s"\n[[ ${1-} == --headless ]] && exit %s\nexit %s\n' "$inst/ran/log" "$2" "$1" >"$inst/ran/accounts-sync.sh"
+  cmd=$(sed -n 's/^ExecStart=//p' "$inst/units/fleet-accounts-sync.service")
+  bash -c "${cmd//"$inst/state"/"$inst/ran"}"; rc=$?
+  echo "$(paste -sd, "$inst/ran/log") $((rc != 0))"
+}
+check "#1255: the service that syncs the second folder syncs the headless one too; a failure of either is told, and does not stop the other" \
+  "$(sync_runs 0 0)|$(sync_runs 1 0)|$(sync_runs 0 1)|$(sync_runs 1 1)" "sync ,sync --headless 0|sync ,sync --headless 1|sync ,sync --headless 1|sync ,sync --headless 1"
 check "#326: a retired script's link is removed (agora.py, digest.py)" "$(for r in agora.py digest.py; do [[ -L $inst/state/$r ]] && echo "kept $r"; done)" ""
 printf 'mine\n' >"$inst/state/agora.py"
 FLEET_STATE="$inst/state" FLEET_UNITS="$inst/units" FLEET_BIN="$inst/bin" FLEET_HOOK_DIR="$inst/claude" \

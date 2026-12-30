@@ -255,14 +255,15 @@ Persistent=true
 WantedBy=timers.target"
 # The second config folder follows ~/.claude: on every change to its settings
 # or plugin lists (systemd.path PathChanged), and hourly for .claude.json's
-# shared keys, which change too often to watch.
+# shared keys, which change too often to watch. The headless folder's rules follow in the same
+# run (#1255). One command, as systemd skips a second ExecStart when the first fails.
 unit fleet-accounts-sync.service "[Unit]
-Description=klepsydra fleet: keep the second Claude Code config folder like ~/.claude
+Description=klepsydra fleet: keep the second and the headless Claude Code config folder like ~/.claude
 
 [Service]
 Type=oneshot
 Environment=\"PATH=$service_path\" \"HOME=$HOME\"
-ExecStart=/usr/bin/bash $FLEET_STATE/accounts-sync.sh"
+ExecStart=/usr/bin/bash -c 'if bash $FLEET_STATE/accounts-sync.sh; then bash $FLEET_STATE/accounts-sync.sh --headless; else bash $FLEET_STATE/accounts-sync.sh --headless; exit 1; fi'"
 # Each second folder's remote-settings.json too: what its login's organization sends
 # decides whether the folder needs the guard's own hook (#988).
 sync_watch=""

@@ -167,7 +167,9 @@ deny_rules() {
   if (( check )); then differs "$dst lacks $n of $src's deny rules"; return 0; fi
   inside_src settings.json && return 0
   # At the path it resolves to, so a link stays one; with its own mode, or its owner's alone when new.
-  if ! { real=$(readlink -f -- "$dst") && tmp=$(mktemp -- "$real.XXXXXX"); }; then drift=1; return 0; fi
+  real=$(readlink -f -- "$dst") || { drift=1; return 0; }
+  if [[ $real == "$SRC_REAL"/* ]]; then err "$dst resolves into $SRC; not written"; drift=1; return 0; fi
+  tmp=$(mktemp -- "$real.XXXXXX") || { drift=1; return 0; }
   want=$(if [[ $have == /dev/null ]]; then echo '{}'; else cat -- "$have"; fi | jq --argjson missing "$missing" '.permissions.deny += $missing')
   if [[ -n $want ]] && { [[ ! -e $real ]] || chmod --reference="$real" -- "$tmp"; } && printf '%s\n' "$want" >"$tmp" && mv -f -- "$tmp" "$real"; then
     echo "added $n deny rules of $src to $dst"

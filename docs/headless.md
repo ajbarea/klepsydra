@@ -84,8 +84,9 @@ goes in the same block.
    command prints. Nothing else in the folder changes.
 4. `fleet doctor` then reports `auth mode: subscription + headless credit`.
 
-Step 3 needs no repeat: each `fleet install` runs it, and `fleet doctor` fails
-while the folder is out of step, with that command. A second headless folder is
+Step 3 needs no repeat: each `fleet install` runs it, and so does the
+`fleet-accounts-sync` service, when the main settings change and every hour.
+`fleet doctor` fails while the folder is out of step, with that command. A second headless folder is
 not known to the fleet: name it, `fleet accounts sync --headless DIR`.
 
 `FLEET_HEADLESS_CONFIG` and `FLEET_HEADLESS_PROFILE` change the folder and the

@@ -629,6 +629,10 @@ folders; rm -f -- "$h/settings.json"; hsync >/dev/null
 check "a folder with no settings yet gets the rules alone, readable by its owner only" "$(jq -c . "$h/settings.json") $(stat -c %a "$h/settings.json")" '{"permissions":{"deny":["A","B","C"]}} 600'
 folders; mv "$h/settings.json" "$work/dot.json"; chmod 640 "$work/dot.json"; ln -s "$work/dot.json" "$h/settings.json"; hsync >/dev/null
 check "settings that are a link stay one, with their mode" "$(readlink "$h/settings.json") $(stat -c %a "$work/dot.json") $(jq -c .permissions.deny "$work/dot.json")" "$work/dot.json 640 [\"own\",\"B\",\"A\",\"C\"]"
+folders; mv "$h/settings.json" "$m/api.json"; ln -s "$m/api.json" "$h/settings.json"; before=$(tree "$m"); out=$(hsync 2>&1); rc=$?
+check "settings that are a link into the main folder are not written there, and said" "$rc $([[ $(tree "$m") == "$before" ]] && echo same) $(grep -c "$h/settings.json resolves into $m; not written" <<<"$out") $(grep -c SECRET <<<"$out")" "1 same 1 0"
+folders; ln -sfn "$m/settings.json" "$h/settings.json"; before=$(tree "$m")
+check "settings that are the main ones by a link are in step" "$(hsync >/dev/null; echo $?) $([[ $(tree "$m") == "$before" ]] && echo same) $(hsync --check; echo $?)" "0 same 0"
 for v in '{"apiKeyHelper": "print-SECRET"' '' '[]' '{"permissions": "SECRET"}' '{"permissions": {"deny": "SECRET"}}' '{} {}'; do
   folders; printf '%s' "$v" >"$h/settings.json"; out=$(hsync 2>&1); rc=$?
   check "headless settings it cannot add to are left as they are, said without showing them: ${v:-an empty file}" \

@@ -139,7 +139,7 @@ else the Windows home's copy when it exists (WSL), else the one in the Linux hom
 when it exists (Debian), else the Windows path; `fleet/lib.sh` resolves it, briefs and fresh-start
 prompts name it, and `fleet install` writes it into the CI watch unit, so rerun
 the install after cloning the briefing on a new machine.
-`fleet-tmux-watch` checks the fleet's tmux server every minute. `fleet-keepalive` runs `fleet keepalive` every 10 minutes (at :02, :12 and so on). `fleet-schedule` runs `fleet schedule tick` each minute. `fleet-tidy` runs `fleet tidy report --save` each day at 05:45. `fleet-accounts-sync` runs `fleet accounts sync`
+`fleet-tmux-watch` checks the fleet's tmux server every minute. `fleet-keepalive` runs `fleet keepalive` every 10 minutes (at :02, :12 and so on). `fleet-schedule` runs `fleet schedule tick` each minute. `fleet-tidy` runs `fleet tidy report --save` each day at 05:45. `fleet-accounts-sync` runs `fleet accounts sync`, then the same with `--headless`,
 hourly and whenever `~/.claude`'s settings or plugin lists change, or what an organization sends a second folder. `fleet-memfrag-log`
 logs WSL memory fragmentation every 30 minutes to `memfrag.log`; the root timer that prevents it is [wsl-memory.md](wsl-memory.md). `fleet-doctor`
 runs `fleet doctor --json` every 5 minutes and tells the orchestrator what is new, in the way the briefing sync's alert
