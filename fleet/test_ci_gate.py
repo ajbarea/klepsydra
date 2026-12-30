@@ -1275,7 +1275,7 @@ class Gate(unittest.TestCase):
         self.gate("run")
         self.assertFalse((self.tmp / "home/fleet.out").exists())
         self.gate("run", "--full")
-        self.assertRegex((self.tmp / "home/fleet.out").read_text(), r"^heavy \S+ -I \S+/tests/box\.py --check bash -c echo ci\n$")
+        self.assertRegex((self.tmp / "home/fleet.out").read_text(), r"^heavy \S+ -I (?!/)\S+/tests/box\.py --check bash -c echo ci\n$")
 
     def test_fast_checks_run_at_once_and_the_full_tier_one_at_a_time(self):
         """Each of two checks passes only once the other has started."""

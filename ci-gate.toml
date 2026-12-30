@@ -131,7 +131,7 @@ run = "python3 -I fleet/tests/test_isolate.py"
 [[check]]
 id = "test-box"
 class = "tests"
-ci = ["ci.yml/test/Test box tests"]
+ci = ["ci.yml/forks/Test box tests"]
 paths = ["**"]
 run = "python3 -I fleet/tests/test_box.py && python3 -I fleet/tests/test_box.py --mutate"
 fast = "python3 -I fleet/tests/test_box.py"
@@ -536,7 +536,7 @@ ci = ["ci.yml/tools/Leave out the documents", "ci.yml/forks/Leave out the docume
 why = "takes the documents out of CI's own checkout, so in a job that a docs-only pull request skips, a test that opens one fails"
 
 [[skip]]
-ci = ["ci.yml/test/Set up the test box's sandbox"]
+ci = ["ci.yml/forks/Set up the test box's sandbox"]
 why = "installs bwrap and tmux on GitHub's runner; the test-box check asks for both on this PC"
 
 [[skip]]

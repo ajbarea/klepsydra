@@ -42,6 +42,7 @@ def contain():
     for folder in ("/tmp", "/var/tmp", "/dev/shm", "/run/user", "/mnt/wslg"):
         own += ["--tmpfs", folder] if os.path.isdir(folder) else []
     env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE", "TMUX_TMPDIR", "TMPDIR", "TEST_BOX")}
+    own += ["--ro-bind", str(ROOT), str(ROOT)]  # a checkout may itself be under one of them
     os.execvpe("bwrap", ["bwrap", "--dev-bind", "/", "/", *own, "--ro-bind", str(SRC), str(SRC), sys.executable, "-I", *sys.argv], env)
 
 
