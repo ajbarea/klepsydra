@@ -146,15 +146,15 @@ def saw(ask, expression, arg):
 _ran_out = False
 
 
-def new_case():
-    """The next case's waits have the whole limit, whatever the last one's came to."""
+def forget_misses():
+    """The waits from here on have the whole limit again: at a new case, and once a page was loaded anew."""
     global _ran_out
     _ran_out = False
 
 
 def patient(page):
     """The page with the one limit on all it waits for; a condition that never holds says what it saw. Once one ran out,
-    the rest of the case (to new_case) waits ASK_MS: a loop that goes on after each miss would outlast the suite's part."""
+    the rest of the case (to forget_misses) waits ASK_MS: a loop that goes on after each miss would outlast the suite's part."""
     page.set_default_timeout(WAIT_MS)
     ask = page.wait_for_function
 

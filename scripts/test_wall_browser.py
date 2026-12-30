@@ -58,6 +58,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SETTLE_MS = 350  # past the wall's resize settle and a frame
 # The times that a test judges itself (browser_suite.WAIT_MS holds for every other wait), each with room for a slow runner.
 JUDGED_HINT_MS = 10_000  # clock.js HINT_MS is 2.2 s: the zoom hint goes by itself, and soon
+JUDGED_LABEL_MS = 10_000  # markdown.js COPIED_MS is 2 s: a Copy button reads Copy again then
 JUDGED_SAVE_MS = 10_000  # wall.js PALETTE_SAVE_MS is 0.4 s: a palette is saved soon after the last change
 JUDGED_END_MS = 10_000  # end.js UNDO_MS is 5 s: a session is ended then, not long after
 FIT = [  # (width, height, cards, columns)
@@ -135,6 +136,30 @@ def watch(page):
     page.seen = seen
 
 
+def time_from(page, event, state):
+    """From now on, time by the page's own clock how long after its last `event` it is until `state` (an expression) comes,
+    counted from where it did not hold. The test's own steps may be late; the page's clock tells what the app did."""
+    page.evaluate(f"""([event]) => {{
+      const t = window.__timed = {{ took: null }};
+      let tick = 0;
+      addEventListener(event, () => {{
+        const from = performance.now();
+        let away = false;
+        clearInterval(tick);
+        t.took = null;
+        tick = setInterval(() => {{
+          if (!({state})) away = true;
+          else if (away) {{ t.took = Math.round(performance.now() - from); clearInterval(tick); }}
+        }}, 10);
+      }}, true);
+    }}""", [event])
+
+
+def timed(page):
+    """What time_from() measured, in ms, once the state has come. Judge both ends of it: the least and a JUDGED_... most."""
+    return page.wait_for_function("window.__timed.took").json_value()
+
+
 def painted(page, expression):
     """Wait for `expression`; on a timeout, print what the page still waited on, then fail as before."""
     try:
@@ -144,6 +169,7 @@ def painted(page, expression):
         if seen and any("ERR_NETWORK_CHANGED" in m for m in seen["said"]):  # the PC's network, not the page: Chromium drops what it was loading
             print(f"  the network changed under an open, loaded again: {seen['said'][:8]}", file=sys.stderr)
             seen["said"].clear()
+            browser_suite.forget_misses()
             page.reload()
             return page.wait_for_function(expression)
         if seen:
@@ -6799,25 +6825,18 @@ def deliberate_end_sends_once(wall):
         "the confirm names the character and says a working card is mid-turn",
         [title, text],
     )
-    # The countdown by the page's own clock, from the confirming click to the send: this test's steps may be late.
-    page.evaluate("""() => {
-      addEventListener('click', () => { window.__confirmed = performance.now(); }, true);
-      const inv = window.__TAURI__.core.invoke;
-      window.__TAURI__.core.invoke = (c, a) => { if (c === 'end_session') window.__took = performance.now() - window.__confirmed; return inv(c, a); };
-    }""")
+    time_from(page, "click", f"{ENDS}.length > 0")
     confirm_end(page, name)
     page.wait_for_timeout(500)
-    shown = card.locator(".ending-text").inner_text()
-    focus = page.evaluate("document.activeElement.className")
-    sent_early = page.evaluate(ENDS)
+    shown, focus, sent_early = card.evaluate(f"(c) => [c.querySelector('.ending-text')?.innerText ?? '', document.activeElement.className, {ENDS}]")
     wall.check(
         shown.startswith(f"Ending {name} in ") and focus == "undo" and not sent_early,
         "confirming shows the countdown with focus on Undo and sends nothing yet",
         [shown, focus, sent_early],
     )
-    page.wait_for_function("window.__took !== undefined")
+    took = timed(page)
     page.wait_for_timeout(1500)
-    took, sent = page.evaluate("window.__took"), page.evaluate(ENDS)
+    sent = page.evaluate(ENDS)
     wall.check(4990 < took < JUDGED_END_MS and sent == [["end_session", {"id": key}]], "after 5 s exactly one end_session goes out, with the card's id", {"ms from the click to the send": took, "sent": sent, "card": key})
     note = card.locator(".note").inner_text()
     wall.check(note == "", "its card says that it ended, and no note does", note)
@@ -12784,6 +12803,7 @@ def water_clock_wheel(wall):
     box = page.locator("#wc-plot").bounding_box()
     page.mouse.move(box["x"] + box["width"] / 2, 300)
     before = page.evaluate(state)
+    time_from(page, "wheel", "document.getElementById('wc-zoomhint').hidden")
     page.mouse.wheel(0, 300)
     # Headless Chromium scrolls on its compositor, a beat after the event.
     try:
@@ -12794,12 +12814,8 @@ def water_clock_wheel(wall):
     wall.check(plain["y"] > before["y"] and plain["page"] == 0, "a plain wheel over the clock scrolls the river band, and the page stays put", [before, plain])
     wall.check(plain["day"] == "true", "a plain wheel leaves the zoom at the whole day", plain)
     wall.check(plain["hint"] and "Ctrl" in page.locator("#wc-zoomhint").inner_text(), "the first plain wheel shows Ctrl + scroll to zoom", plain)
-    # It goes after about 2.5 s; a loaded machine runs timers late, so wait on the state.
-    try:
-        page.wait_for_function("document.getElementById('wc-zoomhint').hidden", timeout=JUDGED_HINT_MS)
-    except PlaywrightTimeout:
-        pass
-    wall.check(not page.evaluate(state)["hint"], "the hint goes by itself", None)
+    took = timed(page)
+    wall.check(2190 < took < JUDGED_HINT_MS, "the hint goes by itself", took)
     page.mouse.wheel(0, -300)
     page.wait_for_function("scrollY + document.getElementById('wc-scroll').scrollTop === 0")
     page.wait_for_timeout(SETTLE_MS)
@@ -13531,15 +13547,10 @@ def queue_file_copy_labels_and_failures(wall):
     page.wait_for_selector(f"{QF} .queue-content details", state="attached")
     page.evaluate(OPEN_ALL)
     code = page.locator(f"{QF} .q-code > .q-copy").first
-    code.click()
-    page.wait_for_timeout(300)
-    # Read by the page's own clock from the second click on, past the first one's 2 s and inside its own: this test's steps may be late.
-    code.evaluate("b => b.addEventListener('click', () => setTimeout(() => { window.__mid = b.textContent; }, 1900), { once: true })")
-    code.click()
-    page.wait_for_function("window.__mid !== undefined")
-    mid = page.evaluate("window.__mid")
-    page.wait_for_function("(b) => b.textContent === 'Copy'", arg=code.element_handle())
-    twice = code.text_content()
+    # Both clicks from the page, 300 ms apart: two of the test's own may be more than the label's 2 s apart.
+    time_from(page, "click", f"document.querySelector({json.dumps(f'{QF} .q-code > .q-copy')}).textContent === 'Copy'")
+    said = code.evaluate("(b) => new Promise((done) => { b.click(); setTimeout(() => { const first = b.textContent; b.click(); done(first); }, 300); })")
+    took = timed(page)
     page.close()
 
     both = "## Queued\n\n1. Read [the tracker](https://tracker.example.com/items/42), then run:\n   ```bash\n   cp ~/.claude/settings.json /tmp/x\n   ```\n"
@@ -13558,14 +13569,14 @@ def queue_file_copy_labels_and_failures(wall):
     page.wait_for_function("getSelection().toString() !== ''")
     selected = page.evaluate("getSelection().toString()")
     ok = (
-        mid == "Copied"
-        and twice == "Copy"
+        said == "Copied"
+        and 1990 < took < JUDGED_LABEL_MS
         and failed == {"selected": "", "said": "Could not copy. The link is https://tracker.example.com/items/42", "toast": "Could not copy. The link is https://tracker.example.com/items/42"}
         and label == "the tracker"
         and selected.startswith("cp ~/.claude/settings.json")
     )
     wall.check(ok, "queue file: Copy twice keeps its label; a failed link copy selects nothing, a failed code copy selects the code",
-               {"inside the second click's 2 s": mid, "after them": twice, "a link's failed copy": failed, "its label": label, "a code's failed copy selects": selected[:30]})
+               {"after the first click": said, "ms from the second to Copy again": took, "a link's failed copy": failed, "its label": label, "a code's failed copy selects": selected[:30]})
     page.close()
 
 
@@ -16242,7 +16253,7 @@ def main() -> int:
         for case in cases:
             if case.__name__ in only:
                 checked, began = wall.passed + wall.failed, time.monotonic()
-                browser_suite.new_case()
+                browser_suite.forget_misses()
                 try:
                     case(wall)
                     if wall.passed + wall.failed == checked:
