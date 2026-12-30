@@ -45,6 +45,7 @@ fn lookup_error(e: crate::jump::JumpError) -> String {
 
 /// The saved choice: on only for a stored `true`; anything else, a missing
 /// key or an unreadable prefs.json reads as off.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn split_of(prefs: Option<&Map<String, Value>>) -> bool {
     prefs
         .and_then(|p| p.get(SPLIT_KEY)?.as_bool())
