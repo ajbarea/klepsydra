@@ -31,6 +31,7 @@ deny() { # WHY, with no quote or backslash: the refusal in the engine's own form
 there() { # FILE WHAT: whether FILE is there; the call is refused when that cannot be seen
   local why
   [[ ! -e $1 ]] || return 0
+  # In C, for these words: translated, a file that is only absent would refuse. No test can see it without a translation.
   why=$(LC_ALL=C; { : <"$1"; } 2>&1)
   [[ $why == *": No such file or directory" ]] || deny "$2"
   return 1

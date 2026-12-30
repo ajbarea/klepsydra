@@ -250,11 +250,10 @@ adapter cannot run, the call is refused.
 that engine's own settings name, with a harmless stand-in that must be refused and an `ls` that must pass. No
 command in either call is run. A failure says that the engine is unguarded, or that its hook refuses
 everything or does not answer, and how to mend it: for Claude Code that is the root update above, for the others
-`fleet install --hooks`, or the file or program it names. An all-clear is kept for the day, until a file the hooks are
+`fleet install --hooks` or what the line names. An all-clear is kept for the day, until a file the hooks are
 made of changes (`fleet/engine_guards.py`; its refusals are in the fleet's log under the session `fleet-doctor`).
 The check reads the user's own settings, with their off switches (`enabled` in agy's file, `disableAllHooks` in
-Copilot's), not a repository's: a repository can switch Copilot's hooks off too, and the check does not see that.
-Nor does it judge whether a hook file someone edited by hand still meets each engine's own rules for such a file.
+Copilot's).
 
 agy was seen refusing live (1.6.6, December 2026). Copilot's side is built from
 [its reference](https://docs.github.com/en/copilot/reference/hooks-reference) and tested on made-up calls.

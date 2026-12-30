@@ -18,7 +18,7 @@ guard is root's, and nothing a session can run mends it.
 
 FILE keeps an answer in which every engine is ok, for the day, until a file the hooks are made of changes.
 
-It reads the user's own settings, not a repository's. Only the hooks that hold the guards are started: the others
+It reads the user's own settings. Only the hooks that hold the guards are started: the others
 would show the stand-in on the wall. A refusal is logged like any other, under the session id "fleet-doctor";
 phylax's own log goes to a folder that is deleted."""
 
