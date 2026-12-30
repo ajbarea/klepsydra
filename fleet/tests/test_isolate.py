@@ -302,15 +302,15 @@ print("reached-the-end")
 class EverySuite(unittest.TestCase):
     def test_a_copy_of_isolate_has_the_box_beside_it(self):
         """A mutation run copies a suite with the files it names; isolate.sh and isolate.py start box.py."""
-        lists = [
-            (str(p.relative_to(ROOT)), names)
+        texts = {
+            str(p.relative_to(ROOT)): p.read_text()
             for folder in ("fleet", "hooks", "scripts", "statusline")
             for p in ROOT.glob(f"{folder}/**/*test*")
-            if p.suffix in (".sh", ".py")
-            for names in re.findall(r"\(([^()]*[\"']tests/isolate\.(?:sh|py)[\"'][^()]*)\)", p.read_text())
-        ]
-        self.assertIn("fleet/test_keepalive.sh", [name for name, _ in lists])
-        self.assertEqual([name for name, names in lists if "tests/box.py" not in names], [])
+            if p.suffix in (".sh", ".py") and p != Path(__file__).resolve()
+        }
+        naming = {name for name, text in texts.items() if re.search(r"""["']tests/isolate\.(sh|py)["']""", text)}
+        self.assertIn("fleet/test_keepalive.sh", naming)
+        self.assertEqual([name for name in naming if not re.search(r"""["']tests/box\.py["']""", texts[name])], [])
 
     # Not looked at here: fleet/guard/ (commands as text), fleet/root/ and scripts/.
     def test_every_suite_uses_it(self):
