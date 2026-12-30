@@ -1623,7 +1623,7 @@ class Harness(unittest.TestCase):
         that reads one takes the worktree's own changes, uncommitted ones too. A list that
         cannot be made or read fails, never passes as "nothing changed"."""
         root = HERE.parent
-        scripts = {"ci-gate-shellcheck.sh": (), "ci-gate-guard.sh": ("--fast",), "ci-gate-shards.sh": (), "ci-gate-browser.sh": ()}
+        scripts = {"ci-gate-shellcheck.sh": (), "ci-gate-guard.sh": ("--fast",), "ci-gate-shards.sh": (), "ci-gate-browser.sh": (), "ci-gate-clippy.sh": ()}
         for f in (root / "scripts").glob("ci-gate-*.sh"):
             if "$CI_GATE_CHANGED_FILE" in f.read_text() and f.name != "ci-gate-changed.sh":
                 self.assertIn(f.name, {*scripts, "ci-gate-docs.sh"})  # CI alone runs that one, with a list
@@ -1632,7 +1632,7 @@ class Harness(unittest.TestCase):
             env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "TMPDIR": tmp}
             env = {k: v for k, v in env.items() if not k.startswith("CI_GATE_")}
             r = t / "repo"
-            for d in ("scripts", "fleet/guard"):
+            for d in ("scripts", "fleet/guard", "src-tauri"):
                 (r / d).mkdir(parents=True)
             for f in (*scripts, "ci-gate-changed.sh"):
                 shutil.copy(root / "scripts" / f, r / "scripts")
@@ -1640,26 +1640,28 @@ class Harness(unittest.TestCase):
             shutil.copy(root / "fleet/guard/full-suite-paths.re", r / "fleet/guard")
             (r / "fleet/guard/test_guard.py").write_text("print('REACHED')\n")
             (r / "fleet/guard/test_agent_card.py").write_text("")
-            (r / "fleet/lib.sh").write_text("a\n")
-            (r / "fleet/voices.sh").write_text("a\n")  # the browser suites read this one, not lib.sh
+            read = ("fleet/lib.sh", "fleet/voices.sh", "src-tauri/main.rs")  # each script reads one of them at least
+            for f in read:
+                (r / f).write_text("a\n")
             (r / "scripts/shellcheck.sh").write_text('echo "REACHED $*"\n')
             (r / "scripts/split-fleet-suite.sh").write_text("grep -qx fleet/lib.sh && echo '[\"x\"]' || echo '[]'\n")
             (r / "Makefile").write_text("shell-files:\n\t@echo fleet/lib.sh\ntest-fleet:\n\t@echo REACHED\n")
             (r / "ci-gate.toml").write_text('base = "main"\n')
             (t / "bin").mkdir()
-            (t / "bin/uv").write_text("#!/bin/sh\necho REACHED\n")
-            (t / "bin/uv").chmod(0o755)
+            for tool in ("uv", "cargo", "pkg-config"):
+                (t / "bin" / tool).write_text("#!/bin/sh\necho REACHED\n")
+                (t / "bin" / tool).chmod(0o755)
             env["PATH"] = f"{t / 'bin'}:{env['PATH']}"
             for a in (["init", "-qb", "main"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]):
                 sh("git", *a, cwd=r, env=env)
             for name, args in scripts.items():
                 run = ["bash", f"scripts/{name}", *args]
-                for f in ("lib.sh", "voices.sh"):
-                    (r / "fleet" / f).write_text("a\n")
+                for f in read:
+                    (r / f).write_text("a\n")
                 p = sh(*run, cwd=r, env=env)
                 self.assertNotIn("REACHED", p.stdout, name)
-                for f in ("lib.sh", "voices.sh"):
-                    (r / "fleet" / f).write_text("changed, not committed\n")
+                for f in read:
+                    (r / f).write_text("changed, not committed\n")
                 p = sh(*run, cwd=r, env=env)
                 self.assertIn("REACHED", p.stdout, name)
                 for unread in (t / "gone", t):  # no such file, and a folder
@@ -1668,6 +1670,48 @@ class Harness(unittest.TestCase):
                 p = sh(*run, cwd=r, env={**env, "GIT_DIR": str(t / "no-repo")}, check=False)
                 self.assertNotEqual(p.returncode, 0, name)
             self.assertEqual(list(t.glob("tmp.*")), [])
+
+    def test_the_gate_lints_changed_rust_as_ci_does(self):
+        """make pre-push runs CI's own clippy command when a file under src-tauri changed, and starts no cargo for any
+        other change: a helper only Windows uses is dead code to CI's Linux job (#745)."""
+        check = next(c for c in self.manifest()["check"] if c["id"] == "cargo-clippy")
+        self.assertEqual(check["fast"], "bash scripts/ci-gate-clippy.sh")
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            for d in ("scripts", "src-tauri", "bin", "fleet"):
+                (t / d).mkdir()
+            (t / "src-tauri/voices.rs").write_text('const V: &str = include_str!("../fleet/voices.sh");')
+            (t / "fleet/voices.sh").write_text("")
+            for f in ("ci-gate-clippy.sh", "ci-gate-changed.sh"):
+                shutil.copy(HERE.parent / "scripts" / f, t / "scripts")
+
+            def lint(changed, cargo=0, headers=0):
+                """The exit status, and each cargo command as `run` in ci-gate.toml writes it."""
+                (t / "changed").write_text(changed)
+                (t / "ran").write_text("")
+                (t / "bin/cargo").write_text(f'#!/bin/sh\necho "cd ${{PWD##*/}} && cargo $*" >>"{t}/ran"\nexit {cargo}\n')
+                (t / "bin/pkg-config").write_text(f"#!/bin/sh\nexit {headers}\n")
+                for tool in ("cargo", "pkg-config"):
+                    (t / "bin" / tool).chmod(0o755)
+                env = {**os.environ, "PATH": f"{t / 'bin'}:{os.environ['PATH']}", "CI_GATE_CHANGED_FILE": str(t / "changed")}
+                p = subprocess.run(["bash", str(t / "scripts/ci-gate-clippy.sh")], env=env, capture_output=True, text=True)
+                return p.returncode, (t / "ran").read_text().splitlines(), p.stdout + p.stderr
+
+            for changed in ("src-tauri/src/main.rs\n", "README.md\nsrc-tauri/Cargo.lock\n", "src-tauri/fleet/gone.rs\nx\n"):
+                self.assertEqual(lint(changed)[:2], (0, [check["run"]]), changed)
+                self.assertEqual(lint(changed, cargo=101)[0], 101, changed)
+            for changed in ("", "src/main.js\n", "fleet/voices.sh\nx/src-tauri/a.rs\n", "src-tauri.md\n"):
+                code, ran, said = lint(changed, cargo=101, headers=1)
+                self.assertEqual((code, ran), (0, []), changed)
+                self.assertIn("CI", said)
+            # A file the Rust compiles in: its words cannot fail clippy, and its absence does.
+            (t / "fleet/voices.sh").unlink()
+            self.assertEqual(lint("fleet/voices.sh\n")[:2], (0, [check["run"]]))
+            self.assertEqual(lint("docs/gone.md\n", cargo=101)[:2], (0, []))
+            self.assertLessEqual({"scripts/ci-gate-clippy.sh", "scripts/ci-gate-changed.sh"}, set(check["paths"]), "a pass of the old script is no pass of the new one")
+            code, ran, said = lint("src-tauri/a.rs\n", headers=1)
+            self.assertEqual((code, ran), (1, []))
+            self.assertIn("libwebkit2gtk-4.1-dev", said)
 
     def guard_script(self, t, changed, *args):
         """scripts/ci-gate-guard.sh in a copy whose make and python3 say what they were asked."""

@@ -11,6 +11,7 @@ and leaves a picture of every open page in $KLEPSYDRA_FAIL_SHOTS.
 writes the times again from the logs of a whole run's parts.
 """
 
+import functools
 import json
 import os
 import pathlib
@@ -18,7 +19,9 @@ import re
 import statistics
 import struct
 import sys
+import time
 import traceback
+import types
 import zlib
 
 # Chromium can refuse a page's first screenshot ("Unable to capture screenshot") while a feature
@@ -65,6 +68,112 @@ def chosen(names, argv, seconds=None):
         print(f"no such case: {' '.join(unknown)}", file=sys.stderr)
         raise SystemExit(2)
     return [n for n in names if n in argv]
+
+
+# How long a wait of a browser suite goes on. It ends as soon as what it waits for holds, so this only says when to give
+# up: long past what the slowest runner takes, and one number for all. A wait that runs out is a stall, or waits for a
+# state that has passed; it says what it saw.
+WAIT_MS = 60_000
+ASK_MS = 5000  # for a page that has just let a wait run out: it may not answer at all
+
+
+def late(ms, *kinds):
+    """Hold back each step a test sends the browser by `ms`, as a busy runner does: every public method of `kinds`
+    (Playwright's Page, Locator, Mouse ...) but those that send nothing. Playwright's slow_mo delays clicks and keys
+    alone, and most steps read the page."""
+    nothing = re.compile(r"_|on$|once$|remove_listener$|locator$|frame_locator$|get_by_|set_default_|is_closed$|expect_|filter$|nth$|or_$|and_$")
+
+    def held(step):
+        @functools.wraps(step)
+        def after(*args, **kwargs):
+            time.sleep(ms / 1000)
+            return step(*args, **kwargs)
+        return after
+
+    for kind in kinds:
+        for name, step in list(vars(kind).items()):
+            if isinstance(step, types.FunctionType) and not nothing.match(name):
+                setattr(kind, name, held(step))
+
+
+def sides(expression):
+    """The arguments of a page's condition and what it compares: "(n) => rows().length === n && open" is
+    ("(n) => ", ["rows().length", "n", "open"]). Good enough to say what a wait saw, no parser: a function's body in
+    braces has no sides, and a piece that is no expression of its own is left out when the page refuses it."""
+    head = re.match(r"\s*(\((?:[^()]|\([^()]*\))*\)|[\w$]+)\s*=>\s*", expression)
+    body, found, depth, at, start = expression[head.end():] if head else expression, [], 0, 0, 0
+    if head and body.startswith("{"):
+        return f"{head[1]} => ", []
+    while at < len(body):
+        c = body[at]
+        if c in "'\"`":
+            at += 1
+            while at < len(body) and body[at] != c:
+                at += 2 if body[at] == "\\" else 1
+        depth += (c in "([{") - (c in ")]}")
+        cut = depth == 0 and re.compile(r"&&|\|\||[!=]==?|=>|[<>]=?").match(body, at)
+        if cut and cut[0] != "=>":
+            found.append(body[start:at])
+            at = start = cut.end()
+        else:
+            at += len(cut[0]) if cut else 1
+    found.append(body[start:])
+    literal = re.compile(r"""-?[\d._]+|true|false|null|undefined|'[^']*'|"[^"]*\"""")
+    return f"{head[1]} => " if head else "() => ", [s.strip() for s in found if s.strip() and not literal.fullmatch(s.strip())]
+
+
+def saw(ask, expression, arg):
+    """What each side of a condition reads now, for a wait that gave up, and how many frames the page draws: a wait looks
+    once a frame, so one that draws none misses even what has come. Asked by the clock (polling), not by frames."""
+    head, parts = sides(expression)
+    try:
+        ask(WATCH, arg=None, polling=100, timeout=ASK_MS)
+        time.sleep(1)
+        said = [f"{ask(WATCHED, polling=100, timeout=ASK_MS).json_value()['frames']} frames drawn in a second"]
+    except Exception:
+        return "the page did not answer"
+    for part in parts or [expression]:
+        look = f"{head}({{ is: String(JSON.stringify({part}) ?? {part}).slice(0, 200) }})" if parts else f"(arg) => ({{ is: String(({expression})(arg)) }})"
+        try:
+            said.append(f"{part if parts else 'it'} = {ask(look, arg=arg, polling=100, timeout=ASK_MS).json_value()['is']}")
+        except Exception as exc:
+            if type(exc).__name__ == "TimeoutError":
+                said.append("the page did not answer")
+                break
+    return "; ".join(said)
+
+
+_ran_out = False
+
+
+def forget_misses():
+    """The waits from here on have the whole limit again: at a new case, and once a page was loaded anew."""
+    global _ran_out
+    _ran_out = False
+
+
+def patient(page):
+    """The page with the one limit on all it waits for; a condition that never holds says what it saw. Once one ran out,
+    the rest of the case (to forget_misses) waits ASK_MS: a loop that goes on after each miss would outlast the suite's part."""
+    page.set_default_timeout(WAIT_MS)
+    ask = page.wait_for_function
+
+    def wait_for_function(expression, **how):
+        global _ran_out
+        short = _ran_out and "timeout" not in how
+        try:
+            return ask(expression, **how, **({"timeout": ASK_MS} if short else {}))
+        except Exception as exc:
+            if type(exc).__name__ != "TimeoutError":
+                raise
+            _ran_out = True
+            size = page.viewport_size
+            at = f" in a window of {size['width']}x{size['height']}" if size else ""
+            after = " An earlier wait of this case ran out, so this one was short." if short else ""
+            raise type(exc)(f"{exc}{after} Waited for: {expression[:300]}{at}. Saw: {saw(ask, expression, how.get('arg'))}") from None
+
+    page.wait_for_function = wait_for_function
+    return page
 
 
 _shots = 0
