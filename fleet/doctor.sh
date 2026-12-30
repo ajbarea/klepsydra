@@ -11,7 +11,7 @@
 # paused agents (paused.tsv) are listed; each registered agent gets one verdict
 # (running, finished, gone), and a finish is recorded in finished.tsv the first
 # time it is seen, while the row stays until --prune; each config folder in FLEET_ACCOUNTS
-# is logged in and the others match ~/.claude; the copies in ~/.claude
+# is logged in and the others match ~/.claude; the headless folder has its rules; the copies in ~/.claude
 # (hooks, status line, launcher, cast) match the checkout; both memory slices
 # have a MemoryMax, nest, and every fleet scope started since sits in its slice
 # (a FAIL), and the caps fit this machine and the orchestrator's peak (a warning).
@@ -635,6 +635,18 @@ for dir in $FLEET_ACCOUNTS; do
   esac
 done
 
+# The folder headless jobs run on has ~/.claude's rules (#1255); a PC without one hears nothing.
+if [[ -d $FLEET_HEADLESS_CONFIG && ! $FLEET_HEADLESS_CONFIG -ef $FLEET_DEFAULT_CONFIG ]]; then
+  if drift=$(bash "$here/accounts-sync.sh" --headless --check 2>/dev/null); then
+    report ok "headless folder $FLEET_HEADLESS_CONFIG" "it lacks nothing of $FLEET_DEFAULT_CONFIG's CLAUDE.md and deny rules"
+  else
+    drift=${drift:-it cannot be compared, and the sync says why} drift=${drift//differs: /} about=""
+    [[ $drift != *"/CLAUDE.md is not a link"* ]] || about+=CLAUDE.md$SEP
+    [[ $drift != *"/settings.json "* ]] || about+=settings.json$SEP
+    report FAIL "headless folder $FLEET_HEADLESS_CONFIG" "${drift//$'\n'/; }: fleet accounts sync --headless" about="${about:-drift}" do="fleet accounts sync --headless"
+  fi
+fi
+
 # Each role's preferred account: a live pane left on another while its own has room.
 now=$(date +%s) away=""
 for p in $orch $panes; do
@@ -1212,6 +1224,7 @@ fi
 # User units that failed, each with its own last line (#963); the briefing sync has a check
 # of its own. More than a day is a failure: what the unit did has not been done. A unit that runs
 # again, or has not run since the PC started, leaves systemd's list without having succeeded: it stays.
+# One the system ships and D-Bus starts on demand does not count: nothing is left undone.
 # SECRET_RE knows the usual shapes, not every one: a unit should not print its secrets at all.
 SECRET_RE='://[^/[:space:]]*@|bearer|authorization|(token|secret|pass|pwd|(api|access|private)[ _-]?key|credential|cookie)[a-z0-9_-]*["'"'"']?[[:space:]]*[=:]|(password|passphrase|passwd)[[:space:]]|(^|[[:space:]])(-u|--user)[[:space:]=]*[^[:space:]]+:|[a-z0-9_+=-]{32,}'
 # shellcheck disable=SC2086 # a test's command may hold its arguments
@@ -1224,9 +1237,24 @@ unit_unsettled() { # UNIT: why a unit that had failed has not succeeded yet, in 
   elif [[ $act == inactive && $load == loaded && -n $by && $ran == 0 ]]; then UNSETTLED="it has not run since this PC started"
   else return 1; fi
 }
+# Whether the system ships UNIT and D-Bus starts it when a program asks for it: a D-Bus service file
+# names it (or another name of it) as its SystemdService. Type=dbus alone does not say so.
+# shellcheck disable=SC2086
+unit_on_demand() { # UNIT
+  local k v file="" aka="" name
+  [[ $1 == *.service ]] || return 1
+  while IFS='=' read -r k v; do
+    case $k in FragmentPath) file=$v ;; Names) aka=$v ;; esac
+  done < <(timeout 5 $SYSTEMCTL --user show -p FragmentPath -p Names -- "$1" 2>/dev/null)
+  [[ $file == /usr/* || $file == /lib/* ]] || return 1
+  for name in $aka; do
+    ! grep -rqsxF -- "SystemdService=$name" ${FLEET_DBUS_SERVICES:-/usr/local/share/dbus-1/services /usr/share/dbus-1/services} || return 0
+  done
+  return 1
+}
 # shellcheck disable=SC2086
 failed_units_check() {
-  local all unit said raw since st n=0 UNSETTLED
+  local all unit said raw since st n=0 asked="" UNSETTLED
   local -a every=()
   local -A state_of=() list=() units=() more=()
   if ! all=$(timeout 10 $SYSTEMCTL --user list-units --state=failed --type=service,timer,path,socket --no-legend --plain 2>/dev/null); then
@@ -1242,6 +1270,7 @@ failed_units_check() {
   mapfile -t every < <(printf '%s\n' "${!state_of[@]}" | sort)
   for unit in "${every[@]}"; do
     [[ $unit =~ ^[A-Za-z0-9:_.@\\-]+[.](service|timer|path|socket)$ && $unit != fleet-sync-briefing.service ]] || continue
+    if unit_on_demand "$unit"; then asked+="${asked:+, }$unit"; continue; fi
     since=${stood["failed units$SEP$unit"]-}
     [[ $since =~ ^[0-9]{1,12}$ ]] || since=$now
     st=warn
@@ -1261,7 +1290,7 @@ failed_units_check() {
     fi
     list[$st]+="$unit (for $(briefing_fmt_dur $((now - since))): $said); "
   done
-  if (( ! n )); then report ok "failed units" "no user unit has failed"; return; fi
+  if (( ! n )); then report ok "failed units" "no user unit has failed${asked:+, but for what D-Bus starts again when it is asked for: $asked}"; return; fi
   for st in FAIL warn; do # one that failed today is no failure for standing beside one that is
     [[ -n ${units[$st]-} ]] || continue
     said="${list[$st]-}${more[$st]:+also ${more[$st]}; }" unit=${units[$st]%"$SEP"}

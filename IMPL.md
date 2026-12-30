@@ -1,5 +1,20 @@
 # IMPL: klepsydra main
 
+## Branch headless-rules (part of #1255, its first item): headless jobs on today's rules
+- **Slice**: `fleet accounts sync --headless` (`fleet/accounts-sync.sh`) links the headless folder's `CLAUDE.md` to the main one and adds the main `permissions.deny` rules it lacks. `fleet/install.sh` runs it, also with `--hooks`, and so does the `fleet-accounts-sync` service (a change of the main settings, and hourly); `fleet/doctor.sh` has a line `headless folder DIR` that names each difference and that command.
+- **Decided**: the whole deny list goes, not only what looks like a credential rule: no pattern tells them apart, and a rule too many only refuses. But a path rule with `!` opens what the rules before it refuse (Claude Code's permissions page), so it is left out and said; one anchored to the main folder (`Read(/x)`) goes by its whole path. Missing rules go last, in the main list's order; the folder's own are never removed or moved. A main rule counts as there only after the folder's own last `!` rule, so all that the main folder refuses stays refused.
+  An old `CLAUDE.md` is kept in the same folder as `CLAUDE.md.<time>.<pid>`, and said. A link that ends at the main file by another road is in step.
+  Settings that cannot be read are left alone and said, with no value shown. An install goes on after a folder it cannot mend (a warning); the doctor fails.
+  The failed units check (#963) leaves out a unit whose file is the system's and that a D-Bus service file starts on demand (`unit_on_demand`); `Type=dbus` alone does not say so.
+  The code knows one headless folder, `FLEET_HEADLESS_CONFIG`. A second is synced by name only.
+- **Not in it**: the guards and skills rows of #1255.
+- **Verify**: `make test-headless`; `make test-fleet FLEET_SHARD=doctor`, `accounts` and `misc`; `make test-accounts`. Throwaway folders only, never the real `~/.claude-api`.
+- **Reviewed**: `/code-review medium` on 430b2ec2: 2 important (the service that follows the main settings left the headless folder out; settings that link into `~/.claude` were written there), both fixed.
+  r1 (fresh Opus, 81a8e754): 2 Should-fix (a copied `!` rule loosened the folder's own; the service and the timed doctor ignored `FLEET_HEADLESS_CONFIG`), 7 Minor, all fixed but one: two syncs at the same moment can make one of them fail and say so; the folder ends up right.
+  r2 (fresh Opus, 06f8e615): 1 Should-fix (the folder's own `!` rule after a shared one opened it, unsaid), 5 Minor; all fixed.
+  r3 (fresh Opus, 74fb5ff6): clean; 4 Minor. Two fixed (a test for the folder's last `!` rule; the limit of one shared settings file, in the docs). Left: a path rule with a space inside (`Read( /x)`) is copied as it is, since the docs do not say that Claude Code reads it so; a main folder with `[` or `*` in its name would read as a pattern.
+- **Next**: green CI on PR #1259, then the orchestrator merges and installs.
+
 ## Branch wall-held-key (#1253, part of #745): a check that never fails for no reason
 - **Slice**: in `scripts/test_wall_browser.py`, `on_hold(command)` and `HOLD` keep an app's answer back until the test runs `LET_GO`; nine places that raced a fixed delay use them. `KLEPSYDRA_LAG=100` (and `-f lag=100` on `browser.yml` by hand) holds every step of a test back, a read of the page too (`browser_suite.late`; Playwright's `slow_mo` delays clicks and keys alone), which shows such a race.
   One limit for every wait of that suite, `browser_suite.WAIT_MS`, set by `browser_suite.patient(page)` on each page it opens; a condition that never holds says what each side of it read and how many frames the page draws. Once a wait ran out, the rest of that case waits 5 s, so a case that never sees its tooltips goes red in minutes. `test_browser_suite.py` `Waits` refuses a limit typed in the suite; a constant `JUDGED_...` with its reason on its line is the way out, and four times are judged so: a palette's save by its wait, and the zoom hint, a Copy label and a session's end by the page's own clock, at least and at most (`time_from`, `timed`).

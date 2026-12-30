@@ -4,7 +4,8 @@
 # installs from a git worktree). Each script is
 # linked into the state folder (so a pull updates the fleet), the `fleet`
 # command into ~/.local/bin, the hooks, status line, launcher and cast copied
-# into ~/.claude (FLEET_HOOK_DIR), and the fleet's services into
+# into ~/.claude (FLEET_HOOK_DIR), the headless folder given ~/.claude's rules
+# (accounts-sync.sh --headless), and the fleet's services into
 # ~/.config/systemd/user as enabled user units, which come back after a
 # restart. A copy a link replaces is kept in archive/fleet-scripts-<date>/.
 # When the resume service is running, ends with `fleet cutover`, so the
@@ -110,6 +111,14 @@ if [[ -d ${cop_hooks%/*} ]]; then
       failed=1
     fi
   fi
+fi
+
+# The headless folder keeps ~/.claude's rules (#1255). One it cannot mend holds up nothing here:
+# fleet doctor names it until it is mended.
+if (( dry )); then
+  bash "$here/accounts-sync.sh" --headless --check | sed -n '/ cannot be compared: /s/^differs: /cannot mend: /p; s/^differs: /would mend: /p'
+elif ! bash "$here/accounts-sync.sh" --headless; then
+  ilog WARN "the headless config folder is not in step with ~/.claude" event=fleet.install.headless_not_synced folder="$FLEET_HEADLESS_CONFIG"
 fi
 
 # A running fleet server read its conf when it started, so it never sees a new
@@ -222,7 +231,7 @@ unit fleet-resume-at-reset.service "[Unit]
 Description=klepsydra fleet: resume panes stopped on a usage limit
 
 [Service]
-Environment=\"PATH=$service_path\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
+Environment=\"PATH=$service_path\" \"HOME=$HOME\" \"FLEET_HEADLESS_CONFIG=$FLEET_HEADLESS_CONFIG\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
 ExecStart=/usr/bin/bash $FLEET_STATE/resume-at-reset.sh
 Restart=always
 RestartSec=30
@@ -246,14 +255,15 @@ Persistent=true
 WantedBy=timers.target"
 # The second config folder follows ~/.claude: on every change to its settings
 # or plugin lists (systemd.path PathChanged), and hourly for .claude.json's
-# shared keys, which change too often to watch.
+# shared keys, which change too often to watch. The headless folder's rules follow in the same
+# run (#1255). One command, as systemd skips a second ExecStart when the first fails.
 unit fleet-accounts-sync.service "[Unit]
-Description=klepsydra fleet: keep the second Claude Code config folder like ~/.claude
+Description=klepsydra fleet: keep the second and the headless Claude Code config folder like ~/.claude
 
 [Service]
 Type=oneshot
-Environment=\"PATH=$service_path\" \"HOME=$HOME\"
-ExecStart=/usr/bin/bash $FLEET_STATE/accounts-sync.sh"
+Environment=\"PATH=$service_path\" \"HOME=$HOME\" \"FLEET_HEADLESS_CONFIG=$FLEET_HEADLESS_CONFIG\"
+ExecStart=/usr/bin/bash -c 'if bash $FLEET_STATE/accounts-sync.sh; then bash $FLEET_STATE/accounts-sync.sh --headless; else bash $FLEET_STATE/accounts-sync.sh --headless; exit 1; fi'"
 # Each second folder's remote-settings.json too: what its login's organization sends
 # decides whether the folder needs the guard's own hook (#988).
 sync_watch=""
@@ -307,7 +317,7 @@ TimeoutStartSec=120
 SuccessExitStatus=1
 # What it prints is in the report; the journal would keep a Remote Control link each run.
 StandardOutput=null
-Environment=\"PATH=$service_path\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
+Environment=\"PATH=$service_path\" \"HOME=$HOME\" \"FLEET_HEADLESS_CONFIG=$FLEET_HEADLESS_CONFIG\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
 ExecStart=/usr/bin/bash $FLEET_STATE/doctor.sh --json \"$KLEPSYDRA_DIR/fleet-health.json\""
 unit fleet-doctor.timer "[Unit]
 Description=klepsydra fleet: fleet doctor every 5 min

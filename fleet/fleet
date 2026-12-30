@@ -24,7 +24,8 @@
 #                         Copilot's AI credits and the API credit's spend per workspace cap
 #   fleet route KIND [--jobs N] [--json]  the first pool with room for research, draft, review, ci or code, free
 #                         engines first, and every pool's room, from this machine's readings alone (#781)
-#   fleet accounts sync   make the second config folder behave like ~/.claude
+#   fleet accounts sync   make the second config folder behave like ~/.claude (--headless: give the
+#                         headless jobs' folder its CLAUDE.md and deny rules)
 #   fleet recover         relaunch every agent whose session is gone, and Heph (fresh when none is on record)
 #   fleet keepalive [on | off | status]  one keepalive pass (the timer's, every 10 min): nudge the
 #                         orchestrator while room and work sit idle, recover a gone one (#661)
