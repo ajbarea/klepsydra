@@ -379,6 +379,12 @@ class Check(Case):
                 self.assertIn(name, r.stderr)
                 self.only_theirs()
 
+    def test_the_lock_uv_leaves_is_no_leftover(self):
+        for option in ("--check", "--alone"):
+            for name, want in (("uv-e73e116fa24186dc.lock", 0), ("uv-e73e116fa24186dc.lock.d", 1), ("my-uv-e73e116fa24186dc.lock", 1)):
+                with self.subTest(option + name):
+                    self.assertEqual(self.box(f'touch "$TMPDIR/{name}"', option).returncode, want)
+
     def test_a_planted_file_beside_the_box_fails_alone_only(self):
         body = 'touch "$OUT/tmp/beside"'
         self.assertEqual(self.box(body, "--check").returncode, 0, "another run may have made it")
@@ -408,11 +414,11 @@ class Tmux(Case):
         super().setUp()
         self.sockets = self.folder()
 
-    def new_session(self, env, *args):
+    def new_session(self, env, *args, pane="sleep 400"):
         """Open a session on whatever server ENV and ARGS lead to. Its pid, its pane's pid, its socket,
         and each process there was before the call (number and start time)."""
         before = {(pid, fields[19]) for pid in box.pids() if (fields := box.stat_of(pid))}
-        out = subprocess.run([REAL_TMUX, *args, "new-session", "-dP", "-F", "#{pid} #{pane_pid} #{socket_path}", "sleep 400"], env=env, capture_output=True, text=True)
+        out = subprocess.run([REAL_TMUX, *args, "new-session", "-dP", "-F", "#{pid} #{pane_pid} #{socket_path}", pane], env=env, capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
         pid, pane, socket = out.stdout.rstrip("\n").split(" ", 2)
         return int(pid), int(pane), socket, before
@@ -434,11 +440,11 @@ class Tmux(Case):
         self.addCleanup(handle.close)
         self.addCleanup(handle.send, signal.SIGKILL)
 
-    def server(self, *args, folder=None):
+    def server(self, *args, folder=None, **kw):
         """A real tmux server of this test's own, ended when the test ends; its pid and its pane's."""
         self.assertFalse({"TMUX", "TMUX_PANE"} & self.env.keys(), "TMUX would lead to the caller's server")
         folder = folder or self.sockets
-        pid, pane, socket, before = self.new_session(self.env | {"TMUX_TMPDIR": str(folder)}, *args)
+        pid, pane, socket, before = self.new_session(self.env | {"TMUX_TMPDIR": str(folder)}, *args, **kw)
         self.end_later(self.prove(pid, socket, before, folder))
         child = box.Handle(pane)
         if (box.stat_of(pane) or ["", ""])[1] != str(pid):
@@ -522,6 +528,12 @@ class LostServers(Tmux):
         self.assertIn(f"ended a tmux server whose suite is gone: {pid} {REAL_TMUX} ", r.stderr)
         self.assertTrue(wait_for(lambda: not alive(pid) and not alive(pane)))
 
+    def test_a_pane_that_ignores_the_hangup_goes_too(self):
+        _, pane = self.server("-L", f"fleet-test-{self.gone}", pane="trap '' HUP TERM; touch \"$OUT/up\"; while :; do sleep 0.1; done")
+        self.assertTrue(wait_for((self.top / "up").exists))
+        self.box("exit 0")
+        self.assertTrue(wait_for(lambda: not alive(pane)))
+
     def test_every_other_server_stays(self):
         n = self.gone
         kept = {
@@ -603,45 +615,54 @@ class Wired(unittest.TestCase):
             self.assertIn("fleet/tests/box.py bash ", out, target)
 
 
-# (what breaks, the text, its replacement)
-MUTANTS = [
-    ("any name of a server", "LOST.fullmatch", "LOST.search"),
-    ("a server of a suite that runs", "return suite is None or ", "return True or "),
-    ("a number used again", "int(suite[19]) > int(server[19])", "False"),
-    ("another process namespace", 'if os.stat(f"/proc/{pid}/ns/pid").st_ino != os.stat("/proc/self/ns/pid").st_ino:', "if False:"),
-    ("a process that is no server", '.strip() != "tmux: server"', '.strip() == ""'),
-    ("a socket by its path", '            if flag == "S":\n                return None', '            if flag == "S":\n                continue'),
-    ("panes of a lost server", "panes = pinned(lambda: below(pid))", "panes = []"),
-    ("a number used again between two looks", "return [h for h in held if h.pid in still]", "return held"),
-    ("the caller's tmux server", 'if k not in ("TMUX", "TMUX_PANE")}', "}"),
-    ("the caller's tmux folder", '"TMUX_TMPDIR": box.sockets, ', ""),
-    ("the root folder", "if not path or not os.path.isabs(path) or os.path.dirname(path) == path:", "if False:"),
-    ("a link in its place", "if not stat.S_ISDIR(now.st_mode):", "if False:"),
-    ("another user's", "if now.st_uid != os.getuid():", "if False:"),
-    ("another folder in its place", "if (now.st_dev, now.st_ino) != self.id:", "if False:"),
-    ("a link above it", "if os.path.realpath(path) != path:", "if False:"),
-    ("another run's marker", "read_text() != self.token:", 'read_text() == "":'),
-    ("no marker", '            return "its marker is gone"', "            pass"),
-    ("a mount inside", 'm.split()[4].startswith(inside + "/")', "False"),
-    ("a mount under a path with a space", '.replace(" ", "\\\\040")', ""),
-    ("a closed folder", "os.chmod(entry, 0o700)", "pass"),
-    ("a link opened", "stat.S_ISDIR(mode := os.lstat(entry).st_mode)", "stat.S_ISDIR(mode := os.stat(entry).st_mode)"),
-    ("orphans", "    prctl(PR_SET_CHILD_SUBREAPER, 1)\n    prctl(PR_SET_PDEATHSIG", "    prctl(PR_SET_PDEATHSIG"),
-    ("a killed box", "prctl(PR_SET_PDEATHSIG, signal.SIGTERM)", "pass"),
-    ("a killed cleaner", "    if os.path.lexists(box.path) and box.why_not() is None:", "    if False:"),
-    ("its own session", "    os.setsid()  #", "    pass  #"),
-    ("deaf processes", "        h.send(signal.SIGKILL)", "        pass"),
-    ("a deaf run", "os.killpg(pid, signal.SIGKILL)", "pass"),
-    ("the stop passed on", "os.killpg(pid, got.si_signo)", "pass"),
-    ("a caller's lock", "if int(fd) > 2:", "if False:"),
-    ("SIGPIPE", "signal.signal(signal.SIGPIPE, sigpipe)  # Python", "pass  # Python"),
-    ("held signals", "signal.pthread_sigmask(signal.SIG_SETMASK, mask)", "pass"),
-    ("a file left", "if check and (ran or files or beside or not clean):", "if check and (ran or beside or not clean):"),
-    ("a process left", "if check and (ran or files or beside or not clean):", "if check and (files or beside or not clean):"),
-    ("a file beside", "if check and (ran or files or beside or not clean):", "if check and (ran or files or not clean):"),
-    ("the status of a failed run", "    if status != 0:\n        return status", "    if False:\n        return status"),
-    ("a stale name", '(Path(name) / MARK).is_file() else None', "True else None"),
-]
+# By the class whose tests catch it: (what breaks, the text, its replacement)
+MUTANTS = {
+    "LostServers": [
+        ("any name of a server", "LOST.fullmatch", "LOST.search"),
+        ("a server of a suite that runs", "return suite is None or ", "return True or "),
+        ("a number used again", "int(suite[19]) > int(server[19])", "False"),
+        ("another process namespace", 'if os.stat(f"/proc/{pid}/ns/pid").st_ino != os.stat("/proc/self/ns/pid").st_ino:', "if False:"),
+        ("a process that is no server", '.strip() != "tmux: server"', '.strip() == ""'),
+        ("a socket by its path", '            if flag == "S":\n                return None', '            if flag == "S":\n                continue'),
+        ("panes of a lost server", "panes = pinned(lambda: below(pid))", "panes = []"),
+    ],
+    "Ends": [
+        ("a number used again between two looks", "return [h for h in held if h.pid in still]", "return held"),
+        ("the caller's tmux server", 'if k not in ("TMUX", "TMUX_PANE")}', "}"),
+        ("the caller's tmux folder", '"TMUX_TMPDIR": box.sockets, ', ""),
+        ("orphans", "    prctl(PR_SET_CHILD_SUBREAPER, 1)\n    prctl(PR_SET_PDEATHSIG", "    prctl(PR_SET_PDEATHSIG"),
+        ("a killed box", "prctl(PR_SET_PDEATHSIG, signal.SIGTERM)", "pass"),
+        ("a killed cleaner", "    if os.path.lexists(box.path) and box.why_not() is None:", "    if False:"),
+        ("its own session", "    os.setsid()  #", "    pass  #"),
+        ("deaf processes", "        h.send(signal.SIGKILL)", "        pass"),
+        ("a deaf run", "os.killpg(pid, signal.SIGKILL)", "pass"),
+        ("the stop passed on", "os.killpg(pid, got.si_signo)", "pass"),
+        ("a caller's lock", "if int(fd) > 2:", "if False:"),
+        ("SIGPIPE", "signal.signal(signal.SIGPIPE, sigpipe)  # Python", "pass  # Python"),
+        ("held signals", "signal.pthread_sigmask(signal.SIG_SETMASK, mask)", "pass"),
+        ("a stale name", '(Path(name) / MARK).is_file() else None', "True else None"),
+    ],
+    "Removal": [
+        ("the root folder", "if not path or not os.path.isabs(path) or os.path.dirname(path) == path:", "if False:"),
+        ("a link in its place", "if not stat.S_ISDIR(now.st_mode):", "if False:"),
+        ("another user's", "if now.st_uid != os.getuid():", "if False:"),
+        ("another folder in its place", "if (now.st_dev, now.st_ino) != self.id:", "if False:"),
+        ("a link above it", "if os.path.realpath(path) != path:", "if False:"),
+        ("another run's marker", "read_text() != self.token:", 'read_text() == "":'),
+        ("no marker", '            return "its marker is gone"', "            pass"),
+        ("a mount inside", 'm.split()[4].startswith(inside + "/")', "False"),
+        ("a mount under a path with a space", '.replace(" ", "\\\\040")', ""),
+        ("a closed folder", "os.chmod(entry, 0o700)", "pass"),
+        ("a link opened", "stat.S_ISDIR(mode := os.lstat(entry).st_mode)", "stat.S_ISDIR(mode := os.stat(entry).st_mode)"),
+    ],
+    "Check": [
+        ("a file left", "if check and (ran or files or beside or not clean):", "if check and (ran or beside or not clean):"),
+        ("a process left", "if check and (ran or files or beside or not clean):", "if check and (files or beside or not clean):"),
+        ("a file beside", "if check and (ran or files or beside or not clean):", "if check and (ran or files or not clean):"),
+        ("the status of a failed run", "    if status != 0:\n        return status", "    if False:\n        return status"),
+        ("any file taken for uv's lock", r'r"uv-[0-9a-f]{16}\.lock"', '".*"'),
+    ],
+}
 
 
 def mutate():
@@ -649,29 +670,30 @@ def mutate():
     source = SRC.read_text()
     with tempfile.TemporaryDirectory(prefix="box-mutant-") as d:
 
-        def failed(n, text):
+        def failed(n, text, *tests):
             copy = Path(d) / f"box{n}.py"
             copy.write_text(text.replace("GRACE = 10.0", "GRACE = 1.0"))
-            r = subprocess.run([sys.executable, "-I", __file__, "-f"], env=os.environ | {"BOX_SRC": str(copy)}, capture_output=True, text=True, timeout=600)
+            r = subprocess.run([sys.executable, "-I", __file__, "-f", *tests], env=os.environ | {"BOX_SRC": str(copy)}, capture_output=True, text=True, timeout=600)
             if r.returncode != 0 and "\nFAILED (" not in r.stderr:
                 raise RuntimeError(f"the tests did not run: {r.stderr[-2000:]}")
             return r.returncode != 0
 
+        mutants = [(tests, m) for tests, those in MUTANTS.items() for m in those]
         if failed("", source):
             sys.exit("the tests fail with no mutant")
 
         def one(job):
-            n, (what, old, new) = job
+            n, (tests, (what, old, new)) = job
             if source.count(old) != 1:
                 return f"{what}: its text is there {source.count(old)} times"
-            caught = failed(n, source.replace(old, new))
+            caught = failed(n, source.replace(old, new), tests)
             print(f"  {'ok  ' if caught else 'FAIL'} {what}", flush=True)
             return None if caught else f"{what}: no test fails"
 
         # With no sandbox around each, one mutant's box would end another's servers.
         with ThreadPoolExecutor(1 if ON_CI else 3) as pool:
-            survived = [s for s in pool.map(one, enumerate(MUTANTS)) if s]
-    print(f"{len(MUTANTS)} mutants, {len(survived)} survived")
+            survived = [s for s in pool.map(one, enumerate(mutants)) if s]
+    print(f"{len(mutants)} mutants, {len(survived)} survived")
     for s in survived:
         print(f"  {s}", file=sys.stderr)
     return 1 if survived else 0

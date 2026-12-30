@@ -723,14 +723,14 @@ BROKEN = [
 
 def broken(top: str, i: int, name: str, old: str, new: str) -> subprocess.CompletedProcess[str]:
     at = Path(top, str(i))
-    at.mkdir()
+    (at / "tmp").mkdir(parents=True)  # goes with the mutant, also when its run is killed at the limit
     for f in ("doctor_tell.py", B):
         shutil.copy(HERE / f, at)
     text = (HERE / name).read_text()
     (at / name).write_text(text.replace(old, new) if old else text)
     cmd = [sys.executable, "-I", __file__, "-f"]
     try:
-        return subprocess.run(cmd, env=os.environ | {"TELL_CODE": str(at)}, capture_output=True, text=True, timeout=30)
+        return subprocess.run(cmd, env=os.environ | {"TELL_CODE": str(at), "TMPDIR": str(at / "tmp")}, capture_output=True, text=True, timeout=30)
     except subprocess.TimeoutExpired:  # one that waits for ever is caught too
         return subprocess.CompletedProcess(cmd, 1, "", "timed out")
 

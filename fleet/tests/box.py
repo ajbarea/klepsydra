@@ -50,6 +50,8 @@ SETTLE = 2.0  # seconds the last processes of a run that ended have to go
 STOPS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 SHARED = ("/tmp", "/var/tmp", "/dev/shm")
 LOST = re.compile(r"fleet-test-([1-9][0-9]*)")
+# uv's lock on a script's environment, which uv makes and never removes: no test's leftover.
+TOOLS = re.compile(r"uv-[0-9a-f]{16}\.lock")
 PR_SET_PDEATHSIG, PR_SET_CHILD_SUBREAPER = 1, 36
 
 
@@ -353,7 +355,7 @@ class Box:
         """(processes that were left, files that were left, whether all of it is gone now)."""
         ran = self.end_members(settle)
         try:
-            files = sorted(os.listdir(self.tmp))
+            files = sorted(name for name in os.listdir(self.tmp) if not TOOLS.fullmatch(name))
         except OSError:
             files = []
         # The folder holds the tmux that keeps a stray process off the live server: it goes last,
@@ -370,7 +372,7 @@ class Box:
 def new_beside(before: dict[str, set[str]]) -> list[str]:
     out = []
     for folder, names in before.items():
-        for name in sorted(listed(folder) - names):
+        for name in sorted(n for n in listed(folder) - names if not TOOLS.fullmatch(n)):
             with contextlib.suppress(OSError):
                 if os.lstat(os.path.join(folder, name)).st_uid == os.getuid():
                     out.append(os.path.join(folder, name))

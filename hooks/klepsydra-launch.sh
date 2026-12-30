@@ -363,15 +363,12 @@ agy_list() {
 # JSON array, [{"id", "label", "group"?, "spent"?}...]; "spent" is the time a
 # spent group comes back.
 agy_models_json() {
-  local qf
+  local quota
   need "$AGY" "agy (Antigravity CLI) was not found on PATH."
   need jq "jq is not installed in this distro."
-  qf=$(mktemp) || fail "No temporary file for agy's quota."
-  ( agy_quota; printf '%s' "$QUOTA" >"$qf" ) &
-  local qpid=$!
+  exec {quota}< <(agy_quota; printf '%s' "$QUOTA") # no temporary file: agy_list may end the script
   agy_list
-  wait "$qpid"
-  QUOTA=$(cat -- "$qf"); rm -f -- "${qf:?}"
+  QUOTA=$(cat <&"$quota"); exec {quota}<&-
   jq -Rnc --arg q "$QUOTA" "$GROUP_JQ" <<<"$LIST"
 }
 

@@ -130,7 +130,7 @@ class Scratch(unittest.TestCase):
 
     def bash(self, code, *args, **kw):
         return subprocess.run(["/bin/bash", "--noprofile", "--norc", "-c", code, "test", *map(str, args)],
-                              capture_output=True, text=True, env=ENV, timeout=60, **kw)
+                              capture_output=True, text=True, env={**ENV, "TMPDIR": str(self.tmp)}, timeout=60, **kw)
 
 
 class Defrag(Scratch):
