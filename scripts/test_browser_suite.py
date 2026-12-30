@@ -503,7 +503,8 @@ console.log(JSON.stringify(out));"""
 
 def typed_limits(source):
     """Each place in a suite's source that sets a time limit of its own on a wait, by line. A constant named JUDGED_...
-    may stand there: the test judges that time itself, and the comment on the constant's line says so."""
+    may stand there: the test judges that time itself, and the comment on the constant's line says so. It does not see
+    a loop that counts the time by hand."""
     tree, lines, found = ast.parse(source), source.splitlines(), []
     judged = {t.id for n in tree.body if isinstance(n, ast.Assign) and "  # " in lines[n.lineno - 1] for t in n.targets if isinstance(t, ast.Name) and t.id.startswith("JUDGED_")}
     for n in ast.walk(tree):
@@ -562,6 +563,8 @@ class Waits(unittest.TestCase):
                     raise got
                 return types.SimpleNamespace(json_value=lambda: got)
 
+        browser_suite.new_case()
+        self.addCleanup(browser_suite.new_case)
         drew = [True, {"frames": 60}]
         late = "Page.wait_for_function: Timeout 60000ms exceeded."
         page = browser_suite.patient(Page([TimeoutError(late), *drew, {"is": 5}]))
@@ -583,11 +586,33 @@ class Waits(unittest.TestCase):
         with self.assertRaisesRegex(TimeoutError, r"Saw: 0 frames drawn in a second; it = false$"):
             page.wait_for_function("(n) => { return n === 4; }", arg=3)
         # What holds is handed on as it is, and so is an error that is no time limit.
+        browser_suite.new_case()
         page = browser_suite.patient(Page([7, ValueError("no")]))
         self.assertEqual(page.wait_for_function("x", arg=2).json_value(), 7)
         with self.assertRaisesRegex(ValueError, "^no$"):
             page.wait_for_function("x")
         self.assertEqual(page.asked, [("x", {"arg": 2}), ("x", {})])
+        # Once a wait ran out, the rest of the case waits briefly: a loop that goes on after each miss would take hours.
+        browser_suite.new_case()
+        page, second = browser_suite.patient(Page([TimeoutError(late), *drew, {"is": 1}])), browser_suite.patient(Page([TimeoutError("short"), *drew, {"is": 1}, 7]))
+        for p, how in ((page, {}), (second, {"timeout": browser_suite.ASK_MS})):
+            with self.assertRaises(TimeoutError) as gave_up:
+                p.wait_for_function("x")
+            self.assertEqual(p.asked[0], ("x", how))
+        self.assertIn("An earlier wait of this case ran out, so this one was short.", str(gave_up.exception))
+        browser_suite.new_case()
+        second.wait_for_function("x")
+        self.assertEqual(second.asked[-1], ("x", {}), "the next case has the whole limit again")
+
+    def test_every_page_of_the_wall_has_the_limit(self):
+        """A browser is launched in two places, and both hand its pages to patient(), as does each page of a context."""
+        source = (HERE / "test_wall_browser.py").read_text()
+        self.assertEqual(source.count(".launch("), 2, "a second browser comes from with_scrollbars()")
+        second = source.split("def with_scrollbars(wall):")[1].split("\ndef ")[0]
+        self.assertIn(".launch(", second)
+        self.assertIn("browser_suite.patient(plain(", second)
+        self.assertNotRegex(source, r"(?<!patient\()\bcontext\.new_page\(")
+        self.assertRegex(source, r"browser_suite\.new_case\(\)")
 
 
     def test_a_late_run_holds_back_every_step_and_not_only_the_clicks(self):

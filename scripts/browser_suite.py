@@ -143,20 +143,34 @@ def saw(ask, expression, arg):
     return "; ".join(said)
 
 
+_ran_out = False
+
+
+def new_case():
+    """The next case's waits have the whole limit, whatever the last one's came to."""
+    global _ran_out
+    _ran_out = False
+
+
 def patient(page):
-    """The page with the one limit on all it waits for; a condition that never holds says what it saw."""
+    """The page with the one limit on all it waits for; a condition that never holds says what it saw. Once one ran out,
+    the rest of the case (to new_case) waits ASK_MS: a loop that goes on after each miss would outlast the suite's part."""
     page.set_default_timeout(WAIT_MS)
     ask = page.wait_for_function
 
     def wait_for_function(expression, **how):
+        global _ran_out
+        short = _ran_out and "timeout" not in how
         try:
-            return ask(expression, **how)
+            return ask(expression, **how, **({"timeout": ASK_MS} if short else {}))
         except Exception as exc:
             if type(exc).__name__ != "TimeoutError":
                 raise
+            _ran_out = True
             size = page.viewport_size
             at = f" in a window of {size['width']}x{size['height']}" if size else ""
-            raise type(exc)(f"{exc} Waited for: {expression[:300]}{at}. Saw: {saw(ask, expression, how.get('arg'))}") from None
+            after = " An earlier wait of this case ran out, so this one was short." if short else ""
+            raise type(exc)(f"{exc}{after} Waited for: {expression[:300]}{at}. Saw: {saw(ask, expression, how.get('arg'))}") from None
 
     page.wait_for_function = wait_for_function
     return page

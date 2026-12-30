@@ -56,6 +56,10 @@ from playwright.sync_api import (  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SETTLE_MS = 350  # past the wall's resize settle and a frame
+# The times that a test judges itself (browser_suite.WAIT_MS holds for every other wait), each with room for a slow runner.
+JUDGED_HINT_MS = 10_000  # clock.js HINT_MS is 2.2 s: the zoom hint goes by itself, and soon
+JUDGED_SAVE_MS = 10_000  # wall.js PALETTE_SAVE_MS is 0.4 s: a palette is saved soon after the last change
+JUDGED_END_MS = 10_000  # end.js UNDO_MS is 5 s: a session is ended then, not long after
 FIT = [  # (width, height, cards, columns)
     (1920, 1000, 16, 4),
     (945, 1000, 7, 2),  # the orchestrator's row, then three of two (#951)
@@ -871,10 +875,18 @@ def fit_keeps_focus_and_stop(wall):
     page.close()
 
 
+def with_scrollbars(wall):
+    """A second browser, which shows the scrollbars that a headless one hides; its pages wait as the first one's do."""
+    seen = wall.browser.browser_type.launch(executable_path=os.environ.get("KLEPSYDRA_CHROME") or None, ignore_default_args=["--hide-scrollbars"])
+    plain = seen.new_page
+    seen.new_page = lambda *args, **kwargs: browser_suite.patient(plain(*args, **kwargs))
+    return seen
+
+
 def fit_with_scrollbars(wall):
     """With the scrollbars Windows shows, which a headless browser hides: a wall that fits lets go of the bar an
     earlier, shorter window left, and the narrow page fits over its tabs."""
-    seen = wall.browser.browser_type.launch(executable_path=os.environ.get("KLEPSYDRA_CHROME") or None, ignore_default_args=["--hide-scrollbars"])
+    seen = with_scrollbars(wall)
     beside = Wall(seen, wall.port)
     try:
         page = app_wall(beside, 880, 400, crowd(16), "B")
@@ -5817,7 +5829,7 @@ def one_bar(wall):
 def beside_a_scrollbar(wall):
     """#1051 with the scrollbars Windows shows, which a headless browser hides: the app hears where the
     buttons are beside one, and nothing that is pointed at, tabbed to or stuck lies behind the bar."""
-    seen = wall.browser.browser_type.launch(executable_path=os.environ.get("KLEPSYDRA_CHROME") or None, ignore_default_args=["--hide-scrollbars"])
+    seen = with_scrollbars(wall)
     beside = Wall(seen, wall.port)
     plain = seen.new_page
 
@@ -6806,7 +6818,7 @@ def deliberate_end_sends_once(wall):
     page.wait_for_function("window.__took !== undefined")
     page.wait_for_timeout(1500)
     took, sent = page.evaluate("window.__took"), page.evaluate(ENDS)
-    wall.check(took > 4990 and sent == [["end_session", {"id": key}]], "after 5 s exactly one end_session goes out, with the card's id", {"ms from the click to the send": took, "sent": sent, "card": key})
+    wall.check(4990 < took < JUDGED_END_MS and sent == [["end_session", {"id": key}]], "after 5 s exactly one end_session goes out, with the card's id", {"ms from the click to the send": took, "sent": sent, "card": key})
     note = card.locator(".note").inner_text()
     wall.check(note == "", "its card says that it ended, and no note does", note)
     page.close()
@@ -12784,7 +12796,7 @@ def water_clock_wheel(wall):
     wall.check(plain["hint"] and "Ctrl" in page.locator("#wc-zoomhint").inner_text(), "the first plain wheel shows Ctrl + scroll to zoom", plain)
     # It goes after about 2.5 s; a loaded machine runs timers late, so wait on the state.
     try:
-        page.wait_for_function("document.getElementById('wc-zoomhint').hidden")
+        page.wait_for_function("document.getElementById('wc-zoomhint').hidden", timeout=JUDGED_HINT_MS)
     except PlaywrightTimeout:
         pass
     wall.check(not page.evaluate(state)["hint"], "the hint goes by itself", None)
@@ -15135,7 +15147,7 @@ def palette_studio(wall):
     def saved(times):
         """What shows once `times` saves were sent, and long enough after for one too many."""
         with contextlib.suppress(PlaywrightTimeout):
-            page.wait_for_function("(n) => window.__calls.filter(([c]) => c === 'set_palette').length >= n", arg=times)
+            page.wait_for_function("(n) => window.__calls.filter(([c]) => c === 'set_palette').length >= n", arg=times, timeout=JUDGED_SAVE_MS)
         page.wait_for_timeout(700)  # past wall.js PALETTE_SAVE_MS
         return page.evaluate(PALETTE_NOW)
 
@@ -15550,6 +15562,7 @@ def cut_texts(page):
         tip = page.evaluate(browser_suite.TIP)
         if not tip or not tip["whole"] or " ".join(tip["says"].split()) != " ".join(words.split()):
             bad.append([name, words, tip])
+            break  # one is enough to go red, and a tooltip that never shows costs a whole wait for each text
     return [name for _, name, *_ in found], bad
 
 
@@ -15579,6 +15592,7 @@ def tooltips_at(wall, width):
             tip = page.evaluate(browser_suite.TIP) if page.evaluate(on, str(n)) else None
             if not tip or not tip["whole"]:
                 bad.append([name, x, y, tip])
+                break  # as in cut_texts
         some = len(got["at"]) > 0 or state == "a session's view"  # whose buttons all have words
         wall.check(some and not bad, f"{state} at {width}: each of {len(got['at'])} tooltips shows, whole, inside the window", bad)
         cut, bad = cut_texts(page)
@@ -16228,6 +16242,7 @@ def main() -> int:
         for case in cases:
             if case.__name__ in only:
                 checked, began = wall.passed + wall.failed, time.monotonic()
+                browser_suite.new_case()
                 try:
                     case(wall)
                     if wall.passed + wall.failed == checked:
