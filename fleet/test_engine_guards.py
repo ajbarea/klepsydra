@@ -1,0 +1,297 @@
+"""Tests for engine_guards.py (does each engine's installed hook refuse?) and hooks/klepsydra-guards.sh.
+
+    python3 -I fleet/test_engine_guards.py            the cases
+    python3 -I fleet/test_engine_guards.py --mutate   each rule broken in a copy: a case must then fail
+
+The guards here are stand-ins: a phylax and a fleet guard that refuse one word each. What the real ones refuse is
+tested where they are (techne's tests/test_engine_guard.py, fleet/guard/test_guard.py).
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "tests"))
+import isolate  # noqa: E402
+
+ROOT = Path(os.environ.get("GUARDS_CODE") or HERE.parent)  # a broken copy, for --mutate
+isolate.here()  # before anything reads a default: never this machine's own folders
+sys.path.insert(1, str(ROOT / "fleet"))
+import engine_guards as eg  # noqa: E402
+
+# An adapter as phylax ships it: the engine, then the other files of hooks. It refuses what its own guard and,
+# through the file it is given, the fleet guard would.
+ADAPTER = r"""
+call=$(cat); why=
+printf '%s\n' "$@" >"$HOME/args"
+case $call in *"pkill -f"*) [ -e "$HOME/phylax-off" ] || why="exit 144" ;; esac
+[ -z "${2:-}" ] || case $call in *"claude '"*) why="fleet-guard (launch): no. $why" ;; esac
+[ ! -e "$HOME/refuse-all" ] || why="broken"
+[ -n "$why" ] || { echo '{}'; exit 0; }
+if [ "$1" = agy ]; then printf '{"decision": "deny", "reason": "%s"}\n' "$why"
+else printf '{"permissionDecision": "deny", "permissionDecisionReason": "%s"}\n' "$why"; fi
+"""
+FLEET = "import sys; c = sys.stdin.read(); sys.exit('fleet-guard (launch): no' if \"claude '\" in c else 0)"
+
+
+class Machine(unittest.TestCase):
+    def setUp(self) -> None:
+        top = tempfile.TemporaryDirectory(prefix="fleet-guards-test-")
+        self.addCleanup(top.cleanup)
+        self.home, self.managed = Path(top.name, "home"), Path(top.name, "managed")
+        for folder in (".claude/plugins", ".gemini/config", ".copilot/hooks", "phylax/hooks"):
+            (self.home / folder).mkdir(parents=True)
+        self.managed.mkdir()
+        self.fleet = self.managed / "50-fleet-guard.json"
+        shutil.copy(ROOT / "hooks/klepsydra-guards.sh", self.home / ".claude")
+        self.adapter = self.home / "phylax/hooks/engine_guard.sh"
+        self.adapter.write_text(ADAPTER)
+        self.plugins = self.home / ".claude/plugins/installed_plugins.json"
+        self.phylax(("user", self.home / "phylax"))
+        self.options(block_pkill_full=True)
+
+    def guard(self, code: str = FLEET) -> None:
+        script = self.managed / "fleet-guard.sh"
+        script.write_text(code)
+        hook = {"type": "command", "command": sys.executable, "args": [str(script)], "onFailure": "block"}
+        groups = [{"matcher": "Bash|Write", "hooks": [hook]}, {"matcher": "Agent", "hooks": [{"command": "exit 2"}]}]
+        self.fleet.write_text(json.dumps({"hooks": {"PreToolUse": groups}}))
+
+    def phylax(self, *copies: tuple[str, Path]) -> None:
+        rows = [{"scope": scope, "installPath": str(path)} for scope, path in copies]
+        self.plugins.write_text(json.dumps({"plugins": {"other@x": [{"installPath": "/nowhere"}], "phylax@techne": rows}}))
+
+    def options(self, **options: bool) -> None:
+        config = {"pluginConfigs": {"phylax@techne": {"options": options}}}
+        (self.home / ".claude/settings.json").write_text(json.dumps(config))
+
+    def wire(self) -> None:
+        """The hook files as fleet install writes them, with this test's managed folder."""
+        for name, at in (("agy", ".gemini/config/hooks.json"), ("copilot", ".copilot/hooks/klepsydra-review-cap.json")):
+            text = (ROOT / f"hooks/klepsydra-{name}.json").read_text()
+            hook = f"klepsydra-guards.sh {name}"
+            self.assertIn(hook, text)
+            (self.home / at).write_text(text.replace(hook, f"{hook} --managed {self.managed}"))
+
+    def env(self, **more: str) -> dict[str, str]:
+        drop = ("GEMINI_CONFIG_DIR", "COPILOT_HOME", "FLEET_COPILOT_HOOKS")
+        return {k: v for k, v in os.environ.items() if k not in drop} | {"HOME": str(self.home)} | more
+
+
+class Hook(Machine):
+    """klepsydra-guards.sh: which guards it runs, and that it refuses when it cannot run them."""
+
+    def ask(self, engine: str = "agy", command: str = "ls", **env: str) -> dict:
+        argv = [shutil.which("bash") or "bash", str(self.home / ".claude/klepsydra-guards.sh"), engine, "--managed", str(self.managed)]
+        run = subprocess.run(argv, input=eg.payload(engine, command), env=self.env(**env), capture_output=True, text=True, timeout=20)
+        self.assertEqual((run.returncode, run.stderr), (0, ""))
+        return json.loads(run.stdout)
+
+    def refused(self, says: str, **env: str) -> None:
+        said = self.ask("agy", **env)
+        self.assertEqual((said["decision"], says in said["reason"]), ("deny", True), said)
+        said = self.ask("copilot", **env)
+        self.assertEqual((said["permissionDecision"], says in said["permissionDecisionReason"]), ("deny", True), said)
+
+    def test_the_adapter_gets_the_call_and_the_fleet_guards_file(self) -> None:
+        self.guard()
+        self.assertIn("fleet-guard", self.ask("agy", "claude 'x'")["reason"])
+        self.assertEqual((self.home / "args").read_text().split(), ["agy", str(self.fleet)])
+        self.assertEqual(self.ask("copilot"), {})
+        self.assertEqual((self.home / "args").read_text().split(), ["copilot", str(self.fleet)])
+
+    def test_without_the_fleet_guard_phylax_still_judges(self) -> None:
+        self.assertEqual(self.ask("agy", "pkill -f x"), {"decision": "deny", "reason": "exit 144"})
+        self.assertEqual((self.home / "args").read_text().split(), ["agy"])
+
+    def test_with_neither_the_call_goes_on(self) -> None:
+        for lost in (lambda: self.phylax(), self.plugins.unlink):
+            lost()
+            self.assertEqual((self.ask("agy"), self.ask("copilot")), ({}, {}))
+
+    def test_a_guard_and_no_phylax_refuses(self) -> None:
+        self.guard()
+        self.phylax()
+        self.refused("phylax is not installed")
+        self.plugins.unlink()
+        self.refused("phylax is not installed")
+
+    def test_a_phylax_without_the_adapter_refuses(self) -> None:
+        self.adapter.unlink()
+        self.refused("claude plugin update phylax@techne")
+
+    def test_a_list_that_cannot_be_read_refuses(self) -> None:
+        for text in ("{", "[]", '{"plugins": {"phylax@techne": 3}}'):
+            self.plugins.write_text(text)
+            self.refused("list of plugins cannot be read")
+        self.plugins.write_text("")
+        self.refused("list of plugins is empty")
+
+    def test_no_jq_refuses(self) -> None:
+        self.refused("jq is not installed", PATH="/nonexistent")
+
+    def test_the_users_own_install_comes_first(self) -> None:
+        self.phylax(("project", self.home / "nowhere"), ("user", self.home / "phylax"))
+        self.assertEqual(self.ask("agy"), {})
+
+    def test_an_engine_it_does_not_know_is_refused(self) -> None:
+        self.assertEqual(self.ask("gemini")["decision"], "deny")
+
+
+class Check(Machine):
+    """engine_guards.py: guarded, unguarded, or refusing everything."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.guard()
+        self.wire()
+
+    def rows(self, *engines: str, **env: str) -> dict[str, list[str]]:
+        argv = [sys.executable, "-I", str(ROOT / "fleet/engine_guards.py"), "--home", str(self.home), "--managed", str(self.managed), *engines]
+        run = subprocess.run(argv, env=self.env(**env), capture_output=True, text=True, timeout=60)
+        self.assertEqual((run.returncode, run.stderr), (0, ""))
+        return {row.split("\t")[0]: row.split("\t")[1:] for row in run.stdout.splitlines()}
+
+    def told(self, engine: str, status: str, says: str, do: str = "") -> None:
+        row = self.rows(engine)[engine]
+        self.assertEqual((row[0], says in row[1], do in row[2]), (status, True, True), row)
+
+    def test_every_engine_is_guarded(self) -> None:
+        rows = self.rows()
+        self.assertEqual({e: r[0] for e, r in rows.items()}, {"claude": "ok", "agy": "ok", "copilot": "ok"}, rows)
+
+    def test_without_the_fleet_guard_there_is_nothing_to_ask(self) -> None:
+        self.fleet.unlink()
+        self.told("agy", "ok", "not on this machine")
+
+    def test_an_engine_with_no_hook_is_unguarded(self) -> None:
+        (self.home / ".gemini/config/hooks.json").unlink()
+        self.told("agy", "FAIL", "unguarded: its settings start no guard", "fleet install --hooks")
+        (self.home / ".copilot/hooks/klepsydra-review-cap.json").write_text('{"hooks": {}}')
+        self.told("copilot", "FAIL", "unguarded", "fleet install --hooks")
+
+    def test_a_hook_that_takes_no_shell_call_is_no_guard(self) -> None:
+        at = self.home / ".gemini/config/hooks.json"
+        at.write_text(at.read_text().replace('"run_command|', '"run_commands|'))
+        self.told("agy", "FAIL", "unguarded")
+
+    def test_only_the_hooks_that_guard_are_started(self) -> None:
+        at = self.home / ".gemini/config/hooks.json"
+        text = at.read_text()
+        self.assertIn("klepsydra-engine.sh agy PreToolUse", text)
+        at.write_text(text.replace("bash ~/.claude/klepsydra-engine.sh agy PreToolUse", "touch ~/card"))
+        self.told("agy", "ok", "")
+        self.assertFalse((self.home / "card").exists())
+
+    def test_a_hook_that_lets_the_stand_in_through(self) -> None:
+        self.adapter.write_text("cat >/dev/null; echo '{}'\n")
+        for engine in ("agy", "copilot"):
+            self.told(engine, "FAIL", "let a stand-in through")
+        self.guard("pass")
+        self.told("claude", "FAIL", "let a stand-in through")
+
+    def test_a_hook_that_refuses_everything(self) -> None:
+        (self.home / "refuse-all").touch()
+        for engine in ("agy", "copilot"):
+            self.told(engine, "FAIL", "refuses every call: broken")
+        self.guard("import sys; sys.exit('no')")
+        self.told("claude", "FAIL", "refuses every call: no")
+
+    def test_a_hook_whose_script_is_gone(self) -> None:
+        (self.home / ".claude/klepsydra-guards.sh").unlink()
+        self.told("agy", "FAIL", "klepsydra-guards.sh did not run")
+        self.told("copilot", "FAIL", "refuses every call: bash: ")
+
+    def test_phylaxs_guards_count_only_when_switched_on(self) -> None:
+        (self.home / "phylax-off").touch()
+        self.told("agy", "FAIL", "phylax's guards let a stand-in through", "claude plugin update")
+        self.options(block_pkill_full=False)
+        self.told("agy", "ok", "")
+
+    def test_settings_that_cannot_be_read(self) -> None:
+        for text in ("{", '{"klepsydra": {"PreToolUse": 3}}'):
+            (self.home / ".gemini/config/hooks.json").write_text(text)
+            self.told("agy", "warn", "", "fleet install --hooks")
+
+    def test_the_folders_an_engine_was_told_to_use(self) -> None:
+        shutil.move(self.home / ".gemini/config", self.home / "g")
+        shutil.move(self.home / ".copilot/hooks", self.home / "c/hooks")
+        rows = self.rows("agy", "copilot", GEMINI_CONFIG_DIR=str(self.home / "g"), COPILOT_HOME=str(self.home / "c"))
+        self.assertEqual([r[0] for r in rows.values()], ["ok", "ok"], rows)
+
+    def test_a_hook_that_never_answers(self) -> None:
+        slow = [shutil.which("sleep") or "sleep", "30"]
+        was, eg.TIMEOUT = eg.TIMEOUT, 0.2
+        self.addCleanup(setattr, eg, "TIMEOUT", was)
+        self.assertEqual(eg.refusal("agy", slow, "ls", str(self.home)), "")
+        self.assertIn("no answer", eg.refusal("claude", slow, "ls", str(self.home)))
+
+
+H = "hooks/klepsydra-guards.sh"
+P = "fleet/engine_guards.py"
+BROKEN = [
+    ("the fleet guard's file is not passed", 'then set -- "$engine" "$fleet"; else', 'then set -- "$engine"; else', H),
+    ("a missing phylax lets the call run", '[[ -n $phylax ]] || deny "phylax is', '[[ -n $phylax ]] || echo "{}" "phylax is', H),
+    ("a missing adapter", "[[ -r $adapter ]] ||", "true ||", H),
+    ("an unreadable list", "2>/dev/null) ||\n    deny", "2>/dev/null) ||\n    true", H),
+    ("an empty list", "[[ -s $plugins ]] ||", "true ||", H),
+    ("no jq", "command -v jq >/dev/null 2>&1 ||", "true ||", H),
+    ("any install", 'sort_by(.scope != "user")', "sort_by(0)", H),
+    ("no guard, no phylax", "if (( !found )); then", "if false; then", H),
+    ("an unknown engine", "[[ $engine == agy || $engine == copilot ]] ||", "true ||", H),
+    ("one shape for both", "if [[ $engine == copilot ]]; then", "if false; then", H),
+    ("every hook is started", 'if WIRED.search(" ".join(argv))', "", P),
+    ("any matcher", 'return isinstance(matcher, str) and re.fullmatch(f"(?:{matcher})", tool) is not None', "return True", P),
+    ("no hook is fine", "    if not guards:", "    if False:", P),
+    ("a pass is fine", "    if FLEET not in said:", "    if False:", P),
+    ("refusing all is fine", "    if harmless:", "    if False:", P),
+    ("phylax does not count", "and PHYLAX not in said", "and False", P),
+    ("phylax always counts", 'engine != "claude" and phylax_on(home)', 'engine != "claude"', P),
+    ("a failed hook lets it run", 'if engine != "agy" and proc.returncode:', "if False:", P),
+    ("a late hook blocks", 'return "" if engine != "claude" else', 'return "x" if engine != "claude" else', P),
+    ("no guard to ask for", '    if not (managed / "50-fleet-guard.json").exists():', "    if False:", P),
+    ("unreadable is a crash", "        except Unread as exc:", "        except ZeroDivisionError as exc:", P),
+]  # fmt: skip
+
+
+def broken(top: str, i: int, name: str, old: str, new: str) -> subprocess.CompletedProcess[str]:
+    at = Path(top, str(i))
+    for f in (P, H, "hooks/klepsydra-agy.json", "hooks/klepsydra-copilot.json"):
+        (at / f).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(HERE.parent / f, at / f)
+    text = (HERE.parent / name).read_text()
+    (at / name).write_text(text.replace(old, new) if old else text)
+    cmd = [sys.executable, "-I", __file__, "-f"]
+    try:
+        return subprocess.run(cmd, env=os.environ | {"GUARDS_CODE": str(at)}, capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:  # one that waits for ever is caught too
+        return subprocess.CompletedProcess(cmd, 1, "", "timed out")
+
+
+def mutate() -> int:
+    """How many of BROKEN no case sees; the unbroken copy must pass them first."""
+    bad = 0
+    for what, old, _, name in BROKEN:
+        if (n := (HERE.parent / name).read_text().count(old)) != 1:
+            sys.exit(f"{what}: {n} times in {name}: {old}")
+    with tempfile.TemporaryDirectory(prefix="fleet-guards-") as top, ThreadPoolExecutor(4) as pool:
+        if (run := broken(top, 0, P, "", "")).returncode:
+            sys.exit(f"the unbroken files fail their own tests:\n{run.stderr[-1500:]}")
+        runs = [pool.submit(broken, top, i, name, old, new) for i, (_, old, new, name) in enumerate(BROKEN, 1)]
+        for (what, *_), one in zip(BROKEN, runs, strict=True):
+            caught = one.result().returncode
+            print(f"{'caught  ' if caught else 'SURVIVED'}  {what}", flush=True)
+            bad += not caught
+    print(f"{len(BROKEN) - bad} of {len(BROKEN)} caught")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(mutate()) if "--mutate" in sys.argv else unittest.main()

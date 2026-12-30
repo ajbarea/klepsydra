@@ -1,5 +1,13 @@
 # IMPL: klepsydra main
 
+## Branch feat/guard-core-adapters (techne#377, techne#359; klepsydra#449 job 1): the guards in agy and Copilot
+- **Slice**: `hooks/klepsydra-guards.sh ENGINE` is a second `PreToolUse` hook in `klepsydra-agy.json` and `klepsydra-copilot.json`. It finds the phylax Claude Code has installed (`installed_plugins.json`) and runs its `hooks/engine_guard.sh ENGINE /etc/claude-code/managed-settings.d/50-fleet-guard.json`: phylax's guards, then the fleet guard. `fleet/engine_guards.py` asks each engine's installed hook to refuse a stand-in; `fleet doctor` prints it as `engine guards NAME`.
+- **Decided**: phylax is looked up on each call, so an update reaches every engine at once. The managed folder is written in the hook, an argument for the tests, never a variable. A guard installed and no adapter: refused. The doctor keeps an all-clear a day by a checksum of what the hooks are made of; a failure is asked again each run.
+- **Needs**: techne's branch `feat/guard-core-377` merged and phylax updated first. Before that, `fleet install --hooks` would make agy and Copilot refuse every guarded call.
+- **Verify**: `python3 -I fleet/test_engine_guards.py --mutate`; `make test-fleet FLEET_SHARD=recover`; `make test-engine`; `node --test src/guards.test.js`; `python3 -I fleet/tests/test_isolate.py`.
+- **Seen live**: agy 1.6.6 refused a phylax case and two fleet guard cases with Claude Code's words, and ran `echo one`. Copilot: tests only, until its quota is back (2026-12-31 19:00).
+- **Next**: review rounds, `make pre-push`, the PR.
+
 ## Branch headless-rules (part of #1255, its first item): headless jobs on today's rules
 - **Slice**: `fleet accounts sync --headless` (`fleet/accounts-sync.sh`) links the headless folder's `CLAUDE.md` to the main one and adds the main `permissions.deny` rules it lacks. `fleet/install.sh` runs it, also with `--hooks`, and so does the `fleet-accounts-sync` service (a change of the main settings, and hourly); `fleet/doctor.sh` has a line `headless folder DIR` that names each difference and that command.
 - **Decided**: the whole deny list goes, not only what looks like a credential rule: no pattern tells them apart, and a rule too many only refuses. But a path rule with `!` opens what the rules before it refuse (Claude Code's permissions page), so it is left out and said; one anchored to the main folder (`Read(/x)`) goes by its whole path. Missing rules go last, in the main list's order; the folder's own are never removed or moved. A main rule counts as there only after the folder's own last `!` rule, so all that the main folder refuses stays refused.

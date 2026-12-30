@@ -1,0 +1,6 @@
+"""engine_guards.py for a suite that runs fleet doctor: every engine asked for is guarded."""
+
+import sys
+
+for engine in sys.argv[5:]:  # after --home DIR --managed DIR
+    print(f"{engine}\tok\tguarded, says the test\t")

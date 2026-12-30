@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# klepsydra-guards.sh agy|copilot [--managed DIR]: the guards on a tool call of Antigravity or
+# Copilot CLI, as its PreToolUse hook (klepsydra-agy.json, klepsydra-copilot.json).
+#
+# The engine's call goes to phylax's adapter (techne: plugins/phylax/hooks/engine_guard.sh), which
+# puts it in Claude Code's form, runs phylax's guards with the options saved in Claude Code, and
+# then the fleet guard, by the entry Claude Code's managed settings hold for it. So a call gets
+# the verdict, and the reason, it gets in Claude Code. The copy of phylax is the one Claude Code
+# has installed, looked up on each call: an update there reaches every engine at once.
+#
+# The fleet guard's entry stays in root's folder. --managed names another one for the tests: an
+# argument, since a session could set a variable.
+# With neither phylax nor the fleet guard installed there is nothing to run, and the call goes on.
+# With one of them there and no adapter to run it, the call is refused.
+set -u
+engine=${1:-} managed=/etc/claude-code/managed-settings.d
+[[ ${2:-} == --managed && -n ${3:-} ]] && managed=$3
+fleet=$managed/50-fleet-guard.json
+
+deny() { # WHY, with no quote or backslash: the refusal in the engine's own form
+  local why="klepsydra-guards: $1, so no guard could check this call; it was not run."
+  if [[ $engine == copilot ]]; then
+    printf '{"permissionDecision": "deny", "permissionDecisionReason": "%s"}\n' "$why"
+  else
+    printf '{"decision": "deny", "reason": "%s"}\n' "$why"
+  fi
+  exit 0
+}
+[[ $engine == agy || $engine == copilot ]] || deny "the hook names no engine this file knows"
+
+plugins=${HOME:-}/.claude/plugins/installed_plugins.json phylax="" found=0
+if [[ -e $plugins ]]; then
+  command -v jq >/dev/null 2>&1 || deny "jq is not installed"
+  [[ -s $plugins ]] || deny "Claude Code's list of plugins is empty"
+  # The user's own install before one of a single project.
+  phylax=$(jq -r '[.plugins // {} | to_entries[] | select(.key | startswith("phylax@")) | .value[]]
+    | sort_by(.scope != "user") | .[0].installPath // ""' "$plugins" 2>/dev/null) ||
+    deny "Claude Code's list of plugins cannot be read"
+  [[ -z $phylax ]] || found=1
+fi
+[[ ! -e $fleet ]] || found=1
+if (( !found )); then echo '{}'; exit 0; fi
+[[ -n $phylax ]] || deny "phylax is not installed in Claude Code (/plugin install phylax@techne)"
+adapter=$phylax/hooks/engine_guard.sh
+[[ -r $adapter ]] || deny "the phylax Claude Code has cannot check another engine's calls (claude plugin update phylax@techne)"
+if [[ -e $fleet ]]; then set -- "$engine" "$fleet"; else set -- "$engine"; fi
+exec sh "$adapter" "$@"

@@ -7293,6 +7293,25 @@ check "doctor: an installed engine with the lock policy shows its lanes, locked,
   "engine agy: signed in; lanes: print interactive, locked | warn print interactive"
 doc=$(HOME="$work/enghome" FLEET_AGY=/bin/true FLEET_COPILOT=/bin/true FLEET_HOOK_DIR="$work/nohooks" bash "$here/doctor.sh" 2>/dev/null)
 check "doctor: without the lock policy the lanes are OFF, never silently on" "$(grep -c '^warn *engine [a-z]*: .*lanes OFF' <<<"$doc")" "2"
+# Whether each engine's hook refuses (techne#377): engine_guards.py has its own tests; here, what doctor does with it.
+cat >"$work/eguards.py" <<'PY'
+import os, sys
+print("asked", " ".join(sys.argv[1:]), file=open(os.environ["EG_LOG"], "a"))
+print(os.environ["EG_SAYS"].replace("|", "\t"))
+PY
+export EG_LOG="$work/eguards.log"
+egdoc() { # SAYS: doctor's rows on the engines' guards
+  HOME="$work/enghome" GEMINI_CONFIG_DIR="$work/enghome/g" FLEET_AGY=/bin/true FLEET_COPILOT=/nonexistent FLEET_ENGINE_GUARDS="$work/eguards.py" EG_SAYS="$1" bash "$here/doctor.sh" 2>/dev/null | grep 'engine guards'
+}
+check "doctor: an engine whose hook lets the stand-in through is a FAIL with the way to fix it" \
+  "$(egdoc $'claude|ok|fine|\nagy|FAIL|unguarded: its hook let it through|fleet install --hooks')" \
+  $'ok   engine guards claude: fine\nFAIL engine guards agy: unguarded: its hook let it through: fleet install --hooks'
+egdoc $'claude|ok|fine|\nagy|ok|fine|' >/dev/null; egdoc $'claude|ok|fine|\nagy|ok|fine|' >/dev/null
+check "it asks the installed engines alone, again after a FAIL, and once for the same hooks when all is well" \
+  "$(cut -d' ' -f1-2,4,6- "$EG_LOG")" $'asked --home --managed claude agy\nasked --home --managed claude agy'
+mkdir -p "$work/enghome/g"; echo '{"x": 1}' >"$work/enghome/g/hooks.json"
+check "and again when a hook file changed" "$(egdoc 'agy|ok|new|')" "ok   engine guards agy: new"
+check "no answer is a warning, never an ok" "$(rm -- "$work/enghome/g/hooks.json"; echo >>"$work/eguards.py"; egdoc '' | cut -d: -f1)" "warn engine guards"
 models_dir="$work/models_test"
 mkdir -p "$models_dir"
 mdoc() { # AGY_MODEL_LIST [VAR=VALUE...]: doctor's "models agy" line

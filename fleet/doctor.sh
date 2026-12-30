@@ -1586,6 +1586,34 @@ for e in "${ENGINES[@]}"; do
   fi
 done
 
+# Whether each engine's installed hook refuses (techne#377): engine_guards.py asks it with a stand-in.
+# The timer runs every few minutes, so an ok answer is kept, one a day, until something the hooks are made of
+# changes; any other answer is asked again on every run.
+engine_guards_check() {
+  local managed=${FLEET_GUARD_MANAGED:-/etc/claude-code/managed-settings.d} kept=$FLEET_STATE/engine-guards.txt
+  local script=${FLEET_ENGINE_GUARDS:-$here/engine_guards.py} # the tests' own: none may ask this machine's guard
+  local -a engines=(claude) made
+  local e st detail how answer="" key
+  for e in "${ENGINES[@]}"; do eng_has "$e" && engines+=("$e"); done
+  made=("$managed/50-fleet-guard.json" "${FLEET_GUARD_LIB:-/usr/local/lib/fleet-guard}"/*.* "$script"
+    "$FLEET_HOOK_DIR/klepsydra-guards.sh" "$HOME/.claude/settings.json" "$HOME/.claude/plugins/installed_plugins.json"
+    "${GEMINI_CONFIG_DIR:-$HOME/.gemini/config}/hooks.json" "${FLEET_COPILOT_HOOKS:-${COPILOT_HOME:-$HOME/.copilot}/hooks}"/*.json)
+  key="$(date +%F) ${engines[*]} $(cat -- "${made[@]}" 2>/dev/null | sha256sum)"
+  if [[ -r $kept && $(head -n 1 -- "$kept") == "$key" ]]; then
+    answer=$(tail -n +2 -- "$kept")
+  else
+    answer=$(timeout 120 python3 -I "$script" --home "$HOME" --managed "$managed" "${engines[@]}" 2>/dev/null)
+    if [[ -n $answer ]] && ! grep -qvP '^[a-z]+\tok\t' <<<"$answer"; then
+      printf '%s\n%s\n' "$key" "$answer" >"$kept.$$" && mv -f -- "$kept.$$" "$kept"
+    fi
+  fi
+  [[ -n $answer ]] || { report warn "engine guards" "engine_guards.py gave no answer" about=silent; return; }
+  while IFS=$'\t' read -r e st detail how; do
+    report "$st" "engine guards $e" "$detail${how:+: $how}" about="$st" ${how:+"do=$how"}
+  done <<<"$answer"
+}
+engine_guards_check
+
 # Each engine's model list, kept in models-<engine>.txt (its time: when it
 # was last read). It is asked at most every FLEET_MODELS_EVERY_S, success or not
 # (.asked): a list changes in weeks, and the doctor timer runs every few minutes.

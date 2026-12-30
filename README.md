@@ -203,12 +203,12 @@ make install-hooks   # from the main checkout
 ```
 
 It copies the files `HOOK_COPIES` lists into `~/.claude`: the status line, the fleet, engine,
-wrap-up, pane-died, browser, orchestrator, agent card, PR gate and Copilot error hooks, the
+wrap-up, pane-died, browser, orchestrator, agent card, PR gate, engine guards and Copilot error hooks, the
 card itself, the sign-in script, the launcher and its tmux settings, the agy settings (two files) and rules, the
 wrap-up skill and the cast (as
 `klepsydra-cast.json`), and archives a copy it replaces. When `~/.gemini`
 exists, it also merges `klepsydra-agy.json` into `~/.gemini/config/hooks.json`,
-so agy sessions reach the wall. `make install-fleet` (see [Fleet engine](#fleet-engine)) does
+so agy sessions reach the wall and meet the same guards. `make install-fleet` (see [Fleet engine](#fleet-engine)) does
 the same on every deploy, so a fleet never runs an old hook, and `fleet doctor`
 fails while a copy differs from the checkout. The list is `HOOK_COPIES` in
 `fleet/lib.sh`.
