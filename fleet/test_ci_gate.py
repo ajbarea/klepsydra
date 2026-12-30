@@ -1678,8 +1678,10 @@ class Harness(unittest.TestCase):
         self.assertEqual(check["fast"], "bash scripts/ci-gate-clippy.sh")
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
-            for d in ("scripts", "src-tauri", "bin"):
+            for d in ("scripts", "src-tauri", "bin", "fleet"):
                 (t / d).mkdir()
+            (t / "src-tauri/voices.rs").write_text('const V: &str = include_str!("../fleet/voices.sh");')
+            (t / "fleet/voices.sh").write_text("")
             for f in ("ci-gate-clippy.sh", "ci-gate-changed.sh"):
                 shutil.copy(HERE.parent / "scripts" / f, t / "scripts")
 
@@ -1702,6 +1704,11 @@ class Harness(unittest.TestCase):
                 code, ran, said = lint(changed, cargo=101, headers=1)
                 self.assertEqual((code, ran), (0, []), changed)
                 self.assertIn("CI", said)
+            # A file the Rust compiles in: its words cannot fail clippy, and its absence does.
+            (t / "fleet/voices.sh").unlink()
+            self.assertEqual(lint("fleet/voices.sh\n")[:2], (0, [check["run"]]))
+            self.assertEqual(lint("docs/gone.md\n", cargo=101)[:2], (0, []))
+            self.assertLessEqual({"scripts/ci-gate-clippy.sh", "scripts/ci-gate-changed.sh"}, set(check["paths"]), "a pass of the old script is no pass of the new one")
             code, ran, said = lint("src-tauri/a.rs\n", headers=1)
             self.assertEqual((code, ran), (1, []))
             self.assertIn("libwebkit2gtk-4.1-dev", said)

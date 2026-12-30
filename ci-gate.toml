@@ -463,9 +463,9 @@ requires = ["tmux", "jq", "setfacl"]  # the doctor shard's ACL cases skip withou
 id = "cargo-clippy"
 class = "lint"
 ci = ["ci.yml/rust/cargo clippy"]
-paths = ["src-tauri/**", "src/**", "fleet/voices.sh", "hooks/klepsydra-launch.sh"]
+paths = ["src-tauri/**", "src/**", "fleet/voices.sh", "hooks/klepsydra-launch.sh", "scripts/ci-gate-clippy.sh", "scripts/ci-gate-changed.sh"]
 run = "cd src-tauri && cargo clippy --workspace --all-targets -- -D warnings"
-fast = "bash scripts/ci-gate-clippy.sh"  # the same command, only when a file under src-tauri changed
+fast = "bash scripts/ci-gate-clippy.sh"  # the same command, only when Rust changed or lost a file it compiles in
 heavy = true
 requires = ["cargo"]
 

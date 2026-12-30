@@ -501,6 +501,131 @@ console.log(JSON.stringify(out));"""
             self.assertEqual((p.returncode, (t / "out").read_text()), (2, ""), "a plan that fails is a red step, not an empty plan")
 
 
+def typed_limits(source):
+    """Each place in a suite's source that sets a time limit of its own on a wait, by line. A constant named JUDGED_...
+    may stand there: the test judges that time itself, and the comment on the constant's line says so."""
+    tree, lines, found = ast.parse(source), source.splitlines(), []
+    judged = {t.id for n in tree.body if isinstance(n, ast.Assign) and "  # " in lines[n.lineno - 1] for t in n.targets if isinstance(t, ast.Name) and t.id.startswith("JUDGED_")}
+    for n in ast.walk(tree):
+        if not isinstance(n, ast.Call):
+            continue
+        name = n.func.attr if isinstance(n.func, ast.Attribute) else ""
+        limits = [k.value for k in n.keywords if k.arg == "timeout"] + (n.args if name.startswith("set_default") and name.endswith("timeout") else [])
+        found += [v.lineno for v in limits if not (isinstance(v, ast.Name) and v.id in judged)]
+    return sorted(found)
+
+
+class Waits(unittest.TestCase):
+    """A wait ends as soon as its condition holds, so its limit only says when to give up: one long one for all (#1253)."""
+
+    def test_no_wait_of_the_wall_types_a_limit_of_its_own(self):
+        source = (HERE / "test_wall_browser.py").read_text()
+        self.assertEqual([f"test_wall_browser.py:{n}: {source.splitlines()[n - 1].strip()[:90]}" for n in typed_limits(source)], [],
+                         "leave the limit out: browser_suite.WAIT_MS holds for every wait. Where the time itself is what the test judges, name it JUDGED_... and say so on that line")
+
+    def test_a_typed_limit_is_found(self):
+        for bad in ("p.wait_for_function('x', timeout=3000)", "p.click('x', timeout=SHORT)", "p.wait_for_selector('x', timeout=3 * S)", "p.set_default_timeout(5000)",
+                    "c.set_default_navigation_timeout(5000)", "JUDGED_X = 5\np.click('x', timeout=JUDGED_X)", "p.click('x', timeout=JUDGED_Y)"):
+            self.assertEqual(len(typed_limits(bad)), 1, bad)
+        for good in ("p.wait_for_function('x')", "p.wait_for_timeout(300)", "JUDGED_X = 5  # it must come within a second blink\np.click('x', timeout=JUDGED_X)"):
+            self.assertEqual(typed_limits(good), [], good)
+
+    def test_a_condition_is_read_in_its_parts(self):
+        for expression, want in {
+            "document.querySelectorAll('#a .b').length === 4": ("() => ", ["document.querySelectorAll('#a .b').length"]),
+            "scrollY + document.getElementById('s').scrollTop > 0": ("() => ", ["scrollY + document.getElementById('s').scrollTop"]),
+            "(n) => window.__calls.filter(([c]) => c === 'x').length >= n": ("(n) => ", ["window.__calls.filter(([c]) => c === 'x').length", "n"]),
+            "!a.hidden && (b.x === 1 || c) && d.t.includes(' && ')": ("() => ", ["!a.hidden", "(b.x === 1 || c)", "d.t.includes(' && ')"]),
+            "([x, y]) => at(x, y) !== null": ("([x, y]) => ", ["at(x, y)"]),
+            "sel => q(sel).open": ("sel => ", ["q(sel).open"]),
+            "(want) => { const s = 1; return s === want; }": ("(want) => ", []),
+            "a < b || `${c === d}` == e": ("() => ", ["a", "b", "`${c === d}`", "e"]),
+        }.items():
+            self.assertEqual(browser_suite.sides(expression), want, expression)
+
+    @mock.patch("time.sleep")
+    def test_a_wait_that_gives_up_says_what_it_saw(self, _):
+        class TimeoutError(Exception):
+            """Playwright's, by name."""
+
+        class Page:
+            def __init__(self, answers):
+                self.answers, self.asked, self.limit, self.viewport_size = answers, [], None, {"width": 964, "height": 1047}
+
+            def set_default_timeout(self, ms):
+                self.limit = ms
+
+            def wait_for_function(self, expression, **how):
+                self.asked.append((expression, how))
+                got = self.answers.pop(0)
+                if isinstance(got, Exception):
+                    raise got
+                return types.SimpleNamespace(json_value=lambda: got)
+
+        drew = [True, {"frames": 60}]
+        late = "Page.wait_for_function: Timeout 60000ms exceeded."
+        page = browser_suite.patient(Page([TimeoutError(late), *drew, {"is": 5}]))
+        self.assertEqual(page.limit, browser_suite.WAIT_MS)
+        with self.assertRaises(TimeoutError) as gave_up:
+            page.wait_for_function("rows().length === 4")
+        self.assertEqual(str(gave_up.exception), f"{late} Waited for: rows().length === 4 in a window of 964x1047. Saw: 60 frames drawn in a second; rows().length = 5")
+        for _, how in page.asked[1:]:
+            self.assertLess(how["timeout"], browser_suite.WAIT_MS, "a page that hangs is not asked for as long again")
+            self.assertEqual(how["polling"], 100, "a page that draws no frame still answers by the clock")
+        # The page hangs: said, not waited for. A side that is no expression of its own is left out.
+        page = browser_suite.patient(Page([TimeoutError(late), TimeoutError("x")]))
+        with self.assertRaisesRegex(TimeoutError, r"Saw: the page did not answer$"):
+            page.wait_for_function("a() === b()")
+        page = browser_suite.patient(Page([TimeoutError(late), *drew, ValueError("SyntaxError"), {"is": "7"}]))
+        with self.assertRaisesRegex(TimeoutError, r"Saw: 60 frames drawn in a second; b\(\) = 7$"):
+            page.wait_for_function("a.1 === b()", arg=3)
+        page = browser_suite.patient(Page([TimeoutError(late), True, {"frames": 0}, {"is": "false"}]))
+        with self.assertRaisesRegex(TimeoutError, r"Saw: 0 frames drawn in a second; it = false$"):
+            page.wait_for_function("(n) => { return n === 4; }", arg=3)
+        # What holds is handed on as it is, and so is an error that is no time limit.
+        page = browser_suite.patient(Page([7, ValueError("no")]))
+        self.assertEqual(page.wait_for_function("x", arg=2).json_value(), 7)
+        with self.assertRaisesRegex(ValueError, "^no$"):
+            page.wait_for_function("x")
+        self.assertEqual(page.asked, [("x", {"arg": 2}), ("x", {})])
+
+
+    def test_a_late_run_holds_back_every_step_and_not_only_the_clicks(self):
+        """Playwright's own slow_mo delays clicks and keys alone, and most steps read the page."""
+        class Page:
+            url = "x"
+
+            def evaluate(self, x):
+                return x
+
+            def click(self, sel, button="left"):
+                return sel, button
+
+            def locator(self, sel):
+                return sel
+
+            def on(self, event, f):
+                return event
+
+            def _own(self):
+                return 1
+
+        class Mouse:
+            def move(self, x, y):
+                return x, y
+
+        with mock.patch("time.sleep") as sleep:
+            browser_suite.late(250, Page, Mouse)
+            self.assertEqual((Page().evaluate(3), Page().click("a", button="right"), Mouse().move(1, 2)), (3, ("a", "right"), (1, 2)))
+            self.assertEqual(sleep.call_args_list, [mock.call(0.25)] * 3)
+            sleep.reset_mock()
+            self.assertEqual((Page().locator("a"), Page().on("close", 1), Page().url, Page()._own()), ("a", "close", "x", 1))
+            sleep.assert_not_called()  # these send the browser nothing
+        source = (HERE / "test_wall_browser.py").read_text()
+        self.assertNotIn("slow_mo", source)
+        self.assertRegex(source, r"browser_suite\.late\(\w+, Page, Locator, ElementHandle, Keyboard, Mouse, Touchscreen\)")
+
+
 class Times(unittest.TestCase):
     def test_times_are_read_from_githubs_logs(self):
         with tempfile.TemporaryDirectory() as tmp:

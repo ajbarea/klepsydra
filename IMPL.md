@@ -1,11 +1,17 @@
 # IMPL: klepsydra main
 
 ## Branch wall-held-key (#1253, part of #745): a check that never fails for no reason
-- **Slice**: in `scripts/test_wall_browser.py`, `on_hold(command)` and `HOLD` keep an app's answer back until the test runs `LET_GO`; nine places that raced a fixed delay use them. `KLEPSYDRA_LAG=100` (and `-f lag=100` on `browser.yml` by hand) holds each test step back, which shows such a race.
-  `scripts/ci-gate-clippy.sh` is the fast tier's clippy: CI's command when a file under `src-tauri` changed, no cargo otherwise.
-- **Decided**: the toolchain stays unpinned here; that is the rest of #745.
-- **Verify**: `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py settings_rows_show_answers settings_late_read settings_reset_refused settings_text_and_reset separate_notes chat_keeps_its_place`, again with `KLEPSYDRA_LAG=100`; `python3 -I fleet/test_ci_gate.py Harness`; `python3 -I scripts/test_browser_suite.py`.
-- **Next**: `make pre-push`, the PR, the whole wall suite with lag=100 in CI, review rounds. Then `headless-rules` (#1255, first item).
+- **Slice**: in `scripts/test_wall_browser.py`, `on_hold(command)` and `HOLD` keep an app's answer back until the test runs `LET_GO`; nine places that raced a fixed delay use them. `KLEPSYDRA_LAG=100` (and `-f lag=100` on `browser.yml` by hand) holds every step of a test back, a read of the page too (`browser_suite.late`; Playwright's `slow_mo` delays clicks and keys alone), which shows such a race.
+  One limit for every wait of that suite, `browser_suite.WAIT_MS`, set by `browser_suite.patient(page)` on each page it opens; a condition that never holds says what each side of it read and how many frames the page draws. `test_browser_suite.py` `Waits` refuses a limit typed in the suite; a constant `JUDGED_...` with its reason on its line is the way out.
+  `live_rows` waited for a row count that stands only until the day's file adds the orchestrator's row (about 115 ms): now for at least that many.
+  `scripts/ci-gate-clippy.sh` is the fast tier's clippy: CI's command when a file under `src-tauri` changed or one the Rust compiles in is gone, no cargo otherwise.
+- **Decided**: a wait that runs out at 60 s is a stall or a state that has passed: find out which, never raise the limit. `browser_suite.py`'s own short limits stay: they ask a page that may be dead, after a failure.
+  The toolchain stays unpinned here; that is the rest of #745.
+- **Not explained**: `water_clock_wheel` once missed its 3 s for the way back to scroll 0 in CI, with no picture in 5 s. A page slowed 25 times and a browser held to a quarter of a core are back in under 1 s. If the shared limit runs out there, read the frames in the message first.
+- **Not in it**: the phone, rooms and accounts suites still type their limits (`wait_until(..., 5)`).
+- **Verify**: `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py live_rows water_clock_wheel settings_rows_show_answers settings_late_read settings_reset_refused settings_text_and_reset separate_notes chat_keeps_its_place`, again with `KLEPSYDRA_LAG=100`; `python3 -I fleet/test_ci_gate.py Harness`; `python3 -I scripts/test_browser_suite.py`.
+- **Reviewed**: r1 (fresh Opus, 07245738): 1 Should-fix (`KLEPSYDRA_LAG` delayed clicks and keys alone), 3 Minor (the gate's cached pass outlived its script; a deleted file the Rust compiles in; a wait in `separate_notes` that waited for nothing); all fixed.
+- **Next**: r2 on `07245738..HEAD`; the whole wall suite with lag=100 in CI on the pushed head. Then `headless-rules` (#1255, first item).
 
 ## Branch fix/split-stays-1249 (#1249): Split stays on until the user turns it off
 - **Slice**: `src-tauri/fleet/src/splitkeep.rs` holds the rules, free of Tauri and Windows: `Keeper` (off, on, trying, waiting), `Act` (the only things that save `wall_split`), `Host` (the windows, prefs.json, the page). `split.rs` `Desktop` is the real host; its watchers tell `Event::Left { by_user }`, `Snapped` and `Back`. The page follows `split_subscribe` alone (`split.js`).
