@@ -638,7 +638,7 @@ done
 # The folder headless jobs run on has ~/.claude's rules (#1255); a PC without one hears nothing.
 if [[ -d $FLEET_HEADLESS_CONFIG && ! $FLEET_HEADLESS_CONFIG -ef $FLEET_DEFAULT_CONFIG ]]; then
   if drift=$(bash "$here/accounts-sync.sh" --headless --check 2>/dev/null); then
-    report ok "headless folder $FLEET_HEADLESS_CONFIG" "the same CLAUDE.md and deny rules as $FLEET_DEFAULT_CONFIG"
+    report ok "headless folder $FLEET_HEADLESS_CONFIG" "it lacks nothing of $FLEET_DEFAULT_CONFIG's CLAUDE.md and deny rules"
   else
     drift=${drift:-it cannot be compared, and the sync says why} drift=${drift//differs: /} about=""
     [[ $drift != *"/CLAUDE.md is not a link"* ]] || about+=CLAUDE.md$SEP

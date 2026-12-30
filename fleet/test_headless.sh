@@ -638,6 +638,16 @@ for v in '{"apiKeyHelper": "print-SECRET"' '' '[]' '{"permissions": "SECRET"}' '
   check "headless settings it cannot add to are left as they are, said without showing them: ${v:-an empty file}" \
     "$rc $([[ $(cat "$h/settings.json") == "$v" ]] && echo same) $(grep -c "$h/settings.json" <<<"$out") $(grep -c SECRET <<<"$out") $(hsync --check | grep -c '^differs: .*settings.json cannot be compared')" "1 same 1 0 1"
 done
+# A ! rule opens paths that the rules before it close, so one put last would open what the folder's own rules refuse.
+folders; printf '{"permissions": {"deny": ["Read(sample.env)", "Read(!sample.env)", "Edit(!x)", "Read(/keys/**)", "Read(//etc/k)", "Bash(/bin/x)", "Bash(!x)"]}}' >"$m/settings.json"
+printf '{"permissions": {"deny": ["Read(*.env)"]}}' >"$h/settings.json"; out=$(hsync 2>&1); rc=$?
+check "a rule that opens a path is left out and said; one about the main folder's own files still names them" \
+  "$rc $(jq -c .permissions.deny "$h/settings.json") $(grep -c "^left out 2 deny rules of $m/settings.json that open a path (!)" <<<"$out")" \
+  "0 [\"Read(*.env)\",\"Read(sample.env)\",\"Read(/$m/keys/**)\",\"Read(//etc/k)\",\"Bash(/bin/x)\",\"Bash(!x)\"] 1"
+before=$(tree "$h")
+check "and such a rule is no difference: --check is clean, and a second sync changes nothing" "$(hsync --check; echo $?) $(hsync >/dev/null 2>&1; echo $?) $([[ $(tree "$h") == "$before" ]] && echo same)" "0 0 same"
+folders; printf '{} {}' >"$m/settings.json"
+check "main settings that hold two documents are the file named" "$(hsync 2>&1 | grep -c "the deny rules of $m/settings.json cannot be read")" "1"
 for v in '{"permissions"' '{"permissions": {"deny": "A"}}'; do
   folders; printf '%s' "$v" >"$m/settings.json"; before=$(cat "$h/settings.json")
   check "main settings whose rules cannot be read fail the sync and change none: $v" "$(hsync >/dev/null 2>&1; echo $?) $([[ $(cat "$h/settings.json") == "$before" ]] && echo same) $(hsync --check >/dev/null; echo $?)" "1 same 1"
@@ -660,6 +670,7 @@ check "install --hooks --dry-run says what it would mend and writes nothing" "$(
 out=$(hinstall); rc=$?
 check "install --hooks brings the folder in step and says what it kept" "$rc $(readlink "$h/CLAUDE.md") $(jq -c .permissions.deny "$h/settings.json") $(grep -c "^kept the old $h/CLAUDE.md as " <<<"$out")" "0 $m/CLAUDE.md [\"own\",\"B\",\"A\",\"C\"] 1"
 folders; printf '{' >"$h/settings.json"
+check "a dry run does not promise to mend settings it cannot" "$(hinstall --dry-run | grep -c -e "^would mend: .*settings.json" -e "^cannot mend: $h/settings.json cannot be compared") $(hinstall --dry-run | grep -c "^cannot mend: ")" "1 1"
 check "settings it cannot mend are a warning, and the install goes on" "$(hinstall >/dev/null; echo $?) $(hinstall | grep -c 'WARN.*headless')" "0 1"
 rm -rf -- "${h:?}"
 check "install on a PC with no headless folder says nothing of one" "$(hinstall | grep -c -e "$h" -e "headless config") $([[ -e $h ]] && echo made)" "0 "
@@ -669,7 +680,8 @@ folders
 check "doctor names each difference and the command that mends it" "$(hdoc)" \
   "FAIL headless folder $h: $h/CLAUDE.md is not a link to $m/CLAUDE.md; $h/settings.json lacks 2 of $m/settings.json's deny rules: fleet accounts sync --headless"
 FLEET_DEFAULT_CONFIG="$m" FLEET_HEADLESS_CONFIG="$h" bash "$here/fleet" accounts sync --headless >/dev/null 2>&1
-check "and that command mends it" "$(hdoc)" "ok   headless folder $h: the same CLAUDE.md and deny rules as $m"
+check "and that command mends it" "$(hdoc)" "ok   headless folder $h: it lacks nothing of $m's CLAUDE.md and deny rules"
+check "doctor with the main folder as the headless one has no line for it" "$(hdoc "$m")" ""
 check "a folder the sync will not run on is said to be that, not a difference of nothing" "$(mkdir -p "$m/in"; hdoc "$m/in")" \
   "FAIL headless folder $m/in: it cannot be compared, and the sync says why: fleet accounts sync --headless"
 rm -rf -- "${h:?}" "${m:?}" "$work/hl2" "$work/other" "$work/via" "$work/hooks" "$work/dot.json"

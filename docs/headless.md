@@ -79,7 +79,10 @@ goes in the same block.
    `ANTHROPIC_AUTH_TOKEN` would not.
 3. Run `fleet accounts sync --headless`. The folder then has the rules of
    `~/.claude`: its `CLAUDE.md` is a link to the main one, and the main
-   `permissions.deny` rules it lacks go at the end of its own list. A
+   `permissions.deny` rules it lacks go at the end of its own list. A rule that
+   opens a path (`Read(!sample.env)`) is left out and said: put last, it would
+   [open what the rules before it refuse](https://code.claude.com/docs/en/permissions).
+   One about the main folder's own files (`Read(/x)`) goes by its whole path. A
    `CLAUDE.md` that stood there is kept beside the link, under a name the
    command prints. Nothing else in the folder changes.
 4. `fleet doctor` then reports `auth mode: subscription + headless credit`.

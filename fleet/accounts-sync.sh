@@ -23,7 +23,8 @@
 # --headless keeps the folder `fleet headless` jobs run on (FLEET_HEADLESS_CONFIG, or each DIR) to
 # ~/.claude's rules, and nothing more (#1255): its CLAUDE.md is a link, and its permissions.deny holds
 # at least ~/.claude's rules. The whole list goes, since no pattern tells which rule guards a
-# credential, and a rule too many only refuses. With no such folder it says nothing.
+# credential, and a rule too many only refuses; but a rule that opens a path (!) is left out, as one
+# put last would open what the folder's own rules refuse. With no such folder it says nothing.
 # --check prints what differs and fails if anything does; nothing is written
 # or logged (fleet doctor reports it).
 set -u
@@ -153,9 +154,13 @@ settings() {
 # permissions.deny holds each of the source's rules: the missing ones go last, and nothing else in
 # the file changes. No message shows a setting, since one can name a key helper.
 deny_rules() {
-  local src=$SRC/settings.json dst=$DST/settings.json have=$DST/settings.json rules missing want real tmp n
+  local src=$SRC/settings.json dst=$DST/settings.json have=$DST/settings.json all rules missing want real tmp n
   [[ -e $src ]] || return 0
-  rules=$(jq -ce '.permissions.deny // [] | arrays' "$src" 2>/dev/null) || { unusable "the deny rules of $src cannot be read"; return 0; }
+  all=$(jq -cse 'if length == 1 then .[0].permissions.deny // [] | arrays else empty end' "$src" 2>/dev/null) || { unusable "the deny rules of $src cannot be read"; return 0; }
+  # A path after one slash is under the settings' own folder: it goes by its whole path (// in a rule).
+  rules=$(jq -c --arg src "$SRC" 'map(strings | select(test("^(Read|Edit|Write|NotebookEdit)[(]!") | not) | sub("^(?<tool>Read|Edit|Write|NotebookEdit)[(]/(?!/)"; "\(.tool)(/\($src)/"))' <<<"$all")
+  n=$(jq 'map(strings | select(test("^(Read|Edit|Write|NotebookEdit)[(]!"))) | length' <<<"$all")
+  (( check || ! n )) || echo "left out $n deny rules of $src that open a path (!): put last, they would open what $dst refuses"
   [[ -e $dst || -L $dst ]] || have=/dev/null
   missing=$(jq -cse --argjson rules "$rules" --arg file "$have" '
     if $file == "/dev/null" then {} elif length == 1 then .[0] | objects else empty end
@@ -165,7 +170,6 @@ deny_rules() {
   [[ $missing != '[]' ]] || return 0
   n=$(jq length <<<"$missing")
   if (( check )); then differs "$dst lacks $n of $src's deny rules"; return 0; fi
-  inside_src settings.json && return 0
   # At the path it resolves to, so a link stays one; with its own mode, or its owner's alone when new.
   real=$(readlink -f -- "$dst") || { drift=1; return 0; }
   if [[ $real == "$SRC_REAL"/* ]]; then err "$dst resolves into $SRC; not written"; drift=1; return 0; fi

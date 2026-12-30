@@ -116,7 +116,7 @@ fi
 # The headless folder keeps ~/.claude's rules (#1255). One it cannot mend holds up nothing here:
 # fleet doctor names it until it is mended.
 if (( dry )); then
-  bash "$here/accounts-sync.sh" --headless --check | sed -n 's/^differs: /would mend: /p'
+  bash "$here/accounts-sync.sh" --headless --check | sed -n '/ cannot be compared: /s/^differs: /cannot mend: /p; s/^differs: /would mend: /p'
 elif ! bash "$here/accounts-sync.sh" --headless; then
   ilog WARN "the headless config folder is not in step with ~/.claude" event=fleet.install.headless_not_synced folder="$FLEET_HEADLESS_CONFIG"
 fi
@@ -262,7 +262,7 @@ Description=klepsydra fleet: keep the second and the headless Claude Code config
 
 [Service]
 Type=oneshot
-Environment=\"PATH=$service_path\" \"HOME=$HOME\"
+Environment=\"PATH=$service_path\" \"HOME=$HOME\" \"FLEET_HEADLESS_CONFIG=$FLEET_HEADLESS_CONFIG\"
 ExecStart=/usr/bin/bash -c 'if bash $FLEET_STATE/accounts-sync.sh; then bash $FLEET_STATE/accounts-sync.sh --headless; else bash $FLEET_STATE/accounts-sync.sh --headless; exit 1; fi'"
 # Each second folder's remote-settings.json too: what its login's organization sends
 # decides whether the folder needs the guard's own hook (#988).
@@ -317,7 +317,7 @@ TimeoutStartSec=120
 SuccessExitStatus=1
 # What it prints is in the report; the journal would keep a Remote Control link each run.
 StandardOutput=null
-Environment=\"PATH=$service_path\" \"HOME=$HOME\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
+Environment=\"PATH=$service_path\" \"HOME=$HOME\" \"FLEET_HEADLESS_CONFIG=$FLEET_HEADLESS_CONFIG\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
 ExecStart=/usr/bin/bash $FLEET_STATE/doctor.sh --json \"$KLEPSYDRA_DIR/fleet-health.json\""
 unit fleet-doctor.timer "[Unit]
 Description=klepsydra fleet: fleet doctor every 5 min
