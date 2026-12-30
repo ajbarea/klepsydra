@@ -26,7 +26,7 @@
         ]
       },
       {
-        "matcher": "run_command|write_file|edit_file|invoke_subagent|call_mcp_tool",
+        "matcher": "run_command|write_file|edit_file|invoke_subagent|call_mcp_tool|mcp_.*epistole.*",
         "hooks": [
           {
             "type": "command",

@@ -16,6 +16,7 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "tests"))
@@ -81,7 +82,7 @@ class Machine(unittest.TestCase):
             (self.home / at).write_text(text.replace(hook, f"{hook} --managed {self.managed}"))
 
     def env(self, **more: str) -> dict[str, str]:
-        drop = ("GEMINI_CONFIG_DIR", "COPILOT_HOME", "FLEET_COPILOT_HOOKS")
+        drop = ("GEMINI_CONFIG_DIR", "COPILOT_HOME", "FLEET_COPILOT_HOOKS", "CLAUDE_CONFIG_DIR")
         return {k: v for k, v in os.environ.items() if k not in drop} | {"HOME": str(self.home)} | more
 
 
@@ -134,6 +135,10 @@ class Hook(Machine):
         self.plugins.write_text("")
         self.refused("list of plugins is empty")
 
+    def test_an_install_that_names_no_folder_refuses(self) -> None:
+        self.plugins.write_text('{"plugins": {"phylax@techne": [{"scope": "user"}]}}')
+        self.refused("claude plugin update phylax@techne")
+
     def test_no_jq_refuses(self) -> None:
         self.refused("jq is not installed", PATH="/nonexistent")
 
@@ -167,9 +172,61 @@ class Check(Machine):
         rows = self.rows()
         self.assertEqual({e: r[0] for e, r in rows.items()}, {"claude": "ok", "agy": "ok", "copilot": "ok"}, rows)
 
-    def test_without_the_fleet_guard_there_is_nothing_to_ask(self) -> None:
+    def test_without_the_fleet_guard_phylaxs_count(self) -> None:
         self.fleet.unlink()
-        self.told("agy", "ok", "not on this machine")
+        self.told("claude", "ok", "no guard to ask for")
+        self.told("agy", "ok", "refused a stand-in")
+        (self.home / ".gemini/config/hooks.json").unlink()
+        self.told("agy", "FAIL", "unguarded: its settings start no guard")
+        self.options(block_pkill_full=False)
+        self.told("agy", "ok", "no guard to ask for")
+
+    def test_a_hook_that_is_switched_off_is_no_guard(self) -> None:
+        at = self.home / ".gemini/config/hooks.json"
+        data = json.loads(at.read_text())
+        at.write_text(json.dumps({"klepsydra": data["klepsydra"] | {"enabled": True}}))
+        self.told("agy", "ok", "")
+        at.write_text(json.dumps({"klepsydra": data["klepsydra"] | {"enabled": False}}))
+        self.told("agy", "FAIL", "unguarded: its settings start no guard")
+        at = self.home / ".copilot/hooks/klepsydra-review-cap.json"
+        data = json.loads(at.read_text())
+        at.write_text(json.dumps(data | {"disableAllHooks": False}))
+        self.told("copilot", "ok", "")
+        at.write_text(json.dumps(data | {"disableAllHooks": True}))
+        self.told("copilot", "FAIL", "unguarded: its settings start no guard")
+
+    def test_an_answer_that_is_not_text_hides_no_other_engine(self) -> None:
+        self.adapter.write_text("cat >/dev/null; printf '\\377'\n")
+        rows = self.rows()
+        self.assertEqual({e: r[0] for e, r in rows.items()}, {"claude": "ok", "agy": "FAIL", "copilot": "FAIL"}, rows)
+
+    def test_a_refusal_that_names_its_way_out_gives_that(self) -> None:
+        self.adapter.unlink()
+        self.told("agy", "FAIL", "refuses every call", "claude plugin update phylax@techne")
+        self.phylax()
+        self.told("agy", "FAIL", "refuses every call", "claude plugin install phylax@techne")
+
+    def test_an_all_clear_is_kept_until_a_file_changes(self) -> None:
+        keep = self.home / "kept"
+        asked = self.home / "args"
+
+        def again() -> bool:
+            asked.unlink(missing_ok=True)
+            self.assertEqual(list(self.rows("--keep", str(keep), "claude", "agy", "copilot")), ["claude", "agy", "copilot"])
+            return asked.exists()
+
+        self.assertEqual((again(), again()), (True, False))
+        for path in (self.adapter, self.plugins, self.fleet, self.home / ".claude/settings.json", self.home / ".gemini/config/hooks.json"):
+            path.write_text(path.read_text() + "\n")
+            self.assertEqual((again(), again()), (True, False), path)
+        (self.home / "refuse-all").touch()
+        self.adapter.write_text(self.adapter.read_text() + "\n")
+        self.assertEqual((again(), again()), (True, True), "a failure is asked again")
+
+    def test_a_kept_answer_is_for_its_engines(self) -> None:
+        keep = str(self.home / "kept")
+        self.assertEqual(list(self.rows("--keep", keep, "claude")), ["claude"])
+        self.assertEqual(list(self.rows("--keep", keep, "claude", "agy")), ["claude", "agy"])
 
     def test_an_engine_with_no_hook_is_unguarded(self) -> None:
         (self.home / ".gemini/config/hooks.json").unlink()
@@ -215,6 +272,16 @@ class Check(Machine):
         self.options(block_pkill_full=False)
         self.told("agy", "ok", "")
 
+    def test_phylaxs_options_are_read_as_phylax_reads_them(self) -> None:
+        (self.home / "phylax-off").touch()
+        at = self.home / ".claude/settings.json"
+        at.write_text(json.dumps(json.loads(at.read_text()) | {"enabledPlugins": {"phylax@techne": False}}))
+        self.told("agy", "ok", "")
+        other = self.home / "other"
+        other.mkdir()
+        (other / "settings.json").write_text('{"pluginConfigs": {"phylax@techne": {"options": {"block_pkill_full": "true"}}}}')
+        self.assertEqual(self.rows("agy", CLAUDE_CONFIG_DIR=str(other))["agy"][0], "FAIL")
+
     def test_settings_that_cannot_be_read(self) -> None:
         for text in ("{", '{"klepsydra": {"PreToolUse": 3}}'):
             (self.home / ".gemini/config/hooks.json").write_text(text)
@@ -230,8 +297,12 @@ class Check(Machine):
         slow = [shutil.which("sleep") or "sleep", "30"]
         was, eg.TIMEOUT = eg.TIMEOUT, 0.2
         self.addCleanup(setattr, eg, "TIMEOUT", was)
-        self.assertEqual(eg.refusal("agy", slow, "ls", str(self.home)), "")
-        self.assertIn("no answer", eg.refusal("claude", slow, "ls", str(self.home)))
+        with self.assertRaises(eg.Late):
+            eg.refusal("agy", slow, "ls", str(self.home))
+        self.adapter.write_text("sleep 30\n")
+        with mock.patch.dict(os.environ, self.env()):
+            found = eg.check("agy", eg.Machine(self.home, self.managed))
+        self.assertEqual((found[0], "no answer in 0.2 s" in found[1]), ("FAIL", True), found)
 
 
 H = "hooks/klepsydra-guards.sh"
@@ -250,14 +321,28 @@ BROKEN = [
     ("every hook is started", 'if WIRED.search(" ".join(argv))', "", P),
     ("any matcher", 'return isinstance(matcher, str) and re.fullmatch(f"(?:{matcher})", tool) is not None', "return True", P),
     ("no hook is fine", "    if not guards:", "    if False:", P),
-    ("a pass is fine", "    if FLEET not in said:", "    if False:", P),
+    ("a pass is fine", "    if fleet and FLEET not in said:", "    if False:", P),
     ("refusing all is fine", "    if harmless:", "    if False:", P),
-    ("phylax does not count", "and PHYLAX not in said", "and False", P),
-    ("phylax always counts", 'engine != "claude" and phylax_on(home)', 'engine != "claude"', P),
+    ("phylax does not count", "if phylax and PHYLAX not in said:", "if False:", P),
+    ("phylax always counts", 'engine != "claude" and machine.phylax_on()', 'engine != "claude"', P),
+    ("a plugin that is off counts", " and enabled.get(name) is not False", "", P),
+    ("the other settings folder", 'os.environ.get("CLAUDE_CONFIG_DIR") or "."', '"."', P),
+    ("an option saved as text", 'in (True, "true")', "is True", P),
+    ("a part switched off", ' and p.get("enabled") is not False', "", P),
+    ("a file switched off", 'if f.get("disableAllHooks") is not True', "", P),
+    ("bytes that are no text", ' errors="replace",', "", P),
+    ("the way out it names", "way[1] if way else INSTALL", "INSTALL", P),
+    ("any answer is kept", 'all(one.split("\\t")[1] == "ok" for one in rows)', "True", P),
+    ("nothing is kept", "if was[:1] == [key]:", "if False:", P),
+    ("kept whatever changed", "if was[:1] == [key]:", "if was:", P),
+    ("phylax's files do not count", 'yield from sorted(p for p in (root / "hooks").glob("*") if p.is_file())', "pass", P),
+    ("the engines do not count", "str(datetime.date.today()), engines", "str(datetime.date.today()), 0", P),
+    ("no folder named", '// "nowhere"', '// ""', H),
     ("a failed hook lets it run", 'if engine != "agy" and proc.returncode:', "if False:", P),
-    ("a late hook blocks", 'return "" if engine != "claude" else', 'return "x" if engine != "claude" else', P),
-    ("no guard to ask for", '    if not (managed / "50-fleet-guard.json").exists():', "    if False:", P),
-    ("unreadable is a crash", "        except Unread as exc:", "        except ZeroDivisionError as exc:", P),
+    ("a late hook", "raise Late from None", 'return ""', P),
+    ("no guard to ask for", "    if not fleet and not phylax:", "    if False:", P),
+    ("a missing fleet guard counts", "    if fleet and FLEET not in said:", "    if FLEET not in said:", P),
+    ("one engine's trouble hides the rest", "    except Exception as exc:  # one engine's", "    except ZeroDivisionError as exc:  # one engine's", P),
 ]  # fmt: skip
 
 

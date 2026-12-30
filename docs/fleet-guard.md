@@ -242,14 +242,16 @@ The same guard judges the shell commands, file writes and edits of the other eng
 [phylax's adapter](https://ajbarea.github.io/techne/configuration/#other-engines), which puts it in Claude
 Code's form, runs phylax's guards with the options saved in Claude Code, and then this guard, by the entry in
 the managed settings folder above. Nothing is copied: the policy stays in root's files, and phylax is the one
-Claude Code has installed. A refusal reads the same in every engine. When either guard is installed and the
+Claude Code has installed. The registration is in each engine's own user settings, which `fleet install` writes
+and `fleet doctor` checks. A refusal reads the same in every engine. When either guard is installed and the
 adapter cannot run, the call is refused.
 
 `fleet doctor` has a line `engine guards NAME` for Claude Code and each installed engine. It starts the hook
 that engine's own settings name, with a harmless stand-in that must be refused and an `ls` that must pass. No
 command in either call is run. A failure says that the engine is unguarded, or that its hook refuses
-everything, and how to mend it. An all-clear is kept for the day, until a file the hooks are made of changes
-(`fleet/engine_guards.py`; its refusals are in the fleet's log under the session `fleet-doctor`).
+everything or does not answer, and how to mend it. An all-clear is kept for the day, until a file the hooks are
+made of changes (`fleet/engine_guards.py`; its refusals are in the fleet's log under the session `fleet-doctor`).
+The check reads the user's own settings, not a repository's.
 
 agy was seen refusing live (1.6.6, December 2026). Copilot's side is built from
 [its reference](https://docs.github.com/en/copilot/reference/hooks-reference) and tested on made-up calls.

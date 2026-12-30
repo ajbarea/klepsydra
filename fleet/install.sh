@@ -98,7 +98,7 @@ fi
 
 # Copilot CLI reads personal hooks from ~/.copilot/hooks/*.json ($COPILOT_HOME;
 # FLEET_COPILOT_HOOKS names that folder): its preToolUse runs the review cap's
-# gate alone. No Copilot folder, no hook.
+# gate and the guards. No Copilot folder, no hook.
 cop_hooks=${FLEET_COPILOT_HOOKS:-${COPILOT_HOME:-${HOME:-}/.copilot}/hooks}
 if [[ -d ${cop_hooks%/*} ]]; then
   cop_src=$root/hooks/klepsydra-copilot.json cop_dest=$cop_hooks/klepsydra-review-cap.json
