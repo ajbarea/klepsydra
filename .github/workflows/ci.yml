@@ -38,11 +38,11 @@ jobs:
     name: Hooks, lints and the other suites
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.py).
+    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.sh).
     # The steps before the checkout have no box yet, and name bash.
     defaults:
       run:
-        shell: python3 -I fleet/tests/box.py --alone bash -e {0}
+        shell: bash fleet/tests/box.sh {0}
     steps:
       # actions/checkout runs `git init`, which prints a hint while Git's
       # default branch name is unset.
@@ -152,11 +152,11 @@ jobs:
     if: ${{ needs.shards.outputs.docs != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.py).
+    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.sh).
     # The steps before the checkout have no box yet, and name bash.
     defaults:
       run:
-        shell: python3 -I fleet/tests/box.py --alone bash -e {0}
+        shell: bash fleet/tests/box.sh {0}
     steps:
       - name: Set Git's default branch name
         shell: bash
@@ -214,11 +214,11 @@ jobs:
     if: ${{ needs.shards.outputs.docs != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.py).
+    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.sh).
     # The steps before the checkout have no box yet, and name bash.
     defaults:
       run:
-        shell: python3 -I fleet/tests/box.py --alone bash -e {0}
+        shell: bash fleet/tests/box.sh {0}
     steps:
       - name: Set Git's default branch name
         shell: bash
@@ -249,11 +249,11 @@ jobs:
     if: ${{ needs.shards.outputs.docs != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.py).
+    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.sh).
     # The steps before the checkout have no box yet, and name bash.
     defaults:
       run:
-        shell: python3 -I fleet/tests/box.py --alone bash -e {0}
+        shell: bash fleet/tests/box.sh {0}
     steps:
       - name: Set Git's default branch name
         shell: bash
@@ -289,11 +289,11 @@ jobs:
     if: ${{ needs.shards.outputs.docs != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.py).
+    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.sh).
     # The steps before the checkout have no box yet, and name bash.
     defaults:
       run:
-        shell: python3 -I fleet/tests/box.py --alone bash -e {0}
+        shell: bash fleet/tests/box.sh {0}
     steps:
       - name: Set Git's default branch name
         shell: bash
@@ -331,11 +331,11 @@ jobs:
     if: ${{ needs.shards.outputs.docs != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.py).
+    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.sh).
     # The steps before the checkout have no box yet, and name bash.
     defaults:
       run:
-        shell: python3 -I fleet/tests/box.py --alone bash -e {0}
+        shell: bash fleet/tests/box.sh {0}
     steps:
       - name: Set Git's default branch name
         shell: bash
@@ -380,11 +380,11 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.shards.outputs.full == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
-    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.py).
+    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.sh).
     # The steps before the checkout have no box yet, and name bash.
     defaults:
       run:
-        shell: python3 -I fleet/tests/box.py --alone bash -e {0}
+        shell: bash fleet/tests/box.sh {0}
     steps:
       # actions/checkout runs `git init`, which prints a hint while Git's
       # default branch name is unset.
@@ -480,11 +480,11 @@ jobs:
       fail-fast: false
       matrix:
         shard: ${{ fromJSON(needs.shards.outputs.all) }}
-    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.py).
+    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.sh).
     # The steps before the checkout have no box yet, and name bash.
     defaults:
       run:
-        shell: python3 -I fleet/tests/box.py --alone bash -e {0}
+        shell: bash fleet/tests/box.sh {0}
     steps:
       - name: Is this shard needed
         shell: bash
@@ -534,11 +534,11 @@ jobs:
       fail-fast: false
       matrix:
         part: ${{ fromJSON(needs.shards.outputs.guard) }}
-    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.py).
+    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.sh).
     # The steps before the checkout have no box yet, and name bash.
     defaults:
       run:
-        shell: python3 -I fleet/tests/box.py --alone bash -e {0}
+        shell: bash fleet/tests/box.sh {0}
     steps:
       - name: Set Git's default branch name
         shell: bash
@@ -559,11 +559,11 @@ jobs:
     name: The idle loops hold their backdrop
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.py).
+    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.sh).
     # The steps before the checkout have no box yet, and name bash.
     defaults:
       run:
-        shell: python3 -I fleet/tests/box.py --alone bash -e {0}
+        shell: bash fleet/tests/box.sh {0}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

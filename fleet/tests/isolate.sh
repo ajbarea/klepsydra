@@ -8,6 +8,9 @@ isolate() { # WORK [NAME...]: a variable of the caller's this suite needs
   if [[ ${TEST_BOX:-} != /* || ! -f ${TEST_BOX:-}/.test-box ]]; then
     [[ $(python3 -I "$box" --ready) == box ]] || { echo "isolate: the suite's box could not be made" >&2; exit 2; }
     rmdir -- "$1" || { echo "isolate: call it before anything is written in $1" >&2; exit 2; }
+    # The suite is read again from its first line, so not one that came down a pipe or on stdin.
+    [[ $- != *s* && ( -n ${BASH_EXECUTION_STRING+x} || -f $0 ) ]] ||
+      { echo "isolate: run the suite as a file, not from a pipe or stdin" >&2; exit 2; }
     while read -r name value; do [[ $name == SigIgn: ]] && ignored=$((16#$value >> 12 & 1)); done <"/proc/$$/status"
     (( ignored )) || box_argv=(--sigpipe=default)
     mapfile -d '' -O "${#box_argv[@]}" -t box_argv <"/proc/$$/cmdline"

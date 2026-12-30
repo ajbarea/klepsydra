@@ -654,7 +654,7 @@ class Wired(unittest.TestCase):
         text = (ROOT / ".github/workflows/ci.yml").read_text()
         jobs = dict(re.findall(r"^  ([a-z][a-z-]*):\n((?:(?:    .*)?\n|  #.*\n)+)", text.split("\njobs:\n", 1)[1], re.M))
         self.assertGreater(len(jobs), 12)
-        shell = "        shell: python3 -I fleet/tests/box.py --alone bash -e {0}\n"
+        shell = "        shell: bash fleet/tests/box.sh {0}\n"
         without = {name for name, body in jobs.items() if shell not in body}
         # They run no suite, or (rust, root-helpers) one that is not this repository's shell or Python:
         # Rust's, on two systems, and root's, on a machine thrown away.
@@ -664,8 +664,21 @@ class Wired(unittest.TestCase):
                 if "shell: bash" in step:
                     self.assertRegex(step, r"^name: (Set Git's default branch name|Is this shard needed)\n", name)
 
+    def test_a_ci_step_is_checked_in_a_box(self):
+        with tempfile.TemporaryDirectory() as d:
+            step = Path(d) / "step.sh"
+            for body, want in (("true", 0), ("false; true", 1), ('touch "$TMPDIR/planted"', 1), ('[[ $TMPDIR == "$TEST_BOX"/* ]]', 0)):
+                step.write_text(body)
+                self.assertEqual(subprocess.run(["bash", str(HERE / "box.sh"), str(step)], capture_output=True).returncode, want, body)
+
+    def test_shellcheck_reads_the_steps_of_every_workflow(self):
+        """actionlint gives it only the blocks whose shell is named bash or sh, and says nothing of the others."""
+        shells = [s for f in (ROOT / ".github/workflows").glob("*.yml") for s in re.findall(r"^\s+(?:- )?shell: (.*)$", f.read_text(), re.M)]
+        self.assertGreater(len(shells), 10)
+        self.assertEqual([s for s in shells if not re.match(r"(bash|sh|pwsh)\b", s)], [])
+
     def test_the_gate_and_the_make_targets_use_it(self):
-        self.assertIn('str(GATE.parent / "tests/box.py"), "--check", "bash", "-c", cmd]', (ROOT / "fleet/ci_gate.py").read_text())
+        self.assertIn('"tests/box.py", top), "--check", "bash", "-c", cmd]', (ROOT / "fleet/ci_gate.py").read_text())
         for target in ("test-guard", "test-shellcheck"):
             out = subprocess.run(["make", "-n", "--no-print-directory", target], cwd=ROOT, capture_output=True, text=True).stdout
             self.assertIn("fleet/tests/box.py bash ", out, target)

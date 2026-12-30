@@ -510,6 +510,10 @@ def leave(status: int) -> None:
 def enter() -> None:
     """For a Python suite: start this program again in a box, unless it is in one."""
     if current() is None:
+        file = getattr(sys.modules["__main__"], "__file__", None)
+        if sys.argv[0] != "-c" and not (file and os.path.isfile(file)):  # it is read again from its first line
+            say("run the suite as a file, not from a pipe or stdin")
+            sys.exit(2)
         os.execv(sys.executable, [sys.executable, "-I", os.path.abspath(__file__), *sys.orig_argv])
 
 

@@ -70,6 +70,31 @@ echo reached-the-end
             ["bash", "-c", text], env=self.env, capture_output=True, text=True, timeout=30
         )
 
+    def test_a_suite_that_cannot_be_read_again_is_refused(self):
+        """From a pipe or stdin, the second start would go on after isolate: on the machine's own folders."""
+        sh, py = self.top / "a suite.sh", self.top / "a suite.py"
+        sh.write_text(f'work=$(mktemp -d {self.top}/suite.XXXX)\n. {HERE}/isolate.sh && isolate "$work" || exit 2\necho "ran $HOME"\n')
+        py.write_text(f"import os, sys\nsys.path.insert(0, {str(HERE)!r})\nimport isolate\nisolate.here()\nprint('ran', os.environ['HOME'])\n")
+        for line, runs in (
+            ('bash "$1"', True),
+            ('bash -c ". \\"$1\\""', True),
+            ('cd "${1%/*}"; bash "${1##*/}"', True),
+            ('bash <"$1"', False),
+            ('cat "$1" | bash', False),
+            ('cat "$1" | bash -s x', False),
+            ('bash <(cat "$1")', False),
+            ('python3 -I "$2"', True),
+            ('python3 -I -c "$(cat "$2")"', True),
+            ('python3 -I <"$2"', False),
+            ('python3 -I - <"$2"', False),
+            ('python3 -I <(cat "$2")', False),
+        ):
+            with self.subTest(line):
+                r = subprocess.run(["bash", "-c", line, "x", str(sh), str(py)], env=self.env, capture_output=True, text=True, timeout=30)
+                self.assertEqual(r.returncode, 0 if runs else 2, r.stderr)
+                self.assertRegex(r.stdout, r"^ran /.*/(suite\.|fleet-suite-)" if runs else r"^$")
+                self.assertNotIn("/real", r.stdout)
+
     def calls(self):
         f = self.bin / "calls"
         return f.read_text().splitlines() if f.exists() else []

@@ -205,6 +205,7 @@ class Job(unittest.TestCase):
                 read.add(os.path.relpath(os.path.normpath(rs.parent / rel), ROOT))
         read.discard("shots")  # where a case writes its pictures
         self.assertIn("fleet/voices.sh", read)
+        read.add("fleet/tests/box.py")  # browser_suite.boxed starts each suite in it
         with tempfile.TemporaryDirectory() as tmp:
             changed = pathlib.Path(tmp) / "changed"
             for f in sorted(read):
