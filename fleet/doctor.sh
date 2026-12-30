@@ -1586,6 +1586,29 @@ for e in "${ENGINES[@]}"; do
   fi
 done
 
+# Whether each engine's installed hook refuses (techne#377): engine_guards.py asks it with a stand-in, and keeps an
+# all-clear for the day, until something the hooks are made of changes; the timer runs every few minutes.
+engine_guards_check() {
+  local script=${FLEET_ENGINE_GUARDS:-$here/engine_guards.py} # the tests' own: none may ask this machine's guard
+  local -a engines=(claude) only
+  local e st kind detail how answer why rc=0 got=" "
+  for e in "${ENGINES[@]}"; do eng_has "$e" && engines+=("$e"); done
+  answer=$(timeout 45 python3 -I "$script" --home "$HOME" --managed "${FLEET_GUARD_MANAGED:-/etc/claude-code/managed-settings.d}" \
+    --keep "$FLEET_STATE/engine-guards.txt" --root-update "$guard_update" "${engines[@]}" 2>&1) || rc=$?
+  why=$(grep -v $'\t' <<<"$answer" | tail -n 1) # a row has tabs; anything else is what went wrong
+  ((rc != 124)) || why="it took more than 45 s"
+  while IFS=$'\t' read -r e st kind detail how; do
+    [[ -n $detail ]] || continue
+    got+="$e " only=()
+    [[ $e != claude ]] || only=(who=user) # its guard is root's
+    report "$st" "engine guards $e" "$detail${how:+: $how}" about="$kind" ${how:+"do=$how"} "${only[@]}"
+  done <<<"$answer"
+  for e in "${engines[@]}"; do
+    [[ $got == *" $e "* ]] || report warn "engine guards $e" "engine_guards.py gave no answer${why:+: ${why:0:200}}" about=unread
+  done
+}
+engine_guards_check
+
 # Each engine's model list, kept in models-<engine>.txt (its time: when it
 # was last read). It is asked at most every FLEET_MODELS_EVERY_S, success or not
 # (.asked): a list changes in weeks, and the doctor timer runs every few minutes.

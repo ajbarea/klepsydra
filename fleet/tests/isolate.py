@@ -125,6 +125,8 @@ def settings(top: Path) -> dict[str, str]:
         "FLEET_BRIEFING": str(top / "briefing"),
         "FLEET_WINDOWS_HOME": str(top / "windows"),  # for code that loses the two above
         "FLEET_HEAVY_LOCK": str(top / "heavy.lock"),
+        # fleet doctor asks each engine's hook with a stand-in; the real guard would log it here.
+        "FLEET_ENGINE_GUARDS": str(Path(__file__).resolve().parent / "engine_guards_ok.py"),
     }
 
 

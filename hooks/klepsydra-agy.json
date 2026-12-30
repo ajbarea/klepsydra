@@ -24,6 +24,16 @@
             "timeout": 15
           }
         ]
+      },
+      {
+        "matcher": "run_command|write_file|edit_file|invoke_subagent|call_mcp_tool|mcp_.*epistole.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash ~/.claude/klepsydra-guards.sh agy || echo '{\"decision\": \"deny\", \"reason\": \"klepsydra-guards.sh did not run, so no guard could check this call; it was not run. Run: fleet install --hooks\"}'",
+            "timeout": 90
+          }
+        ]
       }
     ],
     "PostToolUse": [
