@@ -5581,7 +5581,7 @@ window.__TAURI__ = { core: {
     if (cmd === 'ci_subscribe') { window.__ci = args.onMessage; return Promise.resolve(); }
     if (cmd === 'health_subscribe') { window.__health = args.onMessage; return Promise.resolve(); }
     if (cmd === 'whatsnew_subscribe') { window.__whatsnew = args.onMessage; return Promise.resolve(); }
-    if (cmd === 'split_subscribe') { window.__split = args.onMessage; return Promise.resolve(); }
+    if (cmd === 'split_subscribe') { window.__split = args.onMessage; setTimeout(() => args.onMessage.onmessage({ split: 'off' }), 0); return Promise.resolve(); }
     if (cmd === 'meter_subscribe') { window.__meter = args.onMessage; setTimeout(() => args.onMessage.onmessage(window.__meterShown ?? true), 0); return Promise.resolve(); }
     if (cmd === 'theme_subscribe') {
       window.__theme = args.onMessage;
@@ -5615,6 +5615,9 @@ window.__TAURI__ = { core: {
     if (cmd === 'new_session_prefs') { window.__calls.push([cmd, args]); return Promise.resolve(window.__nsprefs ?? { default: null, last: null }); }
     if (cmd === 'recover_fleet' && window.__recover) { window.__calls.push([cmd, args ?? null]); return window.__recover; }
     if (cmd === 'set_theme' && window.__setThemeFails) { window.__calls.push([cmd, args]); return Promise.reject(window.__setThemeFails); }
+    // As the app: it says what Split is, and one that could not be made stays chosen.
+    if (cmd === 'set_split_mode') window.__split?.onmessage({ split: !args.on ? 'off' : window.__fails?.[cmd] ? 'trying' : 'on' });
+    if (cmd === 'set_split_mode' && !args.on) { window.__calls.push([cmd, args]); return Promise.resolve(''); }
     if (window.__fails && window.__fails[cmd]) { window.__calls.push([cmd, args]); return Promise.reject(window.__fails[cmd]); }
     if (cmd === 'end_session' && window.__hold) { window.__calls.push([cmd, args]); return window.__hold; }
     window.__calls.push([cmd, args]);
@@ -8583,7 +8586,7 @@ def split_toggle(wall):
       return { x: 0, y: Math.max(0, top), width: innerWidth, height: b.bottom - top + 24 }; }"""
     if shot:
         page.screenshot(path=f"{shot}-on.png", clip=page.evaluate(bar))
-    page.evaluate("window.__split.onmessage({ on: false })")
+    page.evaluate("window.__split.onmessage({ split: 'off' })")
     page.wait_for_timeout(100)
     left = page.evaluate(state)
     calls = page.evaluate("window.__calls.filter(([c]) => c.endsWith('split_mode'))")
@@ -8596,15 +8599,51 @@ def split_toggle(wall):
     again = page.evaluate(state)
     calls = page.evaluate("window.__calls.filter(([c]) => c.endsWith('split_mode'))")
     wall.check(again[1] == "true" and again[4] == "" and calls[-1] == ["set_split_mode", {"on": True}], "one click snaps it back", [again, calls])
-    # A split that cannot be made says why, once however often it is tried (#1177).
+    # A split that cannot be made says why, once however often it is tried (#1177), and stays chosen (#1249).
     page.click("#split")
     page.wait_for_timeout(100)
     page.evaluate("window.__fails = { set_split_mode: 'The fleet terminal is not open, so nothing moved.' }")
-    for _ in range(3):
+    for _ in range(3):  # on, off again, on
         page.click("#split")
         page.wait_for_timeout(100)
     failed = [page.evaluate(state)[1], page.locator("#room-toast .rt-text").all_inner_texts()]
-    wall.check(failed == ["false", ["The fleet terminal is not open, so nothing moved."]], "three splits that fail leave one message, with the reason", failed)
+    wall.check(failed == ["false", ["The fleet terminal is not open, so nothing moved."]], "splits that fail leave one message, with the reason", failed)
+    look = """() => { const b = document.getElementById('split'), w = b.querySelector('.bi-word'), r = b.getBoundingClientRect(), bar = document.querySelector('.bar');
+      return { word: w.checkVisibility() ? w.innerText : '', name: b.getAttribute('aria-label'), tip: b.dataset.tip, pressed: b.getAttribute('aria-pressed'),
+               dashed: getComputedStyle(b).borderTopStyle, cut: b.scrollWidth > b.clientWidth || r.right > innerWidth, rows: bar.dataset.rows,
+               seen: b.checkVisibility(), toasts: document.querySelectorAll('#room-toast .rt-item:not(.is-leaving)').length }; }"""
+    trying = page.evaluate(look)
+    wall.check(trying["dashed"] == "dashed" and trying["word"] == "" and "Click to turn it off" in trying["tip"], "while the app tries, the toggle has a dashed edge and says so in its tooltip", trying)
+    page.keyboard.press("Escape")
+    for w in (1920, width, 500):  # the last has it under More
+        for scheme in ("dark", "light"):
+            page.set_viewport_size({"width": w, "height": height})
+            wear_scheme(page, scheme)
+            page.evaluate("window.__split.onmessage({ split: 'off' })")
+            page.wait_for_timeout(400)
+            rows = page.evaluate(look)["rows"]
+            page.evaluate("window.__split.onmessage({ split: 'waiting' })")
+            page.wait_for_timeout(400)
+            got = page.evaluate(look)
+            if got["seen"]:
+                ok = got["word"] == "Waiting" and not got["cut"]
+            else:  # under More, which has the words
+                page.click("#more-open")
+                item = page.locator("#more-menu [data-for=split]")
+                got["item"] = [item.inner_text(), item.get_attribute("aria-checked")]
+                ok = got["item"] == ["Split with terminal, waiting", "false"]
+            ok = ok and got["name"] == "Split with terminal, waiting" and got["pressed"] == "false" and got["toasts"] == 0 and got["rows"] == rows and "Click to try again" in got["tip"]
+            wall.check(ok, f"at {w} {scheme}, a split that waits says so on its control, with no message and the bar in as many rows", got)
+            if shot:
+                page.screenshot(path=f"{shot}-waiting-{w}-{scheme}.png", clip={"x": 0, "y": 0, "width": w, "height": 260})
+            page.keyboard.press("Escape")
+            page.evaluate("window.__split.onmessage({ split: 'off' })")
+            page.wait_for_timeout(200)
+    page.set_viewport_size({"width": width, "height": height})
+    page.wait_for_timeout(400)
+    back = page.evaluate(look)
+    wall.check([back["word"], back["name"], back["tip"], back["dashed"]] == ["", "Split with terminal", "Split with terminal", "none"], "off again, nothing of it stays", back)
+    page.evaluate("window.__split.onmessage({ split: 'waiting' })")
     page.evaluate("window.__fails = {}")
     page.click("#split")
     page.wait_for_timeout(100)

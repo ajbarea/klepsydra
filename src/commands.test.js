@@ -91,7 +91,7 @@ const SAYS = {
   needs_undo: "a value: the file as written",
   session_message: "a value: a session's latest message, whole",
   jump_to_terminal: "only when the terminal did not come forward",
-  set_split_mode: "only when the choice was not saved",
+  set_split_mode: "only when the choice was not saved; why no split could be made is an error",
   launch_session: "only when the terminal tab has not opened yet",
   sign_out: "only when another account is still signed in there",
   signin_terminal: "the person finishes it in the terminal",

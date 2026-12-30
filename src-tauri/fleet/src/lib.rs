@@ -35,6 +35,7 @@ pub mod scan;
 pub mod session;
 pub mod signin;
 pub mod speaking;
+pub mod splitkeep;
 pub mod start;
 pub mod tabs;
 pub mod theme;

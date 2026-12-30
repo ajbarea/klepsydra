@@ -1,5 +1,25 @@
 # IMPL: klepsydra main
 
+## Branch fix/split-stays-1249 (#1249): Split stays on until the user turns it off
+- **Slice**: `src-tauri/fleet/src/splitkeep.rs` holds the rules, free of Tauri and Windows: `Keeper` (off, on, trying, waiting), `Act` (the only things that save `wall_split`), `Host` (the windows, prefs.json, the page). `split.rs` `Desktop` is the real host; its watchers tell `Event::Left { by_user }`, `Snapped` and `Back`. The page follows `split_subscribe` alone (`split.js`).
+- **Decided**: a click that cannot split keeps the choice and tries on, as a failure never writes it; so a click while it tries is off, and one while it waits tries again.
+  Minimizing or maximizing a window is the user's, closing or hiding one is not. A move with the screens changed since the split is Windows', unless the window is in a drag.
+  In use: the window in front is one of the two and had input in the last 2 s, or one is being dragged (`GetLastInputInfo`, `GetGUIThreadInfo`). No keyboard hook.
+  A try leaves a window minimized or maximized that it has seen at its normal size since the choice (`KNOWN`): the user did that. As a screen change settles, the windows put away since it began are known no more, for that was Windows. One that was so all along is placed.
+  A screen change counts as the cause of a move for 8 s (`Steady`, one for all watchers), also when the screen is back by then. A hidden window hears of it (`hear_screens`), so nothing polls. Nothing is tried in that time but a click.
+  Restoring the window that was minimized or maximized out of the split makes it again, as on main: an act of the user (`Act::Snapped`).
+  A click selects the fleet tab; a try leaves the tab as it is.
+  A terminal that opens later gives another minute, however late. A split taken apart within 10 s of landing goes on with the same minute, so a program that moves windows is not fought for longer.
+- **Not in it**: the meter's saved place has a like fault (#1254).
+- **Verify**: `(cd src-tauri && cargo test -p klepsydra-fleet --lib splitkeep)`; `node --test src/fleet-split.test.js`; `KLEPSYDRA_STAGE=klepsydra-build-split_stays fleet heavy bash scripts/build-windows.sh --check` (its windows are the tests' own); clippy on Linux too, for what only Windows uses: `(cd src-tauri && fleet heavy cargo clippy --workspace --all-targets -- -D warnings)`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py split_toggle`.
+- **Reviewed**: r1 (fresh Opus, 3db0ae6d): 5 Should-fix (a minimize long after a screen change was undone; a try restored a window just minimized; the wall reopened in its half saved on; a click with the wall maximized never recovered; a terminal closing as the split landed went untold), 7 nits; all fixed.
+  r2 (fresh Opus, 2031d529): 2 Should-fix (the second window Windows moves for a screen change counted as the user's, r1's own fix; restoring a minimized window turns Split on, now said and tested), 5 nits, fixed but one: a terminal that opens by itself in the right half beside the wall counts as snapped.
+  r3 (fresh Opus, 75b719da): 1 Should-fix (a screen that blinks within 8 s still counted as the user's act), 5 nits (one a race between two tests, which did fail once); all fixed.
+  r4 (fresh Opus, 05125011): 1 Should-fix (a screen change made it forget which windows the user had put away, r3's own fix), 6 nits, fixed but two: a minute that passes while the PC sleeps ends in Waiting with no try, and with no split standing the 8 s are about 7.
+  r5 (fresh Opus, dbec11f8): 1 Should-fix (the other order: a window put away after a screen change was restored by a try), 1 nit; both fixed, by a rule in place of the patches of r3 and r4.
+  Verify pass (fresh Opus, 2f271ae2, its own model over 6 million random orders): clean; 4 nits, a test's margin fixed, the rest in #1256.
+- **Next**: the PR's CI; the orchestrator builds, installs and looks (the list is in the PR), then merges.
+
 ## Branch feat/doctor-tells (#1223, #1247, #963): the orchestrator hears of a new warning by itself
 - **Slice**: `report()` in `fleet/doctor.sh` takes `who=`, `do=` and `about=`; `fleet/doctor_tell.py` holds what is new, what was told and what is put off; `orch_tell` in `fleet/lib.sh` is the one way to his pane, shared with the briefing sync; `fleet/guard_behind.py` tells whether the installed guard lacks a commit that can change a verdict; `failed_units_check` names failed user units.
 - **Decided**: only the run that writes the wall's own report tells. Two runs in a row to tell, two to end (Prometheus' `for` and `keep_firing_for`).

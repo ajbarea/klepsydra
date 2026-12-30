@@ -961,32 +961,44 @@ left half of its monitor and the `fleet` Windows Terminal window (the one
 holding the "klepsydra sessions" tab) on the right half. The halves are of
 the work area, so the taskbar stays clear. The windows' visible edges meet
 on the split line, and the terminal is stacked right under the wall so no
-other window covers its half. The fleet tab is selected in it. A maximized
+other window covers its half. Pressing it also selects the fleet tab there. A maximized
 or minimized window is first shown at its normal size without taking the
 focus; a terminal maximized and then minimized comes back at its normal size
 on the right, not maximized.
 Pressing it again turns split off and puts both windows back where they were,
 maximized if they were; a window closed meanwhile is skipped. The toggle is
-pressed only once a split has landed. If the fleet terminal is not open, the
-note says so and nothing moves; **+** (New session) opens it.
+pressed only while the split stands.
 
-While split is on, klepsydra watches both windows. As soon as either one
-leaves its half (dragged or resized by more than 4 px, maximized, minimized
-or closed, the wall's close included), Split turns itself off and saves off;
-the [log](#logs) names the window and how it left. Both windows stay where you
-put them; one press on **Split** snaps them back. The split's own moves, and
-half a second of settling after them, never count. The watcher is a
+Split stays on until you turn it off: by the toggle, or by moving either
+window out of its half (dragged or resized by more than 4 px, maximized or
+minimized). Both windows then stay where you put them, one press on **Split**
+snaps them back, and the [log](#logs) names the window and how it left. Nothing
+else changes the saved choice:
+
+| What happens | What Split does |
+| --- | --- |
+| The terminal is not open, or does not answer, as after a start | tries again every 3 seconds for a minute, then shows **Waiting** |
+| You are moving or typing in one of the two windows | holds off until you have paused for 2 seconds |
+| Either window closes | the same, and again when that window comes back |
+| You minimize or maximize a window that it has yet to put in its half | leaves that window so until you restore it |
+| A screen comes, goes or changes size, and Windows moves the windows | splits them again once the screens have been the same for 8 seconds; until then only dragging a window out of a split that stands counts as yours |
+
+While it tries, the toggle has a dashed edge, and a click turns it off. While
+it shows **Waiting** nothing moves by itself: a click tries again, and so does
+the next start. A click that cannot split says why. The split's own moves, and
+half a second of settling after them, never count as yours. The watcher is a
 `SetWinEventHook` on the two windows' threads, served by a thread of its
 own, so the wall's UI thread does not wake for it.
 
 The other way round, while split is off: snap the wall into the left half
 and the fleet terminal into the right half of one monitor yourself (Windows
-11 snapping, Snap Layouts or dragging, within 8 px), and once both have sat
+11 snapping, Snap Layouts or dragging, within 8 px), or restore the one you
+minimized or maximized out of the split, and once both have sat
 still for a second Split checks itself and saves on, moving nothing. A
 reversed or uneven snap does not count, nor a layout already in place when
 split went off. Turning it off then leaves both windows where they are.
 
-Split is off by default. Turning it on saves `wall_split` in `prefs.json`,
+Split is off by default. Your choice is `wall_split` in `prefs.json`,
 and the wall splits again the first time it opens after klepsydra starts. Where the windows sat before is
 kept in memory only: after klepsydra restarts, turning split off leaves both
 windows where they are. Jump in split mode switches the tmux window on the

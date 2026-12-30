@@ -2008,6 +2008,7 @@ function drawMore() {
     setOff(item, tool.getAttribute("aria-disabled") === "true");
     const on = tool.getAttribute("aria-pressed") ?? (item.getAttribute("role") === "menuitemcheckbox" && tool.getAttribute("aria-expanded"));
     if (on) item.setAttribute("aria-checked", on);
+    if (tool.id === "split") item.textContent = tool.getAttribute("aria-label"); // "waiting" with it
   }
   const ranged = moreMenu.querySelector(".more-ranges");
   ranged.hidden = ![...ranged.children].some((item) => item.dataset.for && !item.hidden);
@@ -2898,9 +2899,10 @@ function fitBar() {
 function dressBar() {
   if (served || !bar.offsetWidth) return;
   const parts = (end) => [...bar.querySelectorAll(end)].flatMap((box) => [...box.querySelectorAll("button, a, .tally > *, .wrapup-bar > span, #link")]).filter((el) => el.checkVisibility()).map((el) => el.getBoundingClientRect());
-  const tools = document.querySelectorAll(".tools > button:not([hidden])").length;
+  const shown = [...document.querySelectorAll(".tools > button:not([hidden])")];
+  const tools = shown.length;
   const slim = isSlim();
-  const key = [bar.clientWidth, tools, newButton.hidden, document.body.className, fontsLoaded, ...[...bar.querySelectorAll(".lead *, .day-ctl, .day-ctl *")].filter((el) => !el.childElementCount || el.hidden).map((el) => (el.hidden ? 0 : el.textContent))].join("|");
+  const key = [bar.clientWidth, tools, ...shown.map((b) => b.getAttribute("aria-label")), newButton.hidden, document.body.className, fontsLoaded, ...[...bar.querySelectorAll(".lead *, .day-ctl, .day-ctl *")].filter((el) => !el.childElementCount || el.hidden).map((el) => (el.hidden ? 0 : el.textContent))].join("|");
   const wear = (t) => Object.assign(bar.dataset, { rows: t.rows, tuck: t.tuck });
   const density = `${bar.dataset.density}${slim ? " slim" : ""}`; // each has its own sizes, and a look may try both
   const same = barFits.get(density)?.key === key;
