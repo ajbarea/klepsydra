@@ -6787,6 +6787,12 @@ def deliberate_end_sends_once(wall):
         "the confirm names the character and says a working card is mid-turn",
         [title, text],
     )
+    # The countdown by the page's own clock, from the confirming click to the send: this test's steps may be late.
+    page.evaluate("""() => {
+      addEventListener('click', () => { window.__confirmed = performance.now(); }, true);
+      const inv = window.__TAURI__.core.invoke;
+      window.__TAURI__.core.invoke = (c, a) => { if (c === 'end_session') window.__took = performance.now() - window.__confirmed; return inv(c, a); };
+    }""")
     confirm_end(page, name)
     page.wait_for_timeout(500)
     shown = card.locator(".ending-text").inner_text()
@@ -6797,11 +6803,10 @@ def deliberate_end_sends_once(wall):
         "confirming shows the countdown with focus on Undo and sends nothing yet",
         [shown, focus, sent_early],
     )
-    page.wait_for_timeout(4000)
-    still = page.evaluate(ENDS)
+    page.wait_for_function("window.__took !== undefined")
     page.wait_for_timeout(1500)
-    sent = page.evaluate(ENDS)
-    wall.check(not still and sent == [["end_session", {"id": key}]], "after 5 s exactly one end_session goes out, with the card's id", [still, sent])
+    took, sent = page.evaluate("window.__took"), page.evaluate(ENDS)
+    wall.check(took > 4990 and sent == [["end_session", {"id": key}]], "after 5 s exactly one end_session goes out, with the card's id", {"ms from the click to the send": took, "sent": sent, "card": key})
     note = card.locator(".note").inner_text()
     wall.check(note == "", "its card says that it ended, and no note does", note)
     page.close()
@@ -12360,6 +12365,7 @@ def account_in_sight(wall):
     short = ("main", "fix/x", "fix/short", "feat/two-line-labels", "docs/scads-2026")
     resized(page, 974, 1040)
     page.evaluate("() => { const e = document.createElement('style'); e.id = 'stand'; document.body.append(e); }")
+    page.clock.set_fixed_time(time.time())  # a minute that turns writes new ages on the cards: other words, fitted afresh
     jumps, lost = [], []
     # With a branch, and without one beside a repo whose name is whole only while the icon is not there.
     long_tree = "a-worktree-with-a-name-longer-than-any-line-of-a-card"
@@ -12375,7 +12381,7 @@ def account_in_sight(wall):
                                                                 for i, x in enumerate(sessions)]})
             for i, paints in enumerate(zip(*seen)):
                 if any(x != paints[-1] for x in paints[2:]):
-                    jumps.append([bare, stand, i, paints])
+                    jumps.append({"no branch": bare, "--stand-w": stand, "card": i, "each paint's steps, form, up, height, in its row": paints})
                 if not all(x[4] for x in paints):
                     lost.append([bare, stand, i, paints])
     wall.check(not jumps, "the same words again and again, and no card changes its height, its rows or its account's form", jumps[:3])
@@ -13515,10 +13521,12 @@ def queue_file_copy_labels_and_failures(wall):
     code = page.locator(f"{QF} .q-code > .q-copy").first
     code.click()
     page.wait_for_timeout(300)
+    # Read by the page's own clock from the second click on, past the first one's 2 s and inside its own: this test's steps may be late.
+    code.evaluate("b => b.addEventListener('click', () => setTimeout(() => { window.__mid = b.textContent; }, 1900), { once: true })")
     code.click()
-    page.wait_for_timeout(1900)  # past the first click's 2 s, inside the second's
-    mid = code.text_content()
-    page.wait_for_timeout(700)
+    page.wait_for_function("window.__mid !== undefined")
+    mid = page.evaluate("window.__mid")
+    page.wait_for_function("(b) => b.textContent === 'Copy'", arg=code.element_handle())
     twice = code.text_content()
     page.close()
 
@@ -13544,7 +13552,8 @@ def queue_file_copy_labels_and_failures(wall):
         and label == "the tracker"
         and selected.startswith("cp ~/.claude/settings.json")
     )
-    wall.check(ok, "queue file: Copy twice keeps its label; a failed link copy selects nothing, a failed code copy selects the code", [mid, twice, failed, label, selected[:30]])
+    wall.check(ok, "queue file: Copy twice keeps its label; a failed link copy selects nothing, a failed code copy selects the code",
+               {"inside the second click's 2 s": mid, "after them": twice, "a link's failed copy": failed, "its label": label, "a code's failed copy selects": selected[:30]})
     page.close()
 
 
