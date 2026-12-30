@@ -7310,6 +7310,8 @@ check "it asks the installed engines alone, and names the file an all-clear is k
   "$(cut -d' ' -f1-2,4,6- "$EG_LOG")" "asked --home --managed --keep $FLEET_STATE/engine-guards.txt claude agy"
 check "an engine with no answer is a warning, never an ok, and hides no other" "$(egdoc 'claude|ok|fine|')" \
   $'ok   engine guards claude: fine\nwarn engine guards agy: engine_guards.py gave no answer'
+check "and it says what went wrong" "$(egdoc $'claude|ok|fine|\nTraceback\nOSError: no room' | tail -1)" \
+  "warn engine guards agy: engine_guards.py gave no answer: OSError: no room"
 check "no answer at all warns for each" "$(egdoc '' | cut -d: -f1)" $'warn engine guards claude\nwarn engine guards agy'
 models_dir="$work/models_test"
 mkdir -p "$models_dir"

@@ -139,6 +139,15 @@ class Hook(Machine):
         self.plugins.write_text('{"plugins": {"phylax@techne": [{"scope": "user"}]}}')
         self.refused("claude plugin update phylax@techne")
 
+    def test_an_install_whose_folder_is_empty_refuses(self) -> None:
+        self.plugins.write_text('{"plugins": {"phylax@techne": [{"scope": "user", "installPath": ""}]}}')
+        self.refused("claude plugin update phylax@techne")
+
+    def test_a_list_in_the_other_settings_folder(self) -> None:
+        shutil.move(self.home / ".claude/plugins", self.home / "other/plugins")
+        self.assertEqual(self.ask("agy", "pkill -f x"), {})
+        self.assertEqual(self.ask("agy", "pkill -f x", CLAUDE_CONFIG_DIR=str(self.home / "other"))["decision"], "deny")
+
     def test_no_jq_refuses(self) -> None:
         self.refused("jq is not installed", PATH="/nonexistent")
 
@@ -174,12 +183,28 @@ class Check(Machine):
 
     def test_without_the_fleet_guard_phylaxs_count(self) -> None:
         self.fleet.unlink()
-        self.told("claude", "ok", "no guard to ask for")
+        self.told("claude", "ok", "nothing asked: the fleet guard is not installed")
         self.told("agy", "ok", "refused a stand-in")
         (self.home / ".gemini/config/hooks.json").unlink()
         self.told("agy", "FAIL", "unguarded: its settings start no guard")
+        self.phylax()
+        self.told("agy", "ok", "nothing asked")
+        self.phylax(("user", self.home / "phylax"))
         self.options(block_pkill_full=False)
-        self.told("agy", "ok", "no guard to ask for")
+        self.told("agy", "ok", "nothing asked")
+
+    def test_copilots_own_switch_for_every_hook(self) -> None:
+        at = self.home / ".copilot/settings.json"
+        at.write_text('{"disableAllHooks": false}')
+        self.told("copilot", "ok", "")
+        at.write_text('{"disableAllHooks": true}')
+        self.told("copilot", "FAIL", "unguarded: disableAllHooks", f"take disableAllHooks out of {at}")
+        self.told("agy", "ok", "")
+
+    def test_a_copilot_hook_in_its_settings(self) -> None:
+        hooks = self.home / ".copilot/hooks/klepsydra-review-cap.json"
+        hooks.rename(self.home / ".copilot/settings.json")
+        self.told("copilot", "ok", "refused a stand-in")
 
     def test_a_hook_that_is_switched_off_is_no_guard(self) -> None:
         at = self.home / ".gemini/config/hooks.json"
@@ -216,12 +241,31 @@ class Check(Machine):
             return asked.exists()
 
         self.assertEqual((again(), again()), (True, False))
-        for path in (self.adapter, self.plugins, self.fleet, self.home / ".claude/settings.json", self.home / ".gemini/config/hooks.json"):
-            path.write_text(path.read_text() + "\n")
-            self.assertEqual((again(), again()), (True, False), path)
+        self.adapter.write_text(self.adapter.read_text() + "\n")
+        self.assertEqual((again(), again()), (True, False))
         (self.home / "refuse-all").touch()
         self.adapter.write_text(self.adapter.read_text() + "\n")
         self.assertEqual((again(), again()), (True, True), "a failure is asked again")
+
+    def test_what_an_all_clear_depends_on(self) -> None:
+        lib = self.home / "lib"
+        lib.mkdir()
+        home = (".claude/klepsydra-guards.sh", ".claude/settings.json", ".gemini/config/hooks.json", ".copilot/settings.json")
+        more = (".copilot/hooks/new.json", "lib/fleet_guard.py", "phylax/hooks/guard_core.py", "phylax/.claude-plugin/plugin.json")
+        with mock.patch.dict(os.environ, self.env(), clear=True), mock.patch.object(eg, "GUARD_LIB", lib):
+            machine = eg.Machine(self.home, self.managed)
+            self.assertIn(Path(eg.__file__), list(machine.made_of()))
+            was = machine.key(["agy"])
+            self.assertEqual(machine.key(["agy"]), was)
+            for path in (self.adapter, self.plugins, self.fleet, *(self.home / name for name in home + more)):
+                path.parent.mkdir(exist_ok=True)
+                path.write_text((path.read_text() if path.exists() else "") + "\n")
+                now = machine.key(["agy"])
+                self.assertNotEqual(now, was, path)
+                was = now
+            with mock.patch.object(eg, "datetime") as clock:
+                clock.date.today.return_value = "tomorrow"
+                self.assertNotEqual(machine.key(["agy"]), was)
 
     def test_a_kept_answer_is_for_its_engines(self) -> None:
         keep = str(self.home / "kept")
@@ -282,10 +326,32 @@ class Check(Machine):
         (other / "settings.json").write_text('{"pluginConfigs": {"phylax@techne": {"options": {"block_pkill_full": "true"}}}}')
         self.assertEqual(self.rows("agy", CLAUDE_CONFIG_DIR=str(other))["agy"][0], "FAIL")
 
-    def test_settings_that_cannot_be_read(self) -> None:
-        for text in ("{", '{"klepsydra": {"PreToolUse": 3}}'):
-            (self.home / ".gemini/config/hooks.json").write_text(text)
-            self.told("agy", "warn", "", "fleet install --hooks")
+    def test_a_file_that_cannot_be_read_names_its_own_way_out(self) -> None:
+        again = " or move it aside, then fleet install --hooks"
+        for engine, path, then in (
+            ("agy", self.home / ".gemini/config/hooks.json", again),
+            ("copilot", self.home / ".copilot/hooks/klepsydra-review-cap.json", again),
+            ("copilot", self.home / ".copilot/settings.json", ""),
+            ("agy", self.home / ".claude/settings.json", ""),
+            ("agy", self.plugins, ""),
+            ("claude", self.fleet, ""),
+        ):
+            was = path.read_text() if path.exists() else "{}"
+            for text in ("{", "[]"):
+                path.write_text(text)
+                row = self.rows(engine)[engine]
+                self.assertEqual((row[0], f"{path} cannot be read" in row[1], row[2]), ("FAIL", True, f"mend {path}{then}"), row)
+            path.write_text("\ufeff" + was)
+            self.assertNotIn("cannot be read", self.rows(engine)[engine][1])
+            path.write_text(was)
+
+    def test_a_list_of_another_shape(self) -> None:
+        self.plugins.write_text('{"plugins": {"phylax@techne": {"scope": "user"}}}')
+        self.told("agy", "FAIL", "refuses every call", "mend its installed_plugins.json")
+
+    def test_a_hook_file_of_another_shape_is_a_warning(self) -> None:
+        (self.home / ".gemini/config/hooks.json").write_text('{"klepsydra": {"PreToolUse": 3}}')
+        self.told("agy", "warn", "could not be asked", "fleet install --hooks")
 
     def test_the_folders_an_engine_was_told_to_use(self) -> None:
         shutil.move(self.home / ".gemini/config", self.home / "g")
@@ -303,6 +369,15 @@ class Check(Machine):
         with mock.patch.dict(os.environ, self.env()):
             found = eg.check("agy", eg.Machine(self.home, self.managed))
         self.assertEqual((found[0], "no answer in 0.2 s" in found[1]), ("FAIL", True), found)
+
+    def test_a_late_hook_leaves_nothing_running(self) -> None:
+        note = self.home / "pid"
+        code = f"setsid sh -c 'echo $$ >{note}; exec sleep 30' & wait"
+        with mock.patch.object(eg, "TIMEOUT", 1), self.assertRaises(eg.Late):
+            eg.refusal("agy", ["sh", "-c", code], "ls", str(self.home))
+        pid = note.read_text().strip()
+        state = subprocess.run(["ps", "-o", "stat=", "-p", pid], capture_output=True, text=True, check=False).stdout.strip()
+        self.assertIn(state[:1], ("", "Z"))
 
 
 H = "hooks/klepsydra-guards.sh"
@@ -337,7 +412,22 @@ BROKEN = [
     ("kept whatever changed", "if was[:1] == [key]:", "if was:", P),
     ("phylax's files do not count", 'yield from sorted(p for p in (root / "hooks").glob("*") if p.is_file())', "pass", P),
     ("the engines do not count", "str(datetime.date.today()), engines", "str(datetime.date.today()), 0", P),
-    ("no folder named", '// "nowhere"', '// ""', H),
+    ("no folder named", 'if . == "" then "nowhere" else . end', ".", H),
+    ("only the home folder's list", "|| plugins=$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json", "|| true", H),
+    ("Copilot's own switch", "    if machine.off(engine):", "    if False:", P),
+    ("hooks in Copilot's settings", "[load(self.copilot_settings), *(", "[*(", P),
+    ("a removed phylax counts", "        if not self.copies():", "        if False:", P),
+    ("no way out for a hook file", "load(self.agy, AGAIN)", "load(self.agy)", P),
+    ("a list passes for settings", "if not isinstance(data, dict):", "if False:", P),
+    ("a byte order mark", '"utf-8-sig"', '"utf-8"', P),
+    ("what a late hook started", "tree += [child for child, parent in parents.items() if parent == pid]", "pass", P),
+    ("the day", "str(datetime.date.today()), engines", '"", engines', P),
+    ("this file", 'yield from (Path(__file__), self', "yield from (self", P),
+    ("the hook's script", 'self.home / ".claude/klepsydra-guards.sh", self.fleet', "self.fleet", P),
+    ("the engines' own files", "yield from (self.agy, self.copilot_settings)", "pass", P),
+    ("Copilot's hook files", 'yield from sorted(self.copilot.glob("*.json"))', "pass", P),
+    ("the fleet guard's folder", 'yield from sorted(p for p in GUARD_LIB.glob("*") if p.is_file())', "pass", P),
+    ("phylax's manifest", 'yield root / ".claude-plugin" / "plugin.json"', "pass", P),
     ("a failed hook lets it run", 'if engine != "agy" and proc.returncode:', "if False:", P),
     ("a late hook", "raise Late from None", 'return ""', P),
     ("no guard to ask for", "    if not fleet and not phylax:", "    if False:", P),

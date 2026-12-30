@@ -1591,17 +1591,19 @@ done
 engine_guards_check() {
   local script=${FLEET_ENGINE_GUARDS:-$here/engine_guards.py} # the tests' own: none may ask this machine's guard
   local -a engines=(claude)
-  local e st detail how answer got=" "
+  local e st detail how answer why rc=0 got=" "
   for e in "${ENGINES[@]}"; do eng_has "$e" && engines+=("$e"); done
   answer=$(timeout 45 python3 -I "$script" --home "$HOME" --managed "${FLEET_GUARD_MANAGED:-/etc/claude-code/managed-settings.d}" \
-    --keep "$FLEET_STATE/engine-guards.txt" "${engines[@]}" 2>/dev/null)
+    --keep "$FLEET_STATE/engine-guards.txt" "${engines[@]}" 2>&1) || rc=$?
+  why=$(grep -v $'\t' <<<"$answer" | tail -n 1) # a row has tabs; anything else is what went wrong
+  ((rc != 124)) || why="it took more than 45 s"
   while IFS=$'\t' read -r e st detail how; do
     [[ -n $detail ]] || continue
     got+="$e "
     report "$st" "engine guards $e" "$detail${how:+: $how}" about="$st" ${how:+"do=$how"}
   done <<<"$answer"
   for e in "${engines[@]}"; do
-    [[ $got == *" $e "* ]] || report warn "engine guards $e" "engine_guards.py gave no answer" about=silent
+    [[ $got == *" $e "* ]] || report warn "engine guards $e" "engine_guards.py gave no answer${why:+: ${why:0:200}}" about=silent
   done
 }
 engine_guards_check

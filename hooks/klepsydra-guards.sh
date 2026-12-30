@@ -29,13 +29,14 @@ deny() { # WHY, with no quote or backslash: the refusal in the engine's own form
 [[ $engine == agy || $engine == copilot ]] || deny "the hook names no engine this file knows"
 
 plugins=${HOME:-}/.claude/plugins/installed_plugins.json phylax="" found=0
+[[ -e $plugins || ${CLAUDE_CONFIG_DIR:-} != /* ]] || plugins=$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json
 if [[ -e $plugins ]]; then
-  command -v jq >/dev/null 2>&1 || deny "jq is not installed"
-  [[ -s $plugins ]] || deny "Claude Code's list of plugins is empty"
+  command -v jq >/dev/null 2>&1 || deny "jq is not installed (install jq)"
+  [[ -s $plugins ]] || deny "Claude Code's list of plugins is empty (mend its installed_plugins.json)"
   # The user's own install before one of a single project.
   phylax=$(jq -r '[.plugins // {} | to_entries[] | select(.key | startswith("phylax@")) | .value[]]
-    | sort_by(.scope != "user") | .[0] | if . then .installPath // "nowhere" else "" end' "$plugins" 2>/dev/null) ||
-    deny "Claude Code's list of plugins cannot be read"
+    | sort_by(.scope != "user") | .[0] | if . then .installPath // "" | if . == "" then "nowhere" else . end else "" end' "$plugins" 2>/dev/null) ||
+    deny "Claude Code's list of plugins cannot be read (mend its installed_plugins.json)"
   [[ -z $phylax ]] || found=1
 fi
 [[ ! -e $fleet ]] || found=1

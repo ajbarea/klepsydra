@@ -7,8 +7,9 @@ the engine's own form: one the guards must refuse and one they must let through.
 hook only reads it. Prints a row per engine, "ENGINE<TAB>ok|FAIL|warn<TAB>what was seen<TAB>what to do":
 
 - ok: the stand-in was refused by every guard this machine has, and the harmless call was not; or there is none.
-- FAIL: no guard is wired, the stand-in passed (this engine is unguarded), every call is refused, or no answer came.
-- warn: the engine's hooks cannot be read or asked.
+- FAIL: no guard is wired, the stand-in passed (this engine is unguarded), every call is refused, no answer came, or a
+  file the guards need cannot be read.
+- warn: the engine's hooks could not be asked.
 
 FILE keeps an answer in which every engine is ok, for the day, until a file the hooks are made of changes.
 
@@ -16,6 +17,7 @@ It reads the user's own settings, not a repository's. Only the hooks that hold t
 would show the stand-in on the wall. A refusal is logged like any other, under the session id "fleet-doctor";
 phylax's own log goes to a folder that is deleted."""
 
+import contextlib
 import datetime
 import hashlib
 import json
@@ -38,25 +40,29 @@ ENGINES = ("claude", "agy", "copilot")
 # The hooks answer in about 0.1 s; a doctor run has 120 s for all its checks.
 TIMEOUT = 20
 INSTALL, UPDATE = "fleet install --hooks", "claude plugin update phylax@techne"
+AGAIN = f" or move it aside, then {INSTALL}"  # the installer cannot add to a file it cannot read
 GUARD_LIB = Path("/usr/local/lib/fleet-guard")
 
 
 class Unread(Exception):
-    """A settings file is there and cannot be read."""
+    """A settings file is there and cannot be read: which one and why, then what to do."""
 
 
 class Late(Exception):
     """A hook gave no answer in time."""
 
 
-def load(path: Path) -> dict:
+def load(path: Path, then: str = "") -> dict:
+    """PATH's settings, none when it is not there. THEN is what follows once it is mended."""
     try:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(data, dict):
+            raise TypeError("no object")
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError) as exc:
-        raise Unread(f"{path} cannot be read ({type(exc).__name__})") from exc
-    return data if isinstance(data, dict) else {}
+    except (OSError, ValueError, TypeError) as exc:
+        raise Unread(f"{path} cannot be read ({type(exc).__name__})", f"mend {path}{then}") from exc
+    return data
 
 
 def takes(matcher: object, tool: str) -> bool:
@@ -74,9 +80,12 @@ class Machine:
         self.agy = Path(os.environ.get("GEMINI_CONFIG_DIR") or home / ".gemini" / "config") / "hooks.json"
         copilot = Path(os.environ.get("COPILOT_HOME") or home / ".copilot") / "hooks"
         self.copilot = Path(os.environ.get("FLEET_COPILOT_HOOKS") or copilot)
-        self.plugins = home / ".claude" / "plugins" / "installed_plugins.json"
+        self.copilot_settings = self.copilot.parent / "settings.json"
         folders = [Path(os.environ.get("CLAUDE_CONFIG_DIR") or "."), home / ".claude"]
-        self.settings = [f / "settings.json" for f in folders if f.is_absolute()]
+        folders = [f for f in folders if f.is_absolute()]
+        self.settings = [f / "settings.json" for f in folders]
+        lists = [f / "plugins" / "installed_plugins.json" for f in reversed(folders)]
+        self.plugins = next((p for p in lists if p.exists()), lists[0])  # as klepsydra-guards.sh finds it
 
     def hooks(self, engine: str) -> list[list[str]]:
         """The commands ENGINE starts before a shell call, as it starts them."""
@@ -85,16 +94,28 @@ class Machine:
             hooks = [h for g in groups if takes(g.get("matcher"), "Bash") for h in g["hooks"]]
             return [[h["command"], *h["args"]] if "args" in h else ["sh", "-c", h["command"]] for h in hooks]
         if engine == "agy":  # https://antigravity.google/docs/hooks#hook-definition-fields
-            parts = [p for p in load(self.agy).values() if isinstance(p, dict) and p.get("enabled") is not False]
+            parts = [p for p in load(self.agy, AGAIN).values() if isinstance(p, dict) and p.get("enabled") is not False]
             groups = [g for part in parts for g in part.get("PreToolUse", [])]
             return [["sh", "-c", h["command"]] for g in groups if takes(g.get("matcher"), "run_command") for h in g.get("hooks", [])]
         # https://docs.github.com/en/copilot/reference/hooks-reference
-        files = [load(path) for path in sorted(self.copilot.glob("*.json"))]
+        files = [load(self.copilot_settings), *(load(path, AGAIN) for path in sorted(self.copilot.glob("*.json")))]
         hooks = [h for f in files if f.get("disableAllHooks") is not True for h in f.get("hooks", {}).get("preToolUse", [])]
         return [["bash", "-c", h["bash"]] for h in hooks if h.get("bash") and takes(h.get("matcher"), "bash")]
 
+    def off(self, engine: str) -> bool:
+        """Whether ENGINE runs no hook at all, whatever its hook files say."""
+        # https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference
+        return engine == "copilot" and load(self.copilot_settings).get("disableAllHooks") is True
+
+    def copies(self) -> list[dict]:
+        """phylax as Claude Code has it installed."""
+        found = load(self.plugins).get("plugins") or {}
+        return [copy for name, copies in found.items() if name.startswith("phylax@") for copy in copies]
+
     def phylax_on(self) -> bool:
         """Whether phylax's own guard on the stand-in is on, read as phylax reads it for another engine."""
+        if not self.copies():
+            return False
         for path in self.settings:
             settings = load(path)
             enabled = settings.get("enabledPlugins") or {}
@@ -106,15 +127,14 @@ class Machine:
 
     def made_of(self) -> Iterator[Path]:
         """Every file that can change what a hook answers."""
-        yield from (Path(__file__), self.fleet, self.agy, self.plugins, *self.settings, self.home / ".claude/klepsydra-guards.sh")
+        yield from (Path(__file__), self.home / ".claude/klepsydra-guards.sh", self.fleet, self.plugins, *self.settings)
+        yield from (self.agy, self.copilot_settings)
         yield from sorted(self.copilot.glob("*.json"))
         yield from sorted(p for p in GUARD_LIB.glob("*") if p.is_file())
-        for name, copies in (load(self.plugins).get("plugins") or {}).items():
-            if name.startswith("phylax@"):
-                for copy in copies:
-                    root = Path(copy.get("installPath") or "/nonexistent")
-                    yield root / ".claude-plugin" / "plugin.json"
-                    yield from sorted(p for p in (root / "hooks").glob("*") if p.is_file())
+        for copy in self.copies():
+            root = Path(copy.get("installPath") or "/nonexistent")
+            yield root / ".claude-plugin" / "plugin.json"
+            yield from sorted(p for p in (root / "hooks").glob("*") if p.is_file())
 
     def key(self, engines: list[str]) -> str:
         """What a kept answer holds for: the day, the engines and the files' contents."""
@@ -139,16 +159,31 @@ def payload(engine: str, command: str) -> str:
     return json.dumps(call)
 
 
+def stop(proc: subprocess.Popen[str]) -> None:
+    """End PROC and all it started: a guard of the adapter's runs in a session of its own."""
+    rows = subprocess.run(["ps", "-eo", "pid=,ppid="], capture_output=True, text=True, check=False).stdout.split()
+    parents = dict(zip(map(int, rows[::2]), map(int, rows[1::2]), strict=True))
+    tree = [proc.pid]
+    for pid in tree:  # grows as it goes
+        tree += [child for child, parent in parents.items() if parent == pid]
+    for pid in tree:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+    proc.wait()
+    for pipe in (proc.stdin, proc.stdout, proc.stderr):
+        with contextlib.suppress(OSError):
+            pipe.close()  # ty: ignore[unresolved-attribute]
+
+
 def refusal(engine: str, argv: list[str], command: str, state: str) -> str:
     """Why ARGV, ENGINE's hook, refuses COMMAND; empty when the call would run."""
     env = {**os.environ, "XDG_STATE_HOME": state}
     pipe = subprocess.PIPE
-    proc = subprocess.Popen(argv, stdin=pipe, stdout=pipe, stderr=pipe, text=True, errors="replace", env=env, start_new_session=True)
+    proc = subprocess.Popen(argv, stdin=pipe, stdout=pipe, stderr=pipe, text=True, errors="replace", env=env)
     try:
         out, err = proc.communicate(payload(engine, command), timeout=TIMEOUT)
     except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
-        proc.communicate()
+        stop(proc)
         raise Late from None
     if engine != "agy" and proc.returncode:  # Antigravity alone lets a call run when its hook fails
         return err.strip() or f"exit {proc.returncode}"
@@ -166,7 +201,10 @@ def refusal(engine: str, argv: list[str], command: str, state: str) -> str:
 def check(engine: str, machine: Machine) -> tuple[str, str, str]:
     fleet, phylax = machine.fleet.exists(), engine != "claude" and machine.phylax_on()
     if not fleet and not phylax:
-        return "ok", "this machine has no guard to ask for", ""
+        return "ok", "nothing asked: the fleet guard is not installed" + ("" if engine == "claude" else ", nor phylax with its option on"), ""
+    if machine.off(engine):
+        at = machine.copilot_settings
+        return "FAIL", f"unguarded: disableAllHooks in {at} stops every hook", f"take disableAllHooks out of {at}"
     guards = [argv for argv in machine.hooks(engine) if WIRED.search(" ".join(argv))]
     if not guards:
         return "FAIL", "unguarded: its settings start no guard before a tool call", INSTALL
@@ -177,7 +215,7 @@ def check(engine: str, machine: Machine) -> tuple[str, str, str]:
         except Late:
             return "FAIL", f"its hook gave no answer in {TIMEOUT} s", "run fleet doctor again when this PC is less busy; if it stays, " + INSTALL
     if harmless:  # the hook names the way out when phylax is the cause
-        way = re.search(r"\((claude plugin [^)]+)\)", harmless)
+        way = re.search(r"\(((?:claude plugin|mend|install) [^)]+)\)", harmless)
         return "FAIL", f"it refuses every call: {harmless[:300]}", way[1] if way else INSTALL
     if fleet and FLEET not in said:
         return "FAIL", "unguarded: its hook let a stand-in through that the fleet guard refuses", INSTALL
@@ -190,7 +228,7 @@ def row(engine: str, machine: Machine) -> str:
     try:
         found = check(engine, machine)
     except Unread as exc:
-        found = "warn", str(exc), INSTALL
+        found = "FAIL", *exc.args
     except Exception as exc:  # one engine's trouble must not hide the others
         found = "warn", f"its hooks could not be asked ({type(exc).__name__}: {exc})", INSTALL
     return "\t".join([engine, *(" ".join(text.split()) for text in found)])
