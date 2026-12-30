@@ -7299,7 +7299,7 @@ check "doctor: without the lock policy the lanes are OFF, never silently on" "$(
 # Whether each engine's hook refuses (techne#377): engine_guards.py has its own tests; here, what doctor does with it.
 cat >"$work/eguards.py" <<'PY'
 import os, sys
-print("asked", " ".join(sys.argv[1:]), file=open(os.environ["EG_LOG"], "a"))
+print("asked", *sys.argv[1:], sep="|", file=open(os.environ["EG_LOG"], "a"))
 print(os.environ["EG_SAYS"].replace("|", "\t"))
 PY
 export EG_LOG="$work/eguards.log"
@@ -7310,7 +7310,12 @@ check "doctor: an engine whose hook lets the stand-in through is a FAIL with the
   "$(egdoc $'claude|ok|-|fine|\nagy|FAIL|unguarded|unguarded: its hook let it through|fleet install --hooks')" \
   $'ok   engine guards claude: fine\nFAIL engine guards agy: unguarded: its hook let it through: fleet install --hooks'
 check "it asks the installed engines alone, and names the file an all-clear is kept in" \
-  "$(cut -d' ' -f1-2,4,6- "$EG_LOG")" "asked --home --managed --keep $FLEET_STATE/engine-guards.txt claude agy"
+  "$(cut -d'|' -f1-2,4,6-8,10- "$EG_LOG")" "asked|--home|--managed|--keep|$FLEET_STATE/engine-guards.txt|--root-update|claude|agy"
+check "and it hands on the root update the doctor names in its own lines" "$(cut -d'|' -f9 "$EG_LOG")" \
+  "it needs AJ's root paste, printed by: bash fleet/root/paste.sh"
+mkdir -p "$work/eghelpers/usr/local/sbin"; touch "$work/eghelpers/usr/local/sbin/fleet-guard-update"; : >"$EG_LOG"
+FLEET_ROOT_PREFIX="$work/eghelpers" egdoc 'claude|ok|-|fine|' >/dev/null
+check "the one line AJ types, once root's helpers are there" "$(cut -d'|' -f9 "$EG_LOG")" "AJ runs, in PowerShell: $(<"$here/root/update-line.txt")"
 check "an engine with no answer is a warning, never an ok, and hides no other" "$(egdoc 'claude|ok|-|fine|')" \
   $'ok   engine guards claude: fine\nwarn engine guards agy: engine_guards.py gave no answer'
 check "and it says what went wrong" "$(egdoc $'claude|ok|-|fine|\nTraceback\nOSError: no room' | tail -1)" \
@@ -7323,6 +7328,11 @@ egtold() { # SAYS: the timer's run, then each subject kept for agy, with the run
 }
 mkdir -p "$work/egstate" "$work/egk"
 egtold 'agy|FAIL|unguarded|it let it through|' >/dev/null; egtold '' >/dev/null
+egtold $'claude|FAIL|late|no answer|the root update\nagy|FAIL|late|no answer|fleet install --hooks' >/dev/null
+check "Claude Code's row is AJ's to mend, another engine's the orchestrator's" \
+  "$(jq -r '.[] | select((.check | startswith("engine guards")) and .about == "late") | "\(.check): \(.who): \(.do)"' "$work/egstate/doctor-told.json" | sort)" \
+  $'engine guards agy: orchestrator: fleet install --hooks\nengine guards claude: user: the root update'
+rm -f -- "$work/egstate/doctor-told.json"; egtold 'agy|FAIL|unguarded|it let it through|' >/dev/null; egtold '' >/dev/null
 check "a run that got no answer ends no failure" "$(egtold 'agy|warn|unread|could not be asked|')" "unguarded 0|unread 0"
 check "another kind of failure is another subject" "$(egtold 'agy|FAIL|refuses|it refuses every call|')" "refuses 0"
 models_dir="$work/models_test"

@@ -11,7 +11,7 @@
 # The fleet guard's entry stays in root's folder. --managed names another one for the tests: an
 # argument, since a session could set a variable.
 # With neither phylax nor the fleet guard installed there is nothing to run, and the call goes on.
-# With one of them there and no adapter to run it, the call is refused.
+# With one of them there and no adapter to run it, or no way to tell, the call is refused.
 set -u
 engine=${1:-} managed=/etc/claude-code/managed-settings.d
 [[ ${2:-} == --managed && -n ${3:-} ]] && managed=$3
@@ -28,24 +28,33 @@ deny() { # WHY, with no quote or backslash: the refusal in the engine's own form
 }
 [[ $engine == agy || $engine == copilot ]] || deny "the hook names no engine this file knows"
 
+there() { # FILE WHAT: whether FILE is there; the call is refused when that cannot be seen
+  local why
+  [[ ! -e $1 ]] || return 0
+  why=$(LC_ALL=C; { : <"$1"; } 2>&1)
+  [[ $why == *": No such file or directory" ]] || deny "$2"
+  return 1
+}
+unread="Claude Code's list of plugins cannot be read (mend its installed_plugins.json)"
+
 phylax="" found=0
 folders=("${HOME:-}/.claude")
 [[ ${CLAUDE_CONFIG_DIR:-} != /* ]] || folders+=("$CLAUDE_CONFIG_DIR")
 for folder in "${folders[@]}"; do # the first list that names phylax
   plugins=$folder/plugins/installed_plugins.json
-  [[ -z $phylax && -e $plugins ]] || continue
+  [[ -z $phylax ]] || break
+  there "$plugins" "$unread" || continue
   command -v jq >/dev/null 2>&1 || deny "jq is not installed (install jq)"
-  [[ -s $plugins ]] || deny "Claude Code's list of plugins is empty (mend its installed_plugins.json)"
-  # The user's own install before one of a single project.
-  phylax=$(jq -r '[.plugins // {} | to_entries[] | select(.key | startswith("phylax@")) | .value[]]
-    | sort_by(.scope != "user") | .[0] | if . then .installPath // "" | if . == "" then "nowhere" else . end else "" end' "$plugins" 2>/dev/null) ||
-    deny "Claude Code's list of plugins cannot be read (mend its installed_plugins.json)"
+  # One object, as Claude Code writes it. The user's own install before one of a single project.
+  phylax=$(jq -rs 'if length == 1 and (.[0] | type) == "object" then .[0] else error end | [.plugins // {} | to_entries[] | select(.key | startswith("phylax@")) | .value[]]
+    | sort_by(.scope != "user") | .[0] | if . then .installPath // "" | if . == "" then "nowhere" else . end else "" end' "$plugins" 2>/dev/null) || deny "$unread"
 done
 [[ -z $phylax ]] || found=1
-[[ ! -e $fleet ]] || found=1
+has_fleet=0
+if there "$fleet" "the fleet guard's settings cannot be read (mend the managed settings folder)"; then has_fleet=1 found=1; fi
 if (( !found )); then echo '{}'; exit 0; fi
 [[ -n $phylax ]] || deny "phylax is not installed in Claude Code (claude plugin install phylax@techne)"
 adapter=$phylax/hooks/engine_guard.sh
 [[ $phylax == /* && -r $adapter ]] || deny "the phylax Claude Code has cannot check another engine's calls (claude plugin update phylax@techne)"
-if [[ -e $fleet ]]; then set -- "$engine" "$fleet"; else set -- "$engine"; fi
+if ((has_fleet)); then set -- "$engine" "$fleet"; else set -- "$engine"; fi
 exec sh "$adapter" "$@"

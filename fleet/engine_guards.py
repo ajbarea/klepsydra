@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Ask each engine's installed hook to refuse a harmless stand-in, for fleet doctor (techne#377).
 
-engine_guards.py [--home DIR] [--managed DIR] [--keep FILE] [ENGINE...]: ENGINE is claude, agy or copilot (all
-three when none is named). For each, the hook command its own settings start before a tool call gets two calls in
-the engine's own form: one the guards must refuse and one they must let through. Nothing in either call is run; a
-hook only reads it. Prints a row per engine, "ENGINE<TAB>ok|FAIL|warn<TAB>KIND<TAB>what was seen<TAB>what to do";
+engine_guards.py [--home DIR] [--managed DIR] [--keep FILE] [--root-update TEXT] [ENGINE...]: ENGINE is claude, agy
+or copilot (all three when none is named). For each, the hook command its own settings start before a tool call gets
+two calls in the engine's own form: one the guards must refuse and one they must let through. Nothing in either call
+is run; a hook only reads it. Prints a row per engine, "ENGINE<TAB>ok|FAIL|warn<TAB>KIND<TAB>what was seen<TAB>what to do";
 KIND is one word for the trouble, "unread" when the check could not look (fleet/doctor.sh's report):
 
 - ok: the stand-in was refused by every guard this machine has, and the harmless call was not; or there is none.
@@ -12,6 +12,9 @@ KIND is one word for the trouble, "unread" when the check could not look (fleet/
   file the guards need cannot be read.
 - warn: the engine's hooks could not be asked, or they refused the stand-in and Copilot's own settings, which can
   switch them off, do not parse.
+
+TEXT says how the fleet guard is brought up to date. It is the way out of any trouble in Claude Code's row: that
+guard is root's, and nothing a session can run mends it.
 
 FILE keeps an answer in which every engine is ok, for the day, until a file the hooks are made of changes.
 
@@ -61,6 +64,17 @@ def plain(text: str) -> str:
     return re.sub(r'("(?:\\.|[^"\\])*(?:"|\\?\Z))|,(?=\s*[}\]])', lambda m: m[1] or "", text)
 
 
+def there(path: Path) -> bool:
+    """Whether PATH is there; Unread when that cannot be seen."""
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        raise Unread(f"{path} cannot be read ({type(exc).__name__})", f"mend {path}") from exc
+    return True
+
+
 def load(path: Path, then: str = "", comments: bool = False) -> dict:
     """PATH's settings, none when it is not there. THEN is what follows once it is mended."""
     try:
@@ -106,8 +120,9 @@ def takes(matcher: object, tool: str) -> bool:
 class Machine:
     """Where the engines keep their hooks, and which guards this machine has."""
 
-    def __init__(self, home: Path, managed: Path) -> None:
+    def __init__(self, home: Path, managed: Path, root_update: str = "") -> None:
         self.home = home
+        self.root_update = root_update or "bring the fleet guard up to date as root (docs/fleet-guard.md)"
         self.fleet = managed / "50-fleet-guard.json"
         self.agy = Path(os.environ.get("GEMINI_CONFIG_DIR") or home / ".gemini" / "config") / "hooks.json"
         copilot = Path(os.environ.get("COPILOT_HOME") or home / ".copilot") / "hooks"
@@ -147,6 +162,10 @@ class Machine:
         except Unread as exc:
             self.unread = exc
             return {}
+
+    def mend(self, engine: str) -> str:
+        """What puts ENGINE's guard back: root's update for Claude Code, whose hook no installer of a user's writes."""
+        return self.root_update if engine == "claude" else INSTALL
 
     def folder(self, engine: str) -> Path | None:
         """The folder ENGINE makes at its first start, without which the installer leaves it out."""
@@ -248,7 +267,8 @@ def refusal(engine: str, argv: list[str], command: str, state: str) -> str:
 
 def check(engine: str, machine: Machine) -> tuple[str, ...]:
     """ENGINE's row after its name."""
-    fleet, phylax = machine.fleet.exists(), engine != "claude" and machine.phylax_on()
+    install = machine.mend(engine)
+    fleet, phylax = there(machine.fleet), engine != "claude" and machine.phylax_on()
     if not fleet and not phylax:
         return "ok", "-", "nothing asked: the fleet guard is not installed" + ("" if engine == "claude" else ", nor phylax with its option on"), ""
     if engine == "copilot" and machine.copilot_own().get("disableAllHooks") is True:
@@ -257,18 +277,18 @@ def check(engine: str, machine: Machine) -> tuple[str, ...]:
     hooks, folder = machine.hooks(engine), machine.folder(engine)
     if not hooks:
         first = "" if folder is None or folder.is_dir() else f"start {engine} once, then "
-        return "FAIL", "unguarded", "unguarded: its settings start no guard before a tool call", first + INSTALL
+        return "FAIL", "unguarded", "unguarded: its settings start no guard before a tool call", first + install
     with tempfile.TemporaryDirectory(prefix="fleet-engine-guards-") as state, ThreadPoolExecutor(8) as pool:
         asked = [[pool.submit(refusal, engine, argv, command, state) for argv in hooks] for command in (STAND_IN, HARMLESS)]
         try:
             said, harmless = (" ".join(filter(None, (one.result() for one in some))) for some in asked)
         except Late:
-            return "FAIL", "late", f"its hook gave no answer in {TIMEOUT} s", "run fleet doctor again when this PC is less busy; if it stays, " + INSTALL
+            return "FAIL", "late", f"its hook gave no answer in {TIMEOUT} s", "run fleet doctor again when this PC is less busy; if it stays, " + install
     if harmless:  # the hook names the way out when phylax is the cause
-        way = re.search(r"\(((?:claude plugin|mend|install) [^)]+)\)", harmless)
-        return "FAIL", "refuses", f"it refuses every call: {harmless[:300]}", way[1] if way else INSTALL
+        way = engine != "claude" and re.search(r"\(((?:claude plugin|mend|install) [^)]+)\)", harmless)
+        return "FAIL", "refuses", f"it refuses every call: {harmless[:300]}", way[1] if way else install
     if fleet and FLEET not in said:
-        return "FAIL", "unguarded", "unguarded: its hook let a stand-in through that the fleet guard refuses", INSTALL
+        return "FAIL", "unguarded", "unguarded: its hook let a stand-in through that the fleet guard refuses", install
     if phylax and PHYLAX not in said:
         return "FAIL", "phylax", "phylax's guards let a stand-in through there that they refuse in Claude Code", UPDATE
     if engine == "copilot" and machine.unread:
@@ -281,18 +301,19 @@ def row(engine: str, machine: Machine) -> str:
     try:
         found = check(engine, machine)
     except Unread as exc:
-        found = "FAIL", "unreadable", *exc.args
+        what, way = exc.args
+        found = "FAIL", "unreadable", what, machine.mend(engine) if engine == "claude" else way
     except Exception as exc:  # one engine's trouble must not hide the others
-        found = "warn", "unread", f"its hooks could not be asked ({type(exc).__name__}: {exc})", INSTALL
+        found = "warn", "unread", f"its hooks could not be asked ({type(exc).__name__}: {exc})", machine.mend(engine)
     return "\t".join([engine, *(" ".join(text.split()) for text in found)])
 
 
 def main(argv: list[str]) -> int:
-    given = {"--home": str(Path.home()), "--managed": "/etc/claude-code/managed-settings.d", "--keep": ""}
+    given = {"--home": str(Path.home()), "--managed": "/etc/claude-code/managed-settings.d", "--keep": "", "--root-update": ""}
     while argv[:1] and argv[0] in given and len(argv) > 1:
         given[argv[0]] = argv[1]
         argv = argv[2:]
-    engines, machine = argv or list(ENGINES), Machine(Path(given["--home"]), Path(given["--managed"]))
+    engines, machine = argv or list(ENGINES), Machine(Path(given["--home"]), Path(given["--managed"]), given["--root-update"])
     keep, key = Path(given["--keep"]) if given["--keep"] else None, ""
     if keep:
         try:

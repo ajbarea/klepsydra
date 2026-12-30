@@ -1590,17 +1590,18 @@ done
 # all-clear for the day, until something the hooks are made of changes; the timer runs every few minutes.
 engine_guards_check() {
   local script=${FLEET_ENGINE_GUARDS:-$here/engine_guards.py} # the tests' own: none may ask this machine's guard
-  local -a engines=(claude)
+  local -a engines=(claude) only
   local e st kind detail how answer why rc=0 got=" "
   for e in "${ENGINES[@]}"; do eng_has "$e" && engines+=("$e"); done
   answer=$(timeout 45 python3 -I "$script" --home "$HOME" --managed "${FLEET_GUARD_MANAGED:-/etc/claude-code/managed-settings.d}" \
-    --keep "$FLEET_STATE/engine-guards.txt" "${engines[@]}" 2>&1) || rc=$?
+    --keep "$FLEET_STATE/engine-guards.txt" --root-update "$guard_update" "${engines[@]}" 2>&1) || rc=$?
   why=$(grep -v $'\t' <<<"$answer" | tail -n 1) # a row has tabs; anything else is what went wrong
   ((rc != 124)) || why="it took more than 45 s"
   while IFS=$'\t' read -r e st kind detail how; do
     [[ -n $detail ]] || continue
-    got+="$e "
-    report "$st" "engine guards $e" "$detail${how:+: $how}" about="$kind" ${how:+"do=$how"}
+    got+="$e " only=()
+    [[ $e != claude ]] || only=(who=user) # its guard is root's
+    report "$st" "engine guards $e" "$detail${how:+: $how}" about="$kind" ${how:+"do=$how"} "${only[@]}"
   done <<<"$answer"
   for e in "${engines[@]}"; do
     [[ $got == *" $e "* ]] || report warn "engine guards $e" "engine_guards.py gave no answer${why:+: ${why:0:200}}" about=unread

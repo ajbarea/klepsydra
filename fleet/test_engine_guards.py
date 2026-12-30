@@ -40,6 +40,7 @@ case $call in *"pkill -f"*) [ -e "$HOME/phylax-off" ] || why="exit 144" ;; esac
 if [ "$1" = agy ]; then printf '{"decision": "deny", "reason": "%s"}\n' "$why"
 else printf '{"permissionDecision": "deny", "permissionDecisionReason": "%s"}\n' "$why"; fi
 """
+ROOT_WAY = "AJ runs: the root update"
 FLEET = "import sys; c = sys.stdin.read(); sys.exit('fleet-guard (launch): no' if \"claude '\" in c else 0)"
 
 
@@ -130,11 +131,45 @@ class Hook(Machine):
         self.refused("claude plugin update phylax@techne")
 
     def test_a_list_that_cannot_be_read_refuses(self) -> None:
-        for text in ("{", "[]", '{"plugins": {"phylax@techne": 3}}'):
-            self.plugins.write_text(text)
-            self.refused("list of plugins cannot be read")
-        self.plugins.write_text("")
-        self.refused("list of plugins is empty")
+        blank = ("", " ", "\n \t\n")
+        for fleet in (False, True):
+            for text in ("{", "[]", "null", "3", "{} {}", '{"plugins": {"phylax@techne": 3}}', *blank):
+                self.plugins.write_text(text)
+                self.refused("list of plugins cannot be read (mend its installed_plugins.json)")
+            self.guard()
+
+    def shut(self, folder: Path) -> None:
+        """No one may look in FOLDER, until the test ends."""
+        if os.geteuid() == 0:
+            self.skipTest("root looks in any folder")
+        folder.chmod(0)
+        self.addCleanup(folder.chmod, 0o755)
+
+    def test_a_folder_of_plugins_that_cannot_be_read_refuses(self) -> None:
+        self.shut(self.plugins.parent)
+        self.refused("list of plugins cannot be read", LC_ALL="C.UTF-8")
+        self.guard()
+        self.refused("list of plugins cannot be read")
+        # Another list that names phylax does not stand in for it, nor is one looked at once phylax is found.
+        other = self.home / "other"
+        (other / "plugins").mkdir(parents=True)
+        (other / "plugins/installed_plugins.json").write_text("{")
+        self.refused("list of plugins cannot be read", CLAUDE_CONFIG_DIR=str(other))
+        self.plugins.parent.chmod(0o755)
+        self.assertEqual(self.ask("agy", CLAUDE_CONFIG_DIR=str(other)), {})
+
+    def test_a_file_in_place_of_the_folder_of_plugins_refuses(self) -> None:
+        shutil.rmtree(self.plugins.parent)
+        self.assertEqual(self.ask("agy"), {})
+        self.plugins.parent.write_text("")
+        self.refused("list of plugins cannot be read")
+
+    def test_a_managed_folder_that_cannot_be_read_refuses(self) -> None:
+        self.guard()
+        self.shut(self.managed)
+        for lost in (lambda: None, self.plugins.unlink):
+            lost()
+            self.refused("the fleet guard's settings cannot be read (mend the managed settings folder)")
 
     def test_an_install_that_names_no_folder_refuses(self) -> None:
         self.plugins.write_text('{"plugins": {"phylax@techne": [{"scope": "user"}]}}')
@@ -183,7 +218,8 @@ class Check(Machine):
         self.wire()
 
     def rows(self, *engines: str, **env: str) -> dict[str, list[str]]:
-        argv = [sys.executable, "-I", str(ROOT / "fleet/engine_guards.py"), "--home", str(self.home), "--managed", str(self.managed), *engines]
+        argv = [sys.executable, "-I", str(ROOT / "fleet/engine_guards.py"), "--home", str(self.home), "--managed", str(self.managed)]
+        argv += ["--root-update", ROOT_WAY, *engines]
         run = subprocess.run(argv, cwd=self.home, env=self.env(**env), capture_output=True, text=True, timeout=60)
         self.assertEqual((run.returncode, run.stderr), (0, ""))
         rows = [row.split("\t") for row in run.stdout.splitlines()]
@@ -193,6 +229,40 @@ class Check(Machine):
     def told(self, engine: str, status: str, says: str, do: str = "") -> None:
         row = self.rows(engine)[engine]
         self.assertEqual((row[0], says in row[1], do in row[2]), (status, True, True), row)
+
+    def test_claude_codes_row_names_roots_update(self) -> None:
+        at = self.fleet.read_text()
+        # What the fleet guard says is not one of the ways out klepsydra-guards.sh names.
+        self.guard("import sys; sys.exit('broken (install jq)')")
+        refuses = self.fleet.read_text()
+        for text, status, kind, says in (
+            ("{}", "FAIL", "unguarded", "its settings start no guard"),
+            (at.replace("fleet-guard.sh", "fleet-guard.sh.gone"), "FAIL", "refuses", "refuses every call"),
+            (refuses, "FAIL", "refuses", "refuses every call: broken"),
+            ("{", "FAIL", "unreadable", f"{self.fleet} cannot be read"),
+            ("[]", "FAIL", "unreadable", f"{self.fleet} cannot be read"),
+            ('{"hooks": []}', "warn", "unread", "could not be asked"),
+        ):
+            self.fleet.write_text(text)
+            row = self.rows("claude")["claude"]
+            self.assertEqual((row[0], self.kinds["claude"], says in row[1], row[2]), (status, kind, True, ROOT_WAY), row)
+        self.guard("pass")
+        self.assertEqual(self.rows("claude")["claude"][2], ROOT_WAY)
+        self.assertEqual(self.kinds, {"claude": "unguarded"})
+        with mock.patch.dict(os.environ, self.env()), mock.patch.object(eg, "TIMEOUT", 0.2):
+            self.guard("import time; time.sleep(30)")
+            found = eg.check("claude", eg.Machine(self.home, self.managed, ROOT_WAY))
+            self.assertEqual((found[1], found[3]), ("late", f"run fleet doctor again when this PC is less busy; if it stays, {ROOT_WAY}"))
+        self.assertIn("as root", eg.Machine(self.home, self.managed).mend("claude"))
+
+    def test_a_managed_folder_that_cannot_be_read(self) -> None:
+        if os.geteuid() == 0:
+            self.skipTest("root looks in any folder")
+        self.managed.chmod(0)
+        self.addCleanup(self.managed.chmod, 0o755)
+        rows = self.rows()
+        self.assertEqual({e: r[0] for e, r in rows.items()}, dict.fromkeys(eg.ENGINES, "FAIL"), rows)
+        self.assertEqual({e: r[2] for e, r in rows.items()}, {"claude": ROOT_WAY, "agy": f"mend {self.fleet}", "copilot": f"mend {self.fleet}"})
 
     def test_each_trouble_has_its_word(self) -> None:
         self.adapter.write_text("cat >/dev/null; echo '{}'\n")
@@ -430,7 +500,6 @@ class Check(Machine):
             ("copilot", self.home / ".copilot/hooks/klepsydra-review-cap.json", again),
             ("agy", self.home / ".claude/settings.json", ""),
             ("agy", self.plugins, ""),
-            ("claude", self.fleet, ""),
         ):
             was = path.read_text() if path.exists() else "{}"
             for text in ("{", "[]"):
@@ -495,8 +564,24 @@ BROKEN = [
     ("the fleet guard's file is not passed", 'then set -- "$engine" "$fleet"; else', 'then set -- "$engine"; else', H),
     ("a missing phylax lets the call run", '[[ -n $phylax ]] || deny "phylax is', '[[ -n $phylax ]] || echo "{}" "phylax is', H),
     ("a missing adapter", "[[ $phylax == /* && -r $adapter ]] ||", "true ||", H),
-    ("an unreadable list", "2>/dev/null) ||\n    deny", "2>/dev/null) ||\n    true", H),
-    ("an empty list", "[[ -s $plugins ]] ||", "true ||", H),
+    ("an unreadable list", "2>/dev/null) || deny", "2>/dev/null) || true", H),
+    ("a list of no object", 'if length == 1 and (.[0] | type) == "object" then .[0] else error end', ".[0]", H),
+    ("a list with more than one", "if length == 1 and", "if length > 0 and", H),
+    ("a list that is null", ' and (.[0] | type) == "object"', "", H),
+    ("a folder no one may look in", '[[ $why == *": No such file or directory" ]] ||', "true ||", H),
+    ("a file that is not there", '[[ $why == *": No such file or directory" ]] ||', "false ||", H),
+    ("the fleet guard's folder", 'if there "$fleet" "the fleet guard\'s settings cannot be read (mend the managed settings folder)"; then', "if [[ -e $fleet ]]; then", H),
+    ("the check's managed folder", "fleet, phylax = there(machine.fleet),", "fleet, phylax = os.path.exists(machine.fleet),", P),
+    ("Claude's row: any way out", 'return self.root_update if engine == "claude" else INSTALL', "return INSTALL", P),
+    ("Claude's row: the others' too", 'return self.root_update if engine == "claude" else INSTALL', "return self.root_update", P),
+    ("Claude's row: no guard", 'a tool call", first + install', 'a tool call", first + INSTALL', P),
+    ("Claude's row: late", 'if it stays, " + install', 'if it stays, " + INSTALL', P),
+    ("Claude's row: refuses all", "way[1] if way else install", "way[1] if way else INSTALL", P),
+    ("Claude's row: a way its guard names", 'way = engine != "claude" and re.search', "way = re.search", P),
+    ("Claude's row: lets it through", 'fleet guard refuses", install', 'fleet guard refuses", INSTALL', P),
+    ("Claude's row: unreadable", 'machine.mend(engine) if engine == "claude" else way', "way", P),
+    ("Claude's row: could not look", '{exc})", machine.mend(engine)', '{exc})", INSTALL', P),
+    ("Claude's row: not told", 'Path(given["--managed"]), given["--root-update"])', 'Path(given["--managed"]))', P),
     ("no jq", "command -v jq >/dev/null 2>&1 ||", "true ||", H),
     ("any install", 'sort_by(.scope != "user")', "sort_by(0)", H),
     ("no guard, no phylax", "if (( !found )); then", "if false; then", H),
@@ -515,7 +600,7 @@ BROKEN = [
     ("a part switched off", ' and p.get("enabled") is not False', "", P),
     ("a file switched off", 'if f.get("disableAllHooks") is not True', "", P),
     ("bytes that are no text", ' errors="replace",', "", P),
-    ("the way out it names", "way[1] if way else INSTALL", "INSTALL", P),
+    ("the way out it names", "way[1] if way else install", "install", P),
     ("any answer is kept", 'all(one.split("\\t")[1] == "ok" for one in rows)', "True", P),
     ("nothing is kept", "if was[:1] == [key]:", "if False:", P),
     ("kept whatever changed", "if was[:1] == [key]:", "if was:", P),
@@ -530,7 +615,7 @@ BROKEN = [
     ("only the home folder's list", '|| folders+=("$CLAUDE_CONFIG_DIR")', "|| true", H),
     ("the other folder's list first", '|| folders+=("$CLAUDE_CONFIG_DIR")', '|| folders=("$CLAUDE_CONFIG_DIR" "${folders[@]}")', H),
     ("a folder with no root", '[[ ${CLAUDE_CONFIG_DIR:-} != /* ]] ||', '[[ -z ${CLAUDE_CONFIG_DIR:-} ]] ||', H),
-    ("the last list wins", "[[ -z $phylax && -e $plugins ]]", "[[ -e $plugins ]]", H),
+    ("the last list wins", "[[ -z $phylax ]] || break", "true", H),
     ("the check's other list first", "for f in reversed(folders)]", "for f in folders]", P),
     ("the check's home list alone", "for f in reversed(folders)]", "for f in folders[-1:]]", P),
     ("the check's folder with no root", "if f.is_absolute()]", "if True]", P),

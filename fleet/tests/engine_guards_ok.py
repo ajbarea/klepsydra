@@ -2,5 +2,5 @@
 
 import sys
 
-for engine in sys.argv[7:]:  # after --home DIR --managed DIR --keep FILE
+for engine in sys.argv[9:]:  # after --home DIR --managed DIR --keep FILE --root-update TEXT
     print(f"{engine}\tok\t-\tguarded, says the test\t")
