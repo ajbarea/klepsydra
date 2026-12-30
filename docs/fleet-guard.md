@@ -235,6 +235,29 @@ key is not read.
 To remove it, first take out an entry you added to `~/.claude` by hand (a hook whose script is
 gone refuses every call), then: `$env:WSLENV=''; C:\Windows\System32\wsl.exe -u root -e /usr/bin/rm -r /usr/local/lib/fleet-guard /etc/claude-code/managed-settings.d/50-fleet-guard.json`, then `fleet accounts sync`.
 
+## Antigravity and Copilot sessions
+
+The same guard judges the commands a session of the other engines gives to its command tool, and its file writes
+and edits. `hooks/klepsydra-guards.sh`, their `PreToolUse` hook, hands each call to
+[phylax's adapter](https://ajbarea.github.io/techne/configuration/#other-engines), which puts it in Claude
+Code's form, runs phylax's guards with the options saved in Claude Code, and then this guard, by the entry in
+the managed settings folder above. Nothing is copied: the policy stays in root's files, and phylax is the one
+Claude Code has installed. The registration is in each engine's own user settings, which `fleet install` writes
+and `fleet doctor` checks. A refusal reads the same in every engine. When either guard is installed and the
+adapter cannot run, the call is refused.
+
+`fleet doctor` has a line `engine guards NAME` for Claude Code and each installed engine. It starts the hook
+that engine's own settings name, with a harmless stand-in that must be refused and an `ls` that must pass. No
+command in either call is run. A failure says that the engine is unguarded, or that its hook refuses
+everything or does not answer, and how to mend it: for Claude Code that is the root update above, for the others
+`fleet install --hooks` or what the line names. An all-clear is kept for the day, until a file the hooks are
+made of changes (`fleet/engine_guards.py`; its refusals are in the fleet's log under the session `fleet-doctor`).
+The check reads the user's own settings, with their off switches (`enabled` in agy's file, `disableAllHooks` in
+Copilot's).
+
+agy was seen refusing live (1.6.6, December 2026). Copilot's side is built from
+[its reference](https://docs.github.com/en/copilot/reference/hooks-reference) and tested on made-up calls.
+
 ## Why allowManagedHooksOnly stays off
 
 `allowManagedHooksOnly: true` would stop every user, project and plugin hook.

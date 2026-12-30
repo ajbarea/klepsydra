@@ -96,6 +96,7 @@ HOOK_COPIES=(
   "hooks/klepsydra-fleet.sh klepsydra-fleet.sh"
   "hooks/klepsydra-engine.sh klepsydra-engine.sh"
   "hooks/klepsydra-pr-gate.sh klepsydra-pr-gate.sh"
+  "hooks/klepsydra-guards.sh klepsydra-guards.sh"
   "hooks/klepsydra-copilot-error.sh klepsydra-copilot-error.sh"
   "hooks/klepsydra-launch.sh klepsydra-launch.sh"
   "hooks/klepsydra-signin.sh klepsydra-signin.sh"

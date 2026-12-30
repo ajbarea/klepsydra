@@ -311,7 +311,7 @@ check "an unclosed quote that names a PR is held (unreadable), not read word by 
 check "an unclosed quote that names none runs" "$(pr_classify agy 'echo "oops')" none
 out=$(free 10; jq -cn '{sessionId: "s1", toolName: "bash", toolArgs: ({command: "gh pr create --label engine:copilot"} | tojson)}' |
   KLEPSYDRA_FLEET_CMD="$here/fleet" bash "$here/../hooks/klepsydra-pr-gate.sh" copilot)
-check "Copilot's own hook (the gate alone) denies in Copilot's shape" "$(jq -c '[.permissionDecision, (.permissionDecisionReason | startswith("refused: 10"))]' <<<"$out")" '["deny",true]'
+check "Copilot's own hook (the gate by itself) denies in Copilot's shape" "$(jq -c '[.permissionDecision, (.permissionDecisionReason | startswith("refused: 10"))]' <<<"$out")" '["deny",true]'
 check "and says nothing on any other call" "$(jq -cn '{toolName: "bash", toolArgs: ({command: "gh pr view 3"} | tojson)}' | bash "$here/../hooks/klepsydra-pr-gate.sh" copilot | wc -c)" 0
 mkdir -p "$work/lonehook"; cp "$here/../hooks/klepsydra-engine.sh" "$work/lonehook/"
 check "the gate file missing beside the agy hook: a PR call is denied, not waved through" "$(jq -cn '{conversationId: "s1", toolCall: {name: "run_command", args: {CommandLine: "gh pr create --label engine:agy"}}}' |
@@ -323,7 +323,7 @@ mkdir -p "$work/inst/copilot" "$work/inst/gemini/config"
 FLEET_HOOK_DIR="$work/inst/claude" COPILOT_HOME="$work/inst/copilot" GEMINI_CONFIG_DIR="$work/inst/gemini/config" FLEET_LIVE_CONF=0 \
   bash "$here/install.sh" --hooks --force --no-cutover >/dev/null 2>&1
 check "the gate is copied beside the agy hook" "$(cmp -s "$here/../hooks/klepsydra-pr-gate.sh" "$work/inst/claude/klepsydra-pr-gate.sh" && echo same)" same
-check "Copilot's preToolUse runs the gate alone" "$(jq -r '.version, .hooks.preToolUse[0].bash' "$work/inst/copilot/hooks/klepsydra-review-cap.json")" "1
+check "Copilot's preToolUse runs the gate first" "$(jq -r '.version, .hooks.preToolUse[0].bash' "$work/inst/copilot/hooks/klepsydra-review-cap.json")" "1
 test -f ~/.claude/klepsydra-pr-gate.sh || exit 0; bash ~/.claude/klepsydra-pr-gate.sh copilot"
 check "agy's PreToolUse waits long enough for the gate (15 s)" "$(jq '.klepsydra.PreToolUse[0].hooks[0].timeout' "$work/inst/gemini/config/hooks.json")" 15
 check "no Copilot folder: none is made" "$(rm -rf -- "${work:?}/inst/copilot"; FLEET_HOOK_DIR="$work/inst/claude" COPILOT_HOME="$work/inst/copilot" GEMINI_CONFIG_DIR="$work/inst/gemini/config" FLEET_LIVE_CONF=0 bash "$here/install.sh" --hooks --force --no-cutover >/dev/null 2>&1; [[ -e $work/inst/copilot ]] && echo made || echo none)" none

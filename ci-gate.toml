@@ -398,6 +398,14 @@ run = "python3 -I fleet/test_doctor_tell.py && python3 -I fleet/test_doctor_tell
 fast = "python3 -I fleet/test_doctor_tell.py"  # CI also breaks each rule in turn
 
 [[check]]
+id = "engine-guards"
+class = "tests"
+ci = ["ci.yml/tools/Engine guards tests"]
+paths = ["**"]
+run = "python3 -I fleet/test_engine_guards.py && python3 -I fleet/test_engine_guards.py --mutate"
+fast = "python3 -I fleet/test_engine_guards.py"  # CI also breaks each rule in turn
+
+[[check]]
 id = "holding"
 class = "tests"
 ci = ["ci.yml/tools/Holding folder tests"]

@@ -125,6 +125,8 @@ def settings(top: Path) -> dict[str, str]:
         # None, unless the suite makes one: the machine's own ant would ask Anthropic, and on GitHub's
         # runner that name is Apache Ant, which starts Java.
         "FLEET_ANT": str(top / "no-ant"),
+        # fleet doctor asks each engine's hook with a stand-in; the real guard would log it here.
+        "FLEET_ENGINE_GUARDS": str(Path(__file__).resolve().parent / "engine_guards_ok.py"),
     }
 
 

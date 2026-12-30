@@ -98,7 +98,7 @@ fi
 
 # Copilot CLI reads personal hooks from ~/.copilot/hooks/*.json ($COPILOT_HOME;
 # FLEET_COPILOT_HOOKS names that folder): its preToolUse runs the review cap's
-# gate alone. No Copilot folder, no hook.
+# gate and the guards. No Copilot folder, no hook.
 cop_hooks=${FLEET_COPILOT_HOOKS:-${COPILOT_HOME:-${HOME:-}/.copilot}/hooks}
 if [[ -d ${cop_hooks%/*} ]]; then
   cop_src=$root/hooks/klepsydra-copilot.json cop_dest=$cop_hooks/klepsydra-review-cap.json
@@ -306,6 +306,10 @@ Persistent=true
 
 [Install]
 WantedBy=timers.target"
+engine_folders="" # where this install put the engines' hooks, for the timed doctor
+for v in GEMINI_CONFIG_DIR COPILOT_HOME FLEET_COPILOT_HOOKS; do
+  [[ -z ${!v:-} ]] || engine_folders+=" \"$v=${!v}\""
+done
 # Fleet health on the wall: doctor every 5 min into the data folder. Exit 1 is
 # a failing check, which the wall shows, not a failed run.
 unit fleet-doctor.service "[Unit]
@@ -317,7 +321,7 @@ TimeoutStartSec=120
 SuccessExitStatus=1
 # What it prints is in the report; the journal would keep a Remote Control link each run.
 StandardOutput=null
-Environment=\"PATH=$service_path\" \"HOME=$HOME\" \"FLEET_HEADLESS_CONFIG=$FLEET_HEADLESS_CONFIG\"${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
+Environment=\"PATH=$service_path\" \"HOME=$HOME\" \"FLEET_HEADLESS_CONFIG=$FLEET_HEADLESS_CONFIG\"$engine_folders${WSL_DISTRO_NAME:+ \"WSL_DISTRO_NAME=$WSL_DISTRO_NAME\"}
 ExecStart=/usr/bin/bash $FLEET_STATE/doctor.sh --json \"$KLEPSYDRA_DIR/fleet-health.json\""
 unit fleet-doctor.timer "[Unit]
 Description=klepsydra fleet: fleet doctor every 5 min

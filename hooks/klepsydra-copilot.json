@@ -6,6 +6,12 @@
         "type": "command",
         "bash": "test -f ~/.claude/klepsydra-pr-gate.sh || exit 0; bash ~/.claude/klepsydra-pr-gate.sh copilot",
         "timeoutSec": 15
+      },
+      {
+        "type": "command",
+        "matcher": "bash|powershell|create|edit|str_replace|str_replace_editor|apply_patch|task",
+        "bash": "bash ~/.claude/klepsydra-guards.sh copilot",
+        "timeoutSec": 90
       }
     ],
     "errorOccurred": [
