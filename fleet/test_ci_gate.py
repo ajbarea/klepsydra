@@ -1844,7 +1844,7 @@ class Harness(unittest.TestCase):
         import yaml
 
         root = HERE.parent
-        commands = {"strace": "strace", "mawk": "mawk", "tmux": "tmux", "acl": "setfacl", "ffmpeg": "ffmpeg"}
+        commands = {"strace": "strace", "mawk": "mawk", "tmux": "tmux", "bubblewrap": "bwrap", "acl": "setfacl", "ffmpeg": "ffmpeg"}
         exempt = {
             "python3-yaml": "a module: the gate's own tests import yaml and fail without it",
             "libwebkit2gtk-4.1-dev": "the app crate's Linux headers; WSL checks the fleet crate (deferred)",

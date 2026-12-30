@@ -20,8 +20,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "tests"))
 import isolate  # noqa: E402
 
-isolate.here()  # before anything reads a default: never this machine's own fleet
-TMP = Path(tempfile.mkdtemp())
+TOP = isolate.here()  # before anything reads a default: never this machine's own fleet
+TMP = Path(tempfile.mkdtemp(dir=TOP))  # goes with it
 os.environ |= {
     "FLEET_STATE": str(TMP / "state"),
     "KLEPSYDRA_DIR": str(TMP / "k"),
