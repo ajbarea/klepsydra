@@ -38,7 +38,7 @@ for folder in "${folders[@]}"; do # the first list that names phylax
   [[ -s $plugins ]] || deny "Claude Code's list of plugins is empty (mend its installed_plugins.json)"
   # The user's own install before one of a single project.
   phylax=$(jq -r '[.plugins // {} | to_entries[] | select(.key | startswith("phylax@")) | .value[]]
-    | sort_by(.scope != "user") | .[0] | if . then .installPath // "" | if . == "" then "/nowhere" else . end else "" end' "$plugins" 2>/dev/null) ||
+    | sort_by(.scope != "user") | .[0] | if . then .installPath // "" | if . == "" then "nowhere" else . end else "" end' "$plugins" 2>/dev/null) ||
     deny "Claude Code's list of plugins cannot be read (mend its installed_plugins.json)"
 done
 [[ -z $phylax ]] || found=1
@@ -46,6 +46,6 @@ done
 if (( !found )); then echo '{}'; exit 0; fi
 [[ -n $phylax ]] || deny "phylax is not installed in Claude Code (claude plugin install phylax@techne)"
 adapter=$phylax/hooks/engine_guard.sh
-[[ -r $adapter ]] || deny "the phylax Claude Code has cannot check another engine's calls (claude plugin update phylax@techne)"
+[[ $phylax == /* && -r $adapter ]] || deny "the phylax Claude Code has cannot check another engine's calls (claude plugin update phylax@techne)"
 if [[ -e $fleet ]]; then set -- "$engine" "$fleet"; else set -- "$engine"; fi
 exec sh "$adapter" "$@"

@@ -56,8 +56,8 @@ class Late(Exception):
 
 def plain(text: str) -> str:
     """JSON with comments and trailing commas as JSON; a string keeps what looks like either."""
-    # A string that never ends runs to the end of the text, so that it is read once.
-    text = re.sub(r'("(?:\\.|[^"\\])*(?:"|\\?\Z))|//[^\n]*|/\*.*?\*/', lambda m: m[1] or " ", text, flags=re.DOTALL)
+    # A string or a comment that never ends runs to the end of the text, so that it is read once, and stays there.
+    text = re.sub(r'("(?:\\.|[^"\\])*(?:"|\\?\Z))|//[^\n]*|/\*.*?\*/|(/\*.*)', lambda m: m[1] or m[2] or " ", text, flags=re.DOTALL)
     return re.sub(r'("(?:\\.|[^"\\])*(?:"|\\?\Z))|,(?=\s*[}\]])', lambda m: m[1] or "", text)
 
 
@@ -97,7 +97,10 @@ def guards(groups: object, tool: str, key: str = "command") -> Iterator[dict]:
 def takes(matcher: object, tool: str) -> bool:
     if matcher in (None, "", "*"):
         return True
-    return isinstance(matcher, str) and re.fullmatch(f"(?:{matcher})", tool) is not None
+    try:
+        return isinstance(matcher, str) and re.fullmatch(f"(?:{matcher})", tool) is not None
+    except re.error:
+        return False
 
 
 class Machine:

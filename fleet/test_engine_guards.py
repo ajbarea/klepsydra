@@ -147,6 +147,8 @@ class Hook(Machine):
         (self.home / "nowhere/hooks").mkdir(parents=True)
         shutil.copy(self.adapter, self.home / "nowhere/hooks")
         self.refused("claude plugin update phylax@techne")
+        self.phylax(("user", Path("nowhere")))
+        self.refused("claude plugin update phylax@techne")
 
     def test_a_list_in_the_other_settings_folder(self) -> None:
         shutil.move(self.home / ".claude/plugins", self.home / "other/plugins")
@@ -241,6 +243,8 @@ class Check(Machine):
         started = time.monotonic()
         for text in ('"' + '\\"' * 200000, '"' + '\\"' * 200000 + "\\"):
             self.assertEqual(eg.plain(text), text)
+        open_comment = '{"a": 1} ' + "/* " * 200000
+        self.assertEqual(eg.plain(open_comment), open_comment)
         self.assertLess(time.monotonic() - started, 5)
 
     def test_copilots_settings_that_do_not_parse(self) -> None:
@@ -441,6 +445,11 @@ class Check(Machine):
         self.plugins.write_text('{"plugins": {"phylax@techne": {"scope": "user"}}}')
         self.told("agy", "FAIL", "refuses every call", "mend its installed_plugins.json")
 
+    def test_a_check_that_breaks_is_a_warning(self) -> None:
+        self.plugins.write_text('{"plugins": {"phylax@techne": 3}}')
+        self.told("agy", "warn", "could not be asked", "fleet install --hooks")
+        self.assertEqual(self.kinds, {"agy": "unread"})
+
     def test_a_missing_program_is_the_way_out(self) -> None:
         self.adapter.write_text("""cat >/dev/null; echo '{"decision": "deny", "reason": "no jq (install jq), so"}'\n""")
         self.assertEqual(self.rows("agy")["agy"][2], "install jq")
@@ -449,8 +458,7 @@ class Check(Machine):
         at = self.home / ".gemini/config/hooks.json"
         text = at.read_text()
         at.write_text(text.replace('"run_command|', '"(run_command|'))
-        self.told("agy", "warn", "could not be asked", "fleet install --hooks")
-        self.assertEqual(self.kinds, {"agy": "unread"})
+        self.told("agy", "FAIL", "unguarded", "fleet install --hooks")
         at.write_text('{"klepsydra": {"PreToolUse": 3}}')
         self.told("agy", "FAIL", "unguarded", "fleet install --hooks")
 
@@ -486,7 +494,7 @@ P = "fleet/engine_guards.py"
 BROKEN = [
     ("the fleet guard's file is not passed", 'then set -- "$engine" "$fleet"; else', 'then set -- "$engine"; else', H),
     ("a missing phylax lets the call run", '[[ -n $phylax ]] || deny "phylax is', '[[ -n $phylax ]] || echo "{}" "phylax is', H),
-    ("a missing adapter", "[[ -r $adapter ]] ||", "true ||", H),
+    ("a missing adapter", "[[ $phylax == /* && -r $adapter ]] ||", "true ||", H),
     ("an unreadable list", "2>/dev/null) ||\n    deny", "2>/dev/null) ||\n    true", H),
     ("an empty list", "[[ -s $plugins ]] ||", "true ||", H),
     ("no jq", "command -v jq >/dev/null 2>&1 ||", "true ||", H),
@@ -513,8 +521,9 @@ BROKEN = [
     ("kept whatever changed", "if was[:1] == [key]:", "if was:", P),
     ("phylax's files do not count", 'yield from sorted(p for p in (root / "hooks").glob("*") if p.is_file())', "pass", P),
     ("the engines do not count", "str(datetime.date.today()), engines", "str(datetime.date.today()), 0", P),
-    ("no folder named", 'if . == "" then "/nowhere" else . end', ".", H),
-    ("a folder beside the call", '"/nowhere"', '"nowhere"', H),
+    ("no folder named", 'if . == "" then "nowhere" else . end', ".", H),
+    ("a folder beside the call", "$phylax == /* &&", "", H),
+    ("a matcher that is none", "    except re.error:\n        return False", "    except ZeroDivisionError:\n        return False", P),
     ("arguments of any kind", 'isinstance(hook.get("args"), list)', 'hook.get("args")', P),
     ("a file too deep", ", RecursionError)", ")", P),
     ("a file that cannot be opened", "    except OSError:\n        return False", "    except ZeroDivisionError:\n        return False", P),
@@ -529,7 +538,8 @@ BROKEN = [
     ("Copilot's own switch", 'machine.copilot_own().get("disableAllHooks") is True', "False", P),
     ("hooks in Copilot's settings", "files = [self.copilot_own()]", "files = [{}]", P),
     ("comments in Copilot's settings", "comments=True)", "comments=False)", P),
-    ("a comment in a string", "lambda m: m[1] or \" \"", 'lambda m: " "', P),
+    ("a comment in a string", 'm[1] or m[2] or " "', 'm[2] or " "', P),
+    ("an open comment is dropped", 'm[1] or m[2] or " "', 'm[1] or " "', P),
     ("a comma in a string", 'lambda m: m[1] or "", text)', 'lambda m: "", text)', P),
     ("unread settings pass", '    if engine == "copilot" and machine.unread:', "    if False:", P),
     ("another tool's broken file", "                if ours(path):", "                if True:", P),

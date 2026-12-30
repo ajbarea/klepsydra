@@ -3265,7 +3265,8 @@ check "#1255: every service that runs the sync or the doctor looks at the headle
   "$(grep -ho '"FLEET_HEADLESS_CONFIG=[^"]*"' "$inst/units"/fleet-{accounts-sync,doctor,resume-at-reset}.service | uniq -c | xargs)" \
   "3 FLEET_HEADLESS_CONFIG=$FLEET_HEADLESS_CONFIG"
 check "the timed doctor looks for the engines' hooks where the install put them" \
-  "$(grep -o '"GEMINI_CONFIG_DIR=[^"]*"' "$inst/units/fleet-doctor.service")" "\"GEMINI_CONFIG_DIR=$GEMINI_CONFIG_DIR\""
+  "$(grep -oE '"(GEMINI|COPILOT|FLEET_COPILOT)_[^"]*"' "$inst/units/fleet-doctor.service" | paste -sd' ')" \
+  "\"GEMINI_CONFIG_DIR=$GEMINI_CONFIG_DIR\" \"FLEET_COPILOT_HOOKS=$FLEET_COPILOT_HOOKS\""
 check "#326: a retired script's link is removed (agora.py, digest.py)" "$(for r in agora.py digest.py; do [[ -L $inst/state/$r ]] && echo "kept $r"; done)" ""
 printf 'mine\n' >"$inst/state/agora.py"
 FLEET_STATE="$inst/state" FLEET_UNITS="$inst/units" FLEET_BIN="$inst/bin" FLEET_HOOK_DIR="$inst/claude" \

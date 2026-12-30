@@ -6,7 +6,8 @@
 - **Needs**: techne's branch `feat/guard-core-377` merged and phylax updated first. Before that, `fleet install --hooks` would make agy and Copilot refuse every guarded call.
 - **Verify**: `python3 -I fleet/test_engine_guards.py --mutate`; `make test-fleet FLEET_SHARD=recover`; `make test-engine`; `node --test src/guards.test.js`; `python3 -I fleet/tests/test_isolate.py`.
 - **Seen live**: agy 1.6.6 refused a phylax case and two fleet guard cases with Claude Code's words, and ran `echo one`. Copilot: tests only, until its quota is back (2026-12-31 19:00).
-- **Next**: review rounds, `make pre-push`, the PR.
+- **Reviewed**: five rounds, each by a fresh Opus reader. r1 to r3: 12 Should-fix, all in what the doctor says, fixed but two left by decision to a later change of the fleet guard. r4 (the whole): clean. r5 (its small fixes): clean; its Minor ones are fixed.
+- **Next**: green CI, then the orchestrator merges, after techne's. Then `claude plugin update phylax@techne`, `fleet install --hooks`, `fleet doctor`. Last: Copilot live, once its quota is back.
 
 ## Branch headless-rules (part of #1255, its first item): headless jobs on today's rules
 - **Slice**: `fleet accounts sync --headless` (`fleet/accounts-sync.sh`) links the headless folder's `CLAUDE.md` to the main one and adds the main `permissions.deny` rules it lacks. `fleet/install.sh` runs it, also with `--hooks`, and so does the `fleet-accounts-sync` service (a change of the main settings, and hourly); `fleet/doctor.sh` has a line `headless folder DIR` that names each difference and that command.
