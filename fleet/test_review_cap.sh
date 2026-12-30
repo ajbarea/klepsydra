@@ -282,7 +282,7 @@ while IFS= read -r line; do
   [[ $line == "!! "* ]] && held=yes line=${line#!! }
   c=$(printf '%b' "$line")
   : >"$work/diff.log"
-  (cd "$work/diffrun" && env -i PATH="$work/diffbin:/usr/bin:/bin" HOME="$work" GH_TOKEN=invalid GH_CONFIG_DIR="$work/ghcfg" \
+  (cd "$work/diffrun" && env -i PATH="$work/diffbin:/usr/bin:/bin" HOME="$work" TMPDIR="$work" GH_TOKEN=invalid GH_CONFIG_DIR="$work/ghcfg" \
     timeout 5 bash -c "$c" </dev/null >/dev/null 2>&1)
   ran=$([[ -s $work/diff.log ]] && echo yes || echo no)
   v=$(pr_classify agy "$c")

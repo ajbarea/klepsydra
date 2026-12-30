@@ -272,7 +272,7 @@ if [[ \$r == sent || \$r == queued ]]; then
     jq -c --arg m "\$msg" --argjson at "\${FLEET_NOW:-0}" '.prompt = {text: \$m, at: \$at}' "\$f" >"\$f.new" && mv "\$f.new" "\$f"
   done
 fi
-[[ -n \${SEND_LINGER:-} ]] && { sleep "\$SEND_LINGER" </dev/null >/dev/null 2>&1 & }
+[[ -n \${SEND_LINGER:-} ]] && { sleep "\$SEND_LINGER" </dev/null >/dev/null 2>&1 & echo "\$!" >>"$work/lingers"; }
 echo "\$r"
 EOF
   cat >"$work/bin/recover" <<EOF
@@ -1089,6 +1089,7 @@ none"
 echo "what a pass leaves behind"
 fresh; SEND_LINGER=20 ka $T0 >/dev/null; ka $((T0 + 1200)) >/dev/null
 check "a child the pass left running (a reader past its timeout) holds no lock: the next pass runs" "$(state last_run)" "$((T0 + 1200))"
+while read -r pid; do kill "$pid"; done <"$work/lingers"
 
 echo "one pass at a time"
 fresh; exec 7>"$FLEET_STATE/.keepalive.lock"; flock -n 7
