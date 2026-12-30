@@ -14,7 +14,8 @@
 - **Reviewed**: r1 (fresh Opus, 07245738): 1 Should-fix (`KLEPSYDRA_LAG` delayed clicks and keys alone), 3 Minor (the gate's cached pass outlived its script; a deleted file the Rust compiles in; a wait in `separate_notes` that waited for nothing); all fixed.
   r2 (fresh Opus, da767148): 2 Should-fix (the long limit no longer judged how soon the zoom hint goes; loops that swallow a timeout would outlast the part), 2 Minor (a second browser without the limit; the PR's text); all fixed.
   r3 (fresh Opus, 9179750c): 2 Should-fix (the double Copy no longer judged how long its label stays, so one helper now measures all three times; a page loaded again after a network change had the short limit), 1 Minor; all fixed.
-- **Next**: r4 on `9179750c..HEAD`; the whole wall suite with lag=100 in CI on the pushed head. Then `headless-rules` (#1255, first item).
+  r4 (fresh Opus, acd27f50): clean; 4 Minor: the PR's text, fixed, and three about slow steps and a message, in #1260.
+- **Next**: nothing on this branch but green CI; the orchestrator merges PR #1258. The whole suite with lag=100 passed at 9179750c (run 52666625014). Then `headless-rules` (#1255, first item), PR #1259.
 
 ## Branch fix/split-stays-1249 (#1249): Split stays on until the user turns it off
 - **Slice**: `src-tauri/fleet/src/splitkeep.rs` holds the rules, free of Tauri and Windows: `Keeper` (off, on, trying, waiting), `Act` (the only things that save `wall_split`), `Host` (the windows, prefs.json, the page). `split.rs` `Desktop` is the real host; its watchers tell `Event::Left { by_user }`, `Snapped` and `Back`. The page follows `split_subscribe` alone (`split.js`).
