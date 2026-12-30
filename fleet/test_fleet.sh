@@ -7311,11 +7311,10 @@ check "doctor: an engine whose hook lets the stand-in through is a FAIL with the
   $'ok   engine guards claude: fine\nFAIL engine guards agy: unguarded: its hook let it through: fleet install --hooks'
 check "it asks the installed engines alone, and names the file an all-clear is kept in" \
   "$(cut -d'|' -f1-2,4,6-8,10- "$EG_LOG")" "asked|--home|--managed|--keep|$FLEET_STATE/engine-guards.txt|--root-update|claude|agy"
-check "and it hands on the root update the doctor names in its own lines" "$(cut -d'|' -f9 "$EG_LOG")" \
-  "it needs AJ's root paste, printed by: bash fleet/root/paste.sh"
-mkdir -p "$work/eghelpers/usr/local/sbin"; touch "$work/eghelpers/usr/local/sbin/fleet-guard-update"; : >"$EG_LOG"
-FLEET_ROOT_PREFIX="$work/eghelpers" egdoc 'claude|ok|-|fine|' >/dev/null
-check "the one line AJ types, once root's helpers are there" "$(cut -d'|' -f9 "$EG_LOG")" "AJ runs, in PowerShell: $(<"$here/root/update-line.txt")"
+egupdate() { : >"$EG_LOG"; FLEET_ROOT_PREFIX="$work/egroot" egdoc 'claude|ok|-|fine|' >/dev/null; cut -d'|' -f9 "$EG_LOG"; } # the way it hands on
+check "and it hands on the root update the doctor names in its own lines" "$(egupdate)" "it needs AJ's root paste, printed by: bash fleet/root/paste.sh"
+mkdir -p "$work/egroot/usr/local/sbin"; touch "$work/egroot/usr/local/sbin/fleet-guard-update"
+check "the one line AJ types, once root's helpers are there" "$(egupdate)" "AJ runs, in PowerShell: $(<"$here/root/update-line.txt")"
 check "an engine with no answer is a warning, never an ok, and hides no other" "$(egdoc 'claude|ok|-|fine|')" \
   $'ok   engine guards claude: fine\nwarn engine guards agy: engine_guards.py gave no answer'
 check "and it says what went wrong" "$(egdoc $'claude|ok|-|fine|\nTraceback\nOSError: no room' | tail -1)" \
