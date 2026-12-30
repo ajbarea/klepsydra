@@ -107,7 +107,7 @@ echo reached-the-end
         for name in ("REGISTRY", "XDG_STATE_HOME", "GIT_DIR", "GH_TOKEN", "TMUX", "SSH_AUTH_SOCK"):
             self.assertNotIn(name, got)
         self.assertNotIn("inherited", out)
-        moved = "HOME TMUX_TMPDIR KLEPSYDRA_DIR KLEPSYDRA_STAGE_ROOT FLEET_BRIEFING FLEET_HEAVY_LOCK FLEET_WINDOWS_HOME"
+        moved = "HOME TMUX_TMPDIR KLEPSYDRA_DIR KLEPSYDRA_STAGE_ROOT FLEET_BRIEFING FLEET_HEAVY_LOCK FLEET_WINDOWS_HOME FLEET_ANT"
         for name in moved.split():
             self.assertRegex(got[name], rf"^{self.top}/suite\.")
 

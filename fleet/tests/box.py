@@ -54,8 +54,6 @@ SHARED = ("/tmp", "/var/tmp", "/dev/shm")
 LOST = re.compile(r"fleet-test-([1-9][0-9]*)")
 # uv's lock on a script's environment, which uv makes and never removes: no test's leftover.
 TOOLS = re.compile(r"uv-[0-9a-f]{16}\.lock")
-# Java's folder of counters, in /tmp whatever TMPDIR says. Nothing here starts Java; GitHub's runner does, at any time.
-RUNNER = re.compile(r"hsperfdata_\w+")
 PR_SET_PDEATHSIG, PR_SET_CHILD_SUBREAPER = 1, 36
 
 
@@ -385,7 +383,7 @@ class Box:
 def new_beside(before: dict[str, set[str]]) -> list[str]:
     out = []
     for folder, names in before.items():
-        for name in sorted(n for n in listed(folder) - names if not (TOOLS.fullmatch(n) or RUNNER.fullmatch(n))):
+        for name in sorted(n for n in listed(folder) - names if not TOOLS.fullmatch(n)):
             with contextlib.suppress(OSError):
                 if os.lstat(os.path.join(folder, name)).st_uid == os.getuid():
                     out.append(os.path.join(folder, name))

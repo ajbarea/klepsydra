@@ -439,13 +439,6 @@ class Check(Case):
         self.assertIn(f"left outside its temporary folder: {self.tmp}/beside", r.stderr)
         self.assertTrue((self.tmp / "beside").exists(), "it is named, never removed")
 
-    def test_javas_folder_beside_the_box_is_the_runners(self):
-        for name, want in (("hsperfdata_runner", 0), ("hsperfdata_runner.d", 1), ("my-hsperfdata_runner", 1)):
-            with self.subTest(name):
-                self.assertEqual(self.box(f'mkdir "$OUT/tmp/{name}"', "--alone").returncode, want)
-                (self.tmp / name).rmdir()
-        self.assertEqual(self.box('mkdir "$TMPDIR/hsperfdata_runner"', "--alone").returncode, 1, "in the box it is the run's")
-
     def test_a_failed_run_keeps_its_own_status(self):
         self.assertEqual(self.box('touch "$TMPDIR/x"; exit 5', "--check").returncode, 5)
 
@@ -752,7 +745,6 @@ MUTANTS = {
         ("a process left", "if check and (ran or files or beside or not clean):", "if check and (files or beside or not clean):"),
         ("a file beside", "if check and (ran or files or beside or not clean):", "if check and (ran or files or not clean):"),
         ("the status of a failed run", "    if status != 0:\n        return status", "    if False:\n        return status"),
-        ("any file beside taken for Java's", 'r"hsperfdata_\\w+"', '".*"'),
         ("any file taken for uv's lock", r'r"uv-[0-9a-f]{16}\.lock"', '".*"'),
     ],
 }

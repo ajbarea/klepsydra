@@ -122,6 +122,9 @@ def settings(top: Path) -> dict[str, str]:
         "FLEET_BRIEFING": str(top / "briefing"),
         "FLEET_WINDOWS_HOME": str(top / "windows"),  # for code that loses the two above
         "FLEET_HEAVY_LOCK": str(top / "heavy.lock"),
+        # None, unless the suite makes one: the machine's own ant would ask Anthropic, and on GitHub's
+        # runner that name is Apache Ant, which starts Java.
+        "FLEET_ANT": str(top / "no-ant"),
     }
 
 
