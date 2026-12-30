@@ -647,7 +647,7 @@ check "a rule that opens a path is left out and said; one about the main folder'
 before=$(tree "$h")
 check "and such a rule is no difference: --check is clean, and a second sync changes nothing" "$(hsync --check; echo $?) $(hsync >/dev/null 2>&1; echo $?) $([[ $(tree "$h") == "$before" ]] && echo same)" "0 0 same"
 # In one list a ! rule reaches only the rules before it, so a main rule counts as there only after the folder's last one.
-for v in '["Read(*.env)","Read(!prod.env)"]' '["Read(!prod.env)"]' '["Read(!prod.env)","Read(*.env)"]' '["Read(*.env)","Read(!prod.env)","Read(*.env)"]'; do
+for v in '["Read(*.env)","Read(!prod.env)"]' '["Read(!prod.env)"]' '["Read(!prod.env)","Read(*.env)"]' '["Read(*.env)","Read(!prod.env)","Read(*.env)"]' '["Read(!x)","Read(*.env)","Read(!prod.env)"]'; do
   folders; printf '{"permissions": {"deny": ["Read(*.env)", "B"]}}' >"$m/settings.json"; printf '{"permissions": {"deny": %s}}' "$v" >"$h/settings.json"
   hsync --check >/dev/null; rc=$?; hsync >/dev/null 2>&1; before=$(tree "$h"); hsync >/dev/null 2>&1
   check "what the main folder refuses, the folder's own ! rule does not open: $v" \

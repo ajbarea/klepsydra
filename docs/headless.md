@@ -83,7 +83,8 @@ goes in the same block.
    opens a path (`Read(!sample.env)`) is left out and said: put last, it would
    [open what the rules before it refuse](https://code.claude.com/docs/en/permissions).
    For the same reason a main rule is added again after a `!` rule of the folder's own.
-   One about the main folder's own files (`Read(/x)`) goes by its whole path. A
+   One about the main folder's own files (`Read(/x)`) goes by its whole path. (One
+   settings file that both folders link to cannot do that: write such a rule as `Read(~/.claude/x)`.) A
    `CLAUDE.md` that stood there is kept beside the link, under a name the
    command prints. Nothing else in the folder changes.
 4. `fleet doctor` then reports `auth mode: subscription + headless credit`.

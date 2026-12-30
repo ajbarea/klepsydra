@@ -12,7 +12,8 @@
 - **Reviewed**: `/code-review medium` on 430b2ec2: 2 important (the service that follows the main settings left the headless folder out; settings that link into `~/.claude` were written there), both fixed.
   r1 (fresh Opus, 81a8e754): 2 Should-fix (a copied `!` rule loosened the folder's own; the service and the timed doctor ignored `FLEET_HEADLESS_CONFIG`), 7 Minor, all fixed but one: two syncs at the same moment can make one of them fail and say so; the folder ends up right.
   r2 (fresh Opus, 06f8e615): 1 Should-fix (the folder's own `!` rule after a shared one opened it, unsaid), 5 Minor; all fixed.
-- **Next**: PR #1259's review rounds, then green CI.
+  r3 (fresh Opus, 74fb5ff6): clean; 4 Minor. Two fixed (a test for the folder's last `!` rule; the limit of one shared settings file, in the docs). Left: a path rule with a space inside (`Read( /x)`) is copied as it is, since the docs do not say that Claude Code reads it so; a main folder with `[` or `*` in its name would read as a pattern.
+- **Next**: green CI on PR #1259, then the orchestrator merges and installs.
 
 ## Branch fix/split-stays-1249 (#1249): Split stays on until the user turns it off
 - **Slice**: `src-tauri/fleet/src/splitkeep.rs` holds the rules, free of Tauri and Windows: `Keeper` (off, on, trying, waiting), `Act` (the only things that save `wall_split`), `Host` (the windows, prefs.json, the page). `split.rs` `Desktop` is the real host; its watchers tell `Event::Left { by_user }`, `Snapped` and `Back`. The page follows `split_subscribe` alone (`split.js`).
