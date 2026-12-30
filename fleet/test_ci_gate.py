@@ -620,10 +620,20 @@ class Gate(unittest.TestCase):
         p = self.push()
         self.assertEqual(p.returncode, 0, p.stderr)
 
+    def test_a_check_that_leaves_a_file_or_a_process_fails(self):
+        for body, left in (('touch "$TMPDIR/planted"\n', "planted"), ("(setsid sleep 303 &)\n", "sleep 303")):
+            with self.subTest(body):
+                self.commit("check.sh", body)
+                r = self.gate("run", check=False)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(left, r.stdout + r.stderr)
+
     def test_a_logger_that_cannot_start_holds_no_push(self):
         gate = self.tmp / "gate"  # the gate without the logger beside it
         gate.mkdir()
         shutil.copy(GATE, gate / "ci_gate.py")
+        (gate / "tests").mkdir()
+        shutil.copy(GATE.parent / "tests/box.py", gate / "tests")
         self.commit()
         r = sh(sys.executable, "-I", str(gate / "ci_gate.py"), "run", cwd=self.repo, env=self.env, check=False)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -1265,7 +1275,7 @@ class Gate(unittest.TestCase):
         self.gate("run")
         self.assertFalse((self.tmp / "home/fleet.out").exists())
         self.gate("run", "--full")
-        self.assertIn("heavy bash -c echo ci", (self.tmp / "home/fleet.out").read_text())
+        self.assertRegex((self.tmp / "home/fleet.out").read_text(), r"^heavy \S+ -I \S+/tests/box\.py --check bash -c echo ci\n$")
 
     def test_fast_checks_run_at_once_and_the_full_tier_one_at_a_time(self):
         """Each of two checks passes only once the other has started."""
@@ -2053,6 +2063,7 @@ MUTANTS = [
     ("setup exempt", "        if key in named or all_setup(key):", "        if key in named:"),
     ("bash drops via origin", '"$1/master" origin/main origin/master; do', '"$1/master"; do'),
     ("parity duplicates", "                    dups.append(key)", "                    pass"),
+    ("no box", '"--check", "bash", "-c", cmd]', '"bash", "-c", cmd]'),
     ("no-cache to checks", '        env["CI_GATE_NO_CACHE"] = "1"', "        pass"),
     ("bash drops manifest", 'git cat-file -e "$mb:{MANIFEST}" 2>/dev/null && {{', 'false && {{'),
 ]
@@ -2070,8 +2081,9 @@ def run_suite(text):
     d = Path(tempfile.mkdtemp(prefix="ci-gate-mut."))
     try:
         (d / "ci_gate.py").write_text(text, encoding="utf-8")
-        for beside in ("applog.py", "fleet_version.py"):
-            shutil.copy(HERE / beside, d)
+        (d / "tests").mkdir()
+        for beside in ("applog.py", "fleet_version.py", "tests/box.py"):
+            shutil.copy(HERE / beside, d / beside)
         return subprocess.run([sys.executable, "-I", __file__, "--failfast"], env={**os.environ, "CI_GATE_SRC": str(d / "ci_gate.py"),
                               "CI_GATE_MUTATING": "1"}, capture_output=True, text=True, timeout=900)
     finally:

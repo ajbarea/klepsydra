@@ -16273,4 +16273,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    browser_suite.boxed()
     sys.exit(main())

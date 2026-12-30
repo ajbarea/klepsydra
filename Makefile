@@ -26,7 +26,7 @@ install-fleet:
 # fleet/heavy.sh waits for a slot and its target's memory, says why it waits, logs
 # the run, and ends every process the run started at its limit or on Ctrl-C.
 HEAVY = $(if $(filter 1,$(FLEET_HEAVY_HELD)),,FLEET_HEAVY_HELD=1 bash fleet/heavy.sh)
-# One temporary folder for a run, removed however it ends, with the processes it left
+# One temporary folder for a run, removed at its end, with the processes it left
 # (fleet/tests/box.py). The suites that source isolate.sh start themselves in one.
 BOX = python3 -I fleet/tests/box.py
 # The files and flags CI's shell lint uses. The runner checks a file too big for

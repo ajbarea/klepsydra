@@ -29,6 +29,14 @@ import zlib
 os.environ.setdefault("PLAYWRIGHT_LEGACY_SCREENSHOT", "1")
 
 
+def boxed():
+    """Start this suite again in a box (fleet/tests/box.py), first thing: Chromium and Playwright each leave a
+    folder in TMPDIR when they are stopped, and pages leave Chromium's own. All of it goes with the box."""
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "fleet/tests"))
+    import box
+    box.enter()
+
+
 def times(suite):
     """The seconds each case of the wall or rooms suite took, by name."""
     return json.loads((pathlib.Path(__file__).resolve().parent / f"{suite}-case-seconds.json").read_text())

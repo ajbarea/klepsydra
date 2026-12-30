@@ -29,7 +29,7 @@ open across a new snapshot; at 700x1000 with touch, full cards with it at
 day in the server's day.json: its tab opens it, its rivers read by name,
 its ranges and a pinned river's Unpin show at 44 px, and no Answer.
 Saves a screenshot in each scheme, one of Today, and one at 700 px with
-Full text open.
+Full text open; name a path to keep them, since the run's own folder goes when it ends.
 
     uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py [shot.png]
 
@@ -1794,4 +1794,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    browser_suite.boxed()
     sys.exit(main())

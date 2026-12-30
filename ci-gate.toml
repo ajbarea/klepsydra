@@ -135,7 +135,7 @@ ci = ["ci.yml/test/Test box tests"]
 paths = ["**"]
 run = "python3 -I fleet/tests/test_box.py && python3 -I fleet/tests/test_box.py --mutate"
 fast = "python3 -I fleet/tests/test_box.py"
-requires = ["bwrap"] # it ends processes and tmux servers: here only in a sandbox of its own
+requires = ["bwrap", "tmux"] # it ends processes and tmux servers: here only in a sandbox of its own
 
 [[check]]
 id = "orchestrator-hooks"
@@ -534,6 +534,10 @@ why = "CI's shard selection; the fleet-shards check selects the same shards with
 [[skip]]
 ci = ["ci.yml/tools/Leave out the documents", "ci.yml/forks/Leave out the documents", "ci.yml/lint/Leave out the documents", "ci.yml/lanes/Leave out the documents", "ci.yml/pool/Leave out the documents"]
 why = "takes the documents out of CI's own checkout, so in a job that a docs-only pull request skips, a test that opens one fails"
+
+[[skip]]
+ci = ["ci.yml/test/Set up the test box's sandbox"]
+why = "installs bwrap and tmux on GitHub's runner; the test-box check asks for both on this PC"
 
 [[skip]]
 ci = ["ci.yml/test/CI gate parity"]

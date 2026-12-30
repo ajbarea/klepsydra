@@ -25,6 +25,7 @@ import time
 from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import browser_suite  # noqa: E402
 import test_accounts_browser as accounts_suite  # noqa: E402
 import test_phone_browser as phone_suite  # noqa: E402
 import test_wall_browser as wall_suite  # noqa: E402
@@ -668,4 +669,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    browser_suite.boxed()
     sys.exit(main())

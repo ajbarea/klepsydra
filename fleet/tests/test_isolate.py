@@ -292,6 +292,18 @@ class EverySuite(unittest.TestCase):
                 if used:  # before that line, nothing at the top level starts anything of the fleet's
                     before = text[: used.start()].splitlines()
                     self.assertEqual([w for w in before if re.match(r"(tmux|bash|t|fleet|cd) ", w)], [])
+                    # isolate starts the suite again in a box, so all that ran before it runs twice, and its traps never.
+                    made = [w for w in before if re.search(r"^\s*[^#]*(\bmktemp\b|\bcoproc\b|[^&>]&\s*$)", w)]
+                    self.assertLessEqual(len(made), 1, made)
+
+    def test_a_script_that_does_more_before_it_enters_the_box_first(self):
+        users = [p for p in (ROOT / "docs").rglob("*.sh") if "tests/isolate.sh" in p.read_text()]
+        self.assertTrue(users)
+        for p in users:
+            text = p.read_text()
+            box = re.search(r'^\[\[ -f \$\{TEST_BOX:-/nowhere\}/\.test-box \]\] \|\| exec python3 -I "\$repo/fleet/tests/box\.py" ', text, re.M)
+            self.assertTrue(box, p)
+            self.assertNotRegex(text[: box.start()], r"(?m)^[^#]*(\bmktemp\b|\bcoproc\b|powershell)", p)
 
 
 if __name__ == "__main__":

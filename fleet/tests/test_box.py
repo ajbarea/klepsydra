@@ -6,8 +6,10 @@ when that is set, so a mutant runs as a copy.
 
 These tests start real tmux servers and end processes, and a mutant's box ends the wrong ones. Once a
 case here ended the live fleet's server (#1182). So the file runs only where it can reach none: in a
-bwrap sandbox it starts itself, with its own /tmp and process numbers, or on GitHub's runner."""
+bwrap sandbox it starts itself, with its own /tmp and process numbers, on CI too. All that a mutant
+leaves running ends with its sandbox."""
 
+import contextlib
 import importlib.util
 import os
 import re
@@ -24,15 +26,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 SRC = Path(os.environ.get("BOX_SRC", HERE / "box.py"))
-# A machine thrown away after the run (ci-root.sh asks the same): GITHUB_ACTIONS alone may be set by hand.
-ON_CI = os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" and "microsoft" not in Path("/proc/version").read_text().lower()
 MUTATE = __name__ == "__main__" and "--mutate" in sys.argv  # starts this file once a mutant, and no test itself
 
 
 def contain():
     """Start this file again in a sandbox, where the live fleet's processes and sockets are not."""
     sockets = Path(f"/tmp/tmux-{os.getuid()}")
-    if MUTATE or ON_CI or (Path("/proc/1/comm").read_text() == "bwrap\n" and not sockets.exists()):
+    if MUTATE or (Path("/proc/1/comm").read_text() == "bwrap\n" and not sockets.exists()):
         return
     if __name__ != "__main__" or not shutil.which("bwrap"):
         sys.exit("test_box.py: run it as a program, with bwrap installed: outside a sandbox it could reach live processes")
@@ -83,8 +83,12 @@ class Case(unittest.TestCase):
         return [sys.executable, "-I", str(SRC), *args]
 
     def box(self, body, *options, **kw):
-        kw = {"env": self.env, "capture_output": True, "text": True, "timeout": 60} | kw
-        return subprocess.run(self.argv(*options, "bash", "-c", body), **kw)
+        """Its output goes to files: a process that a broken box leaves would hold a pipe open, and the test would wait for it."""
+        with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
+            r = subprocess.run(self.argv(*options, "bash", "-c", body), **{"env": self.env, "stdout": out, "stderr": err, "text": True, "timeout": 60} | kw)
+            for f in (out, err):
+                f.seek(0)
+            return subprocess.CompletedProcess(r.args, r.returncode, out.read(), err.read())
 
     def start(self, body, *options, **kw):
         p = subprocess.Popen(self.argv(*options, "bash", "-c", body), env=self.env, stderr=subprocess.PIPE, text=True, **kw)
@@ -200,6 +204,27 @@ class Ends(Case):
         lines = self.box(f'echo "$TEST_BOX $TMPDIR"; {inner}').stdout.splitlines()
         self.assertEqual((len(lines), lines[0]), (2, lines[1]))
 
+    def test_a_checked_run_in_a_run_is_checked(self):
+        inner = f'{sys.executable} -I "{SRC}" --check bash -c \'touch "$TMPDIR/planted"; setsid sleep 302 & echo $! >"$OUT/pid"\''
+        r = self.box(f'{inner}; rc=$?; [[ -d $TMPDIR && -z $(ls -A "$TMPDIR") ]] && exit "$rc"; exit 9')
+        self.assertEqual((r.returncode, "left in its temporary folder: planted" in r.stderr), (1, True), r.stderr)
+        self.assertFalse(alive(self.pid("pid")))
+        self.only_theirs()
+
+    def test_a_path_that_is_not_utf8(self):
+        odd = os.path.join(os.fsencode(self.tmp), b"od\xffd")
+        os.mkdir(odd)
+        r = self.box(self.LEAVES + "exit 5", env=self.env | {"TMPDIR": os.fsdecode(odd)})
+        self.assertEqual((r.returncode, os.listdir(odd)), (5, []), r.stderr)
+        self.assertFalse(alive(self.pid("pid")))
+
+    def test_a_closed_stderr_sends_no_word_of_the_box_to_stdout(self):
+        r = self.box(f'exec 2>&-; env -u TEST_BOX "{sys.executable}" -I "{SRC}" --check bash -c \'echo mine; touch "$TMPDIR/planted"\'')
+        self.assertEqual((r.returncode, r.stdout), (1, "mine\n"))
+
+    def test_npm_keeps_no_compile_cache(self):
+        self.assertEqual(self.box('echo "$NODE_DISABLE_COMPILE_CACHE"').stdout, "1\n")
+
     def test_a_name_left_from_a_box_that_is_gone_makes_a_new_one(self):
         for old in ("", "/", "x", str(self.tmp / "gone"), str(self.mine)):
             with self.subTest(old):
@@ -235,8 +260,17 @@ class Ends(Case):
         lock = self.top / "lock"
         with lock.open("w") as f:
             p = self.start('echo $PPID >"$OUT/inner"; touch "$OUT/up"; sleep 300', pass_fds=[f.fileno()])
-            held = [os.readlink(fd) for fd in Path(f"/proc/{self.pid('inner')}/fd").iterdir()]
-            self.assertNotIn(str(lock), held)
+            inode = os.fstat(f.fileno()).st_ino
+
+            def held():
+                out = []
+                for fd in Path(f"/proc/{self.pid('inner')}/fd").iterdir():
+                    with contextlib.suppress(FileNotFoundError):  # closed while we look
+                        out.append(fd.stat().st_ino)
+                return out
+
+            # The run can say it is up a moment before the cleaner has closed its own copy.
+            self.assertTrue(wait_for(lambda: inode not in held()), "the cleaner holds the lock")
             p.terminate()
 
 
@@ -371,6 +405,7 @@ class Check(Case):
             ('touch "$TMPDIR/planted"', "planted"),
             ('touch "$TMPDIR/.planted"', ".planted"),
             ("(setsid sleep 301 &)", "sleep 301"),
+            ('touch "$TMPDIR/planted"; chmod 000 "$TMPDIR"', "cannot be read"),
         ):
             with self.subTest(body):
                 self.assertEqual(self.box(body).returncode, 0, "without --check it is only cleaned up")
@@ -399,9 +434,10 @@ class Check(Case):
 
 
 REAL_TMUX = shutil.which("tmux", path="/usr/bin:/bin:/usr/local/bin")
+if not REAL_TMUX:  # never skipped: these are the cases that keep a live server safe
+    sys.exit("test_box.py: tmux is not installed")
 
 
-@unittest.skipUnless(REAL_TMUX, "no tmux")
 class Tmux(Case):
     """Real tmux servers, each proved to be this test's own before anything may end it."""
 
@@ -534,6 +570,26 @@ class LostServers(Tmux):
         self.box("exit 0")
         self.assertTrue(wait_for(lambda: not alive(pane)))
 
+    def test_a_server_that_ends_during_the_look_takes_no_other_with_it(self):
+        """Its number may be another's by then, and what is below that number is not its panes."""
+        pid, _ = self.server("-L", f"fleet-test-{self.gone}")
+        other = subprocess.Popen(["sleep", "300"])
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+
+        def reused(_find):
+            server = box.Handle(pid)
+            server.send(signal.SIGKILL)
+            wait_for(lambda: not box.running(server))
+            server.close()
+            return box.handles([other.pid])
+
+        self.addCleanup(setattr, box, "pinned", box.pinned)
+        box.pinned = reused
+        box.end_lost_servers()
+        time.sleep(0.2)
+        self.assertIsNone(other.poll())
+
     def test_every_other_server_stays(self):
         n = self.gone
         kept = {
@@ -625,11 +681,16 @@ MUTANTS = {
         ("a process that is no server", '.strip() != "tmux: server"', '.strip() == ""'),
         ("a socket by its path", '            if flag == "S":\n                return None', '            if flag == "S":\n                continue'),
         ("panes of a lost server", "panes = pinned(lambda: below(pid))", "panes = []"),
+        ("a server that ended meanwhile", "if not running(server):", "if False:"),
     ],
     "Ends": [
         ("a number used again between two looks", "return [h for h in held if h.pid in still]", "return held"),
         ("the caller's tmux server", 'if k not in ("TMUX", "TMUX_PANE")}', "}"),
         ("the caller's tmux folder", '"TMUX_TMPDIR": box.sockets, ', ""),
+        ("npm's cache", '"NODE_DISABLE_COMPILE_CACHE": "1", ', ""),
+        ("a check in a box", "if current() is not None and not (check or alone):", "if current() is not None:"),
+        ("a path that is not UTF-8", 'os.fsencode(f"{VAR}={self.path}")', 'f"{VAR}={self.path}".encode()'),
+        ("a closed stderr", "    if sys.stderr is None:", "    if False:"),
         ("orphans", "    prctl(PR_SET_CHILD_SUBREAPER, 1)\n    prctl(PR_SET_PDEATHSIG", "    prctl(PR_SET_PDEATHSIG"),
         ("a killed box", "prctl(PR_SET_PDEATHSIG, signal.SIGTERM)", "pass"),
         ("a killed cleaner", "    if os.path.lexists(box.path) and box.why_not() is None:", "    if False:"),
@@ -657,6 +718,7 @@ MUTANTS = {
     ],
     "Check": [
         ("a file left", "if check and (ran or files or beside or not clean):", "if check and (ran or beside or not clean):"),
+        ("a folder that cannot be read", 'files = [f"what it holds', 'files = [] and [f"what it holds'),
         ("a process left", "if check and (ran or files or beside or not clean):", "if check and (files or beside or not clean):"),
         ("a file beside", "if check and (ran or files or beside or not clean):", "if check and (ran or files or not clean):"),
         ("the status of a failed run", "    if status != 0:\n        return status", "    if False:\n        return status"),
@@ -690,8 +752,7 @@ def mutate():
             print(f"  {'ok  ' if caught else 'FAIL'} {what}", flush=True)
             return None if caught else f"{what}: no test fails"
 
-        # With no sandbox around each, one mutant's box would end another's servers.
-        with ThreadPoolExecutor(1 if ON_CI else 3) as pool:
+        with ThreadPoolExecutor(3) as pool:  # each in a sandbox of its own
             survived = [s for s in pool.map(one, enumerate(mutants)) if s]
     print(f"{len(mutants)} mutants, {len(survived)} survived")
     for s in survived:

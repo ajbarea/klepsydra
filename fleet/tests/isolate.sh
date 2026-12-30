@@ -4,7 +4,7 @@ isolate() { # WORK [NAME...]: a variable of the caller's this suite needs
   local lines box=${BASH_SOURCE[0]%/*}/box.py name='' value='' ignored=0
   local -a argv=()
   [[ -d ${1:-} ]] || { echo "isolate: no test folder (${1:-})" >&2; exit 2; }
-  # The suite starts again in a box (box.py), which ends and removes all it leaves, however it ends.
+  # The suite starts again in a box (box.py), which ends and removes all it leaves.
   if [[ ${TEST_BOX:-} != /* || ! -f ${TEST_BOX:-}/.test-box ]]; then
     [[ $(python3 -I "$box" --ready) == box ]] || { echo "isolate: the suite's box could not be made" >&2; exit 2; }
     rmdir -- "$1" || { echo "isolate: call it before anything is written in $1" >&2; exit 2; }

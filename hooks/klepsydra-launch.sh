@@ -366,7 +366,7 @@ agy_models_json() {
   local quota
   need "$AGY" "agy (Antigravity CLI) was not found on PATH."
   need jq "jq is not installed in this distro."
-  exec {quota}< <(agy_quota; printf '%s' "$QUOTA") # no temporary file: agy_list may end the script
+  exec {quota}< <(agy_quota </dev/null; printf '%s' "$QUOTA") # no temporary file: agy_list may end the script
   agy_list
   QUOTA=$(cat <&"$quota"); exec {quota}<&-
   jq -Rnc --arg q "$QUOTA" "$GROUP_JQ" <<<"$LIST"

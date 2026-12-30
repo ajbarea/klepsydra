@@ -172,7 +172,7 @@ def prepare(top: Path, pid: int, env: Mapping[str, str]) -> dict[str, str]:
 
 def here(*extra: str) -> Path:
     """Isolate this Python process and what it starts; its folder, removed at exit.
-    First the program starts again in a box (box.py), which removes the rest however it ends."""
+    First the program starts again in a box (box.py), which removes the rest."""
     import box  # beside this file, so on the path of a suite that imports it
 
     box.enter()

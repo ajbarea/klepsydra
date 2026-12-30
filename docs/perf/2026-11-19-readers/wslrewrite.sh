@@ -10,6 +10,8 @@ name=${1:?stage name}
 [[ $name =~ ^klepsydra-build-[A-Za-z0-9._]+$ ]] || { echo "bad stage: $name" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../.." && pwd)
+# In a box from the start: isolate would start the script again in one, after the build and the reader.
+[[ -f ${TEST_BOX:-/nowhere}/.test-box ]] || exec python3 -I "$repo/fleet/tests/box.py" --sigpipe=default bash "$here/${0##*/}" "$@"
 # The Windows side first: isolate gives the rest another user and its own PATH.
 # shellcheck disable=SC2016  # PowerShell source: $env: must reach pwsh unexpanded.
 tools='$env:Path = "$env:USERPROFILE\.cargo\bin;" + $env:Path'

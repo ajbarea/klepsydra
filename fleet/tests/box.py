@@ -3,9 +3,11 @@
   python3 -I fleet/tests/box.py [--check | --alone] [--sigpipe=default] COMMAND [ARGS...]
 
 COMMAND gets TMPDIR, a new empty folder, and no way to the tmux server of the caller: TMUX and
-TMUX_PANE are gone, and TMUX_TMPDIR is in the box. However the run ends (passed, failed, TERM, Ctrl-C, or this
-program killed), the processes COMMAND left are ended, then the folder is removed. The exit status is
-COMMAND's own. Inside a box COMMAND just runs: the outer box cleans up.
+TMUX_PANE are gone, and TMUX_TMPDIR is in the box. However the run ends (passed, failed, TERM, Ctrl-C, or one of
+this program's two processes killed), the processes COMMAND left are ended, then the folder is removed.
+Only KILL of both at once leaves them, and no later run looks for them: a box removes no folder but its
+own. The exit status is COMMAND's own. Inside a box COMMAND just runs, and the outer box cleans up; with
+--check or --alone it gets a box of its own there too, so that no check is skipped in silence.
 
   --check  a passed run that left a file or a process is a failure (exit 1), and each is named
   --alone  the same, and also for what is new beside the box in /tmp, /var/tmp and /dev/shm. Only
@@ -56,6 +58,8 @@ PR_SET_PDEATHSIG, PR_SET_CHILD_SUBREAPER = 1, 36
 
 
 def say(text: str) -> None:
+    if sys.stderr is None:  # closed by the caller: print would then write to stdout
+        return
     with contextlib.suppress(OSError, ValueError):  # a reader that is gone does not stop the cleaning
         print(f"box: {text}", file=sys.stderr, flush=True)
 
@@ -219,6 +223,10 @@ def end_lost_servers() -> None:
                 if not lost_server(pid):  # asked again now that the handle holds this very process
                     continue
                 panes = pinned(lambda: below(pid))
+                if not running(server):  # it ended by itself, so its number may be another's, and these that one's
+                    for h in panes:
+                        h.close()
+                    continue
                 say(f"ended a tmux server whose suite is gone: {shown(pid)}")
                 end([server, *panes])
             finally:
@@ -301,7 +309,7 @@ class Box:
         except OSError:
             return "its marker is gone"
         try:
-            mounts = Path("/proc/self/mountinfo").read_text(errors="replace").splitlines()
+            mounts = Path("/proc/self/mountinfo").read_text(errors="surrogateescape").splitlines()
         except OSError:
             return "the mounts cannot be read"
         inside = path.replace("\\", "\\134").replace(" ", "\\040").replace("\t", "\\011").replace("\n", "\\012")
@@ -327,7 +335,7 @@ class Box:
 
     def members(self) -> set[int]:
         """The live processes of this run, this one and its parent aside."""
-        named = f"{VAR}={self.path}".encode()
+        named = os.fsencode(f"{VAR}={self.path}")  # a path need not be UTF-8
         found = below(os.getpid())
         for pid in pids():
             if pid not in found and named in raw(pid, "environ") and (fields := stat_of(pid)) and fields[0] not in "ZX":
@@ -356,8 +364,10 @@ class Box:
         ran = self.end_members(settle)
         try:
             files = sorted(name for name in os.listdir(self.tmp) if not TOOLS.fullmatch(name))
-        except OSError:
+        except FileNotFoundError:
             files = []
+        except OSError as e:
+            files = [f"what it holds cannot be read ({e.strerror})"]
         # The folder holds the tmux that keeps a stray process off the live server: it goes last,
         # and not at all under a process that would not end.
         if still := self.members():
@@ -401,7 +411,9 @@ def begin(command: list[str], box: Box, mask, sigpipe: int, ignored: set[int]) -
         signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
         signal.pthread_sigmask(signal.SIG_SETMASK, mask)
         env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}  # tmux takes TMUX before TMUX_TMPDIR
-        os.execvpe(command[0], command, env | {"TMPDIR": box.tmp, "TMUX_TMPDIR": box.sockets, VAR: box.path})
+        # npm turns on Node's compile cache, a folder in TMPDIR that nothing removes (nodejs.org/api/module.html).
+        env |= {"TMPDIR": box.tmp, "TMUX_TMPDIR": box.sockets, "NODE_DISABLE_COMPILE_CACHE": "1", VAR: box.path}
+        os.execvpe(command[0], command, env)
     except OSError as e:
         say(f"cannot run {command[0]}: {e.strerror}")
         os._exit(126 if isinstance(e, PermissionError) else 127)
@@ -521,7 +533,7 @@ def main(argv: list[str]) -> int:
     if not argv:
         say("usage: box.py [--check | --alone] [--sigpipe=default] COMMAND [ARGS...]")
         return 2
-    if current() is not None:
+    if current() is not None and not (check or alone):
         signal.signal(signal.SIGPIPE, sigpipe)
         signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
         try:
