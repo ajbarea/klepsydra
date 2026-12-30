@@ -3253,6 +3253,7 @@ check "#988: what an organization sends a second folder is watched, beside the f
 sync_runs() { # ACCOUNTS-RC HEADLESS-RC
   local cmd rc ran=$work/sync-ran  # not in $inst: the dry-run case lists what that holds
   mkdir -p "$ran"; rm -f -- "${ran:?}/log"
+  # shellcheck disable=SC2016  # the stand-in expands them
   printf 'echo "sync $*" >>"%s"\n[[ ${1-} == --headless ]] && exit %s\nexit %s\n' "$ran/log" "$2" "$1" >"$ran/accounts-sync.sh"
   cmd=$(sed -n 's/^ExecStart=//p' "$inst/units/fleet-accounts-sync.service")
   bash -c "${cmd//"$inst/state"/"$ran"}"; rc=$?
