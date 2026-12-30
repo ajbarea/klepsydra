@@ -3,4 +3,4 @@
 import sys
 
 for engine in sys.argv[7:]:  # after --home DIR --managed DIR --keep FILE
-    print(f"{engine}\tok\tguarded, says the test\t")
+    print(f"{engine}\tok\t-\tguarded, says the test\t")

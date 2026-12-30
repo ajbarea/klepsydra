@@ -91,7 +91,7 @@ class Hook(Machine):
 
     def ask(self, engine: str = "agy", command: str = "ls", **env: str) -> dict:
         argv = [shutil.which("bash") or "bash", str(self.home / ".claude/klepsydra-guards.sh"), engine, "--managed", str(self.managed)]
-        run = subprocess.run(argv, input=eg.payload(engine, command), env=self.env(**env), capture_output=True, text=True, timeout=20)
+        run = subprocess.run(argv, input=eg.payload(engine, command), cwd=self.home, env=self.env(**env), capture_output=True, text=True, timeout=20)
         self.assertEqual((run.returncode, run.stderr), (0, ""))
         return json.loads(run.stdout)
 
@@ -147,6 +147,14 @@ class Hook(Machine):
         shutil.move(self.home / ".claude/plugins", self.home / "other/plugins")
         self.assertEqual(self.ask("agy", "pkill -f x"), {})
         self.assertEqual(self.ask("agy", "pkill -f x", CLAUDE_CONFIG_DIR=str(self.home / "other"))["decision"], "deny")
+        # A home list without phylax does not hide it; one that names it comes first.
+        (self.home / ".claude/plugins").mkdir()
+        self.phylax()
+        self.assertEqual(self.ask("agy", "pkill -f x", CLAUDE_CONFIG_DIR=str(self.home / "other"))["decision"], "deny")
+        self.phylax(("user", self.home / "nowhere"))
+        self.refused("claude plugin update", CLAUDE_CONFIG_DIR=str(self.home / "other"))
+        self.phylax()
+        self.assertEqual(self.ask("agy", "pkill -f x", CLAUDE_CONFIG_DIR="other"), {})
 
     def test_no_jq_refuses(self) -> None:
         self.refused("jq is not installed", PATH="/nonexistent")
@@ -169,13 +177,27 @@ class Check(Machine):
 
     def rows(self, *engines: str, **env: str) -> dict[str, list[str]]:
         argv = [sys.executable, "-I", str(ROOT / "fleet/engine_guards.py"), "--home", str(self.home), "--managed", str(self.managed), *engines]
-        run = subprocess.run(argv, env=self.env(**env), capture_output=True, text=True, timeout=60)
+        run = subprocess.run(argv, cwd=self.home, env=self.env(**env), capture_output=True, text=True, timeout=60)
         self.assertEqual((run.returncode, run.stderr), (0, ""))
-        return {row.split("\t")[0]: row.split("\t")[1:] for row in run.stdout.splitlines()}
+        rows = [row.split("\t") for row in run.stdout.splitlines()]
+        self.kinds = {engine: kind for engine, _, kind, *_ in rows}
+        return {engine: [status, *rest] for engine, status, _, *rest in rows}
 
     def told(self, engine: str, status: str, says: str, do: str = "") -> None:
         row = self.rows(engine)[engine]
         self.assertEqual((row[0], says in row[1], do in row[2]), (status, True, True), row)
+
+    def test_each_trouble_has_its_word(self) -> None:
+        self.adapter.write_text("cat >/dev/null; echo '{}'\n")
+        self.rows("agy")
+        self.assertEqual(self.kinds, {"agy": "unguarded"})
+        (self.home / "refuse-all").touch()
+        self.adapter.write_text(ADAPTER)
+        self.rows("agy")
+        self.assertEqual(self.kinds, {"agy": "refuses"})
+        (self.home / ".gemini/config/hooks.json").write_text("{")
+        self.rows("agy")
+        self.assertEqual(self.kinds, {"agy": "unreadable"})
 
     def test_every_engine_is_guarded(self) -> None:
         rows = self.rows()
@@ -188,7 +210,8 @@ class Check(Machine):
         (self.home / ".gemini/config/hooks.json").unlink()
         self.told("agy", "FAIL", "unguarded: its settings start no guard")
         self.phylax()
-        self.told("agy", "ok", "nothing asked")
+        self.told("agy", "ok", "nor phylax")
+        self.assertNotIn("phylax", self.rows("claude")["claude"][1])
         self.phylax(("user", self.home / "phylax"))
         self.options(block_pkill_full=False)
         self.told("agy", "ok", "nothing asked")
@@ -200,6 +223,61 @@ class Check(Machine):
         at.write_text('{"disableAllHooks": true}')
         self.told("copilot", "FAIL", "unguarded: disableAllHooks", f"take disableAllHooks out of {at}")
         self.told("agy", "ok", "")
+
+    def test_copilots_settings_may_hold_comments(self) -> None:
+        at = self.home / ".copilot/settings.json"
+        for text in ('// mine\n{"a": 1}', '{"a": "http://x/*y", /* mine */ "b": [1, 2,],\n}', '{"a": "x\\", // y ,}"}'):
+            at.write_text(text)
+            self.told("copilot", "ok", "")
+        at.write_text('{\n  // quiet\n  "url": "https://x", "disableAllHooks": true,\n}')
+        self.told("copilot", "FAIL", "unguarded: disableAllHooks")
+
+    def test_copilots_settings_that_do_not_parse(self) -> None:
+        at = self.home / ".copilot/settings.json"
+        for text in ("{", "", "[]", '{"disableAllHooks": true'):
+            at.write_text(text)
+            self.told("copilot", "warn", f"{at} cannot be read", f"mend {at}")
+            self.assertEqual(self.kinds, {"copilot": "unread"})
+        self.adapter.write_text("cat >/dev/null; echo '{}'\n")
+        self.told("copilot", "FAIL", "let a stand-in through")
+
+    def test_copilots_settings_follow_its_folder(self) -> None:
+        shutil.move(self.home / ".copilot", self.home / "c")
+        (self.home / "c/settings.json").write_text('{"disableAllHooks": true}')
+        self.assertEqual(self.rows("copilot", COPILOT_HOME=str(self.home / "c"))["copilot"][0], "FAIL")
+
+    def test_another_tools_hooks_do_not_stop_the_check(self) -> None:
+        (self.home / ".copilot/hooks/other.json").write_text("{")
+        (self.home / ".copilot/hooks/shape.json").write_text('{"hooks": {"preToolUse": [3, {"bash": 3}, {"matcher": "("}]}}')
+        self.told("copilot", "ok", "")
+        at = self.home / ".gemini/config/hooks.json"
+        more = {"a": {"PreToolUse": 3}, "b": {"PreToolUse": [3, {"hooks": 3}, {"matcher": "(", "hooks": [3, {}, {"command": "x"}]}]}}
+        at.write_text(json.dumps(more | json.loads(at.read_text())))
+        self.told("agy", "ok", "")
+        (self.home / ".copilot/hooks/other.json").write_text('{"bash": "~/.claude/klepsydra-guards.sh"')
+        self.told("copilot", "FAIL", "other.json cannot be read")
+
+    def test_an_engine_that_never_started(self) -> None:
+        shutil.rmtree(self.home / ".gemini")
+        shutil.rmtree(self.home / ".copilot")
+        for engine in ("agy", "copilot"):
+            self.told(engine, "FAIL", "unguarded", f"start {engine} once, then fleet install --hooks")
+        (self.home / ".gemini").mkdir()
+        self.assertEqual(self.rows("agy")["agy"][2], "fleet install --hooks")
+
+    def test_the_first_list_that_names_phylax(self) -> None:
+        self.fleet.unlink()
+        other = self.home / "other"
+        shutil.copytree(self.home / ".claude/plugins", other / "plugins")
+        (other / "settings.json").write_text((self.home / ".claude/settings.json").read_text())
+        self.phylax()
+        self.assertEqual(self.rows("agy", CLAUDE_CONFIG_DIR=str(other))["agy"][:2], ["ok", "its installed hook refused a stand-in, and let a harmless call through"])
+        self.assertIn("nothing asked", self.rows("agy", CLAUDE_CONFIG_DIR="other")["agy"][1])
+        # Both name it, and one is gone: the home folder's counts.
+        self.phylax(("user", self.home / "nowhere"))
+        self.assertEqual(self.rows("agy", CLAUDE_CONFIG_DIR=str(other))["agy"][0], "FAIL")
+        with mock.patch.dict(os.environ, self.env(CLAUDE_CONFIG_DIR=str(other)), clear=True):
+            self.assertIn("nowhere", str(eg.Machine(self.home, self.managed).copies()))
 
     def test_a_copilot_hook_in_its_settings(self) -> None:
         hooks = self.home / ".copilot/hooks/klepsydra-review-cap.json"
@@ -331,7 +409,6 @@ class Check(Machine):
         for engine, path, then in (
             ("agy", self.home / ".gemini/config/hooks.json", again),
             ("copilot", self.home / ".copilot/hooks/klepsydra-review-cap.json", again),
-            ("copilot", self.home / ".copilot/settings.json", ""),
             ("agy", self.home / ".claude/settings.json", ""),
             ("agy", self.plugins, ""),
             ("claude", self.fleet, ""),
@@ -349,9 +426,18 @@ class Check(Machine):
         self.plugins.write_text('{"plugins": {"phylax@techne": {"scope": "user"}}}')
         self.told("agy", "FAIL", "refuses every call", "mend its installed_plugins.json")
 
-    def test_a_hook_file_of_another_shape_is_a_warning(self) -> None:
-        (self.home / ".gemini/config/hooks.json").write_text('{"klepsydra": {"PreToolUse": 3}}')
+    def test_a_missing_program_is_the_way_out(self) -> None:
+        self.adapter.write_text("""cat >/dev/null; echo '{"decision": "deny", "reason": "no jq (install jq), so"}'\n""")
+        self.assertEqual(self.rows("agy")["agy"][2], "install jq")
+
+    def test_a_hook_file_of_another_shape(self) -> None:
+        at = self.home / ".gemini/config/hooks.json"
+        text = at.read_text()
+        at.write_text(text.replace('"run_command|', '"(run_command|'))
         self.told("agy", "warn", "could not be asked", "fleet install --hooks")
+        self.assertEqual(self.kinds, {"agy": "unread"})
+        at.write_text('{"klepsydra": {"PreToolUse": 3}}')
+        self.told("agy", "FAIL", "unguarded", "fleet install --hooks")
 
     def test_the_folders_an_engine_was_told_to_use(self) -> None:
         shutil.move(self.home / ".gemini/config", self.home / "g")
@@ -368,7 +454,7 @@ class Check(Machine):
         self.adapter.write_text("sleep 30\n")
         with mock.patch.dict(os.environ, self.env()):
             found = eg.check("agy", eg.Machine(self.home, self.managed))
-        self.assertEqual((found[0], "no answer in 0.2 s" in found[1]), ("FAIL", True), found)
+        self.assertEqual((found[:2], "no answer in 0.2 s" in found[2]), (("FAIL", "late"), True), found)
 
     def test_a_late_hook_leaves_nothing_running(self) -> None:
         note = self.home / "pid"
@@ -393,9 +479,9 @@ BROKEN = [
     ("no guard, no phylax", "if (( !found )); then", "if false; then", H),
     ("an unknown engine", "[[ $engine == agy || $engine == copilot ]] ||", "true ||", H),
     ("one shape for both", "if [[ $engine == copilot ]]; then", "if false; then", H),
-    ("every hook is started", 'if WIRED.search(" ".join(argv))', "", P),
+    ("every hook is started", 'and WIRED.search(" ".join(map(str, words)))', "", P),
     ("any matcher", 'return isinstance(matcher, str) and re.fullmatch(f"(?:{matcher})", tool) is not None', "return True", P),
-    ("no hook is fine", "    if not guards:", "    if False:", P),
+    ("no hook is fine", "    if not hooks:", "    if False:", P),
     ("a pass is fine", "    if fleet and FLEET not in said:", "    if False:", P),
     ("refusing all is fine", "    if harmless:", "    if False:", P),
     ("phylax does not count", "if phylax and PHYLAX not in said:", "if False:", P),
@@ -413,9 +499,27 @@ BROKEN = [
     ("phylax's files do not count", 'yield from sorted(p for p in (root / "hooks").glob("*") if p.is_file())', "pass", P),
     ("the engines do not count", "str(datetime.date.today()), engines", "str(datetime.date.today()), 0", P),
     ("no folder named", 'if . == "" then "nowhere" else . end', ".", H),
-    ("only the home folder's list", "|| plugins=$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json", "|| true", H),
-    ("Copilot's own switch", "    if machine.off(engine):", "    if False:", P),
-    ("hooks in Copilot's settings", "[load(self.copilot_settings), *(", "[*(", P),
+    ("only the home folder's list", '|| folders+=("$CLAUDE_CONFIG_DIR")', "|| true", H),
+    ("the other folder's list first", '|| folders+=("$CLAUDE_CONFIG_DIR")', '|| folders=("$CLAUDE_CONFIG_DIR" "${folders[@]}")', H),
+    ("a folder with no root", '[[ ${CLAUDE_CONFIG_DIR:-} != /* ]] ||', '[[ -z ${CLAUDE_CONFIG_DIR:-} ]] ||', H),
+    ("the last list wins", "[[ -z $phylax && -e $plugins ]]", "[[ -e $plugins ]]", H),
+    ("the check's other list first", "for f in reversed(folders)]", "for f in folders]", P),
+    ("the check's home list alone", "for f in reversed(folders)]", "for f in folders[-1:]]", P),
+    ("the check's folder with no root", "if f.is_absolute()]", "if True]", P),
+    ("the check stops at an empty list", "        return []\n", "        return [{}]\n", P),
+    ("Copilot's own switch", 'machine.copilot_own().get("disableAllHooks") is True', "False", P),
+    ("hooks in Copilot's settings", "files = [self.copilot_own()]", "files = [{}]", P),
+    ("comments in Copilot's settings", "comments=True)", "comments=False)", P),
+    ("a comment in a string", "lambda m: m[1] or \" \"", 'lambda m: " "', P),
+    ("a comma in a string", 'lambda m: m[1] or "", text)', 'lambda m: "", text)', P),
+    ("unread settings pass", '    if engine == "copilot" and machine.unread:', "    if False:", P),
+    ("another tool's broken file", '                if path.name.startswith("klepsydra") or WIRED', "                if True or WIRED", P),
+    ("a broken file of ours", '                if path.name.startswith("klepsydra") or WIRED.search(path.read_text(errors="replace")):', "                if False:", P),
+    ("an engine that never started", 'f"start {engine} once, then "', '""', P),
+    ("a program to install", "(?:claude plugin|mend|install)", "(?:claude plugin|mend)", P),
+    ("Claude's row names phylax", '("" if engine == "claude" else ", nor phylax with its option on")', '", nor phylax with its option on"', P),
+    ("one word for every trouble", '"FAIL", "refuses", f"', '"FAIL", "unguarded", f"', P),
+    ("could not look is a trouble", '"warn", "unread", f"its hooks', '"warn", "warn", f"its hooks', P),
     ("a removed phylax counts", "        if not self.copies():", "        if False:", P),
     ("no way out for a hook file", "load(self.agy, AGAIN)", "load(self.agy)", P),
     ("a list passes for settings", "if not isinstance(data, dict):", "if False:", P),

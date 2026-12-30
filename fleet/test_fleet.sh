@@ -7304,15 +7304,24 @@ egdoc() { # SAYS: doctor's rows on the engines' guards
   HOME="$work/enghome" FLEET_AGY=/bin/true FLEET_COPILOT=/nonexistent FLEET_ENGINE_GUARDS="$work/eguards.py" EG_SAYS="$1" bash "$here/doctor.sh" 2>/dev/null | grep 'engine guards'
 }
 check "doctor: an engine whose hook lets the stand-in through is a FAIL with the way to fix it" \
-  "$(egdoc $'claude|ok|fine|\nagy|FAIL|unguarded: its hook let it through|fleet install --hooks')" \
+  "$(egdoc $'claude|ok|-|fine|\nagy|FAIL|unguarded|unguarded: its hook let it through|fleet install --hooks')" \
   $'ok   engine guards claude: fine\nFAIL engine guards agy: unguarded: its hook let it through: fleet install --hooks'
 check "it asks the installed engines alone, and names the file an all-clear is kept in" \
   "$(cut -d' ' -f1-2,4,6- "$EG_LOG")" "asked --home --managed --keep $FLEET_STATE/engine-guards.txt claude agy"
-check "an engine with no answer is a warning, never an ok, and hides no other" "$(egdoc 'claude|ok|fine|')" \
+check "an engine with no answer is a warning, never an ok, and hides no other" "$(egdoc 'claude|ok|-|fine|')" \
   $'ok   engine guards claude: fine\nwarn engine guards agy: engine_guards.py gave no answer'
-check "and it says what went wrong" "$(egdoc $'claude|ok|fine|\nTraceback\nOSError: no room' | tail -1)" \
+check "and it says what went wrong" "$(egdoc $'claude|ok|-|fine|\nTraceback\nOSError: no room' | tail -1)" \
   "warn engine guards agy: engine_guards.py gave no answer: OSError: no room"
 check "no answer at all warns for each" "$(egdoc '' | cut -d: -f1)" $'warn engine guards claude\nwarn engine guards agy'
+egtold() { # SAYS: the timer's run, then each subject kept for agy, with the runs since it was last seen
+  HOME="$work/enghome" FLEET_STATE="$work/egstate" KLEPSYDRA_DIR="$work/egk" FLEET_AGY=/bin/true FLEET_COPILOT=/nonexistent FLEET_ENGINE_GUARDS="$work/eguards.py" EG_SAYS="$1" \
+    bash "$here/doctor.sh" --json "$work/egk/fleet-health.json" >/dev/null 2>&1
+  jq -r '[.[] | select(.check == "engine guards agy") | "\(.about) \(.gone)"] | sort | join("|")' "$work/egstate/doctor-told.json"
+}
+mkdir -p "$work/egstate" "$work/egk"
+egtold 'agy|FAIL|unguarded|it let it through|' >/dev/null; egtold '' >/dev/null
+check "a run that got no answer ends no failure" "$(egtold 'agy|warn|unread|could not be asked|')" "unguarded 0|unread 0"
+check "another kind of failure is another subject" "$(egtold 'agy|FAIL|refuses|it refuses every call|')" "refuses 0"
 models_dir="$work/models_test"
 mkdir -p "$models_dir"
 mdoc() { # AGY_MODEL_LIST [VAR=VALUE...]: doctor's "models agy" line
