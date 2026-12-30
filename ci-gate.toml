@@ -465,7 +465,7 @@ class = "lint"
 ci = ["ci.yml/rust/cargo clippy"]
 paths = ["src-tauri/**", "src/**", "fleet/voices.sh", "hooks/klepsydra-launch.sh"]
 run = "cd src-tauri && cargo clippy --workspace --all-targets -- -D warnings"
-fast = false  # heavy slot
+fast = "bash scripts/ci-gate-clippy.sh"  # the same command, only when a file under src-tauri changed
 heavy = true
 requires = ["cargo"]
 

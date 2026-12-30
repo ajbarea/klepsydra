@@ -17,7 +17,7 @@ klepsydra is an always-on-top desktop gauge (Tauri 2 shell, plain JavaScript fro
 - `(cd src-tauri && cargo test -p klepsydra-fleet)`
 - the pages in a real browser: `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py CASE...`, only the cases your change touches (an unknown name fails). CI runs the whole wall, phone (`scripts/test_phone_browser.py`) and rooms (`scripts/test_rooms_browser.py`) suites on every pull request that reaches them (`.github/workflows/browser.yml`), so never run a whole one here; a red job keeps its log, and pictures of the pages at its first failed checks, for 14 days. On any branch, without a pull request: `gh workflow run browser.yml --ref BRANCH`
 
-Under WSL the app crate cannot compile (no WebKitGTK headers): use `-p klepsydra-fleet` for clippy and `bash scripts/build-windows.sh --check` for the rest. From a worktree, set `KLEPSYDRA_STAGE=klepsydra-build-<name>` so it mirrors into a stage of its own; `<name>` takes only letters, digits, `.` and `_` (`scripts/build-windows.sh` refuses `-`), so write `agents-md` as `agents_md`.
+Under WSL clippy covers the whole workspace once the headers CI installs are there (`scripts/ci-gate-clippy.sh` names them; `make pre-push` runs it when a file under `src-tauri` changed); code only Windows compiles needs `bash scripts/build-windows.sh --check`. From a worktree, set `KLEPSYDRA_STAGE=klepsydra-build-<name>` so it mirrors into a stage of its own; `<name>` takes only letters, digits, `.` and `_` (`scripts/build-windows.sh` refuses `-`), so write `agents-md` as `agents_md`.
 
 ## Rules
 

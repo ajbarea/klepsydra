@@ -216,7 +216,7 @@ class Job(unittest.TestCase):
         job = WORKFLOW["jobs"]["suite"]
         step = next(s for s in job["steps"] if s.get("name") == "Run the suite")
         self.assertEqual(step["shell"], "bash")
-        self.assertEqual(step["env"], {"SUITE": "${{ matrix.suite }}", "KLEPSYDRA_FAIL_SHOTS": "${{ runner.temp }}/browser"})
+        self.assertEqual(step["env"], {"SUITE": "${{ matrix.suite }}", "KLEPSYDRA_LAG": "${{ inputs.lag }}", "KLEPSYDRA_FAIL_SHOTS": "${{ runner.temp }}/browser"})
         self.assertIn({"name": "Install headless Chromium", "run": "bash scripts/ci-gate-browser.sh --install"}, job["steps"])
         self.assertFalse([s for s in job["steps"] if s.get("continue-on-error")] or job.get("continue-on-error"))
         with tempfile.TemporaryDirectory() as tmp:

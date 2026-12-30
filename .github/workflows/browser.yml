@@ -5,6 +5,10 @@ name: Browser suites
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      lag:
+        description: "Hold each step of the wall's tests back this many ms, to find the ones that race a clock (-f lag=100)"
+        default: "0"
 
 permissions:
   contents: read
@@ -75,6 +79,7 @@ jobs:
         shell: bash
         env:
           SUITE: ${{ matrix.suite }}
+          KLEPSYDRA_LAG: ${{ inputs.lag }}
           KLEPSYDRA_FAIL_SHOTS: ${{ runner.temp }}/browser
         run: |
           mkdir -p "$KLEPSYDRA_FAIL_SHOTS"

@@ -1980,6 +1980,17 @@ VIEW = """() => {
     moving: v.getAnimations().length, focus: document.activeElement.className || document.activeElement.id }; }"""
 
 
+# What an app's answer on its way waits for, until the test lets it go: what the test does meanwhile comes before the answer
+# on any machine. With an answer due after a fixed time, a slow one acts too late (#1253).
+HOLD = "new Promise((r) => { window.__letGo = r; })"
+LET_GO = "() => window.__letGo()"
+
+
+def on_hold(command, answer="(a) => ({ tick: a.mode, says: '' })"):
+    """JS: from here on the app's `command` answers as `answer` says, but not before LET_GO."""
+    return f"(() => {{ const go = {HOLD}; window.__answers.{command} = (a) => go.then(() => ({answer})(a)); }})();"
+
+
 # A transcript of 90 turns behind `session_chat`, in pieces of 20 entries as chat.rs gives them; an offset is an index in `t`.
 CHAT = """([message, prompt]) => {
   const t = window.__talk = [];
@@ -1988,7 +1999,7 @@ CHAT = """([message, prompt]) => {
   window.__reads = [];
   window.__answers = { ...window.__answers, session_chat: async ({ id, before, after }) => {
     window.__reads.push([before ?? null, after ?? null]);
-    if (window.__late) await new Promise((r) => setTimeout(r, window.__late));
+    if (window.__late) await (window.__late.then ? window.__late : new Promise((r) => setTimeout(r, window.__late))); // HOLD, or so many ms
     if (window.__noFile) return null;
     if (window.__broken) throw new Error('not read');
     if (after !== null && after !== undefined) return { said: t.slice(after), older: null, newer: t.length, more: false, anew: false };
@@ -2276,15 +2287,17 @@ def chat_keeps_its_place(wall):
     settled(page)
 
     # One read at a time: a message that comes while an older piece is read is asked for after it.
-    page.evaluate("() => { window.__late = 300; document.querySelector('.view-text').scrollTop = 0; }")
-    settled(page)
-    count = page.evaluate("window.__reads.length")
+    count = page.evaluate("() => { const n = window.__reads.length; window.__late = " + HOLD + "; document.querySelector('.view-text').scrollTop = 0; return n + 1; }")
+    page.wait_for_function("(n) => window.__reads.length === n", arg=count)
     card["reply"] = {"text": "Fourth answer.", "at": card["reply"]["at"] + 9}
     page.evaluate("() => { window.__talk.push({ kind: 'agent', text: 'Fourth answer.', at: null }); }")
     sends(page, snap)
+    settled(page)
+    during = page.evaluate("window.__reads.length")
+    page.evaluate(LET_GO)
     page.wait_for_function("(n) => window.__reads.slice(n).some((r) => r[1] !== null)", arg=count)
     page.close()
-    wall.check(True, "a message that comes during an older read is asked for after it", count)
+    wall.check(during == count, "a message that comes during an older read is asked for after it", [count, during])
 
     # While a tool runs the file is ahead of the card. The view goes with the card: each message is there once, in its place.
     page, snap, card = made()
@@ -2530,7 +2543,7 @@ def chat_keeps_its_place(wall):
     for case in ("shown anew", "a question came and went", "an error", "first piece while hidden", "a little above"):
         page, snap, card = made()
         if case == "first piece while hidden":
-            page.evaluate("() => { window.__late = 1200; }")
+            page.evaluate("() => { window.__late = " + HOLD + "; }")
         opens(page, card)
         first = "The current an"
         if case != "first piece while hidden":
@@ -2560,6 +2573,7 @@ def chat_keeps_its_place(wall):
         sends(page, snap)
         page.wait_for_timeout(100)
         if case == "first piece while hidden":
+            page.evaluate(LET_GO)
             page.wait_for_function("document.querySelector('.view-chat').children.length > 5")
         if case != "a little above":
             page.locator("#portrait .view-back").click()
@@ -2600,7 +2614,7 @@ def chat_keeps_its_place(wall):
     page, snap, card = made()
     opens(page, card)
     page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
-    page.evaluate("() => { window.__late = 1500; document.querySelector('.view-text').scrollTop = 0; }")
+    page.evaluate("() => { window.__late = " + HOLD + "; document.querySelector('.view-text').scrollTop = 0; }")
     page.wait_for_function("window.__reads.length > 1")
     page.keyboard.press("Escape")
     page.wait_for_function("document.querySelector('.view-chat').children.length === 0")
@@ -2609,7 +2623,8 @@ def chat_keeps_its_place(wall):
     page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5")
     page.evaluate("() => { document.querySelector('.view-text').scrollTop = 0; }")
     page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 12")  # the same piece, read by this opening
-    page.wait_for_timeout(1500)
+    page.evaluate(LET_GO)
+    settled(page)
     said = [w for w in page.evaluate(CHAT_AT)["all"] if not w.startswith("ran ")]
     wall.check(len(said) > 12 and len(said) == len(set(said)), "a read left over from the last opening adds nothing", [len(said), len(set(said))])
 
@@ -6026,14 +6041,16 @@ def separate_notes(wall):
     """Start and the clear link each answer in their own note."""
     page = open_app(wall, keep=lambda s: s["status"] == "ended")
     page.evaluate(
-        """() => { const inv = window.__TAURI__.core.invoke; window.__TAURI__.core.invoke = (c, a) => {
-          if (c === 'recover_fleet') return new Promise((r, j) => setTimeout(() => j('no distro'), 300));
+        "() => { const go = " + HOLD + """, inv = window.__TAURI__.core.invoke; window.__TAURI__.core.invoke = (c, a) => {
+          if (c === 'recover_fleet') return go.then(() => Promise.reject('no distro'));
           if (c === 'clear_session') return Promise.reject('running again');
           return inv(c, a); }; }"""
     )
     page.locator("#start-session").click()
     page.locator("#clear-ended").click()
-    page.wait_for_timeout(500)
+    page.wait_for_function("document.getElementById('clear-note').textContent !== ''")
+    page.evaluate(LET_GO)
+    page.wait_for_function("document.querySelector('#room-toast .rt-text')?.textContent")
     got = page.evaluate("[document.querySelector('#room-toast .rt-text')?.textContent ?? '', document.getElementById('clear-note').textContent]")
     wall.check(got == ["no distro", "1 of 1 not cleared: running again"], "Start's note and the clear link's note stay apart", got)
     page.close()
@@ -14108,11 +14125,12 @@ def settings_rows_show_answers(wall):
     wall.check(got == ["/picked/needs-you.md", "Not changed: needs-you.md was not saved: denied"], "a refused pick keeps the path and says why", got)
 
     # A slow app: arrow keys held over Voices send the first mode and the last, not one a step.
-    page.evaluate("""() => { window.__answers.set_voices_mode = (a) => new Promise((r) => setTimeout(() => r({ tick: a.mode, says: '' }), 300)); window.__calls = []; }""")
+    page.evaluate(on_hold("set_voices_mode") + " window.__calls = [];")
     page.focus("#row-voices_mode [aria-checked='true']")
     for key in ("ArrowLeft", "ArrowLeft", "ArrowRight", "ArrowLeft", "End"):
         page.keyboard.press(key)
-    page.wait_for_timeout(900)
+    page.evaluate(LET_GO)
+    page.wait_for_function("!document.querySelector('#row-voices_mode [aria-busy]')")
     sent = page.evaluate("window.__calls.filter(([c]) => c === 'set_voices_mode').map(([, a]) => a.mode)")
     got = page.evaluate("document.querySelector('#row-voices_mode [aria-checked=\"true\"]').dataset.value")
     wall.check(len(sent) == 2 and sent[-1] == "off" and got == "off", "a held key over Voices runs fleet voices twice at most, ending on the last mode", [sent, got])
@@ -14441,9 +14459,10 @@ def settings_by_hash(wall):
 def settings_late_read(wall):
     """A read still on its way when a choice is made never undoes it: keryx
     can take over a second to answer (#493 round 3)."""
-    page = open_app(wall, init=SETTINGS_ANSWERS + "window.__answers.get_voices_mode = () => new Promise((r) => setTimeout(() => r({ tick: 'heph', says: 'old' }), 1200));", path="src/wall.html#settings")
+    page = open_app(wall, init=SETTINGS_ANSWERS + on_hold("get_voices_mode", "() => ({ tick: 'heph', says: 'old' })"), path="src/wall.html#settings")
     page.click("#row-voices_mode [data-value=everyone]")
-    page.wait_for_timeout(1500)
+    page.evaluate(LET_GO)
+    page.wait_for_timeout(SETTLE_MS)
     got = page.evaluate("[document.querySelector('#row-voices_mode [aria-checked=true]')?.dataset.value, document.getElementById('note-voices_mode').textContent, [...document.querySelectorAll('.set-stage .speaks')].length]")
     wall.check(got == ["everyone", "", 5], "a slow read that began before the click changes nothing, on the row or the preview", got)
     page.close()
@@ -14735,24 +14754,30 @@ def settings_reset_refused(wall):
     page.keyboard.press("Enter")
     page.wait_for_function("document.querySelector('#row-voices_mode [aria-checked=true]').dataset.value === 'everyone'")
 
-    page.evaluate("() => { window.__answers.set_voices_mode = (a) => new Promise((ok) => setTimeout(() => ok({ tick: a.mode, says: '' }), 300)); }")
+    page.evaluate(on_hold("set_voices_mode"))
     page.click("#row-ping .tog")
     page.click("#row-compact .tog")
     page.wait_for_timeout(100)
     page.click("#sec-voices .bulk-reset")
     page.click("#sec-meter .bulk-reset")
+    page.evaluate(LET_GO)  # side by side, the slower save would now offer its own Undo
     page.wait_for_selector("#sec-meter .bulk-undo:not([hidden])")
-    page.wait_for_timeout(500)  # past the slower save, which would offer its own Undo if the two ran side by side
+    page.wait_for_function("!document.querySelector('#settings [aria-busy]')")
     undos = page.evaluate("[...document.querySelectorAll('.bulk-undo')].filter((b) => b.checkVisibility()).map((b) => b.closest('section')?.id ?? 'foot')")
     wall.check(undos == ["sec-meter"], "two resets at once run in turn, and only the last offers Undo", undos)
 
     # A save on its way holds Reset all's question back; the page left meanwhile, it never opens.
-    page.evaluate("() => { window.__answers.set_voices_mode = (a) => new Promise((ok) => setTimeout(() => ok({ tick: a.mode, says: '' }), 600)); }")
+    page.evaluate(on_hold("set_voices_mode"))
     page.click("#row-voices_mode [data-value=everyone]")
-    # One script, so a slow machine's clicks cannot fall behind the save.
-    busy = page.evaluate("() => { document.querySelector('.settings-foot .bulk-reset').click(); const b = document.querySelector('.settings-foot').getAttribute('aria-busy'); document.getElementById('settings-back').click(); return b; }")
-    page.wait_for_timeout(900)
-    wall.check(busy == "true" and not page.evaluate("document.querySelector('.reset-dialog').open"), "the question waits for a save, and never opens on a page that was left", busy)
+    page.click(".settings-foot .bulk-reset")
+    page.wait_for_timeout(100)
+    asks = "[document.querySelector('.settings-foot').getAttribute('aria-busy'), document.querySelector('.reset-dialog').open]"
+    waits = page.evaluate(asks)
+    page.evaluate("document.getElementById('settings-back').click()")
+    page.evaluate(LET_GO)
+    page.wait_for_function("!document.querySelector('.settings-foot').hasAttribute('aria-busy')")
+    left = page.evaluate(asks)
+    wall.check([waits, left] == [["true", False], [None, False]], "the question waits for a save, and never opens on a page that was left", [waits, left])
     page.close()
 
     page = open_settings(wall, scheme="dark", init="window.__answers.get_voices_mode = { tick: null, says: 'on for 2 other sessions only' }; window.__answers.set_ping = (a) => a.on;")
@@ -15050,11 +15075,13 @@ def settings_text_and_reset(wall):
     sent()
     bad = page.get_attribute(sel, "aria-invalid")
     wall.check(state()[:2] == ["~/work", ""] and bad is None, "back at the window, the saved folder shows and the old refusal is gone", [state(), bad])
-    page.evaluate("() => { const set = window.__answers.set_launch_folder; window.__set = set; window.__answers.set_launch_folder = (a) => new Promise((ok) => setTimeout(() => ok(set(a)), 300)); }")
+    page.evaluate("() => { window.__set = window.__answers.set_launch_folder; }")
+    page.evaluate(on_hold("set_launch_folder", "window.__set"))
     page.fill(sel, "~/slow/")
     page.keyboard.press("Enter")
     page.fill(sel, "~/slower")
-    page.wait_for_timeout(500)
+    page.evaluate(LET_GO)
+    page.wait_for_function("(q) => !document.querySelector(q).hasAttribute('aria-busy')", arg=sel)
     wall.check(state()[0] == "~/slower", "words typed while a save runs stay in the field", state())
     page.keyboard.press("Escape")
     wall.check(state()[0] == "~/slow", "Escape then shows what that save kept", state())
@@ -15923,8 +15950,10 @@ def main() -> int:
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)  # a free port
     threading.Thread(target=server.serve_forever, daemon=True).start()
     with sync_playwright() as p:
+        # KLEPSYDRA_LAG=100 holds each step of a test back 100 ms, as a busy runner does: a case that must act before a
+        # clock of the page runs out goes red here before it does on CI (#1253).
         browser = p.chromium.launch(
-            executable_path=os.environ.get("KLEPSYDRA_CHROME") or None
+            executable_path=os.environ.get("KLEPSYDRA_CHROME") or None, slow_mo=float(os.environ.get("KLEPSYDRA_LAG") or 0)
         )
         # These cases measure the wall itself, so every page wears Amber Door,
         # the layout without status lanes; scripts/test_rooms_browser.py
