@@ -1,5 +1,17 @@
 # IMPL: klepsydra main
 
+## Branch fix/test-leftovers-1182 (#1182, first part of #1242): a test run removes what it made
+- **Slice**: `fleet/tests/box.py` runs a command in a box: a new folder as `TMPDIR`, removed however the run ends, after the processes it left are ended. `isolate.sh` and `isolate.py` start every suite in one; the push gate (`--check`) and CI's suite jobs (`--alone`) fail a run that leaves something. A tmux server named exactly `fleet-test-PID` whose suite is gone is ended at the start of the next box.
+- **DANGER, found 12-30**: `test_box.py` ended the live fleet server twice (14:24:33 and 14:34:56). `LostServers.test_every_other_server_stays`, case "the default", ran the real tmux with no `-L` while `TMUX` was still set. `TMUX` beats `TMUX_TMPDIR`, so the session opened on the live server, `#{pid}` gave that server's pid, and the cleanup sent it SIGKILL. The file stops at its first line until this is in:
+  1. `Case.setUp` drops `TMUX` and `TMUX_PANE` for every test of the file.
+  2. `server()` proves the server is its own before any cleanup is registered (started after the call began, its socket in the test's folder), else fails and kills nothing. Kills go through a pidfd (`box.Handle`).
+  3. A test of 1 and 2 with a stand-in server on a private socket put in `TMUX`; the stand-in must live. Never the live server. Run alone and first, with `TMUX` unset in the shell.
+  4. A sweep of the diff and all suites: every place that starts the real tmux past isolate's stand-in, or kills a pid a tool printed. The list goes in the PR.
+  5. The reader of `box.py` tries to make it reach a live fleet process (`TMUX` set, `TEST_BOX` inherited, a pid used again). The PR says what was tried.
+  A fresh Opus reader checks 1 to 3 before the first run.
+- **Measured so far** (each suite in a private `/tmp` and process namespace; rig in the session scratchpad `493025933266/scratchpad/m`, results in `before/`; `main` is read from the worktree `test-leftovers-base`): most suites leave one `fleet-suite-tmux-*` folder a run, the two `--mutate` runs of plain-text and worker-env 55 and 21, `guards.test.js` three, and a stopped suite its whole work folder.
+- **Next**: 1 to 5; wire `test_box.py` into `ci-gate.toml` and `ci.yml`; its mutants; the rest of "before", then "after"; techne and pharos, read only; PR; fresh Opus readers until clean.
+
 ## Branch headless-rules (part of #1255, its first item): headless jobs on today's rules
 - **Slice**: `fleet accounts sync --headless` (`fleet/accounts-sync.sh`) links the headless folder's `CLAUDE.md` to the main one and adds the main `permissions.deny` rules it lacks. `fleet/install.sh` runs it, also with `--hooks`, and so does the `fleet-accounts-sync` service (a change of the main settings, and hourly); `fleet/doctor.sh` has a line `headless folder DIR` that names each difference and that command.
 - **Decided**: the whole deny list goes, not only what looks like a credential rule: no pattern tells them apart, and a rule too many only refuses. But a path rule with `!` opens what the rules before it refuse (Claude Code's permissions page), so it is left out and said; one anchored to the main folder (`Read(/x)`) goes by its whole path. Missing rules go last, in the main list's order; the folder's own are never removed or moved. A main rule counts as there only after the folder's own last `!` rule, so all that the main folder refuses stays refused.

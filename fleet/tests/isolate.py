@@ -16,19 +16,17 @@ that calls tmux by its full path, or sets a PATH of its own, passes it by.
 from __future__ import annotations
 
 import atexit
-import contextlib
 import os
 import re
 import shlex
 import shutil
 import sys
 import tempfile
-import time
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 KEEP = frozenset(
-    "PATH PWD OLDPWD SHLVL _ TERM COLORTERM LANG LANGUAGE TZ SHELL TMPDIR CI STRACE "
+    "PATH PWD OLDPWD SHLVL _ TERM COLORTERM LANG LANGUAGE TZ SHELL TMPDIR TEST_BOX CI STRACE "
     "PYTHONDONTWRITEBYTECODE FLEET_HEAVY_HELD GITHUB_ACTIONS GITHUB_WORKSPACE "
     "GITHUB_STEP_SUMMARY GITHUB_OUTPUT RUNNER_TEMP RUNNER_OS".split()
 )
@@ -37,8 +35,7 @@ LIVE_NAMES = ("klepsydra", "default")  # lib.sh's own default, and tmux's
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 FUNCTION = re.compile(r"BASH_FUNC_(.+)%%")
 
-FRONTS = "fleet-suite-tmux-"  # in the temporary folder, one a run
-FRONT_KEPT = 2 * 86400  # seconds
+FRONTS = "fleet-suite-tmux-"  # in the box's folder, one a suite
 
 # tmux for a suite: only a socket in the suite's own folder, and never the live server's name in
 # the folder -L uses. The path is worked out as tmux does it (a missing TMUX_TMPDIR means /tmp).
@@ -143,20 +140,8 @@ def real_tmux(path: str) -> str | None:
     return shutil.which("tmux", path=os.pathsep.join(folders))
 
 
-def forget_old_fronts() -> None:
-    """A front stays after its suite: a process that outlived the suite must still meet it, not the
-    real tmux. The next runs remove the ones no suite can still use."""
-    for front in Path(tempfile.gettempdir()).glob(f"{FRONTS}*/tmux"):
-        with contextlib.suppress(OSError):
-            seen = front.lstat()
-            if seen.st_uid == os.getuid() and time.time() - seen.st_mtime > FRONT_KEPT:
-                front.unlink()
-                front.parent.rmdir()
-
-
 def prepare(top: Path, pid: int, env: Mapping[str, str]) -> dict[str, str]:
     """Make the folders and the tmux in front of the real one; the variables to set."""
-    forget_old_fronts()
     out = settings(top)
     own = top / "tmux" / f"tmux-{os.getuid()}"
     own.mkdir(mode=0o700, parents=True)
@@ -166,7 +151,9 @@ def prepare(top: Path, pid: int, env: Mapping[str, str]) -> dict[str, str]:
     real = real_tmux(env.get("PATH", ""))
     if real:
         q = shlex.quote
-        front = Path(os.path.realpath(tempfile.mkdtemp(prefix=FRONTS))) / "tmux"
+        # Beside the suite's temporary folder, so it is there until the box has ended the last
+        # process of the run: one that outlived the suite must meet it, not the real tmux.
+        front = Path(os.path.realpath(tempfile.mkdtemp(prefix=FRONTS, dir=os.environ["TEST_BOX"]))) / "tmux"
         text = TMUX.format(
             real=q(real),
             uid=os.getuid(),
@@ -184,7 +171,11 @@ def prepare(top: Path, pid: int, env: Mapping[str, str]) -> dict[str, str]:
 
 
 def here(*extra: str) -> Path:
-    """Isolate this Python process and what it starts; its folder, removed at exit."""
+    """Isolate this Python process and what it starts; its folder, removed at exit.
+    First the program starts again in a box (box.py), which removes the rest however it ends."""
+    import box  # beside this file, so on the path of a suite that imports it
+
+    box.enter()
     top = Path(os.path.realpath(tempfile.mkdtemp(prefix="fleet-suite-")))
     atexit.register(shutil.rmtree, top, ignore_errors=True)
     new = prepare(top, os.getpid(), os.environ)

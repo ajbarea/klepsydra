@@ -1,0 +1,523 @@
+"""box.py: nothing of a run is left however it ends, and nothing else is ever touched.
+Run: python3 -I fleet/tests/test_box.py [--mutate]   (--mutate breaks each guard in turn: a test must then fail)
+
+Every test works in a folder of its own, given to the box as TMPDIR. The box under test is BOX_SRC
+when that is set, so a mutant runs as a copy."""
+
+raise SystemExit("test_box.py: do not run: LostServers can end the live fleet server (IMPL.md, test-leftovers)")
+
+import importlib.util
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+SRC = Path(os.environ.get("BOX_SRC", HERE / "box.py"))
+spec = importlib.util.spec_from_file_location("box_under_test", SRC)
+box = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(box)
+
+
+def alive(pid):
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1][0] not in "ZX"
+    except OSError:
+        return False
+
+
+def wait_for(what, seconds=10.0):
+    until = time.monotonic() + seconds
+    while not (got := what()) and time.monotonic() < until:
+        time.sleep(0.02)
+    return got
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="box-test ")  # a space in every path
+        self.addCleanup(tmp.cleanup)
+        self.top = Path(os.path.realpath(tmp.name))
+        self.tmp = self.top / "tmp"
+        self.tmp.mkdir()
+        self.mine = self.tmp / "tmp.theirs"  # as another run would leave it
+        self.mine.mkdir()
+        (self.mine / "file").write_text("keep")
+        self.env = {k: v for k, v in os.environ.items() if k != "TEST_BOX"} | {"TMPDIR": str(self.tmp), "OUT": str(self.top)}
+
+    def argv(self, *args):
+        return [sys.executable, "-I", str(SRC), *args]
+
+    def box(self, body, *options, **kw):
+        kw = {"env": self.env, "capture_output": True, "text": True, "timeout": 60} | kw
+        return subprocess.run(self.argv(*options, "bash", "-c", body), **kw)
+
+    def start(self, body, *options, **kw):
+        p = subprocess.Popen(self.argv(*options, "bash", "-c", body), env=self.env, stderr=subprocess.PIPE, text=True, **kw)
+        self.addCleanup(p.stderr.close)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        self.assertTrue(wait_for((self.top / "up").exists), "the run did not start")
+        return p
+
+    def pid(self, name):
+        return int((self.top / name).read_text())
+
+    def only_theirs(self):
+        self.assertEqual([p.name for p in self.tmp.iterdir()], ["tmp.theirs"])
+        self.assertEqual((self.mine / "file").read_text(), "keep")
+
+
+class Ends(Case):
+    """However a run ends, its folder and its processes go, and its status is kept."""
+
+    LEAVES = 'mktemp -d >/dev/null; setsid sleep 300 & echo $! >"$OUT/pid"; '
+
+    def test_the_status_is_the_commands(self):
+        for body, want in (("exit 0", 0), ("exit 1", 1), ("exit 97", 97), ("kill -TERM $$", -15), ("kill -KILL $$", -9)):
+            with self.subTest(body):
+                r = self.box(self.LEAVES + body)
+                self.assertEqual(r.returncode, want, r.stderr)
+                self.assertFalse(alive(self.pid("pid")))
+                self.only_theirs()
+
+    def test_a_command_that_is_not_there(self):
+        r = subprocess.run(self.argv("no-such-command"), env=self.env, capture_output=True, text=True)
+        self.assertEqual((r.returncode, "cannot run no-such-command" in r.stderr), (127, True))
+        self.only_theirs()
+
+    def test_no_command_or_a_wrong_option_runs_nothing(self):
+        for args in ((), ("--check",), ("--chek", "true")):
+            self.assertEqual(subprocess.run(self.argv(*args), env=self.env, capture_output=True).returncode, 2, args)
+        self.only_theirs()
+
+    def test_a_stopped_run_may_end_by_itself_and_then_nothing_is_left(self):
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            with self.subTest(sig.name):
+                trap = 'trap \'echo tidy >"$OUT/tidy"; exit 7\' TERM INT HUP; '
+                p = self.start(trap + self.LEAVES + 'touch "$OUT/up"; while :; do sleep 0.05; done')
+                p.send_signal(sig)
+                self.assertEqual(p.wait(20), 7)
+                self.assertEqual((self.top / "tidy").read_text(), "tidy\n")
+                self.assertFalse(alive(self.pid("pid")))
+                self.only_theirs()
+                for name in ("up", "tidy"):
+                    (self.top / name).unlink()
+
+    def test_a_run_that_ignores_the_stop_is_killed(self):
+        p = self.start('trap "" TERM; ' + self.LEAVES + 'touch "$OUT/up"; while :; do sleep 0.05; done')
+        p.terminate()
+        self.assertEqual(p.wait(box.GRACE + 15), -9)
+        self.assertFalse(alive(self.pid("pid")))
+        self.only_theirs()
+
+    def test_a_killed_box_still_cleans_up(self):
+        """The two processes watch each other: KILL of either leaves nothing. timeout -k and the kernel do that."""
+        for which in ("outer", "inner"):
+            with self.subTest(which):
+                p = self.start(self.LEAVES + 'echo $PPID >"$OUT/inner"; echo $$ >"$OUT/run"; touch "$OUT/up"; sleep 300', start_new_session=True)
+                if which == "outer":
+                    os.killpg(p.pid, signal.SIGKILL)
+                else:
+                    os.kill(self.pid("inner"), signal.SIGKILL)
+                p.wait(20)
+                self.assertTrue(wait_for(lambda: len(list(self.tmp.iterdir())) == 1), list(self.tmp.iterdir()))
+                self.assertFalse(alive(self.pid("pid")) or alive(self.pid("run")))
+                self.only_theirs()
+                (self.top / "up").unlink()
+
+    def test_a_process_that_left_the_tree_and_its_environment_is_ended(self):
+        for name, body in {
+            "orphan": '(setsid sleep 300 & echo $! >"$OUT/pid")',
+            "orphan with an empty environment": '(setsid env -i sleep 300 & echo $! >"$OUT/pid")',
+            "deaf to TERM": """(setsid bash -c 'trap "" TERM HUP; while :; do sleep 0.1; done' & echo $! >"$OUT/pid")""",
+        }.items():
+            with self.subTest(name):
+                r = self.box(body)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("ended ", r.stderr)
+                self.assertFalse(alive(self.pid("pid")))
+
+    def test_an_orphan_that_ends_is_reaped_while_the_run_goes_on(self):
+        """A test that waits for a pid to go would else see a zombie for ever."""
+        r = self.box('(sleep 0.1 & echo $! >"$OUT/pid"); for _ in {1..50}; do sleep 0.1; [[ -d /proc/$(<"$OUT/pid") ]] || exit 0; done; exit 1')
+        self.assertEqual(r.returncode, 0)
+
+    def test_a_process_of_another_run_stays(self):
+        other = subprocess.Popen(["sleep", "300"], env={**self.env, "TEST_BOX": str(self.tmp / "test-box-another")})
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        self.box("exit 0")
+        self.assertIsNone(other.poll())
+
+    def test_two_runs_at_once_leave_each_other_alone(self):
+        long = self.start('mktemp >"$OUT/file"; touch "$OUT/up"; read -r _; [[ -e $(<"$OUT/file") ]]', stdin=subprocess.PIPE)
+        self.box(self.LEAVES)
+        self.assertTrue(Path((self.top / "file").read_text().strip()).exists())
+        long.communicate("\n")
+        self.assertEqual(long.returncode, 0)
+        self.only_theirs()
+
+    def test_a_run_in_a_run_uses_the_outer_box(self):
+        inner = f'{sys.executable} -I "{SRC}" bash -c \'echo "$TEST_BOX $TMPDIR"\''
+        lines = self.box(f'echo "$TEST_BOX $TMPDIR"; {inner}').stdout.splitlines()
+        self.assertEqual((len(lines), lines[0]), (2, lines[1]))
+
+    def test_a_name_left_from_a_box_that_is_gone_makes_a_new_one(self):
+        for old in ("", "/", "x", str(self.tmp / "gone"), str(self.mine)):
+            with self.subTest(old):
+                r = self.box('echo "$TEST_BOX"', env=self.env | {"TEST_BOX": old})
+                self.assertRegex(r.stdout, rf"^{re.escape(str(self.tmp))}/test-box-\w+\n$")
+                self.only_theirs()
+
+    def test_the_command_gets_the_signals_and_files_of_the_caller(self):
+        """As it would without a box: stdin, SIGPIPE as asked for, no signal held back."""
+        r = self.box('cat; grep -E "^Sig(Blk|Ign)" /proc/$$/status', input="in\n")
+        self.assertEqual(r.stdout.split(), ["in", "SigBlk:", "0" * 16, "SigIgn:", "0" * 12 + "1000"])
+        r = self.box('grep ^SigIgn /proc/$$/status', "--sigpipe=default")
+        self.assertEqual(r.stdout.split()[1], "0" * 16)
+
+    def test_a_callers_lock_goes_with_the_run(self):
+        """The cleaner outlives a killed box by a moment: it must not hold on to the lock of a run that is gone."""
+        lock = self.top / "lock"
+        with lock.open("w") as f:
+            p = self.start('echo $PPID >"$OUT/inner"; touch "$OUT/up"; sleep 300', pass_fds=[f.fileno()])
+            held = [os.readlink(l) for l in Path(f"/proc/{self.pid('inner')}/fd").iterdir()]
+            self.assertNotIn(str(lock), held)
+            p.terminate()
+
+
+class Removal(Case):
+    """The table of what the folder may be when it is time to remove it. Only the one this process made goes."""
+
+    def made(self):
+        old = tempfile.tempdir
+        tempfile.tempdir = str(self.tmp)
+        try:
+            return box.Box()
+        finally:
+            tempfile.tempdir = old
+
+    def test_the_folder_it_made_goes(self):
+        b = self.made()
+        closed = Path(b.tmp) / "closed/inside"
+        closed.mkdir(parents=True)
+        (closed / "f").write_text("x")
+        (Path(b.tmp) / "out").symlink_to(self.mine)
+        closed.chmod(0)
+        closed.parent.chmod(0o500)
+        self.mine.chmod(0o555)  # a link into it must not open it either
+        self.assertIsNone(b.remove())
+        self.assertEqual(self.mine.stat().st_mode & 0o777, 0o555)
+        self.only_theirs()
+
+    def test_any_other_path_is_refused(self):
+        keep = self.top / "keep"
+        keep.mkdir()
+        (keep / "file").write_text("keep")
+        marked = self.top / "marked"  # another run's box
+        marked.mkdir()
+        (marked / box.MARK).write_text("another run's token")
+        link = self.top / "link"
+        plain = self.top / "plain"
+        plain.write_text("x")
+        for path, why in (
+            ("", "not a path of a box"),
+            ("/", "not a path of a box"),
+            (".", "not a path of a box"),
+            ("t", "not a path of a box"),
+            ("/home", "another user's"),
+            (str(self.top), "another folder"),
+            (str(self.tmp), "another folder"),
+            (str(self.mine), "another folder"),
+            (str(marked), "another folder"),
+            (str(plain), "a link or a file"),
+            (str(link), "a link or a file"),
+        ):
+            with self.subTest(path):
+                b = self.made()
+                real = b.path
+                link.unlink(missing_ok=True)
+                link.symlink_to(real)
+                b.path = path
+                self.assertIn(why, b.remove() or "")
+                self.assertTrue((keep / "file").exists() and (self.mine / "file").exists() and marked.exists() and Path(real).exists())
+                b.path = real
+                self.assertIsNone(b.remove())
+
+    def test_what_took_its_place_is_refused(self):
+        def swapped(b):
+            os.rename(b.path, b.path + ".old")
+            shutil.copytree(b.path + ".old", b.path)  # the marker too
+
+        def linked(b):
+            os.rename(b.path, b.path + ".old")
+            os.symlink(b.path + ".old", b.path)
+
+        def moved_parent(b):
+            os.rename(self.tmp, self.top / "tmp2")
+            os.symlink(self.top / "tmp2", self.tmp)
+
+        def unmarked(b):
+            (Path(b.path) / box.MARK).unlink()
+
+        def remarked(b):
+            (Path(b.path) / box.MARK).write_text("x")
+
+        for change, why in ((swapped, "another folder"), (linked, "a link"), (moved_parent, "above it"), (unmarked, "is gone"), (remarked, "another run's")):
+            with self.subTest(change.__name__):
+                b = self.made()
+                (Path(b.tmp) / "f").write_text("x")
+                change(b)
+                self.assertIn(why, b.remove() or "")
+                self.assertTrue((Path(b.path) / "t/f").exists())
+                if change is moved_parent:
+                    self.tmp.unlink()
+                    os.rename(self.top / "tmp2", self.tmp)
+
+    def test_a_folder_gone_already_is_no_trouble(self):
+        b = self.made()
+        shutil.rmtree(b.path)
+        self.assertIsNone(b.remove())
+        r = self.box('rm -rf -- "${TEST_BOX:?}"', "--check")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+
+    def test_a_mount_inside_is_refused(self):
+        b = self.made()
+        real = Path.read_text
+        inside = f"36 35 98:0 / {b.tmp}/m rw - ext4 /dev/x rw\n".replace("box-test ", "box-test\\040")
+        self.addCleanup(setattr, Path, "read_text", real)
+        Path.read_text = lambda p, *a, **k: inside if str(p) == "/proc/self/mountinfo" else real(p, *a, **k)
+        self.assertIn("mounted", b.remove() or "")
+        Path.read_text = real
+        self.assertIsNone(b.remove())
+
+    def test_no_temporary_folder_of_the_caller_is_taken_for_the_box(self):
+        """TMPDIR as a caller may have it: the box is a new folder in it, or in /tmp when it is no folder."""
+        link = self.top / "link"
+        link.symlink_to(self.tmp)
+        for value, parent in ((None, "/tmp"), ("", "/tmp"), (str(self.top / "none"), "/tmp"), (str(self.tmp), self.tmp), (str(link), self.tmp)):
+            with self.subTest(value):
+                env = {k: v for k, v in self.env.items() if k != "TMPDIR"} | ({} if value is None else {"TMPDIR": value})
+                path = Path(self.box('echo "$TEST_BOX"; mktemp >/dev/null', env=env).stdout.strip())
+                self.assertEqual((path.parent, path.exists()), (Path(parent), False))
+                self.only_theirs()
+
+
+class Check(Case):
+    """What fails in CI. Each planted leftover must be caught, and named."""
+
+    def test_a_tidy_run_passes(self):
+        for option in ("--check", "--alone"):
+            r = self.box('d=$(mktemp -d); touch "$d/x"; sleep 0.1 & rm -rf -- "${d:?}"', option)
+            self.assertEqual((r.returncode, r.stderr), (0, ""))
+
+    def test_a_planted_folder_file_or_process_fails(self):
+        for body, name in (
+            ('mkdir "$TMPDIR/planted"', "planted"),
+            ('touch "$TMPDIR/planted"', "planted"),
+            ('touch "$TMPDIR/.planted"', ".planted"),
+            ("(setsid sleep 301 &)", "sleep 301"),
+        ):
+            with self.subTest(body):
+                self.assertEqual(self.box(body).returncode, 0, "without --check it is only cleaned up")
+                r = self.box(body, "--check")
+                self.assertEqual(r.returncode, 1, r.stderr)
+                self.assertIn(name, r.stderr)
+                self.only_theirs()
+
+    def test_a_planted_file_beside_the_box_fails_alone_only(self):
+        body = 'touch "$OUT/tmp/beside"'
+        self.assertEqual(self.box(body, "--check").returncode, 0, "another run may have made it")
+        (self.tmp / "beside").unlink()
+        r = self.box(body, "--alone")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn(f"left outside its temporary folder: {self.tmp}/beside", r.stderr)
+        self.assertTrue((self.tmp / "beside").exists(), "it is named, never removed")
+
+    def test_a_failed_run_keeps_its_own_status(self):
+        self.assertEqual(self.box('touch "$TMPDIR/x"; exit 5', "--check").returncode, 5)
+
+
+@unittest.skipUnless(shutil.which("tmux"), "no tmux")
+class LostServers(Case):
+    """A server is ended only when it is named fleet-test-PID and that PID is gone."""
+
+    def setUp(self):
+        super().setUp()
+        self.sockets = Path(tempfile.mkdtemp(prefix="bx", dir="/tmp"))  # a socket's path has room for 107 bytes
+        self.addCleanup(shutil.rmtree, self.sockets, ignore_errors=True)
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        self.gone = gone.pid
+
+    def server(self, *args):
+        """A real tmux server, its socket in this test's folder; its process."""
+        real = shutil.which("tmux", path="/usr/bin:/bin:/usr/local/bin")
+        env = self.env | {"TMUX_TMPDIR": str(self.sockets)}
+        out = subprocess.run([real, *args, "new-session", "-dP", "-F", "#{pid} #{pane_pid}", "sleep 400"], env=env, capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        pid, pane = map(int, out.stdout.split())
+        self.addCleanup(self.kill, pid)
+        self.addCleanup(self.kill, pane)
+        return pid, pane
+
+    def kill(self, pid):
+        if alive(pid):
+            os.kill(pid, signal.SIGKILL)
+
+    def test_a_server_whose_suite_is_gone_goes_with_its_panes(self):
+        pid, pane = self.server("-L", f"fleet-test-{self.gone}")
+        r = self.box("exit 0")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn(f"ended a tmux server whose suite is gone: {pid} tmux", r.stderr)
+        self.assertTrue(wait_for(lambda: not alive(pid) and not alive(pane)))
+
+    def test_every_other_server_stays(self):
+        n = self.gone
+        kept = {
+            "its suite runs": ("-L", f"fleet-test-{os.getpid()}"),
+            "the fleet's own": ("-L", "klepsydra"),
+            "another suite's": ("-L", f"kl-test-{n}"),
+            "a longer name": ("-L", f"fleet-test-{n}x"),
+            "a name before it": ("-L", f"my-fleet-test-{n}"),
+            "no number": ("-L", "fleet-test-"),
+            "zero": ("-L", "fleet-test-0"),
+            "a path": ("-S", str(self.sockets / f"fleet-test-{n}")),
+            "a path, and a name": ("-S", str(self.sockets / "s"), "-L", f"fleet-test-{n}"),
+            "the default": (),
+        }
+        up = {what: self.server(*args)[0] for what, args in kept.items()}
+        self.box("exit 0")
+        self.assertEqual({w: alive(p) for w, p in up.items()}, dict.fromkeys(kept, True))
+
+    def test_the_name_is_read_from_the_options_only(self):
+        n = f"fleet-test-{self.gone}".encode()
+        read = box.socket_name
+        for argv in ([b"tmux", b"-L", n], [b"/usr/bin/tmux", b"-L" + n, b"new"], [b"tmux", b"-2uL", n], [b"tmux", b"-f", b"x", b"-L", n, b"new", b""]):
+            self.assertEqual(read(argv), n.decode(), argv)
+        for argv in ([], [b""], [b"bash", b"-L", n], [b"tmux", b"new", b"-L", n], [b"tmux", b"--", b"-L", n], [b"tmux", b"-Z", b"-L", n], [b"tmux", b"-L"],
+                     [b"tmux", b"-f", b"-L", n], [b"tmux", b"-S", b"x", b"-L", n]):
+            self.assertIsNone(read(argv), argv)
+
+    def test_a_number_used_again_is_not_the_suite(self):
+        """The suite is gone, and its number belongs to a process that started after the server."""
+        pid, _ = self.server("-L", f"fleet-test-{self.gone}")
+        real = box.stat_of
+        self.addCleanup(setattr, box, "stat_of", real)
+        later = [*real(pid)]
+        for started, lost in ((int(later[19]) + 1, True), (int(later[19]) - 1, False)):
+            later[19] = str(started)
+            box.stat_of = lambda p: later if p == self.gone else real(p)
+            self.assertEqual(box.lost_server(pid), lost, started)
+
+    def test_a_server_of_another_process_namespace_stays(self):
+        """There its suite may run under that very number."""
+        pid, _ = self.server("-L", f"fleet-test-{self.gone}")
+        self.assertTrue(box.lost_server(pid))
+        real = os.stat
+        self.addCleanup(setattr, box.os, "stat", real)
+        box.os.stat = lambda p, *a, **k: real("/proc/self/ns/mnt" if p == f"/proc/{pid}/ns/pid" else p, *a, **k)
+        self.assertFalse(box.lost_server(pid))
+
+    def test_a_process_that_only_looks_like_one_stays(self):
+        p = subprocess.Popen(["tmux", "-L", f"fleet-test-{self.gone}"], executable=shutil.which("sleep"), stderr=subprocess.DEVNULL)
+        p.wait()  # sleep refuses the options: what counts is the check of its name, asked of this process
+        fake = subprocess.Popen(["bash", "-c", f'exec -a tmux python3 -c "import time; time.sleep(60)" -L fleet-test-{self.gone}'])
+        self.addCleanup(fake.wait)
+        self.addCleanup(fake.kill)
+        self.box("exit 0")
+        self.assertIsNone(fake.poll())
+
+
+class Wired(unittest.TestCase):
+    """Each place that starts suites uses it."""
+
+    def test_every_ci_job_that_runs_suites_has_the_box_as_its_shell(self):
+        text = (ROOT / ".github/workflows/ci.yml").read_text()
+        jobs = dict(re.findall(r"^  ([a-z][a-z-]*):\n((?:(?:    .*)?\n|  #.*\n)+)", text.split("\njobs:\n", 1)[1], re.M))
+        self.assertGreater(len(jobs), 12)
+        shell = "        shell: python3 -I fleet/tests/box.py --alone bash -e {0}\n"
+        without = {name for name, body in jobs.items() if shell not in body}
+        # They run no suite, or (rust, root-helpers) one that is not this repository's shell or Python:
+        # Rust's, on two systems, and root's, on a machine thrown away.
+        self.assertEqual(without, {"shards", "browser", "root-helpers", "gate", "rust"})
+        for name in jobs.keys() - without:
+            for step in jobs[name].split("\n      - ")[1:]:
+                if "shell: bash" in step:
+                    self.assertRegex(step, r"^name: (Set Git's default branch name|Is this shard needed)\n", name)
+
+    def test_the_gate_and_the_make_targets_use_it(self):
+        self.assertIn('str(GATE.parent / "tests/box.py"), "--check", "bash", "-c", cmd]', (ROOT / "fleet/ci_gate.py").read_text())
+        for target in ("test-guard", "test-shellcheck"):
+            out = subprocess.run(["make", "-n", "--no-print-directory", target], cwd=ROOT, capture_output=True, text=True).stdout
+            self.assertIn("fleet/tests/box.py bash ", out, target)
+
+
+# (what breaks, the text, its replacement)
+MUTANTS = [
+    ("any name of a server", "LOST.fullmatch", "LOST.search"),
+    ("a server of a suite that runs", "return suite is None or ", "return True or "),
+    ("a number used again", "int(suite[19]) > int(server[19])", "False"),
+    ("another process namespace", 'if os.stat(f"/proc/{pid}/ns/pid").st_ino != os.stat("/proc/self/ns/pid").st_ino:', "if False:"),
+    ("a process that is no server", '.strip() != "tmux: server"', '.strip() == ""'),
+    ("a socket by its path", '            if flag == "S":\n                return None', '            if flag == "S":\n                continue'),
+    ("panes of a lost server", "panes = handles(below(pid))", "panes = []"),
+    ("the root folder", "if not path or not os.path.isabs(path) or os.path.dirname(path) == path:", "if False:"),
+    ("a link in its place", "if not stat.S_ISDIR(now.st_mode):", "if False:"),
+    ("another user's", "if now.st_uid != os.getuid():", "if False:"),
+    ("another folder in its place", "if (now.st_dev, now.st_ino) != self.id:", "if False:"),
+    ("a link above it", "if os.path.realpath(path) != path:", "if False:"),
+    ("another run's marker", "read_text() != self.token:", 'read_text() == "":'),
+    ("no marker", '            return "its marker is gone"', "            pass"),
+    ("a mount inside", 'm.split()[4].startswith(inside + "/")', "False"),
+    ("a mount under a path with a space", '.replace(" ", "\\\\040")', ""),
+    ("a closed folder", "os.chmod(entry, 0o700)", "pass"),
+    ("a link opened", "stat.S_ISDIR(mode := os.lstat(entry).st_mode)", "stat.S_ISDIR(mode := os.stat(entry).st_mode)"),
+    ("orphans", "    prctl(PR_SET_CHILD_SUBREAPER, 1)\n    prctl(PR_SET_PDEATHSIG", "    prctl(PR_SET_PDEATHSIG"),
+    ("a killed box", "prctl(PR_SET_PDEATHSIG, signal.SIGTERM)", "pass"),
+    ("a killed cleaner", "    if os.path.lexists(box.path) and box.why_not() is None:", "    if False:"),
+    ("its own session", "    os.setsid()  #", "    pass  #"),
+    ("deaf processes", "        h.send(signal.SIGKILL)", "        pass"),
+    ("a deaf run", "os.killpg(pid, signal.SIGKILL)", "pass"),
+    ("the stop passed on", "os.killpg(pid, got.si_signo)", "pass"),
+    ("a caller's lock", "if int(fd) > 2:", "if False:"),
+    ("SIGPIPE", "signal.signal(signal.SIGPIPE, sigpipe)  # Python", "pass  # Python"),
+    ("held signals", "signal.pthread_sigmask(signal.SIG_SETMASK, mask)", "pass"),
+    ("a file left", "if check and (ran or files or beside or not clean):", "if check and (ran or beside or not clean):"),
+    ("a process left", "if check and (ran or files or beside or not clean):", "if check and (files or beside or not clean):"),
+    ("a file beside", "if check and (ran or files or beside or not clean):", "if check and (ran or files or not clean):"),
+    ("the status of a failed run", "    if status != 0:\n        return status", "    if False:\n        return status"),
+    ("a stale name", '(Path(name) / MARK).is_file() else None', "True else None"),
+]
+
+
+def mutate():
+    source = SRC.read_text()
+    survived = []
+    with tempfile.TemporaryDirectory(prefix="box-mutant-") as d:
+        for n, (what, old, new) in enumerate(MUTANTS):
+            if source.count(old) != 1:
+                survived.append(f"{what}: its text is there {source.count(old)} times")
+                continue
+            copy = Path(d) / f"box{n}.py"
+            copy.write_text(source.replace(old, new))
+            r = subprocess.run([sys.executable, "-I", __file__, "-f"], env=os.environ | {"BOX_SRC": str(copy)}, capture_output=True, text=True)
+            print(f"  {'ok  ' if r.returncode else 'FAIL'} {what}", flush=True)
+            if r.returncode == 0:
+                survived.append(f"{what}: no test fails")
+    print(f"{len(MUTANTS)} mutants, {len(survived)} survived")
+    for s in survived:
+        print(f"  {s}", file=sys.stderr)
+    return 1 if survived else 0
+
+
+if __name__ == "__main__":
+    sys.exit(mutate()) if "--mutate" in sys.argv else unittest.main()
