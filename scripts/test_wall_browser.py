@@ -11558,9 +11558,7 @@ def live_rows(wall):
     said = []
     for height in (1047, 560):
         page.set_viewport_size({"width": 964, "height": height})
-        page.click("#day-ctl [data-range=recent]")
-        laid(page)
-        page.wait_for_timeout(200)
+        pick_range(page, "recent")
         said.append(page.evaluate("[...window.__clockNotes].filter(([k]) => k !== 'r:orchestrator').map(([, n]) => n.length)")[:3])
     wall.check(said == [[2] * 3, [0] * 3], "a tool call's name stands clear under the water, and in rows too low for that is left to the card", said)
     page.close()
@@ -11570,9 +11568,7 @@ def live_rows(wall):
     day["sessions"][chief]["states"] = [[day["end"] - 9 * 3600, "working"]] + [[day["end"] - at - 60 * n, "working"] for at in (5400, 3000) for n in range(12, 0, -1)]  # turn after turn
     page = open_calm(wall, 964, 700, (fleet, day), motion="reduce", init=STILL)
     pick_density(page, "compact")
-    page.click("#day-ctl [data-range=recent]")
-    laid(page)
-    page.wait_for_timeout(200)
+    pick_range(page, "recent")
     stands = page.evaluate("""() => { const key = 'r:orchestrator', row = window.__clockLayout.rows.find((r) => r.key === key), hw = window.__clockHW(key), v = window.__clockView, W = window.__clockLayout.plotW;
       return window.__clockNotes.get(key).map(([note, x, wide]) => { let top = 0; for (let c = x; c < x + wide; c++) top = Math.max(top, hw[Math.round(c)]); return [note, Math.round(x), +((row.h - row.strip) / 2 * (1 - top)).toFixed(1)]; }); }""")
     wall.check([n for n, *_ in stands] == ["cargo test --workspace", "make lint"] and all(clear >= 12.9 for *_, clear in stands), "and Compact's orchestrator has both names, each from where his water leaves it room", stands)

@@ -1,9 +1,10 @@
 # IMPL: klepsydra main
 
 ## Branch fix/asks-drawn-wait (#1096): a check reads the streams once they are drawn
-- **Slice**: `pick_range` in `scripts/test_wall_browser.py`: a click on Recent or Day, then three frames and the rows at rest. Two more reads of the canvas (the rivers' screenshots, the hours beside the drawer in the rooms suite) wait for a frame too.
+- **Slice**: `pick_range` in `scripts/test_wall_browser.py`: a click on Recent or Day, then three frames and the rows at rest. In the rooms suite `in_frame` reads the hours and the lock's gold bands inside a frame about to be painted. The light palette's screenshots of the rivers wait for a frame too (no failing case behind that one).
 - **Cause, reproduced**: the page is right and its frame comes late. With each frame 900 ms late, the old wait (350 ms) read no word in 5 of 8 tries and the new one read it in 3 of 3. A slowed processor alone (up to 25 times) does not show it: a busy page answers the test only after it has drawn.
 - **Decided**: wait for the frame, not for the words. The click asks for its frame first, and callbacks run in the order they were asked for ([HTML](https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#run-the-animation-frame-callbacks)), so a missing word fails at once and a word too many is seen. Broken pages prove it: no tag gives `[]`, the open ask tagged too gives both.
+- **r1** (fresh Opus): 1 Should-fix (two more reads in the rooms suite's `streams_words` ran on a fixed wait; with late frames main fails there too) and 1 Minor (`live_rows` did by hand what `pick_range` does), both fixed. Swept: every canvas read in the rooms suite (three), and every click on Recent or Day.
 - **Verify**: wall cases `compact_ends compact_lines live_rows water_clock_orchestrator_handovers palette_light`, rooms `--only words`.
 
 ## Branch feat/pour-engine-1000 (#1000, game 1, PR 1 of 2): Pour's boards and solver
