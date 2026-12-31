@@ -22,7 +22,7 @@
 .box .box-act[aria-disabled="true"] { color: var(--text-faint); background: none; border-color: transparent; cursor: default; }
 .box-act[aria-expanded="true"] { background: var(--button-bg); }
 .box-go { border-color: var(--text); background: var(--text); color: var(--wall-bg); }
-.box-go:hover { background: var(--primary-hover); }
+.box .box-go:hover { background: var(--primary-hover); } /* over the wall's own button:hover */
 .box-asked { margin-left: auto; border-color: var(--tone-needs); color: var(--text-needs); }
 .box-asked:not([hidden]) + .box-acts { margin-left: 0; }
 .box-menu { position: absolute; top: calc(100% - 4px); right: var(--space-7); left: auto; min-width: 210px; }

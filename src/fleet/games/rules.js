@@ -79,6 +79,9 @@ export class Round {
   get solved() {
     return solved(this.jars);
   }
+  get begun() {
+    return this.pours > 0;
+  }
   #step(jars, pours) {
     this.past = [...this.past.slice(1 - KEPT), { jars: this.jars, pours: this.pours }];
     Object.assign(this, { jars, pours, picked: -1, offered: -1 });
