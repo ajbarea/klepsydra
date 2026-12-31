@@ -113,11 +113,13 @@ class Ends(Case):
     LEAVES = 'mktemp -d >/dev/null; setsid sleep 300 & echo $! >"$OUT/pid"; '
 
     def test_the_status_is_the_commands(self):
-        for body, want in (("exit 0", 0), ("exit 1", 1), ("exit 97", 97), ("kill -TERM $$", -15), ("kill -KILL $$", -9)):
+        left = self.LEAVES  # each costs the seconds a box waits for what is left: once is enough for each kind of end
+        for body, want in (("exit 0", 0), ("exit 1", 1), (left + "exit 97", 97), (left + "kill -TERM $$", -15), ("kill -KILL $$", -9)):
             with self.subTest(body):
-                r = self.box(self.LEAVES + body)
+                r = self.box(body)
                 self.assertEqual(r.returncode, want, r.stderr)
-                self.assertFalse(alive(self.pid("pid")))
+                if left in body:
+                    self.assertFalse(alive(self.pid("pid")))
                 self.only_theirs()
 
     def test_a_command_that_is_not_there(self):
@@ -231,7 +233,8 @@ class Ends(Case):
         self.assertFalse(alive(self.pid("pid")))
 
     def test_a_killed_cleaners_orphan_without_the_name_is_ended(self):
-        self.box('(setsid env -i sleep 310 & echo $! >"$OUT/pid"); kill -9 $PPID; sleep 5')
+        # It carries the name until env has started sleep, which takes a Rust env a moment longer.
+        self.box('(setsid env -i sleep 310 & echo $! >"$OUT/pid"); until [[ $(cat "/proc/$(<"$OUT/pid")/comm") == sleep ]]; do sleep 0.02; done; kill -9 $PPID; sleep 5')
         self.assertFalse(alive(self.pid("pid")))
 
     def changed(self, change, *command):
@@ -848,7 +851,7 @@ def mutate():
         def failed(n, text, *tests):
             copy = Path(d) / f"box{n}.py"
             # Short, for the mutants that wait it out; a loaded PC needs over 1 s to run a stopped run's trap.
-            copy.write_text(text.replace("GRACE = 10.0", "GRACE = 2.0"))
+            copy.write_text(text.replace("GRACE = 10.0", "GRACE = 2.0").replace("SETTLE = 2.0", "SETTLE = 1.0"))
             r = subprocess.run([sys.executable, "-I", __file__, "-f", *tests], env=os.environ | {"BOX_SRC": str(copy)}, capture_output=True, text=True, timeout=600)
             if r.returncode != 0 and "\nFAILED (" not in r.stderr:
                 raise RuntimeError(f"the tests did not run: {r.stderr[-2000:]}")
@@ -867,7 +870,7 @@ def mutate():
             print(f"  {'ok  ' if caught else 'FAIL'} {what}", flush=True)
             return None if caught else f"{what}: no test fails"
 
-        with ThreadPoolExecutor(3) as pool:  # each in a sandbox of its own
+        with ThreadPoolExecutor(4) as pool:  # each in a sandbox of its own; most of a run is waiting
             survived = [s for s in pool.map(one, enumerate(mutants)) if s]
     print(f"{len(mutants)} mutants, {len(survived)} survived")
     for s in survived:
