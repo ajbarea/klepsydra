@@ -1024,6 +1024,12 @@ BESIDE = """async () => {
 }"""
 
 
+def in_frame(page, read):
+    """What READ, a function in the page, finds of the streams' canvases in a frame about to be painted. Read after a fixed wait, they can be
+    empty: not drawn yet on a slow machine, or emptied by a new layout until the next frame (#1096)."""
+    return page.evaluate("async () => { await window.__painted(); return (" + read + ")(); }")
+
+
 def open_streams(browser, port, layout, width, height, needs, motion="reduce", scheme="dark", zoom=True, zone=None):
     """Today's streams in the app on the sample day; `zoom`: a stream pinned and the view on an hour or two of it."""
     page = open_wall(browser, port, layout, width, height, needs, scheme=scheme, motion=motion, query="?perf", init=BESIDE_INIT, zone=zone)
@@ -1622,7 +1628,7 @@ def streams_words(run, browser, port, needs):
                 if drawer:
                     page.click("#needs-pill")
                     page.wait_for_timeout(150)
-                a = page.evaluate(AXIS)
+                a = in_frame(page, AXIS)
                 edges = sorted([[b["left"], b["right"]] for b in a["boxes"]] + ([a["now"]] if a["now"] else []))
                 run.check(all(x[1] <= y[0] for x, y in zip(edges, edges[1:])) and edges[0][0] >= 0 and edges[-1][1] <= a["plot"], f"{tag}, drawer {drawer}: no word overlaps another or the ends", edges)
                 night = a["night"]
@@ -1636,7 +1642,7 @@ def streams_words(run, browser, port, needs):
     page.hover("#water-clock .src.is-gate")
     page.wait_for_timeout(200)
     said = page.inner_text("#wc-tip")
-    bands = page.evaluate("(() => { const c = document.getElementById('wc-un'), d = c.getContext('2d').getImageData(0, c.height / 2, c.width, 1).data; let n = 0; for (let i = 3; i < d.length; i += 4) n += d[i] > 0; return n; })()")
+    bands = in_frame(page, "() => { const c = document.getElementById('wc-un'), d = c.getContext('2d').getImageData(0, c.height / 2, c.width, 1).data; let n = 0; for (let i = 3; i < d.length; i += 4) n += d[i] > 0; return n; }")
     run.check("gold bands down the page" in said and bands > 0, "the lock's card says what its gold bands are, and they are there", [said, bands])
     page.close()
 
