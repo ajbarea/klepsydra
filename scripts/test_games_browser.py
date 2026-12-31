@@ -832,6 +832,11 @@ def in_the_app(t):
         t.check(page.evaluate("window.__calls.find(([c]) => c === 'pour_answer')")[1] == {"jars": "0011-1100-"}, "a hint asks with the jars as they stand")
         faint = page.evaluate(FAINT)
         t.check(faint == [], f"{scheme}: every word of the box is 4.5:1 or more on its ground", faint)
+        solve(page, [[0, 2], [1, 0], [2, 1]])
+        wait_until(page, "document.querySelector('.box-go')", 8)
+        page.locator(".box-go").hover()
+        faint = page.evaluate(FAINT)
+        t.check(faint == [], f"{scheme}: and so is the way on under a pointer", faint)
         if SHOT:
             page.screenshot(path=f"{SHOT}-{scheme}.png")
         page.close()
