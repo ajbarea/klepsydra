@@ -483,9 +483,18 @@ test("a reply's kept copy may come seconds after its clip: asked for once more, 
   assert.equal(asked, 2, "no timer goes on");
   h.chat.follow({ ...h.c, clipAt: 2 }, () => {});
   assert.equal(asked, 3);
+  t.mock.timers.tick(3000);
+  h.chat.follow({ ...h.c, clipAt: 3 }, () => {});
+  assert.equal(asked, 4);
+  t.mock.timers.tick(4999);
+  assert.equal(asked, 4, "one more time after the last, not after each");
+  t.mock.timers.tick(1);
+  assert.equal(asked, 5);
+  h.chat.follow({ ...h.c, clipAt: 4 }, () => {});
+  assert.equal(asked, 6);
   h.chat.close();
   t.mock.timers.tick(60_000);
-  assert.equal(asked, 3);
+  assert.equal(asked, 6);
 });
 
 test("what a person typed stays as typed, never rendered as markdown", async () => {

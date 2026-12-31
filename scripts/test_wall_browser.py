@@ -7838,7 +7838,7 @@ def kept_replies_in_the_chat(wall):
       const [head, text] = ['.view-head', '.view-text'].map((q) => document.querySelector(q).getBoundingClientRect());
       const cover = getComputedStyle(document.querySelector('.view-head'), '::before');
       const line = getComputedStyle(document.querySelector('.chat-agent[data-playing]'), '::before');
-      return [parseFloat(cover.width) >= -parseFloat(line.left), parseFloat(cover.height) >= head.height - 4, cover.backgroundColor === getComputedStyle(document.querySelector('.told')).backgroundColor || cover.backgroundColor];
+      return [parseFloat(cover.width) >= -parseFloat(line.left) && Math.abs(parseFloat(cover.right) - head.width) < 1, parseFloat(cover.height) >= head.height - 4, cover.backgroundColor === getComputedStyle(document.querySelector('.told')).backgroundColor || cover.backgroundColor];
     }""")
     wall.check(covered[:2] == [True, True], "the line beside the reply that plays goes under the pinned head with its words", covered)
     page.keyboard.press("Escape")
@@ -7876,7 +7876,16 @@ def kept_replies_in_the_chat(wall):
     page.evaluate("() => { window.__gone = true; [...document.querySelectorAll('.view-chat .play:not([hidden])')][0].click(); }")
     page.wait_for_function("document.querySelector('.view-acts .note').textContent.startsWith('Could not play')")
     wall.check(not page.locator(".view-chat .play.playing").count(), "a reply that is gone by now says so and plays nothing", page.locator(".view-acts .note").text_content())
-    page.evaluate("() => { window.__gone = false; }")
+    page.evaluate("() => { window.__had = window.__marks; window.__marks = []; [...document.querySelectorAll('.view-chat .play:not([hidden])')][0].click(); }")
+    page.wait_for_timeout(400)
+    left = page.locator(".view-chat .play:not([hidden])").count()
+    wall.check(left == 0, "and once keryx lists it no more, its button goes with the press", left)
+    page.evaluate("() => { window.__gone = false; window.__marks = window.__had; }")
+    page.keyboard.press("Escape")
+    page.wait_for_function("!document.getElementById('portrait').open")
+    page.wait_for_timeout(100)
+    page.evaluate(open_card, key)
+    page.wait_for_function("document.querySelectorAll('.view-chat .play:not([hidden])').length >= 2")
 
     # The keyboard's focus on a reply's Stop, and then the reply is no longer kept.
     page.evaluate("() => { const b = document.querySelector('.view-chat .play:not([hidden])'); b.tabIndex = 0; b.focus(); window.__marks = []; }")
@@ -7891,10 +7900,20 @@ def kept_replies_in_the_chat(wall):
 
     # The clip of a reply already up in the conversation lands: it is asked for again, though no message came.
     page.evaluate("window.__marks = window.__talk.filter((s) => s.kind === 'agent').slice(-3, -2).map((s) => s.mark)")
+    lands = "async (snap) => { const n = window.__asked; window.__channel.onmessage(snap); await new Promise((r) => setTimeout(r, 400)); return window.__asked - n; }"
     card["reply_at"] = now + 9
-    page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
-    page.wait_for_function("document.querySelector('.view-chat .play:not([hidden])')")
-    wall.check(True, "a reply whose clip lands later gets its button with no new message", None)
+    asks = page.evaluate(lands, snap)  # at once: the timer from the message before would find it too, seconds later
+    got = page.evaluate("document.querySelectorAll('.view-chat .play:not([hidden])').length")
+    wall.check(asks == 1 and got > 0, "a reply whose clip lands later gets its button with no new message", [asks, got])
+    # Also while the card shows what the agent says on its way.
+    card["said"] = {"text": "Looking into it.", "at": now + 10}
+    page.evaluate("() => { window.__talk.push({ kind: 'agent', text: 'Looking into it.', at: 9100, mark: 'd'.repeat(32) }); }")
+    page.evaluate(lands, snap)
+    card["reply_at"] = now + 14
+    asks = [page.evaluate(lands, snap), page.evaluate(lands, snap)]
+    wall.check(asks == [1, 0], "also while the card shows something else, and once for each clip", asks)
+    del card["said"]
+    page.evaluate(lands, snap)
 
     # The card goes while one of its kept replies plays: it can still be stopped, and says when it has.
     page.evaluate("[...document.querySelectorAll('.view-chat .play:not([hidden])')].at(-1).click()")

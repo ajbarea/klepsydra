@@ -171,6 +171,8 @@ test("the button goes with the words the card shows: a reply's, never what is sa
   assert.deepEqual(offers({ reply_at: 9, said: said(5) }), [9, false], "a tie shows the reply");
   assert.equal(card({ ...base, reply_at: 9, said: said(5) }, cast, 2000).message, "Done.");
   assert.deepEqual(offers({ reply_at: 9, said: said(6) }), [null, false], "the card has moved on");
+  assert.equal(card({ ...base, reply_at: 9, said: said(6) }, cast, 2000).clipAt, 9, "but its conversation is told of the clip");
+  assert.equal(card(base, cast, 2000).clipAt, null);
   assert.deepEqual(offers({ reply_coming: true, said: said(6) }), [null, false]);
   assert.deepEqual(offers({ reply_at: 9, reply: null, said: said(6) }), [null, false], "no reply shown");
   assert.deepEqual(offers({ reply_coming: true }), [null, true]);

@@ -34,7 +34,7 @@ function previewOf(el) {
 
 /**
  * `view` is the dialog; `read(id, { before, after })` asks the app for a piece (null: the session has no file to
- * read, and the view stays as it was); `copy(text)` puts it on the clipboard; `failed(err)` logs.
+ * read, and the view stays as it was); `copy(text)` puts it on the clipboard; `failed(err, what)` logs, `what` being "kept" for the replies that were kept.
  * `sound` plays the replies that were spoken (#1284): `kept(id)` gives the marks of those keryx kept, `button()` a play button,
  * `playing(id, key)` whether message `key` plays, `paint(button, { playing, hidden, words })` shows it, `press(id, { mark, key })` plays or
  * stops it and says why it could not.
@@ -206,7 +206,7 @@ export function createChat({ view, read, sound = null, copy = (text) => navigato
       kept = new Set(marks);
       paintPlays();
     } catch (err) {
-      failed(err);
+      failed(err, "kept");
     }
   }
 

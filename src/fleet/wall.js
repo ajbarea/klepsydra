@@ -1315,7 +1315,9 @@ const viewSplit = createViewSplit(portrait);
 const chat = createChat({
   view: portrait,
   read: (id, { before, after }) => (inTauri && !served ? tauri("session_chat", { id, before, after }) : Promise.resolve(null)),
-  failed: (err) => log.warnRepeat("session_chat", "a session's conversation was not read", err),
+  failed: (err, what) => (what === "kept"
+    ? log.warnRepeat("kept_replies", "which of a session's replies keryx kept was not read", err)
+    : log.warnRepeat("session_chat", "a session's conversation was not read", err)),
   // The replies keryx kept (#1284): in the PC's own window alone, as the conversation is.
   sound: {
     kept: (id) => (inTauri && !served ? tauri("kept_replies", { id }) : Promise.resolve([])),
