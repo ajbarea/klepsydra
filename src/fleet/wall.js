@@ -867,21 +867,26 @@ function playState(c) {
 }
 
 /** Show or hide a play button; one that goes with the focus on it hands that to the first of `next` that can take it. */
-function showPlay(play, hidden, ...next) {
-  const held = hidden && document.activeElement === play;
-  play.hidden = hidden;
-  if (held) next.find(usable)?.focus({ preventScroll: true });
+function showPlay(button, hidden, ...next) {
+  const held = document.activeElement === button;
+  button.hidden = hidden;
+  if (held && !usable(button)) next.find(usable)?.focus({ preventScroll: true });
+}
+
+/** The look and the words of a round play button. */
+function dressPlay(play, { playing, coming = false, label, tip = label }) {
+  play.classList.toggle("playing", playing);
+  play.classList.toggle("coming", coming);
+  setOff(play, coming);
+  play.setAttribute("aria-label", label);
+  setTip(play, tip);
 }
 
 function paintPlay(el, c) {
   const play = el.querySelector(".play");
   const now = playState(c);
-  showPlay(play, now.hidden, el.querySelector(".look"), wall);
-  play.classList.toggle("playing", now.playing);
-  play.classList.toggle("coming", now.coming);
-  setOff(play, now.coming);
-  play.setAttribute("aria-label", now.label);
-  setTip(play, now.label);
+  dressPlay(play, now);
+  showPlay(play, now.hidden, el.querySelector(".look"), wall); // last: a brief card shows it only while it plays
   el.querySelector(".reply-line").hidden = now.hidden && !c.reply;
 }
 
@@ -1310,7 +1315,21 @@ const viewSplit = createViewSplit(portrait);
 const chat = createChat({
   view: portrait,
   read: (id, { before, after }) => (inTauri && !served ? tauri("session_chat", { id, before, after }) : Promise.resolve(null)),
-  failed: (err) => log.warnRepeat("session_chat", "a session's conversation was not read", err),
+  failed: (err, what) => (what === "kept"
+    ? log.warnRepeat("kept_replies", "which of a session's replies keryx kept was not read", err)
+    : log.warnRepeat("session_chat", "a session's conversation was not read", err)),
+  // The replies keryx kept (#1284): in the PC's own window alone, as the conversation is.
+  sound: {
+    kept: (id) => (inTauri && !served ? tauri("kept_replies", { id }) : Promise.resolve([])),
+    button: () => tpl.content.querySelector(".play").cloneNode(true),
+    playing: (id, key) => replayer.playing(id, key),
+    paint(button, { playing, hidden, words }) {
+      const tip = playing ? "Stop this reply" : "Play this reply";
+      dressPlay(button, { playing, tip, label: `${tip}: ${words}` });
+      showPlay(button, hidden, portrait.querySelector(".view-text"));
+    },
+    press: (id, kept) => playReply(id, portrait.querySelector(".view-acts .note"), kept),
+  },
 });
 let openedFrom = null;
 let pressedOn = null; // what the last press landed on: a click names only where it ended
@@ -1361,6 +1380,7 @@ function showPortrait(id) {
   setText(portrait.querySelector(".view-acts .note"), ""); // the last session's
   fillPortrait(c);
   portrait.querySelector(".view-text").scrollTop = 0;
+  replayer.shut(); // the last session's, whose close may be told of only now
   chat.open(c);
   const from = reducedMotion() ? null : card?.getBoundingClientRect();
   const first = from && growFrom(from, portrait.getBoundingClientRect());
@@ -1443,18 +1463,19 @@ function fillPortrait(c) {
   else portrait.style.removeProperty("--accent-ink");
   setText(portrait.querySelector(".voice"), c.voiceTitle);
 }
-/** Play or stop the reply session `id`'s card shows; `note` says why one did not play. */
-function playReply(id, note) {
+/** Play or stop the reply session `id`'s card shows, or the `kept` one of its conversation; `note` says why one did not play, and so does the promise. */
+function playReply(id, note, kept = null) {
   const c = cardOf.get(id);
-  if (!c || playState(c).hidden) return;
-  if (playState(c).coming) {
+  if (!kept && (!c || playState(c).hidden)) return;
+  if (!kept && playState(c).coming) {
     say(note, `${c.comingLabel}.`); // a finger gets no tooltip
     return;
   }
-  replayer.toggle(id, c.clip).then((why) => {
-    if (!why) return;
+  return replayer.toggle(id, c?.clip, kept).then((why) => {
+    if (!why) return null;
     say(note, why);
     log.warn(`a reply clip did not play: ${why}`, undefined, { session_id: id });
+    return why;
   });
 }
 
@@ -1465,13 +1486,16 @@ function refillPortrait() {
     fillPortrait(cardOf.get(openedFrom));
     return;
   }
-  // Its card has left: the last words stay to be read, with nothing left to press but Close.
+  // Its card has left: the last words stay to be read, and the conversation's kept replies to be heard.
   fillLeft(portrait);
+  chat.paint();
   setOff(portrait.querySelector(".view-jump"), true);
-  for (const q of [".view-remote", ".view-play"]) portrait.querySelector(q).hidden = true;
+  portrait.querySelector(".view-remote").hidden = true;
+  showPlay(portrait.querySelector(".view-play"), true, portrait.querySelector(".view-text"), portrait.querySelector(".close"));
 }
 portrait.addEventListener("close", () => {
   if (portrait.open) return; // told of late: opened again since
+  replayer.shut();
   chat.close();
   const card = [...wall.children].find((el) => el.dataset.key === openedFrom);
   openedFrom = null;

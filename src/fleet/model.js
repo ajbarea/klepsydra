@@ -805,6 +805,7 @@ export function card(s, cast, nowMs, request = null, native = false) {
     remoteLabel: `Open ${who.name}'s session in Claude`,
     // keryx's clip of the reply shown here (replay.js), or whether it is making one.
     clip,
+    clipAt: s.reply_at ?? null, // of its last reply, also while the card shows something else
     clipComing: showsReply && clip === null && s.reply_coming === true,
     playLabel: `Play ${who.name}'s last reply`,
     comingLabel: `${who.name}'s voice is on its way`,

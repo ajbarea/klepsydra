@@ -45,6 +45,9 @@ class MockEl {
   get ownerDocument() {
     return this._doc ?? globalThis.document;
   }
+  get classList() {
+    return { contains: (name) => String(this.className ?? "").split(/\s+/).includes(name) };
+  }
   get children() {
     return this.kids.filter((k) => k instanceof MockEl);
   }
@@ -180,7 +183,7 @@ function matches(el, sel) {
   return true;
 }
 
-function setupHarness(said, currentCard) {
+function setupHarness(said, currentCard, sound = null) {
   const doc = {
     createElement: (tag) => {
       const el = new MockEl(tag);
@@ -239,6 +242,7 @@ function setupHarness(said, currentCard) {
     view,
     read: async () => ({ said, older: null, newer: said.length, more: false, anew: false }),
     copy: async (t) => copied.push(t),
+    sound,
   });
   const c = {
     id: "s1",
@@ -262,9 +266,9 @@ function setupHarness(said, currentCard) {
   return { view, list, msg, cut, prompt, note, copied, chat, c };
 }
 
-async function openChat(said, current) {
+async function openChat(said, current, sound = null) {
   const fullSaid = [...said, { kind: "you", text: current.prompt ?? "Current prompt", at: null }, { kind: "agent", text: current.message, at: null }];
-  const h = setupHarness(fullSaid, current);
+  const h = setupHarness(fullSaid, current, sound);
   h.chat.open(h.c);
   await new Promise((r) => setTimeout(r, 0));
   h.chat.follow(h.c, (told) => fillTold(h.view, told, current.whole ?? null));
@@ -374,6 +378,123 @@ test("Copy gives the original markdown text, and code/link controls copy their o
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(h.copied.at(-1), "https://example.com/a");
   assert.equal(linkEl.textContent, "docs", "link keeps its sentence text after copying");
+});
+
+test("a reply keryx kept has a play button; it says which reply, and which of them plays", async () => {
+  const said = [
+    { kind: "agent", text: "Done.", at: 10, mark: "aa" },
+    { kind: "agent", text: "Never spoken.", at: 20, mark: "bb" },
+    { kind: "agent", text: "Done.", at: 30, mark: "aa" },
+    { kind: "you", text: "Thanks", at: 35 },
+    { kind: "agent", text: "No mark.", at: 40 },
+  ];
+  let marks = ["aa"];
+  const asked = [];
+  const pressed = [];
+  const now = { key: null };
+  const sound = {
+    kept: async (id) => (asked.push(id), marks),
+    button: () => Object.assign(new MockEl("button", "play"), { hidden: true }),
+    playing: (id, key) => id === "s1" && key === now.key,
+    paint: (b, { playing, hidden, words }) => Object.assign(b, { hidden, playing, words }),
+    press: (id, kept) => pressed.push([id, kept]),
+  };
+  const h = await openChat(said, baseCard, sound);
+  const plays = () => h.list.querySelectorAll(".play").slice(0, 4).map((b) => [!b.hidden, Boolean(b.playing)]);
+  assert.deepEqual(asked, ["s1"], "asked for once as the view opens");
+  assert.deepEqual(plays(), [[true, false], [false, false], [true, false], [false, false]]);
+  const second = h.list.querySelectorAll(".play")[2];
+  assert.equal(second.words, "Done.");
+  assert.equal(second.getAttribute("tabindex"), "-1", "out of the Tab order with the rest of the history");
+  for (const fn of h.list.listeners.click) await fn({ target: second });
+  assert.deepEqual(pressed, [["s1", { mark: "aa", key: "aa 30" }]]);
+  assert.deepEqual(h.copied, [], "a play is no copy");
+  now.key = "aa 30";
+  h.chat.follow(h.c, () => {});
+  assert.deepEqual(plays(), [[true, false], [false, false], [true, true], [false, false]], "the same words said earlier do not play");
+  assert.deepEqual(h.list.querySelectorAll(".chat-agent").map((el) => "data-playing" in el.attrs), [false, false, true, false]);
+  now.key = null;
+  h.chat.follow(h.c, () => {});
+  assert.ok(!plays().some(([, playing]) => playing));
+  marks = [];
+  h.chat.close();
+  h.chat.open(h.c);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(!plays().some(([shown]) => shown), "none kept, none offered");
+  h.chat.close();
+});
+
+test("which replies were kept: the last question's answer counts, never one of a conversation that shut", async () => {
+  const turn = () => new Promise((r) => setTimeout(r, 0));
+  const waits = [];
+  const sound = {
+    kept: (id) => new Promise((answer, fail) => waits.push({ id, answer, fail })),
+    button: () => Object.assign(new MockEl("button", "play"), { hidden: true }),
+    playing: () => false,
+    paint: (b, { hidden }) => { b.hidden = hidden; b.painted = (b.painted ?? 0) + 1; },
+    press: async () => "it is gone",
+  };
+  const said = [{ kind: "agent", text: "One.", at: 10, mark: "aa" }, { kind: "agent", text: "Two.", at: 20, mark: "bb" }];
+  const h = await openChat(said, { ...baseCard, clipAt: null }, sound);
+  const shown = () => h.list.querySelectorAll(".play").slice(0, 2).map((b) => !b.hidden);
+  assert.equal(waits.length, 1);
+  h.chat.follow({ ...h.c, clipAt: 7 }, () => {});
+  assert.equal(waits.length, 2, "a new clip: asked again with no new message");
+  h.chat.follow({ ...h.c, clipAt: 7 }, () => {});
+  assert.equal(waits.length, 2, "once");
+  waits[1].answer(["aa", "bb"]);
+  await turn();
+  waits[0].answer(["aa"]);
+  await turn();
+  assert.deepEqual(shown(), [true, true], "the earlier question's late answer changes nothing");
+  const first = h.list.querySelectorAll(".play")[0];
+  const painted = first.painted;
+  h.chat.paint();
+  assert.equal(first.painted, painted, "nothing new to show, nothing painted");
+  for (const fn of h.list.listeners.click) await fn({ target: first });
+  assert.equal(waits.length, 3, "one that could not be played: asked again");
+  waits[2].answer(["bb"]);
+  await turn();
+  assert.deepEqual(shown(), [false, true]);
+  h.chat.follow({ ...h.c, clipAt: 8 }, () => {});
+  h.chat.close();
+  h.chat.open(h.c);
+  await turn();
+  assert.deepEqual(shown(), [false, false], "nothing is known yet as it opens");
+  waits[3].answer(["aa", "bb"]);
+  await turn();
+  assert.deepEqual(shown(), [false, false], "nor from before it opened");
+  h.chat.close();
+});
+
+test("a reply's kept copy may come seconds after its clip: asked for once more, and not once the view has shut", async (t) => {
+  let asked = 0;
+  const sound = { kept: async () => (asked++, []), button: () => new MockEl("button", "play"), playing: () => false, paint: () => {}, press: async () => null };
+  const h = await openChat([{ kind: "agent", text: "One.", at: 10, mark: "aa" }], { ...baseCard, clipAt: 1 }, sound);
+  h.chat.close();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  asked = 0;
+  h.chat.open(h.c);
+  for (let n = 0; n < 20; n++) await null;
+  assert.equal(asked, 1);
+  t.mock.timers.tick(5000);
+  assert.equal(asked, 2);
+  t.mock.timers.tick(60_000);
+  assert.equal(asked, 2, "no timer goes on");
+  h.chat.follow({ ...h.c, clipAt: 2 }, () => {});
+  assert.equal(asked, 3);
+  t.mock.timers.tick(3000);
+  h.chat.follow({ ...h.c, clipAt: 3 }, () => {});
+  assert.equal(asked, 4);
+  t.mock.timers.tick(4999);
+  assert.equal(asked, 4, "one more time after the last, not after each");
+  t.mock.timers.tick(1);
+  assert.equal(asked, 5);
+  h.chat.follow({ ...h.c, clipAt: 4 }, () => {});
+  assert.equal(asked, 6);
+  h.chat.close();
+  t.mock.timers.tick(60_000);
+  assert.equal(asked, 6);
 });
 
 test("what a person typed stays as typed, never rendered as markdown", async () => {

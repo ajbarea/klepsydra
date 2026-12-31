@@ -5,6 +5,9 @@
 //!
 //! A card plays only the reply it shows (#1283): `Clip::fits` holds the mark
 //! against the reply in the session's own record.
+//!
+//! keryx also keeps every spoken reply as `replies/<session id>/<mark>.opus`,
+//! listed in that folder's `index.json`; the conversation plays those (#1284).
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -26,8 +29,10 @@ pub const MAX_BYTES: u64 = 8 * 1024 * 1024;
 const HEADER_BYTES: u64 = 44;
 /// A mark file is about 100 bytes.
 const MAX_MARK_BYTES: u64 = 4096;
-/// The only version of it this reader understands.
+/// The only version of it, and of the kept replies' index, this reader understands.
 const MARK_VERSION: u64 = 1;
+/// The index of a session's kept replies takes about 130 bytes a reply.
+const MAX_INDEX_BYTES: u64 = 8 * 1024 * 1024;
 /// How long a clip that keryx says it is making is waited for.
 const MAKING_FOR: i64 = 60;
 /// And one it has made, whose mark file comes an instant before it.
@@ -64,16 +69,69 @@ pub fn mark_in(record: &serde_json::Value) -> Option<String> {
         Some(whole) => (whole, WHOLE_CHARS),
         None => (of("text")?, TEXT_CHARS),
     };
-    let marked: String = text
-        .chars()
-        .filter(|c| !matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c'))
-        .take(MARK_CHARS)
-        .collect();
+    let marked = marked(text);
     if marked.chars().count() < MARK_CHARS && text.chars().count() >= cut {
         return None;
     }
+    Some(digest(&marked))
+}
+
+/// The mark of a reply whose whole text is `text`.
+pub fn mark_of(text: &str) -> String {
+    digest(&marked(text))
+}
+
+/// The part of `text` that its mark covers.
+fn marked(text: &str) -> String {
+    text.chars()
+        .filter(|c| !matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c'))
+        .take(MARK_CHARS)
+        .collect()
+}
+
+fn digest(marked: &str) -> String {
     let digest = Sha256::digest(marked.as_bytes());
-    Some(digest[..16].iter().map(|b| format!("{b:02x}")).collect())
+    digest[..16].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The folder of `session`'s kept replies; None for a link, or an id that is not a session's.
+fn kept_folder(dir: &Path, session: &str) -> Option<PathBuf> {
+    let folder = is_session_id(session).then_some(folder(dir)?.join(session))?;
+    std::fs::symlink_metadata(&folder)
+        .is_ok_and(|m| m.is_dir())
+        .then_some(folder)
+}
+
+fn is_mark(mark: &str) -> bool {
+    mark.len() == 32 && mark.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The marks of the replies keryx kept of `session`, as its index lists them;
+/// none for an older keryx, or an index that cannot be read.
+pub fn kept(dir: &Path, session: &str) -> Vec<String> {
+    let read = || {
+        let index = kept_folder(dir, session)?.join("index.json");
+        let text = crate::bounded::read_text(&index, MAX_INDEX_BYTES).ok()?;
+        let file: serde_json::Value = serde_json::from_str(&text).ok()?;
+        (file.get("v")?.as_u64() == Some(MARK_VERSION)).then_some(())?;
+        let marks = file.get("replies")?.as_array()?.iter();
+        let marks = marks.filter_map(|r| r.get("mark")?.as_str().filter(|m| is_mark(m)));
+        Some(marks.map(String::from).collect())
+    };
+    read().unwrap_or_default()
+}
+
+/// The reply of `session` whose mark is `mark`, as Ogg Opus; None once keryx
+/// has deleted it.
+pub fn read_kept(dir: &Path, session: &str, mark: &str) -> Option<Vec<u8>> {
+    let path = is_mark(mark).then_some(kept_folder(dir, session)?.join(format!("{mark}.opus")))?;
+    if !std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    let file = File::open(&path).ok()?;
+    file.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= MAX_BYTES && bytes.starts_with(b"OggS")).then_some(bytes)
 }
 
 /// What a session's mark file says.
@@ -419,6 +477,12 @@ mod tests {
                 Fit::Coming,
             ),
             (
+                "made, there any moment",
+                old,
+                ours(Some(900), NOW - 5),
+                Fit::Coming,
+            ),
+            (
                 "made, and still not there",
                 old,
                 ours(Some(900), NOW - 6),
@@ -664,5 +728,80 @@ mod tests {
             (None, None),
             "clip"
         );
+    }
+
+    /// `replies/<session>/` with `files`, and an index that lists `marks`.
+    fn keep(dir: &Path, session: &str, marks: &[&str], files: &[&str]) -> PathBuf {
+        let folder = dir.join(FOLDER).join(session);
+        std::fs::create_dir_all(&folder).unwrap();
+        let replies: Vec<_> = marks
+            .iter()
+            .map(|m| serde_json::json!({"mark": m, "at": 5.5, "voice": "af_bella", "seconds": 1.2, "bytes": 9}))
+            .collect();
+        let index = serde_json::json!({"v": 1, "replies": replies}).to_string();
+        std::fs::write(folder.join("index.json"), index).unwrap();
+        for f in files {
+            std::fs::write(folder.join(f), b"OggS\0a reply").unwrap();
+        }
+        folder
+    }
+
+    #[test]
+    fn the_replies_kept_of_a_session_are_listed_and_read_by_mark() {
+        let s = Scratch::new("replies-kept");
+        let (one, two) = (mark_of("Done."), mark_of("Two."));
+        assert!(kept(&s.0, A).is_empty(), "an older keryx keeps none");
+        assert_eq!(read_kept(&s.0, A, &one), None);
+        keep(
+            &s.0,
+            A,
+            &[&one, &two, "../../x", "ABC"],
+            &[&format!("{one}.opus")],
+        );
+        assert_eq!(kept(&s.0, A), [one.clone(), two.clone()], "only marks");
+        assert_eq!(read_kept(&s.0, A, &one).unwrap(), b"OggS\0a reply");
+        assert_eq!(read_kept(&s.0, A, &two), None, "deleted since");
+        assert_eq!(read_kept(&s.0, "../fleet", &one), None);
+        assert!(kept(&s.0, "../fleet").is_empty());
+    }
+
+    #[test]
+    fn what_is_not_a_kept_reply_is_not_read() {
+        let s = Scratch::new("replies-kept-odd");
+        let mark = mark_of("Done.");
+        let file = format!("{mark}.opus");
+        let folder = keep(&s.0, A, &[&mark], &[&file, "x.opus"]);
+        for bad in ["x", "", "../x", &mark.to_uppercase(), &format!("{mark}0")] {
+            assert_eq!(read_kept(&s.0, A, bad), None, "{bad}");
+        }
+        std::fs::write(folder.join(&file), b"RIFF").unwrap();
+        assert_eq!(read_kept(&s.0, A, &mark), None, "no Ogg");
+        std::fs::write(folder.join(&file), vec![b'O'; MAX_BYTES as usize + 1]).unwrap();
+        assert_eq!(read_kept(&s.0, A, &mark), None, "too large");
+        for index in [
+            "",
+            "[]",
+            "{\"v\":2,\"replies\":[]}",
+            "{\"v\":1,\"replies\":7}",
+        ] {
+            std::fs::write(folder.join("index.json"), index).unwrap();
+            assert!(kept(&s.0, A).is_empty(), "{index}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_no_kept_reply() {
+        use std::os::unix::fs::symlink;
+        let s = Scratch::new("replies-kept-link");
+        let mark = mark_of("Done.");
+        let file = format!("{mark}.opus");
+        const B: &str = "0b6e1c5a-1111-4222-8333-444455556666";
+        let folder = keep(&s.0, A, &[&mark], &[&file]);
+        symlink(&folder, s.0.join(FOLDER).join(B)).unwrap();
+        assert!(kept(&s.0, B).is_empty() && read_kept(&s.0, B, &mark).is_none());
+        std::fs::rename(folder.join(&file), folder.join("real")).unwrap();
+        symlink(folder.join("real"), folder.join(&file)).unwrap();
+        assert_eq!(read_kept(&s.0, A, &mark), None);
     }
 }

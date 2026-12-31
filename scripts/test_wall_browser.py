@@ -5603,7 +5603,7 @@ def comfortable_fits(wall):
 
 # ---- Ending a session -------------------------------------------------------
 
-TIMES = {"status_at", "active_at", "updated_at", "quiet_since", "at", "started_at", "ends_at", "until", "settled_at", "turn_at"}
+TIMES = {"status_at", "active_at", "updated_at", "quiet_since", "at", "started_at", "ends_at", "until", "settled_at", "turn_at", "reply_at"}
 
 
 def shifted(value, by):
@@ -7623,6 +7623,10 @@ WAV_JS = """() => {
 }"""
 
 
+# Two seconds of a quiet tone as keryx keeps a reply: Ogg Opus, mono (scripts/fixtures/reply.opus).
+OPUS_JS = "Uint8Array.from(atob('%s'), (c) => c.charCodeAt(0)).buffer" % base64.b64encode((ROOT / "scripts/fixtures/reply.opus").read_bytes()).decode()
+
+
 def offers_clip(s):
     """Whether session `s`'s card can play its words: keryx kept the reply, and the card shows no later narration."""
     return "reply_at" in s and (s.get("said") or {"at": 0})["at"] <= s["reply"]["at"]
@@ -7670,6 +7674,16 @@ def reply_buttons(wall):
         "a press reads that session's clip and calls play() on its WAV, Stop while it plays, Play once it ends",
         [before, during, sent, src, blob],
     )
+    # The smallest cards show the button only while it is Stop: the focus on it goes to the portrait as it leaves.
+    page.evaluate("document.getElementById('wall').dataset.fit = 'brief'")
+    page.evaluate(f"""() => {{ const b = document.querySelector('.card[data-key="{key}"] .play'); b.click(); }}""")
+    page.wait_for_selector(f'.card[data-key="{key}"] .play.playing')
+    button.focus()
+    page.evaluate("document.getElementById('reply-audio').dispatchEvent(new Event('ended'))")
+    page.wait_for_function(f"""!document.querySelector('.card[data-key="{key}"] .play.playing')""")
+    held = page.evaluate("document.activeElement.className")
+    wall.check("look" in held.split(), "a Stop that leaves a small card hands its focus to the portrait", held)
+    page.evaluate("delete document.getElementById('wall').dataset.fit")
     page.evaluate("window.__clip = null")
     button.click()
     page.wait_for_function(f"document.querySelector('.card[data-key=\"{key}\"] .note').textContent.startsWith('Could not play')")
@@ -7755,6 +7769,165 @@ def reply_on_its_way(wall):
     drawn(page)
     kept = page.evaluate(at_focus)
     wall.check(kept == ["view-text", "portrait"], "and in the session view, on its text", kept)
+    page.close()
+
+
+def kept_replies_in_the_chat(wall):
+    """#1284: beside each reply keryx kept, in the session's conversation, a play button: it plays that reply's own file, one at a
+    time with the card's clip, and the one that plays is marked. No button where none was kept."""
+    snap = crowd(4)
+    now = int(time.time())
+    card = snap["sessions"][1]
+    key = card["session_id"]
+    card |= {"reply": {"text": "The current answer.", "at": now - 60}, "reply_at": now - 58, "said": None, "prompt": {"text": "The current question", "at": now - 90}}
+    page = app_wall(wall, 1920, 1000, snap, "E")
+    page.evaluate(CHAT, ["The current answer.", "The current question"])
+    # Every third answer was kept; two of them say the same.
+    page.evaluate("""() => {
+      window.__marks = [];
+      window.__talk.forEach((s, i) => { if (s.kind === 'agent') Object.assign(s, { at: 1000 + i, mark: i.toString(16).padStart(32, '0') }); });
+      const agents = window.__talk.filter((s) => s.kind === 'agent');
+      agents.forEach((s, i) => { if (i %% 3 === 2) window.__marks.push(s.mark); });
+      Object.assign(agents[86], { text: agents[89].text, mark: agents[89].mark });
+      window.__asked = 0;
+      window.__answers.kept_replies = async () => { window.__asked++; return window.__marks; };
+      window.__answers.kept_reply = async ({ id, mark }) => { window.__read = [id, mark]; if (window.__gone) throw 'No reply to play.'; return %s; };
+      window.__answers.reply_clip = async () => (%s)();
+    }""" % (OPUS_JS, WAV_JS))
+    page.evaluate("(k) => [...document.querySelectorAll('#wall > .card')].find((c) => c.dataset.key === k).querySelector('.task').click()", key)
+    page.wait_for_function("[...document.querySelectorAll('.view-chat .play')].some((b) => b.checkVisibility())")
+    drawn(page)
+    plays = """() => [...document.querySelectorAll('.view-chat .chat-agent')].map((el) => {
+      const b = el.querySelector('.play');
+      return [el.querySelector('.chat-words').textContent.slice(0, 10).trim(), !b.hidden, b.classList.contains('playing'), el.hasAttribute('data-playing')];
+    })"""
+    got = page.evaluate(plays)
+    marked = page.evaluate("window.__talk.filter((s) => s.kind === 'agent').slice(-7, -1).map((s) => window.__marks.includes(s.mark))")
+    wall.check([p[1] for p in got] == marked and any(marked) and not all(marked) and not any(p[2] for p in got), "a play button beside each reply keryx kept, none beside the others", [got, marked])
+    page.locator(".view-newest").click()
+    drawn(page)
+    shown = page.evaluate("""() => { const v = document.querySelector('.view-text').getBoundingClientRect();
+      return [...document.querySelectorAll('.view-chat .play:not([hidden])')].findLastIndex((b) => { const r = b.getBoundingClientRect(); return r.top > v.top + 60 && r.bottom < v.bottom; }); }""")
+    button = page.locator(".view-chat .play:not([hidden])").nth(shown)
+    tall = page.evaluate("[...document.querySelectorAll('.view-chat .chat-acts')].map((e) => Math.round(e.getBoundingClientRect().height))")
+    wall.check(len(set(tall)) == 1, "a row with a play button is as tall as one without", sorted(set(tall)))
+    before = page.evaluate("document.querySelector('.view-text').scrollTop")
+    label = button.get_attribute("aria-label")
+    button.click()
+    page.wait_for_function("document.querySelector('.view-chat .play.playing') && document.getElementById('reply-audio').currentTime > 0")
+    during = page.evaluate(plays)
+    heard = page.evaluate("[window.__read, document.getElementById('reply-audio').src.slice(0, 5), document.getElementById('reply-audio').error, document.querySelector('.view-text').scrollTop]")
+    wall.check(
+        label.startswith("Play this reply: Answer ") and button.get_attribute("aria-label").startswith("Stop this reply: ")
+        and [p[2:] for p in during].count([True, True]) == 1 and [p[2:] for p in during].count([False, False]) == len(during) - 1
+        and heard[0][0] == key and heard[1:3] == ["blob:", None] and heard[3] == before,
+        "a press plays that reply's Opus file, marks it and moves nothing",
+        [label, during, heard],
+    )
+    page.locator(".view-play").click()
+    page.wait_for_function("document.querySelector('.view-play').classList.contains('playing') || document.querySelector('.view-play').textContent.startsWith('Stop')")
+    wall.check(not any(p[2] or p[3] for p in page.evaluate(plays)), "the current reply's button stops it: one plays at a time", page.evaluate(plays))
+    # From here on the sound has no end, so only a stop ends it.
+    page.evaluate("document.getElementById('reply-audio').loop = true")
+    button.click()
+    sounds = "document.querySelector('.view-chat .play.playing') && document.getElementById('reply-audio').currentTime > 0"
+    page.wait_for_function(sounds)
+    page.evaluate("document.querySelector('.view-text').scrollTop += 60")
+    drawn(page)
+    covered = page.evaluate("""() => {
+      const [head, text] = ['.view-head', '.view-text'].map((q) => document.querySelector(q).getBoundingClientRect());
+      const cover = getComputedStyle(document.querySelector('.view-head'), '::before');
+      const line = getComputedStyle(document.querySelector('.chat-agent[data-playing]'), '::before');
+      return [parseFloat(cover.width) >= -parseFloat(line.left) && Math.abs(parseFloat(cover.right) - head.width) < 1, parseFloat(cover.height) >= head.height - 4, cover.backgroundColor === getComputedStyle(document.querySelector('.told')).backgroundColor || cover.backgroundColor];
+    }""")
+    wall.check(covered[:2] == [True, True], "the line beside the reply that plays goes under the pinned head with its words", covered)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(400)  # the browser tells of the close a moment after it
+    quiet = "[document.getElementById('reply-audio').paused, document.getElementById('reply-audio').getAttribute('src')]"
+    left = [page.evaluate("document.getElementById('portrait').open"), *page.evaluate(quiet)]
+    wall.check(left == [False, True, None], "shutting the conversation stops the reply its button played", left)
+
+    # Shut and another opened before the browser tells of the close: the first one's reply has no Stop button any more.
+    open_card = "(k) => [...document.querySelectorAll('#wall > .card')].find((c) => c.dataset.key === k).querySelector('.task').click()"
+    page.evaluate(open_card, key)
+    page.wait_for_function("document.querySelectorAll('.view-chat .play:not([hidden])').length >= 2")
+    page.evaluate("[...document.querySelectorAll('.view-chat .play:not([hidden])')].at(-1).click()")
+    page.wait_for_function(sounds)
+    page.evaluate("(k) => { document.getElementById('portrait').close(); (%s)(k); }" % open_card, snap["sessions"][2]["session_id"])
+    page.wait_for_timeout(400)
+    left = [page.evaluate("document.getElementById('portrait').open"), *page.evaluate(quiet)]
+    wall.check(left == [True, True, None], "so does going straight on to another session's", left)
+    page.keyboard.press("Escape")
+    page.wait_for_function("!document.getElementById('portrait').open")
+    page.wait_for_timeout(100)
+
+    # Two replies with the same words: the one pressed shows Stop. One that is gone says so.
+    page.evaluate("(k) => [...document.querySelectorAll('#wall > .card')].find((c) => c.dataset.key === k).querySelector('.task').click()", key)
+    page.wait_for_function("document.querySelectorAll('.view-chat .play:not([hidden])').length >= 2")
+    drawn(page)
+    same = page.evaluate("""async () => {
+      const el = [...document.querySelectorAll('.view-chat .chat-agent')].at(-3);
+      const all = [...document.querySelectorAll('.view-chat .play')];
+      el.querySelector('.play').click();
+      await new Promise((r) => setTimeout(r, 200));
+      return [el.querySelector('.play').hidden, all.filter((b) => b.classList.contains('playing')).length, el.querySelector('.play').classList.contains('playing')];
+    }""")
+    wall.check(same == [False, 1, True], "of two replies with the same words, the one pressed shows Stop", same)
+    page.evaluate("() => { window.__gone = true; [...document.querySelectorAll('.view-chat .play:not([hidden])')][0].click(); }")
+    page.wait_for_function("document.querySelector('.view-acts .note').textContent.startsWith('Could not play')")
+    wall.check(not page.locator(".view-chat .play.playing").count(), "a reply that is gone by now says so and plays nothing", page.locator(".view-acts .note").text_content())
+    page.evaluate("() => { window.__had = window.__marks; window.__marks = []; [...document.querySelectorAll('.view-chat .play:not([hidden])')][0].click(); }")
+    page.wait_for_timeout(400)
+    left = page.locator(".view-chat .play:not([hidden])").count()
+    wall.check(left == 0, "and once keryx lists it no more, its button goes with the press", left)
+    page.evaluate("() => { window.__gone = false; window.__marks = window.__had; }")
+    page.keyboard.press("Escape")
+    page.wait_for_function("!document.getElementById('portrait').open")
+    page.wait_for_timeout(100)
+    page.evaluate(open_card, key)
+    page.wait_for_function("document.querySelectorAll('.view-chat .play:not([hidden])').length >= 2")
+
+    # The keyboard's focus on a reply's Stop, and then the reply is no longer kept.
+    page.evaluate("() => { const b = document.querySelector('.view-chat .play:not([hidden])'); b.tabIndex = 0; b.focus(); window.__marks = []; }")
+    asked = page.evaluate("window.__asked")
+    card |= {"reply": {"text": "A newer answer.", "at": now + 5}}
+    del card["reply_at"]
+    page.evaluate("(m) => { window.__talk.push({ kind: 'agent', text: m, at: 9000, mark: 'f'.repeat(32) }); }", "A newer answer.")
+    page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
+    page.wait_for_function("(n) => window.__asked > n && !document.querySelector('.view-chat .play:not([hidden])')", arg=asked)
+    kept = page.evaluate("document.activeElement.className")
+    wall.check(kept == "view-text", "asked again with each new message; a button that goes leaves the focus on the text", kept)
+
+    # The clip of a reply already up in the conversation lands: it is asked for again, though no message came.
+    page.evaluate("window.__marks = window.__talk.filter((s) => s.kind === 'agent').slice(-3, -2).map((s) => s.mark)")
+    lands = "async (snap) => { const n = window.__asked; window.__channel.onmessage(snap); await new Promise((r) => setTimeout(r, 400)); return window.__asked - n; }"
+    card["reply_at"] = now + 9
+    asks = page.evaluate(lands, snap)  # at once: the timer from the message before would find it too, seconds later
+    got = page.evaluate("document.querySelectorAll('.view-chat .play:not([hidden])').length")
+    wall.check(asks == 1 and got > 0, "a reply whose clip lands later gets its button with no new message", [asks, got])
+    # Also while the card shows what the agent says on its way.
+    card["said"] = {"text": "Looking into it.", "at": now + 10}
+    page.evaluate("() => { window.__talk.push({ kind: 'agent', text: 'Looking into it.', at: 9100, mark: 'd'.repeat(32) }); }")
+    page.evaluate(lands, snap)
+    card["reply_at"] = now + 14
+    asks = [page.evaluate(lands, snap), page.evaluate(lands, snap)]
+    wall.check(asks == [1, 0], "also while the card shows something else, and once for each clip", asks)
+    del card["said"]
+    page.evaluate(lands, snap)
+
+    # The card goes while one of its kept replies plays: it can still be stopped, and says when it has.
+    page.evaluate("[...document.querySelectorAll('.view-chat .play:not([hidden])')].at(-1).click()")
+    page.wait_for_function(sounds)
+    page.evaluate("document.querySelector('.view-play').focus()")
+    on = page.evaluate("document.activeElement.className")
+    page.evaluate("(snap) => window.__channel.onmessage({ ...snap, sessions: snap.sessions.slice(2) })", snap)
+    drawn(page)
+    held = page.evaluate("[document.activeElement.className, document.querySelectorAll('.view-chat .play.playing').length, document.getElementById('reply-audio').paused]")
+    wall.check("view-play" in on and held == ["view-text", 1, False], "a card that goes leaves its conversation's reply playing, and the focus in the view", [on, held])
+    page.evaluate("document.querySelector('.view-chat .play.playing').click()")
+    drawn(page)
+    left = page.evaluate("[document.querySelectorAll('.view-chat .play.playing').length, document.getElementById('reply-audio').paused]")
+    wall.check(left == [0, True], "and its button still stops it, and says so", left)
     page.close()
 
 
@@ -16200,6 +16373,7 @@ def main() -> int:
             wrapup_after_every_end,
             reply_buttons,
             reply_on_its_way,
+            kept_replies_in_the_chat,
             bulk_end_waits_on_ready,
             wrapup_dialogs_close_on_change,
             native_flag_reaches_the_cards,

@@ -34,7 +34,7 @@ from needs_scrub import scrub  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-TIMES = {"status_at", "active_at", "updated_at", "quiet_since", "at", "started_at", "ends_at", "until", "settled_at", "turn_at"}
+TIMES = {"status_at", "active_at", "updated_at", "quiet_since", "at", "started_at", "ends_at", "until", "settled_at", "turn_at", "reply_at"}
 WIDTHS = [(1920, 1080), (390, 844)]
 LAYOUTS = ["B", "D", "E"]
 

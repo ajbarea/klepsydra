@@ -339,15 +339,19 @@ test("only Ping and a card's reply button make a sound", () => {
   const sources = [...replay.matchAll(/audio\.src = ([^;]+);/g)].map((m) => m[1]);
   assert.deepEqual(sources, ["mine.url", "clipUrl(id, at)"], "it plays the clip reply_clip read, or the phone server's");
   assert.ok(!/setAttribute\(\s*["']src/.test(replay) && !/\.srcObject\b/.test(replay), "no other way to a source");
-  assert.match(replay, /mine\.url = objectUrl\(new Blob\(\[bytes\], \{ type: "audio\/wav" \}\)\);/);
-  assert.match(replay, /await invoke\("reply_clip", \{ id, at \}\)/);
+  assert.match(replay, /mine\.url = objectUrl\(new Blob\(\[sound\.bytes\], \{ type: sound\.type \}\)\);/);
+  assert.match(replay, /soundOf\(await \(kept \? invoke\("kept_reply", \{ id, mark: kept\.mark \}\) : invoke\("reply_clip", \{ id, at \}\)\)\)/);
+  assert.equal(replay.match(/\binvoke\("[^"]+", \{ id, [^}]+\}\)/g).length, 2, "it reads a session's latest clip and its kept ones, nothing else");
   const phone = replay.slice(replay.indexOf("} else {"), replay.indexOf("await audio.play()"));
   assert.ok(phone.includes("audio.src = clipUrl(id, at);") && !/\bawait\b/.test(phone.replace(/\/\/.*$/gm, "")), "on the phone play() runs inside the press, no await before it");
   const wall = read("src/fleet/wall.js");
-  assert.equal(wall.match(/replayer\.toggle\(/g).length, 1, "it plays only from a press of a card's play button");
+  assert.equal(wall.match(/replayer\.toggle\(/g).length, 1, "it plays only from a press of a play button");
   assert.match(wall, /const play = e\.target\.closest\("\.play"\);\n\s*if \(play\) \{\n[^}]*playReply\(/);
   assert.match(wall, /if \(c && e\.target\.closest\("\.view-play"\)\) playReply\(/, "and the session view's own button");
-  assert.equal(wall.match(/\bplayReply\(/g).length, 3, "the function and its two presses");
+  assert.match(wall, /press: \(id, kept\) => playReply\(/, "and one beside a reply in its conversation");
+  assert.deepEqual(read("src/fleet/chatview.js").match(/.*sound\.press\(.*/g)?.map((l) => l.trim()), ["const why = await sound.press(id, { mark: item.mark, key: keyOf(item) });"], "from a press too");
+  assert.match(read("src/fleet/chatview.js"), /list\.addEventListener\("click", async \(e\) => \{(?:(?!\n  \}\);)[^])*sound\.press\(/, "a click in the conversation");
+  assert.equal(wall.match(/\bplayReply\(/g).length, 4, "the function and its three presses");
   for (const f of RUST.filter((f) => f !== PING)) assert.deepEqual(makesNativeSound(read(f)), [], f);
   // The one audio feature Ping needs, and no audio crate.
   for (const f of CARGO) {

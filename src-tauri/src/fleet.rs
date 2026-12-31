@@ -500,6 +500,27 @@ pub async fn reply_clip(
         .ok_or_else(|| "No reply to play.".into())
 }
 
+/// The marks of session `id`'s spoken replies that keryx kept, for the play
+/// buttons in its conversation (#1284). Off the main thread, as `reply_clip` is.
+#[tauri::command]
+pub async fn kept_replies(app: AppHandle, id: String) -> Result<Vec<String>, String> {
+    let dir = crate::klepsydra_dir(&app).ok_or("klepsydra has no data folder.")?;
+    Ok(klepsydra_fleet::reply::kept(&dir, &id))
+}
+
+/// The kept reply `mark` of session `id`, as Ogg Opus bytes.
+#[tauri::command]
+pub async fn kept_reply(
+    app: AppHandle,
+    id: String,
+    mark: String,
+) -> Result<tauri::ipc::Response, String> {
+    let dir = crate::klepsydra_dir(&app).ok_or("klepsydra has no data folder.")?;
+    klepsydra_fleet::reply::read_kept(&dir, &id, &mark)
+        .map(tauri::ipc::Response::new)
+        .ok_or_else(|| "it is no longer kept.".into())
+}
+
 /// The whole of session `id`'s latest message, for its view; None when its
 /// card already shows all of it. Off the main thread, as `reply_clip` is.
 #[tauri::command]

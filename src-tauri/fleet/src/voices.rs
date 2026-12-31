@@ -85,7 +85,7 @@ pub enum Kind {
 }
 
 /// Every setting keryx has. One of the wrong kind turns speech off.
-pub const SETTINGS: [(&str, Kind); 18] = [
+pub const SETTINGS: [(&str, Kind); 19] = [
     ("enabled", Kind::Flag),
     ("voice", Kind::Text),
     ("distinct_voices", Kind::Flag),
@@ -103,6 +103,7 @@ pub const SETTINGS: [(&str, Kind); 18] = [
     ("duck_ratio", Kind::Number),
     ("speaking_signal", Kind::Flag),
     ("reply_clips", Kind::Flag),
+    ("reply_history_mb", Kind::Whole),
     ("audio_dir", Kind::Text),
 ];
 

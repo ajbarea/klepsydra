@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clipUrl, createReplayer, wavBytes } from "./fleet/replay.js";
+import { clipUrl, createReplayer, soundOf } from "./fleet/replay.js";
 import { card } from "./fleet/model.js";
 
 const A = "cb9fa591-1514-44d1-a31c-eba4a7cb41ed";
@@ -171,6 +171,8 @@ test("the button goes with the words the card shows: a reply's, never what is sa
   assert.deepEqual(offers({ reply_at: 9, said: said(5) }), [9, false], "a tie shows the reply");
   assert.equal(card({ ...base, reply_at: 9, said: said(5) }, cast, 2000).message, "Done.");
   assert.deepEqual(offers({ reply_at: 9, said: said(6) }), [null, false], "the card has moved on");
+  assert.equal(card({ ...base, reply_at: 9, said: said(6) }, cast, 2000).clipAt, 9, "but its conversation is told of the clip");
+  assert.equal(card(base, cast, 2000).clipAt, null);
   assert.deepEqual(offers({ reply_coming: true, said: said(6) }), [null, false]);
   assert.deepEqual(offers({ reply_at: 9, reply: null, said: said(6) }), [null, false], "no reply shown");
   assert.deepEqual(offers({ reply_coming: true }), [null, true]);
@@ -214,13 +216,53 @@ test("a clip plays whichever way Tauri's IPC delivers its bytes", async () => {
   }
 });
 
-test("an answer that is not a WAV says so and plays nothing", async () => {
+test("an answer that is no sound file says so and plays nothing", async () => {
   const text = [...new TextEncoder().encode("82,73,70,70,0,0,0,0,87,65,86,69")];
   for (const answer of [new ArrayBuffer(48), text, "RIFF", null, [300, 1], new Uint8Array([82, 73, 70, 70])]) {
     const { r, audio, urls } = setup({ invoke: async () => answer });
-    assert.equal(await r.toggle(A, 5), "Could not play the reply: the clip is not a WAV file.");
+    assert.equal(await r.toggle(A, 5), "Could not play the reply: the clip is not a sound file.");
     assert.ok(!r.playing(A));
     assert.deepEqual([audio.played, urls], [[], []]);
   }
-  assert.ok(wavBytes([...new Uint8Array(wav())]) instanceof Uint8Array);
+  assert.ok(soundOf([...new Uint8Array(wav())]).bytes instanceof Uint8Array);
+});
+
+/** The start of an Ogg file, as kept_reply sends it. */
+const ogg = () => Uint8Array.from([..."OggS\0\u0002"].map((c) => c.charCodeAt(0))).buffer;
+const kept = (n, mark = "ab") => ({ mark, key: `${mark} ${n}` });
+
+test("a kept reply is read by its mark and played as the Ogg file it is", async () => {
+  const asked = [];
+  const { r, audio, urls } = setup({ invoke: async (cmd, args) => (asked.push([cmd, args]), ogg()) });
+  assert.equal(await r.toggle(A, 5, kept(1)), null);
+  assert.deepEqual(asked, [["kept_reply", { id: A, mark: "ab" }]]);
+  assert.equal(urls[0].type, "audio/ogg");
+  assert.deepEqual(audio.played, ["blob:1"]);
+});
+
+test("of two messages with the same words only the one pressed shows Stop, and the card's own button neither", async () => {
+  const { r, revoked } = setup({ invoke: async (cmd) => (cmd === "kept_reply" ? ogg() : wav()) });
+  const at = () => [r.playing(A), r.playing(A, "ab 1"), r.playing(A, "ab 2"), r.playing(B, "ab 1")];
+  await r.toggle(A, 5, kept(1));
+  assert.deepEqual(at(), [false, true, false, false]);
+  await r.toggle(A, 5, kept(2));
+  assert.deepEqual(at(), [false, false, true, false], "the other message's press plays that one");
+  await r.toggle(A, 5);
+  assert.deepEqual(at(), [true, false, false, false], "and the card's its own clip");
+  await r.toggle(A, 5, kept(1));
+  assert.equal(await r.toggle(A, 5, kept(1)), null);
+  assert.deepEqual(at(), [false, false, false, false], "a second press stops it");
+  assert.equal(revoked.length, 4);
+});
+
+test("a kept reply stops as its conversation shuts, a card's clip as its card goes", async () => {
+  const { r } = setup({ invoke: async (cmd) => (cmd === "kept_reply" ? ogg() : wav()) });
+  await r.toggle(A, 5, kept(1));
+  r.keep(new Set());
+  assert.ok(r.playing(A, "ab 1"), "the view that has its Stop is open still");
+  r.shut();
+  assert.ok(!r.playing(A, "ab 1"));
+  await r.toggle(A, 5);
+  r.shut();
+  assert.ok(r.playing(A), "the card has its Stop");
 });
