@@ -16,9 +16,15 @@ isolate() { # WORK [NAME...]: a variable of the caller's this suite needs
     mapfile -d '' -O "${#box_argv[@]}" -t box_argv <"/proc/$$/cmdline"
     exec python3 -I "$box" "${box_argv[@]}"
   fi
+  isolate_logs=${TEST_LOGS:-} isolate_work=$1 isolate_python=$(command -v python3) isolate_step=${BASH_SOURCE[0]%/*}/ci_step.py
+  [[ $isolate_step == /* ]] || isolate_step=$PWD/$isolate_step
   lines=$(python3 -I "${BASH_SOURCE[0]%/*}/isolate.py" "$1" "$$" "${@:2}") && [[ -n $lines ]] ||
     { echo "isolate: the suite's own environment could not be made" >&2; exit 2; }
   eval "$lines"
   # isolate.py's tmux ends the suite this way; through exit, so the suite's cleanup still runs.
   trap 'exit 143' TERM
+}
+# In a suite's cleanup, before it removes its folder: in CI the logs in it are copied, for the case that it fails.
+keep_logs() {
+  [[ -z ${isolate_logs:-} ]] || "$isolate_python" -I "$isolate_step" --keep "$isolate_work" "$isolate_logs" "${0##*/}-$$" || :
 }

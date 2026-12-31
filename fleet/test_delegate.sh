@@ -18,7 +18,7 @@ cleanup() {
   tmux -L "$sock" kill-server 2>/dev/null
   rm -f -- "$sockdir/$sock"
   chmod -R u+w "$work" 2>/dev/null
-  rm -rf -- "${work:?}"
+  keep_logs; rm -rf -- "${work:?}"
 }
 trap cleanup EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM

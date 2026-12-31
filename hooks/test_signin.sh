@@ -20,7 +20,7 @@ end_started() {
     kill -KILL "${p[@]}" 2>/dev/null
   done
 }
-trap 'end_started; rm -rf -- "${work:?}"' EXIT
+trap 'end_started; keep_logs; rm -rf -- "${work:?}"' EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 # Nothing of the caller's logins or folders reaches a case.
 for v in $(compgen -e); do

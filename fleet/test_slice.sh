@@ -45,7 +45,7 @@ cleanup() {
   if [[ -n ${XDG_RUNTIME_DIR:-} && -d $XDG_RUNTIME_DIR/systemd/user ]]; then
     rm -f -- "$XDG_RUNTIME_DIR/systemd/user"/k353test${$}*.slice 2>/dev/null || :
   fi
-  rm -rf -- "${work:?}"
+  keep_logs; rm -rf -- "${work:?}"
 }
 trap cleanup EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
@@ -427,7 +427,7 @@ forced() {
     return 3
   fi
   if (( kernel_bug )); then
-    echo "  not judged on this kernel: $got (asked for a kill ${asked:-?} times, ${killed:-?} killed)"
+    echo "  skip the slow end: not judged on this kernel: $got (asked for a kill ${asked:-?} times, ${killed:-?} killed)"
     kernel_kills | kernel_lost_victim "$top" 1 && echo "       the kernel lost sight of the dying child, its known bug"
   else
     check "a slow end: both stand-ins outlive the child the cap killed, asking for memory meanwhile (${asked:-?} times, ${killed:-?} killed)" \

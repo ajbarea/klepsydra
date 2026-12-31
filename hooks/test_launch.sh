@@ -27,7 +27,7 @@ cleanup() {
   tmux -L "$sock4" kill-server 2>/dev/null
   tmux -L "$sock5" kill-server 2>/dev/null
   rm -f -- "$sockdir/$sock" "$sockdir/$sock2" "$sockdir/$sock3" "$sockdir/$sock4" "$sockdir/$sock5"
-  rm -rf "$work"
+  keep_logs; rm -rf "$work"
 }
 trap cleanup EXIT
 # A signal ends the run through exit, so the EXIT trap still stops the server.

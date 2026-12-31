@@ -11,7 +11,7 @@ work=$(mktemp -d)
 real_home=$HOME
 # shellcheck source=fleet/tests/isolate.sh
 . "$here/../fleet/tests/isolate.sh" && isolate "$work" KERYX_SRC || exit 2 # never this machine's own fleet
-trap 'rm -rf "$work"' EXIT
+trap 'keep_logs; rm -rf "$work"' EXIT
 
 # Every test runs with a tmux that only logs its calls, so no run can touch a real server.
 stub="$work/stubbin"

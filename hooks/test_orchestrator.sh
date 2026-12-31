@@ -10,7 +10,7 @@ hook="$here/klepsydra-orchestrator.sh"
 work=$(mktemp -d)
 # shellcheck source=fleet/tests/isolate.sh
 . "$here/../fleet/tests/isolate.sh" && isolate "$work" || exit 2 # never this machine's own fleet
-trap 'rm -rf "$work"' EXIT
+trap 'keep_logs; rm -rf "$work"' EXIT
 
 pass=0 fail=0
 check() {

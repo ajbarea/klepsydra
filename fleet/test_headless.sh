@@ -10,11 +10,16 @@ unset KERYX_VOICE
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 # shellcheck source=fleet/tests/isolate.sh
-. "$here/tests/isolate.sh" && isolate "$work" || exit 2 # never this machine's own fleet
+. "$here/tests/isolate.sh" && isolate "$work" XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS HEADLESS_SCOPE || exit 2 # never this machine's own fleet
+# The way to the user's systemd is for one case, the scope's reaper: no other may reach it.
+# Only what is set: sd-bus takes an empty address for one, and does not look in the runtime folder then.
+user_bus=()
+for v in XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS; do [[ -z ${!v:-} ]] || user_bus+=("$v=${!v}"); done
+unset XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
 cleanup() {
   local p # the lock holders still running, and what each runs: one may be stopped
   for p in $(jobs -p); do { ps -o pid= --ppid "$p"; echo "$p"; } | xargs kill -KILL 2>/dev/null; done
-  rm -rf -- "${work:?}"
+  keep_logs; rm -rf -- "${work:?}"
 }
 trap cleanup EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
@@ -391,9 +396,12 @@ for _ in $(seq 25); do [[ $(cat "$work/state/headless/r8/pid" 2>/dev/null) =~ ^[
 sleep 0.5; kill -TERM "$(cat "$work/state/headless/r8/pid")"
 for _ in $(seq 50); do [[ $(rec r8 .state) == finished ]] && break; sleep 0.2; done
 check "a stopped runner still writes its record" "$(rec r8 '[.state, .result] | join(" ")')" "finished stopped"
-if systemd-run --user --scope --quiet true 2>/dev/null; then
+# On GitHub's runner, where the user's systemd is the job's own; on a person's machine it is their fleet's too.
+if [[ -z ${GITHUB_ACTIONS:-}${HEADLESS_SCOPE:-} ]]; then
+  echo "  skip the scope's reaper: it runs in CI (HEADLESS_SCOPE=1 runs it here, in the user's own systemd)"
+elif (( ${#user_bus[@]} )) && env "${user_bus[@]}" systemd-run --user --scope --quiet true 2>/dev/null; then
   echo ghost >"$work/rec/mode"; rm -f -- "$work/rec/leftover"
-  check "in its scope, a leftover with neither session nor variables is stopped" "$(FLEET_SCOPE=1 runj r9) $(gone) $(rec r9 '.unit | test("^fleet-headless-r9-[0-9]+$")')" "0 gone true"
+  check "in its scope, a leftover with neither session nor variables is stopped" "$(export "${user_bus[@]}"; FLEET_SCOPE=1 runj r9) $(gone) $(rec r9 '.unit | test("^fleet-headless-r9-[0-9]+$")')" "0 gone true"
 else
   echo "  skip the scope's reaper: no systemd user manager"
 fi

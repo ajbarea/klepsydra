@@ -1,0 +1,3 @@
+# The checks CI may skip (ci_step.py): the line the suite prints, as a regular expression, a tab, and why.
+# Any other skip fails its CI step. Make the check run before you add a line here.
+skip the slow end: not judged on this kernel: .*	the runner's kernel has the bug of #471, which decides this case; the case runs and its result is printed

@@ -34,7 +34,7 @@ stop_servers() { # by socket, so it can only be a suite's own
 }
 cleanup() {
   stop_servers
-  rm -rf -- "${work:?}"
+  keep_logs; rm -rf -- "${work:?}"
 }
 trap cleanup EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM

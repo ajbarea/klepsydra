@@ -333,6 +333,18 @@ class EverySuite(unittest.TestCase):
                     made = [w for w in before if re.search(r"^\s*[^#]*(\bmktemp\b|\bcoproc\b|[^&>]&\s*$)", w)]
                     self.assertLessEqual(len(made), 1, made)
 
+    def test_every_shell_suite_keeps_its_logs_before_it_removes_them(self):
+        """In CI a failed suite's logs are uploaded (ci_step.py), so its cleanup copies them first."""
+        suites = {str(p.relative_to(ROOT)): p.read_text() for folder in ("fleet", "hooks", "statusline") for p in ROOT.glob(f"{folder}/test_*.sh")}
+        using = {name: text for name, text in suites.items() if re.search(r'isolate\.sh" && isolate "', text)}
+        self.assertGreater(len(using), 20)
+        for name, text in using.items():
+            with self.subTest(name):
+                work = re.search(r'isolate\.sh" && isolate "\$(\w+)"', text)[1]
+                removed = re.findall(rf"""(?m)^(.*)\brm -rf (?:-- )?"\$(?:{work}|\{{{work}:\?\}})"(?=[ ;'}}]|$)""", text)
+                self.assertTrue(removed)
+                self.assertEqual([line for line in removed if not line.endswith("keep_logs; ")], [])
+
     def test_a_script_that_does_more_before_it_enters_the_box_first(self):
         users = [p for p in (ROOT / "docs").rglob("*.sh") if "tests/isolate.sh" in p.read_text()]
         self.assertTrue(users)

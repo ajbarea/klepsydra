@@ -19,7 +19,7 @@
 # compiles in (include_str!).
 # Cheap checks first: every check runs even when one fails, so one run names every failure.
 base = "origin/main"
-setup_uses = ["actions/checkout", "actions/setup-node", "Swatinem/rust-cache", "dependabot/fetch-metadata", "astral-sh/setup-uv"]
+setup_uses = ["actions/checkout", "actions/setup-node", "Swatinem/rust-cache", "dependabot/fetch-metadata", "astral-sh/setup-uv", "actions/upload-artifact"]
 
 # --- lint and format ---------------------------------------------------------------------
 
@@ -127,6 +127,14 @@ class = "tests"
 ci = ["ci.yml/test/Suite isolation tests"]
 paths = ["**"]
 run = "python3 -I fleet/tests/test_isolate.py"
+
+[[check]]
+id = "ci-step"
+class = "tests"
+ci = ["ci.yml/test/CI step tests"]
+paths = ["**"]
+run = "python3 -I fleet/tests/test_ci_step.py && python3 -I fleet/tests/test_ci_step.py --mutate"
+fast = "python3 -I fleet/tests/test_ci_step.py"
 
 [[check]]
 id = "test-box"
@@ -568,6 +576,10 @@ why = "installs bwrap and tmux on GitHub's runner; the test-box check asks for b
 [[skip]]
 ci = ["ci.yml/test/CI gate parity"]
 why = "make pre-push checks parity itself before any check, so every gate run has passed it"
+
+[[skip]]
+ci = ["ci.yml/test/Allow the hook tests a user namespace"]
+why = "lifts a limit Ubuntu's AppArmor sets on GitHub's runner; changes nothing on a person's machine"
 
 [[skip]]
 ci = ["ci.yml/root-helpers/The paste, as root"]

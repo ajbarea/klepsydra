@@ -15,7 +15,7 @@ PG=${PUSH_GUARD:-$here/push-guard.sh}
 work=$(mktemp -d)
 # shellcheck source=fleet/tests/isolate.sh
 . "$here/tests/isolate.sh" && isolate "$work" PUSH_GUARD || exit 2 # never this machine's own fleet
-cleanup() { rm -rf -- "${work:?}"; }
+cleanup() { keep_logs; rm -rf -- "${work:?}"; }
 trap cleanup EXIT
 cd "$work" || exit 1 # a hook that falls back to $PWD never reaches the caller's checkout
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM

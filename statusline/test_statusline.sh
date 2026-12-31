@@ -8,7 +8,7 @@ fixtures="$here/fixtures"
 work=$(mktemp -d)
 # shellcheck source=fleet/tests/isolate.sh
 . "$here/../fleet/tests/isolate.sh" && isolate "$work" || exit 2 # never this machine's own fleet
-trap 'rm -rf "$work"' EXIT
+trap 'keep_logs; rm -rf "$work"' EXIT
 # A fixed clock before the fixtures' resets, so their windows are live, and a
 # state folder of the suite's own for the hourly prune stamp and its lock, on a
 # boot of its own; the runtime folder is one a WSL boot has not made yet.
