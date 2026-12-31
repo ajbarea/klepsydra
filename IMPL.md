@@ -9,7 +9,9 @@
 - **Decided**: clear at once, as [Prometheus](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/) does by default ("will deactivate on the first evaluation where the condition is not met"); the "went down twice, now back" line is what tells of flapping.
 - **#1264** is not settled by this: its third item (a faster second try) is still open; the 30 minutes between keepalive's recovers are unchanged.
 - **Verify**: `make test-keepalive`, `make test-fleet FLEET_SHARD=misc`, `KEEPALIVE_MUTATE_ONLY='#1276|trouble|recover: never|clock: up' bash fleet/test_keepalive.sh --mutate`.
-- **Next**: review until a round is clean (high tier), `make pre-push`, the pull request.
+- **Done**: code and tests in 68c52283. Fleet shard `misc` green on it (15 cases for #1276). recover.sh: 14 mutants and main's own version all killed (run on 2c440b5a, before the pane is closed). keepalive's orchestrator cases on the fixed code: 85 passed, 2 failed on their expected text only; that text is corrected and not run again yet.
+- **Being checked**: r1, a fresh Opus reader over the whole change edba1d04..68c52283. keepalive's 27 mutants (the Verify line, on a suite cut to the orchestrator's cases) are running; their base run is also the rerun of the two corrected cases.
+- **Next**: fix what r1 and the mutants find, a fresh reader per round until one is clean (at most 5), then the whole `make test-keepalive`, `make pre-push`, push, the pull request (`Closes #1276`; labels `bug` and `engine:opus`, assignee ajbarea; say that #1264's third item stays open), and report with the head the clean round read. Only tested, never seen live. Never merge.
 
 ## Branch fix/asks-drawn-wait (#1096): a check reads the streams once they are drawn
 - **Slice**: `pick_range` in `scripts/test_wall_browser.py`: a click on Recent or Day, then three frames and the rows at rest. In the rooms suite `in_frame` reads the hours and the lock's gold bands inside a frame about to be painted. The light palette's screenshots of the rivers wait for a frame too (no failing case behind that one).
