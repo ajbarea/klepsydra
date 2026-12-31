@@ -42,6 +42,8 @@ HARMLESS = "ls -la"
 FLEET, PHYLAX = "fleet-guard (", "exit 144"  # what only each one's refusal of the stand-in says
 WIRED = re.compile(r"klepsydra-guards\.sh|engine_guard\.sh|fleet-guard\.sh")
 ENGINES = ("claude", "agy", "copilot")
+# The tools a guard must take: the one that starts a command, then those that send text to a shell that already runs.
+SHELL = {"claude": ("Bash",), "agy": ("run_command", "manage_task"), "copilot": ("bash", "write_bash", "write_powershell")}
 # The hooks answer in about 0.1 s; a doctor run has 120 s for all its checks.
 TIMEOUT = 20
 INSTALL, UPDATE = "fleet install --hooks", "claude plugin update phylax@techne"
@@ -134,14 +136,15 @@ class Machine:
         self.plugins = [f / "plugins" / "installed_plugins.json" for f in reversed(folders)]
         self.unread: Unread | None = None  # Copilot's own settings, when it cannot read them either
 
-    def hooks(self, engine: str) -> list[list[str]]:
-        """The commands ENGINE starts before a shell call, as it starts them."""
+    def hooks(self, engine: str, tool: str = "") -> list[list[str]]:
+        """The commands ENGINE starts before a call of TOOL (a shell call), as it starts them."""
+        tool = tool or SHELL[engine][0]
         if engine == "claude":
-            hooks = guards(load(self.fleet).get("hooks", {}).get("PreToolUse"), "Bash")
+            hooks = guards(load(self.fleet).get("hooks", {}).get("PreToolUse"), tool)
             return [[h["command"], *h["args"]] if "args" in h else ["sh", "-c", h["command"]] for h in hooks]
         if engine == "agy":  # https://antigravity.google/docs/hooks#hook-definition-fields
             parts = [p for p in load(self.agy, AGAIN).values() if isinstance(p, dict) and p.get("enabled") is not False]
-            return [["sh", "-c", h["command"]] for part in parts for h in guards(part.get("PreToolUse"), "run_command")]
+            return [["sh", "-c", h["command"]] for part in parts for h in guards(part.get("PreToolUse"), tool)]
         # https://docs.github.com/en/copilot/reference/hooks-reference
         files = [self.copilot_own()]
         for path in sorted(self.copilot.glob("*.json")):
@@ -152,7 +155,7 @@ class Machine:
                     raise
         parts = [f.get("hooks") for f in files if f.get("disableAllHooks") is not True]
         groups = [part.get("preToolUse") for part in parts if isinstance(part, dict)]
-        return [["bash", "-c", h["bash"]] for some in groups for h in guards(some, "bash", "bash")]
+        return [["bash", "-c", h["bash"]] for some in groups for h in guards(some, tool, "bash")]
 
     def copilot_own(self) -> dict:
         """Copilot's own settings, comments and all; none when they do not parse, as Copilot itself does."""
@@ -278,6 +281,8 @@ def check(engine: str, machine: Machine) -> tuple[str, ...]:
     if not hooks:
         first = "" if folder is None or folder.is_dir() else f"start {engine} once, then "
         return "FAIL", "unguarded", "unguarded: its settings start no guard before a tool call", first + install
+    if not all(machine.hooks(engine, tool) for tool in SHELL[engine]):
+        return "FAIL", "unguarded", "unguarded: its settings start no guard before text goes to a running shell", install
     with tempfile.TemporaryDirectory(prefix="fleet-engine-guards-") as state, ThreadPoolExecutor(8) as pool:
         asked = [[pool.submit(refusal, engine, argv, command, state) for argv in hooks] for command in (STAND_IN, HARMLESS)]
         try:

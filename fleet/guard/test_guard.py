@@ -3834,7 +3834,88 @@ def wrapper_only(folder, home):
         assert d["permissionDecision"] == "deny" and d["hookEventName"] == "PreToolUse"
     except (ValueError, KeyError, AssertionError):
         fails.append(f"the deny is not the hook schema's JSON: {out.stdout!r}")
+    fails += typed_text(run, home) + typed_crash(folder, home)
     fails += refusal_log(run, home, load(folder).shown, load(folder).redact)
+    return fails
+
+
+def typed_payload(text, **more):
+    """TEXT sent to a running shell, as phylax's adapter (techne: engine_guard.py) hands it on."""
+    call = {"session_id": "sid-t", "hook_event_name": "PreToolUse", "project": "/tmp", "cwd": "", "typed": True, "tool_name": "Bash"}
+    return json.dumps(call | more | {"tool_input": {"command": text, "run_in_background": True}})
+
+
+def typed_text(run, home):
+    """A password for a prompt looks like any other word, so no field of a refusal's line holds
+    text sent to a running shell. The refusal itself still says what is wrong."""
+    fails = []
+    log = home / ".local/state/fleet-orchestrator/log/fleet.log"
+    word = "Correct7horse"
+    texts = (f"{word}\n", f"{word} battery\n", f"echo x > {word}\n", f"cd /tmp/{word}; rm -rf klepsydra\n", f"tmux kill-server {word}\n")
+    for text in texts:
+        for typed in (True, False):  # the same text as a command of its own keeps its line
+            n = len(log.read_text().splitlines()) if log.exists() else 0
+            out = run(typed_payload(text, typed=typed)).stdout
+            added = log.read_text().splitlines()[n:] if log.exists() else []
+            if len(added) != 1 or '"deny"' not in out:
+                fails.append(f"typed text: {text!r} (typed: {typed}) is not refused once: {out[:160]!r}, {len(added)} lines")
+                continue
+            ev = json.loads(added[0])
+            if typed and any(w in added[0] for w in (word, "battery")):
+                fails.append(f"typed text stands in the refusal log: {added[0][:600]}")
+            want = {"command": "[text sent to a running shell]", "session_id": "sid-t", "tool": "Bash"} if typed else {"command": text}
+            if any(ev.get(k) != v for k, v in want.items()) or not ev["rule"] or not ev["check"] or f"misfire {ev['run_id']} " not in out:
+                fails.append(f"typed text: the line of {text!r} (typed: {typed}) lost its rule, check or call: {ev}")
+    if word not in run(typed_payload(texts[2])).stdout:
+        fails.append("typed text: the refusal no longer names the file")
+    # Refused on purpose, whatever program reads it: the guard sees a line, not who reads it. It
+    # says so in words that fit, and the ways it names pass.
+    cd, git_c = "Start the line with cd DIR &&", "git -C DIR with its absolute path"
+    for text, says in (
+        ("exit\n", cd), (":q\n", cd), ("x = 1\n", cd), ("SELECT 1;\n", cd), ("npm test\n", cd), ("echo x > a\n", cd),
+        ('cd /tmp && cd "$X" && npm test\n', cd), ("gh pr checkout 5\n", cd), ("gh repo sync\n", cd),
+        ("git add -A\n", git_c), ("git commit -m x\n", git_c), ("git switch -c x\n", git_c), ("git pull\n", git_c),
+        ("git config core.hooksPath x\n", git_c), ("cd /tmp/not-there-1; git commit -m x\n", git_c),
+    ):  # fmt: skip
+        for typed in (True, False):
+            out = run(typed_payload(text, typed=typed)).stdout
+            fits = "a shell that already runs stands in it" in out and says in out and "worktree add" not in out
+            fits = fits and ("send Ctrl-C or Ctrl-D" in out) == (says == cd)
+            if "(protected)" not in out or fits != typed:
+                fails.append(f"typed text: the reason for {text!r} (typed: {typed}): {out[:500]!r}")
+    for text in (f"git -C {home}/ajsoftworks/klepsydra commit -m x\n", f"cd {home}/ajsoftworks/klepsydra; git commit -m x\n",
+                 f"true || cd {home}/ajsoftworks/klepsydra; git commit -m x\n", f"true || cd {home}/ajsoftworks/klepsydra; gh pr checkout 5\n",
+                 "git config --global core.hooksPath x\n"):  # fmt: skip
+        out = run(typed_payload(text)).stdout
+        if "(protected)" not in out or "a shell that already runs stands in it" in out:
+            fails.append(f"typed text: klepsydra's own folder or config, known: {text!r}: {out[:500]!r}")
+    for text in ("cd /tmp && npm test\n", "cd /tmp && echo x > a\n", "cd /tmp && git commit -m x\n", "git -C /tmp commit -m x\n",
+                 "git -C /tmp config core.hooksPath x\n", "cd /tmp && gh pr checkout 5\n", "ls\n", "echo one\n"):  # fmt: skip
+        if out := run(typed_payload(text)).stdout:
+            fails.append(f"typed text: {text!r} is refused: {out[:300]!r}")
+    return fails
+
+
+def typed_crash(folder, home):
+    """The entry's own line, when the check fails with the call in its error."""
+    fails = []
+    log = home / ".local/state/fleet-orchestrator/log/fleet.log"
+    top = Path(tempfile.mkdtemp(prefix="guard-crash-"))
+    try:
+        (top / "py").write_text("#!/bin/sh\ncat\nexit 1\n")
+        (top / "py").chmod(0o755)
+        for f in ("fleet_guard.py", "shellpath.py"):
+            shutil.copy(folder / f, top)
+        (top / "fleet-guard.sh").write_text((folder / "fleet-guard.sh").read_text().replace("py=/usr/bin/python3\n", f"py={top}/py\n"))
+        for typed in (True, False):
+            n = len(log.read_text().splitlines()) if log.exists() else 0
+            out = subprocess.run(["env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", str(top / "fleet-guard.sh"), "--home", str(home)],
+                                 input=typed_payload("tmux Correct7horse\n", typed=typed), capture_output=True, text=True, timeout=30).stdout  # fmt: skip
+            added = log.read_text().splitlines()[n:] if log.exists() else []
+            if len(added) != 1 or "Correct7horse" not in out or ("Correct7horse" in added[0]) == typed or json.loads(added[0])["check"] != "entry":
+                fails.append(f"typed text: the entry's line after a crash (typed: {typed}): {added} {out[:300]!r}")
+    finally:
+        shutil.rmtree(top, ignore_errors=True)
     return fails
 
 
@@ -5482,6 +5563,24 @@ MUTANTS = [
     ("the timeout kept around the pool", 'fleet_guard.py', "    k, limit = outer_timeout(s.words, pi)\n", "    k, limit = pi, None\n"),
     ("a refusal with no way out", 'fleet_guard.py', 'Leave them unset.",\n                CHANGE,\n', 'Leave them unset.",\n'),
     ('a refusal names no cwd', 'fleet_guard.py', '        self.findings.append((kind, f"{\' \'.join([reason, *(w[1] for w in ways)])} ({note})"))\n', '        self.findings.append((kind, reason))\n'),
+    ("text sent to a running shell logged", 'fleet_guard.py', '    if data.get("typed"):\n', '    if False:\n'),
+    ("every command left out of the log", 'fleet_guard.py', '    if data.get("typed"):\n', '    if True:\n'),
+    ("typed text logged as the command", 'fleet_guard.py', 'line.update(command=TYPED, cwd="", path="", reason=TYPED)', 'line.update(cwd="", path="", reason=TYPED)'),
+    ("typed text logged in the folder", 'fleet_guard.py', 'line.update(command=TYPED, cwd="", path="", reason=TYPED)', 'line.update(command=TYPED, path="", reason=TYPED)'),
+    ("typed text logged in the path", 'fleet_guard.py', 'line.update(command=TYPED, cwd="", path="", reason=TYPED)', 'line.update(command=TYPED, cwd="", reason=TYPED)'),
+    ("typed text logged in the reason", 'fleet_guard.py', 'line.update(command=TYPED, cwd="", path="", reason=TYPED)', 'line.update(command=TYPED, cwd="", path="")'),
+    ("typed text told of a folder the command reaches", 'fleet_guard.py', '    if ctx.typed:\n', '    if False:\n'),
+    ("every command told of a running shell", 'fleet_guard.py', '    if ctx.typed:\n', '    if True:\n'),
+    ("typed git told it is in the main checkout", 'fleet_guard.py', '            if typed_unknown(ctx, bases, in_main_checkout):\n', '            if False:\n'),
+    ("typed git told it writes the shared refs", 'fleet_guard.py', 'if why and not named_file and typed_unknown(ctx, wide, in_repo):', 'if False:'),
+    ("the global config told of a folder", 'fleet_guard.py', 'if why and not named_file and typed_unknown(ctx, wide, in_repo):', 'if why and typed_unknown(ctx, wide, in_repo):'),
+    ("typed gh told it is in the main checkout", 'fleet_guard.py', '        if typed_unknown(ctx, bases, in_main_checkout):\n            return ctx.deny("protected", f"`gh', '        if False:\n            return ctx.deny("protected", f"`gh'),
+    ("typed text in the main checkout told its folder is unknown", 'fleet_guard.py', 'return ctx.typed and UNKNOWN_DIR in bases and not any(b != UNKNOWN_DIR and ours(b, ctx) for b in bases)', 'return ctx.typed'),
+    ("one known folder of klepsydra's not named", 'fleet_guard.py', 'return ctx.typed and UNKNOWN_DIR in bases and not any(b != UNKNOWN_DIR and ours(b, ctx) for b in bases)', 'return ctx.typed and UNKNOWN_DIR in bases'),
+    ("the way to end the program that reads it left out", 'fleet_guard.py', 'To end the program that reads the text, send Ctrl-C or Ctrl-D.', ''),
+    ("typed text not known as such", 'fleet_guard.py', '    ctx.typed = bool(data.get("typed"))', '    ctx.typed = False'),
+    ("typed text logged by the entry", 'fleet-guard.sh', '  [[ $payload =~ \\"typed\\":[[:space:]]*true ]] && why=', '  false && why='),
+    ("every reason left out by the entry", 'fleet-guard.sh', '  [[ $payload =~ \\"typed\\":[[:space:]]*true ]] && why=', '  why='),
     ('a refusal not logged', 'fleet_guard.py', '        log_refusal(home or pwd.getpwuid(os.getuid()).pw_dir, data, kind, reason, detail, rid)\n', '        pass\n'),
     ("a refusal's line without its version", 'fleet_guard.py', '        "version": guard_version(),\n', ''),
     ("the entry's version from other files than the check's", 'fleet-guard.sh', '"$here/fleet_guard.py" "$here/shellpath.py" | sha256sum', '"$here/fleet_guard.py" | sha256sum'),
