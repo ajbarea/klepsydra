@@ -776,7 +776,8 @@ reserved_face() { [[ $1 == "$HEPH_FACE" || $1 == "$ATHENA_FACE" ]]; } # face
 # lock and writes it once; nothing changes it later.
 #
 # A worker takes the theme's face the fewest counted records show, among those
-# one no running session wears, then a place in the list from its id. A record
+# one no running session wears, then a place in the list from its id. The theme's
+# keeper stands on the empty wall, so no worker is given that face. A record
 # counts while it was active within a day or its process runs. Prints nothing
 # when no theme file reads.
 #
@@ -817,7 +818,7 @@ allocate_face() { # fleet self now orch [hint] [kept] [clear_pane] [succeeds]
     printf '%s' "$c"
     return 0
   fi
-  [[ -n $CAST && -r $CAST ]] && mapfile -t pool < <(jq -r '.characters | objects | keys[] | select(test("^[a-z0-9_]{1,64}\\z"))' "$CAST" 2>/dev/null)
+  [[ -n $CAST && -r $CAST ]] && mapfile -t pool < <(jq -r '.keeper as $keeper | .characters | objects | keys[] | select(test("^[a-z0-9_]{1,64}\\z") and . != $keeper)' "$CAST" 2>/dev/null)
   for c in "${pool[@]}"; do
     reserved_face "$c" && continue
     key=$(( ${shows[$c]:-0} * 2 + ${worn[$c]:-0} ))

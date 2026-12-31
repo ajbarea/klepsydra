@@ -1130,7 +1130,8 @@ it moves to and whatever ends or starts beside it. The fleet hook gives it, in
 the session's record, and the wall, the Timeline, the Ledger, the strip, the phone
 wall and keryx all read it there, so a session also speaks in its face's voice.
 A worker takes a face no session has shown in the last 24 hours; once all
-fourteen workers' faces are taken, the least shown. Hephaestus and Athena are
+thirteen workers' faces are taken, the least shown. The keeper of the empty wall
+(Hesychia in Kourai) is given to no session. Hephaestus and Athena are
 the orchestrator's alone: a new orchestrator takes the one no running session
 wears, else the one seen longest ago, and a `/clear` passes it on. A record from
 before faces were kept shows a forge medallion until the session's next event: a

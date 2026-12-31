@@ -33,14 +33,16 @@ STEPS = int(os.environ.get("FACES_STEPS", "90"))
 JOBS = min(4, os.cpu_count() or 1)
 
 
-def theme(count):
-    """A theme's file with `count` worker faces beside the two reserved ones."""
-    keys = [k for k in KOURAI["characters"] if k not in RESERVED]
+def theme(count, keeper=None):
+    """A theme's file with `count` worker faces beside the two reserved ones, and a keeper's when it has one."""
+    keys = [k for k in KOURAI["characters"] if k not in RESERVED and k != keeper]
     keys = (keys + [f"x_{i:02}" for i in range(40)])[:count]
-    return {"characters": {k: {"name": k, "accent": "#808080"} for k in [HEPH, ATHENA, *keys]}}
+    faces = [HEPH, ATHENA, *keys, *([keeper] if keeper else [])]
+    return {"characters": {k: {"name": k, "accent": "#808080"} for k in faces}, **({"keeper": keeper} if keeper else {})}
 
 
-THEMES = {"few": theme(4), "kourai": KOURAI, "many": theme(22), "none": None}
+# "few" has a keeper of its own, whom Kourai gives to workers; "many" has none.
+THEMES = {"few": theme(4, "af_heart"), "kourai": KOURAI, "many": theme(22), "none": None}
 
 
 class Broken(Exception):
@@ -156,7 +158,7 @@ class Sim:
             return {c for c in pool if seen[c] == min(seen.values())}
         if THEMES[self.theme] is None:
             return set()
-        pool = set(THEMES[self.theme]["characters"]) - RESERVED
+        pool = set(THEMES[self.theme]["characters"]) - RESERVED - {THEMES[self.theme].get("keeper")}
         counted = [i for i in others if self.running(i) or self.now - self.last(others[i]) <= DAY]
         shown = {c: sum(face[i] == c for i in counted) for c in pool}
         least = {c for c in pool if shown[c] == min(shown.values())}
@@ -425,6 +427,8 @@ def together():
 # Each row breaks one rule's code; the run must notice.
 MUTANTS = [
     ("a worker may take a reserved face", [('    reserved_face "$c" && continue\n', "")]),
+    ("a worker may take the keeper's face", [(" and . != $keeper)", ")")]),
+    ("the keeper is Kourai's in every theme", [(".keeper as $keeper |", '"af_nicole" as $keeper |')]),
     (
         "a face is given again on every event",
         [("if [[ $old != *'\"face\":\"'* && $event", "if [[ $event"), ("((.face | text) //", "(($face | text) // (.face | text) //")],

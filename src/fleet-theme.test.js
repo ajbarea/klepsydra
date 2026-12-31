@@ -48,6 +48,8 @@ test("every theme has cast.json's shape and covers every voice in the cast, and 
     assert.equal(t.faces, id, `${id}: its faces folder is its id`);
     assert.deepEqual(Object.keys(t.characters).sort(), VOICES, `${id} covers every voice`);
     assert.ok(Object.hasOwn(t.characters, t.keeper), `${id}: the keeper is in its cast`);
+    // The hook gives the keeper's face to no session, and these two to the orchestrator (docs/faces.md).
+    assert.ok(!["am_michael", "bf_emma"].includes(t.keeper), `${id}: the keeper is not the orchestrator's face`);
     const names = Object.values(t.characters).map((c) => c.name);
     assert.equal(new Set(names).size, names.length, `${id}: every name its own`);
     for (const [voice, c] of Object.entries(t.characters)) {
