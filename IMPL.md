@@ -8,6 +8,13 @@
 - **Verify**: `node --test src/games-pour.test.js`, `scripts/test_games_browser.py` (its old cases unchanged; new checks in `lost_board`, `late_boards` and `in_the_app`).
 - **r2** (another, on r1's fixes and the hover fix): clean at b85035de; 3 Nits, all of words, fixed. It found the same hover fault on main in Needs you's Answer: an issue of its own.
 
+## Branch fix/handover-1303 (#1303): no message can cancel a handover, and none is lost
+- **Cause**: a move ends the old session only if its pane stayed as it was while the successor launched (about a minute). `fleet send` took no lock the mover holds, so a worker's report changed the pane and the mover threw the successor away. And a pane's old number found nobody after a move.
+- **Slice**: `pane_hold` (mover, alone) and `pane_locked` (every typer, shared) on `locks/move-N`; `pane_take` waits a move out and looks again whom the target means; `moved.tsv` leads an old number to its successor; `outbox/` holds what outwaits a move (`kept_flush`). All in `fleet/lib.sh`, used by `send.sh`, `resume-at-reset.sh`, `fresh`, `relaunch-fresh.sh` and `fresh-now.sh`.
+- **Decided**: a lock of each pane, not the tick lock (a tick sends while it holds that one, and a worker's move takes none). The kernel's `flock` ([flock(2)](https://man7.org/linux/man-pages/man2/flock.2.html)): it goes with its holder, so a dead mover blocks nobody. 90 s of waiting: the moves in the log took 56 to 63 s, and an agent's tool call ends at 120 s. The user's words take no lock, so he still stops a move. A message whose paste had begun when its sender died is set aside, never sent twice.
+- **Verify**: `make test-handover`; `bash fleet/test_handover.sh --mutate`; shards `accounts-move accounts brief resume close watcher`; `make test-cap`.
+- **State**: code, tests and docs written; next the suites, a real move on a server of its own, then review rounds until clean, `make pre-push`, the pull request. Never merge.
+
 ## Branch fix/audit-truth-1276 (#1276): the fleet's log and AJ's line say what happened to the orchestrator
 - **Slice**: `fleet/recover.sh`, `fleet/keepalive.sh`, their tests, two rows of `docs/fleet.md`.
 - **What was wrong** (12-30 log): recover logged "recovered" for `brief=NOT-DELIVERED`; keepalive wrote "stays down" from its count of recovers, in the same second the second one had brought him back, and kept the line for an hour.

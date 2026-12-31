@@ -11,6 +11,50 @@ FLEET_TARGET=fleet::fresh-now
 here=$(dirname "$(readlink -f "$0")")
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
+in_place() { # p, name, brief, sid and account as the loop read them
+  local txt new_sid got _
+  if ! idle_empty "$(screen "$p")"; then
+    cap_repark
+    flog WARN "fresh session skipped: the pane is busy or holds typed text" event=fleet.fresh.skipped pane="$p" name="$name"
+    echo "skipped: $name in $p (busy, or text in its prompt)"
+    return 1
+  fi
+  txt="$FLEET_STATE/fresh-$name-$(date +%Y%m%d-%H%M).src"
+  {
+    fresh_preamble "had grown too large to keep resuming" && printf '\n\n' && cat "$brief" &&
+      # A session started before launch.sh passed the rules gets them pasted (#317).
+      if ! rules_in_prompt "$sid" && ! grep -q '^Resources: ' "$brief" 2>/dev/null; then
+        printf '\n\n' && briefing_paths <"$here/brief-tail.md"
+      fi
+  } >"$txt" || {
+    cap_repark
+    flog ERROR "fresh session skipped: its brief could not be written whole" event=fleet.fresh.skipped pane="$p" name="$name" brief="$txt"
+    echo "skipped: $name in $p (its brief could not be written whole)"
+    return 1
+  }
+  if ! pane_locked "$p" type_enter "$p" "/clear"; then
+    cap_repark
+    flog WARN "fresh session skipped: /clear did not go in (AJ typed meanwhile, or another typer held the pane)" event=fleet.fresh.skipped pane="$p" name="$name"
+    return 1
+  fi
+  wait_for "$p" 30 idle_empty || flog WARN "/clear did not come back to an empty prompt" event=fleet.fresh.prompt_not_back pane="$p" name="$name"
+  # /clear starts a new session id in the same pane: the registry follows it.
+  new_sid=""
+  for _ in $(seq 20); do
+    if new_sid=$(live_session "$p") && [[ $new_sid != "$sid" ]]; then
+      set_session "$p" "$sid" "$new_sid" && break
+      flog WARN "the new session id could not be recorded in the registry" event=fleet.fresh.session_not_recorded pane="$p" session_id="$new_sid"
+      break
+    fi
+    new_sid=""
+    sleep 0.5
+  done
+  [[ -n $new_sid ]] || flog WARN "no new session id after /clear; the registry keeps the old one" event=fleet.fresh.session_unknown pane="$p" name="$name"
+  remote_control "$p" || flog WARN "remote control did not settle after /clear" event=fleet.remote_control.not_settled pane="$p" name="$name"
+  got=$(deliver "$p" "$txt")
+  flog INFO "fresh session via /clear" event=fleet.fresh.cleared pane="$p" name="$name" brief="$got"
+  echo "fresh: $name in $p: $got"
+}
 want=" $* "
 # The registry comes in on fd 3: a launch (wt.exe) drains stdin.
 while IFS=$'\t' read -r -u 3 p name brief sid _ account; do
@@ -54,39 +98,12 @@ while IFS=$'\t' read -r -u 3 p name brief sid _ account; do
     fi
     continue
   fi
-  txt="$FLEET_STATE/fresh-$name-$(date +%Y%m%d-%H%M).src"
-  {
-    fresh_preamble "had grown too large to keep resuming" && printf '\n\n' && cat "$brief" &&
-      # A session started before launch.sh passed the rules gets them pasted (#317).
-      if ! rules_in_prompt "$sid" && ! grep -q '^Resources: ' "$brief" 2>/dev/null; then
-        printf '\n\n' && briefing_paths <"$here/brief-tail.md"
-      fi
-  } >"$txt" || {
+  # Held as a move holds it: a message typed between /clear and the brief would be lost
+  # with the old conversation, or start the new one (#1303).
+  pane_hold "$p" in_place
+  (( $? != 75 )) || {
     cap_repark
-    flog ERROR "fresh session skipped: its brief could not be written whole" event=fleet.fresh.skipped pane="$p" name="$name" brief="$txt"
-    echo "skipped: $name in $p (its brief could not be written whole)"
-    continue
+    flog WARN "fresh session skipped: a message was on its way into the pane, or a move of it ran" event=fleet.fresh.skipped pane="$p" name="$name"
+    echo "skipped: $name in $p (a message or a move holds it)"
   }
-  if ! pane_locked "$p" type_enter "$p" "/clear"; then
-    cap_repark
-    flog WARN "fresh session skipped: /clear did not go in (AJ typed meanwhile, or another typer held the pane)" event=fleet.fresh.skipped pane="$p" name="$name"
-    continue
-  fi
-  wait_for "$p" 30 idle_empty || flog WARN "/clear did not come back to an empty prompt" event=fleet.fresh.prompt_not_back pane="$p" name="$name"
-  # /clear starts a new session id in the same pane: the registry follows it.
-  new_sid=""
-  for _ in $(seq 20); do
-    if new_sid=$(live_session "$p") && [[ $new_sid != "$sid" ]]; then
-      set_session "$p" "$sid" "$new_sid" && break
-      flog WARN "the new session id could not be recorded in the registry" event=fleet.fresh.session_not_recorded pane="$p" session_id="$new_sid"
-      break
-    fi
-    new_sid=""
-    sleep 0.5
-  done
-  [[ -n $new_sid ]] || flog WARN "no new session id after /clear; the registry keeps the old one" event=fleet.fresh.session_unknown pane="$p" name="$name"
-  remote_control "$p" || flog WARN "remote control did not settle after /clear" event=fleet.remote_control.not_settled pane="$p" name="$name"
-  got=$(deliver "$p" "$txt")
-  flog INFO "fresh session via /clear" event=fleet.fresh.cleared pane="$p" name="$name" brief="$got"
-  echo "fresh: $name in $p: $got"
 done 3< <(cat "$REGISTRY" 2>/dev/null)

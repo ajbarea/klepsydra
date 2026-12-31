@@ -3970,7 +3970,7 @@ live "$h"
 hl_prompt() { jq -c --argjson at "$((noon + 1))" '.prompt = {at: $at}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/hl.json" && mv -- "$work/hl.json" "$KLEPSYDRA_DIR/fleet/$SID.json"; }
 changed_at_lock hl_prompt "-w 360" "$FLEET_STATE/.schedule-tick.lock" hmove "$noon"
 check "#770: a prompt that reaches Heph while his limit move waits for the tick lock keeps him: nothing launched" \
-  "$(wc -c <"$work/moved") $(logged 'his pane changed while it waited for the tick lock')" "0 $h "
+  "$(wc -c <"$work/moved") $(logged 'his pane changed while it waited for its locks')" "0 $h "
 t kill-window -t "$h" 2>/dev/null; rm -f -- "$KLEPSYDRA_DIR/fleet/$SID.json"
 
 # The new Heph opens behind, and comes forward once the old one has gone.

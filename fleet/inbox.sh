@@ -66,7 +66,7 @@ read_reports_json() { # SHOW_ALL (0|1)
         | (.[3] // "") as $res
         | (if $res == "acked" then "acked"
            elif ($res == "sent" or $res == "queued" or $res == "delivered") then "delivered"
-           elif ($res == "pending" and ($now - $at) <= 300) then "inflight"
+           elif $res == "kept" or ($res == "pending" and ($now - $at) <= 300) then "inflight"
            else "pending" end) as $status
         | {
             at: $at,
@@ -162,7 +162,7 @@ case $cmd in
         fi
         got=$(bash "$here/send.sh" "$orch" - <<<"$msg" 2>/dev/null) || true
         got=${got##*$'\n'}
-        if [[ $got == sent || $got == queued ]]; then
+        if [[ $got == sent || $got == queued || $got == kept ]]; then
           if with_registry dr_deliver_row "$at" "$name" "$res" "$rep" "$got"; then
             flog INFO "inbox: delivered report" event=fleet.inbox.delivered name="$name" result="$got"
             echo "delivered: $name ($got)"

@@ -30,7 +30,7 @@ belong here.
   Windows code is checked with `bash scripts/build-windows.sh --check`. The
   fleet crate tests anywhere.
 - runner: a small Makefile: `make test-fleet`, `make test-launch`,
-  `make test-delegate`, `make test-cap`, `make test-guard`, `make test-heavy-lock`, `make test-slice`, `make shellcheck` and `make pre-push` take a slot of the fleet's
+  `make test-delegate`, `make test-cap`, `make test-handover`, `make test-guard`, `make test-heavy-lock`, `make test-slice`, `make shellcheck` and `make pre-push` take a slot of the fleet's
   heavy pool themselves (run them bare; any other heavy command: `fleet heavy <command>`),
   `make install-fleet`. No
   `logs/dev-<ts>-*.log` archive convention, so the audit's log-reconciliation phase is N/A.
@@ -133,6 +133,7 @@ files belong to: the JS guards scan hooks and scripts too.
 - `make test-delegate` (takes the heavy lock itself: run it bare): `fleet delegate` and the engine adapters against stub agy and Copilot and a private tmux server; `fleet/attack_live.sh` is the live attack test against the real engines (run by hand when a lock changes)
 - `make test-headless` (no tmux server, no lock): `fleet headless` against stub claude, ant and systemd-run (budget and login refusals, the record, the scope, the resume loop and stall, the reaper, doctor's heavy-lock holder) and the subscription-only rule for interactive launches (#260)
 - `make test-cap` (takes the heavy lock itself): the worker cap (#693) on every start path against fake panes and a private tmux server; `bash fleet/test_cap.sh --mutate` checks each guard.
+- `make test-handover` (takes the heavy lock itself): a message and a move of its session (#1303), ten parts side by side, each with a private tmux server; `bash fleet/test_handover.sh PART` runs one, `--mutate` breaks each guard.
 - `python3 -I fleet/root/test_root.py`: the root helpers (`fleet-guard-update`, `wsl-defrag`, the bootstrap) in a scratch root folder with stand-ins, never as root; `fleet/root/ci-root.sh` runs them as root on GitHub's runner only.
 - `make test-guard` (takes the heavy lock itself): the fleet guard's case table, five differential seeds, every mutant and the superset sweep (about half an hour).
 - `make test-heavy-lock` (takes the heavy lock itself): a stopped suite keeps no lock, and fleet/heavy.sh's waits, refusals and limits.

@@ -320,7 +320,9 @@ resume_records() { # ME SID CARD
     if [[ -n $old_pane$old_sid ]] && ! grep -qxF -- "$old_pane"$'\t'"$old_sid" "$prev" 2>/dev/null; then
       printf '%s\t%s\n' "$old_pane" "$old_sid" >>"$prev"
     fi
+    orch_rec_here && got=$old_pane || got=""
     printf '%s\n' "$me" >"$FLEET_STATE/orchestrator.pane"
+    [[ -z $got ]] || pane_moved "$got" "$me" # a message to the last one's number finds this one
     printf '%s\n' "$sid" >"$FLEET_STATE/orchestrator.session"
     case $(jq -r '.face // empty' "$card" 2>/dev/null) in
       bf_emma) face=athena ;; am_michael) face=heph ;; *) face="" ;;

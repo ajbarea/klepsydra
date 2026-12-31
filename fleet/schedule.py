@@ -51,10 +51,11 @@ FIELDS = (
     ("month", 1, 12),
     ("day of week", 0, 7),
 )
-# What `fleet send` printed when the text reached the pane: sent or queued, or left in
+# What `fleet send` printed when the text reached the pane: sent or queued, kept (the
+# fleet delivers it itself, once a move of that pane is over), or left in
 # its box (held: Enter did not take; mixed: beside text typed meanwhile), where it is
 # seen and a second send would only duplicate it (the resume service's inbox rule).
-SEND_OK = {"sent", "queued", "held", "mixed"}
+SEND_OK = {"sent", "queued", "kept", "held", "mixed"}
 # A send still running at SEND_TIMEOUT_S is stopped with everything it started. Once
 # its paste began (lib.sh's deliver_now marks FLEET_SEND_MARK first) it counts as
 # possibly delivered (timeout): a second send could deliver it twice. Stopped before
