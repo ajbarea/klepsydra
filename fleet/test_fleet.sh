@@ -2,6 +2,7 @@
 # Tests for the fleet scripts against a private tmux server and fake Claude
 # Code panes (tests/fake_pane.py), with no real Claude. Run: make test-fleet (it takes the heavy lock)
 set -uo pipefail
+umask 022 # the pretend root's folders must not be the group's to write
 # A fleet session runs with its own KERYX_VOICE; no test may inherit it.
 unset KERYX_VOICE
 # Nor the host's Copilot folder: cases that read it name their own.
@@ -2871,7 +2872,7 @@ bc=$work/bcache/ms-playwright-mcp
 check "#379: no MCP browser: ok" "$(doctor | grep 'MCP browsers')" "ok   MCP browsers: none open"
 printf 'claude\n' >"$work/dproc/4242/comm"
 bproc 4300 4242 node node "$work/npx/.bin/playwright-mcp"
-bproc 4301 4300 chrome /opt/google/chrome/chrome "--user-data-dir=$bc/mcp-chrome-aa"
+bproc 4301 4300 chrome /opt/google/chrome/chrome "--user-data-dir=$bc/mcp-chrome-aa" --remote-debugging-pipe
 bproc 4302 1 chrome /opt/google/chrome/chrome "--user-data-dir=$work/home/.config/google-chrome"
 mkdir -p "$bc/mcp-chrome-aa/Default"; touch -d "@$(( $(date +%s) - 330 ))" "$bc/mcp-chrome-aa" "$bc/mcp-chrome-aa/Default"
 check "#379: a live one: its pid, owning session and idle time; AJ's Chrome is not listed" "$(doctor | grep 'MCP browsers')" \
@@ -2886,25 +2887,47 @@ check "#533: the same pane id on another tmux server is not the agent's" "$(doct
 jq -c 'del(.tmux.socket)' "$wfile" >"$wfile.t" && mv "$wfile.t" "$wfile"
 check "#379: idle past FLEET_BROWSER_IDLE_MIN warns" \
   "$(FLEET_BROWSER_IDLE_MIN=5 doctor | grep -c '^warn MCP browsers: pid 4301 (session dddddddd, idle 5 min, past 5 min)')" "1"
-bproc 4310 1 chrome /opt/google/chrome/chrome "--user-data-dir=$bc/mcp-chrome-bb"
+bproc 4310 1 chrome /opt/google/chrome/chrome "--user-data-dir=$bc/mcp-chrome-bb" --remote-debugging-pipe
 check "#379: one whose MCP server is gone warns" \
   "$(doctor | grep -c '^warn MCP browsers: pid 4301 (session dddddddd, idle 5 min); pid 4310 (no session, idle ?, its MCP server is gone)')" "1"
 # The browser hook in each account's settings: never one that can block.
 bhook() { doctor | grep -E '^(ok|warn|FAIL) +browser hook'; }
-breg() { printf '{"hooks":{"PreToolUse":[{"matcher":"m","hooks":[{"type":"command","command":"%s"}]}]}}\n' "$2" >"$work/$1/settings.json"; }
+breg() { # ACCOUNT PRE-TOOL-COMMAND [IDLE-LIMIT-MS]
+  printf '{"env":{"PLAYWRIGHT_MCP_IDLE_TIMEOUT":"%s"},"hooks":{"PreToolUse":[{"matcher":"m","hooks":[{"type":"command","command":"%s"}]}],"Stop":[{"hooks":[{"type":"command","command":"%s"}]}]}}\n' \
+    "${3-7200000}" "$2" "${2/--pre-tool/--stop}" >"$work/$1/settings.json"
+}
+blimit() { doctor | grep -E '^(ok|warn|FAIL) +browser idle limit'; }
 had_ca=0 had_cb=0; [[ -d $work/cfg-a ]] && had_ca=1; [[ -d $work/cfg-b ]] && had_cb=1
 mkdir -p "$work/cfg-a" "$work/cfg-b"
 check "#533: no settings in either account: no browser hook line" "$(bhook)" ""
 tl='~' # the hook's command names ~ as written, unexpanded
 breg cfg-a "$tl/.claude/klepsydra-browser.sh --pre-tool || true"; breg cfg-b "$tl/.claude/klepsydra-browser.sh --pre-tool || true"
-check "#533: registered with || true in both accounts: ok" "$(bhook)" "ok   browser hook: registered in 2 accounts; it never blocks a browser call"
+check "#533: registered with || true in both accounts: ok" "$(bhook)" "ok   browser hook: registered in 2 accounts; it never blocks a browser call or a turn"
+check "#1273: an idle limit in both accounts: ok" "$(blimit)" "ok   browser idle limit: a window nobody uses closes after 120 min"
+nolimit="an agent's forgotten window stays open; add \"PLAYWRIGHT_MCP_IDLE_TIMEOUT\": \"7200000\" (2 hours) to env in its settings.json"
+for v in "" 0 2h 2147483648; do
+  breg cfg-b "$tl/.claude/klepsydra-browser.sh --pre-tool || true" "$v"
+  check "#1273: an idle limit of '$v' is none: warns, naming the account" "$(blimit)" "warn browser idle limit: none that works in settings.json of $work/cfg-b: $nolimit"
+done
+breg cfg-b "$tl/.claude/klepsydra-browser.sh --pre-tool || true"
+jq -c 'del(.hooks.Stop)' "$work/cfg-b/settings.json" >"$work/t.json" && mv "$work/t.json" "$work/cfg-b/settings.json"
+check "#1273: an account without the Stop hook warns" "$(bhook)" "warn browser hook: not registered in $work/cfg-b: fleet install"
 breg cfg-b "$tl/.claude/klepsydra-browser.sh --pre-tool"
-check "#533: an entry without || true fails, naming its account" "$(bhook)" "FAIL browser hook: can block every browser call in $work/cfg-b (no || true): fleet install"
+check "#533: an entry without || true fails, naming its account" "$(bhook)" "FAIL browser hook: can block every browser call or hold every turn in $work/cfg-b (no || true): fleet install"
+jq -c 'del(.hooks.Stop)' "$work/cfg-b/settings.json" >"$work/t.json" && mv "$work/t.json" "$work/cfg-b/settings.json"
+check "#1273: also where the Stop entry is missing" "$(bhook)" "FAIL browser hook: can block every browser call or hold every turn in $work/cfg-b (no || true): fleet install"
+breg cfg-b "$tl/.claude/klepsydra-browser.sh --pre-tool || true"; sed -i 's/--stop || true/--stop/' "$work/cfg-b/settings.json"
+check "#1273: nor may the Stop entry lack it" "$(bhook)" "FAIL browser hook: can block every browser call or hold every turn in $work/cfg-b (no || true): fleet install"
+breg cfg-b "$tl/.claude/klepsydra-browser.sh --pre-tool || true" 5000
+check "#1273: a limit under a minute is told in seconds" "$(blimit)" "ok   browser idle limit: a window nobody uses closes after 120 min or 5 s"
 printf '{"hooks":{}}\n' >"$work/cfg-b/settings.json"
 check "#533: an account without it warns" "$(bhook)" "warn browser hook: not registered in $work/cfg-b: fleet install"
 breg cfg-b "$tl/.claude/klepsydra-browser.sh --pre-tool || true"
 cp "$FLEET_HOOK_DIR/klepsydra-browser.sh" "$work/browser.keep"; printf '#!/usr/bin/env bash\nexit 2\n' >"$FLEET_HOOK_DIR/klepsydra-browser.sh"
 check "#533: an installed script without --pre-tool warns" "$(bhook)" "warn browser hook: $FLEET_HOOK_DIR/klepsydra-browser.sh has no --pre-tool: fleet install"
+# shellcheck disable=SC2016 # the text of a script
+printf '#!/usr/bin/env bash\n[[ $1 == --pre-tool ]]\n' >"$FLEET_HOOK_DIR/klepsydra-browser.sh"
+check "#1273: nor --stop" "$(bhook)" "warn browser hook: $FLEET_HOOK_DIR/klepsydra-browser.sh has no --stop: fleet install"
 mv "$work/browser.keep" "$FLEET_HOOK_DIR/klepsydra-browser.sh"
 rm -f -- "$work/cfg-a/settings.json" "$work/cfg-b/settings.json"
 (( had_ca )) || rmdir -- "$work/cfg-a"; (( had_cb )) || rmdir -- "$work/cfg-b"
@@ -3317,19 +3340,21 @@ check "#533 / #444: the old blocking entry is replaced by README's where it stoo
   '0 [["Bash",["guard.sh"]],["mcp__.*playwright.*__browser_.*",["~/.claude/klepsydra-browser.sh --pre-tool || true"]],["CronCreate|Agent|Edit|Write|MultiEdit|NotebookEdit",["~/.claude/klepsydra-orchestrator.sh"]],["Bash",["~/.claude/klepsydra-orchestrator.sh --git"]]]'
 check "#781: the Bash entry runs for git alone, and a subagent's start has one" \
   "$(jq -c '[(.hooks.PreToolUse[].hooks[] | select(.command | endswith("--git")) | .if), (.hooks.SubagentStart[].hooks[].command | select(test("orchestrator")))]' "$inst/cfg/settings.json")" '["Bash(git *)","~/.claude/klepsydra-orchestrator.sh"]'
-check "#444: and the orchestrator's PreCompact and Stop entries" "$(jq -c '[.hooks.PreCompact, .hooks.Stop | map(.hooks | map(.command))]' "$inst/cfg/settings.json")" '[[["~/.claude/klepsydra-orchestrator.sh"]],[["~/.claude/klepsydra-orchestrator.sh"]]]'
+check "#444: and the orchestrator's PreCompact and Stop entries" "$(jq -c '[.hooks.PreCompact, .hooks.Stop | map(.hooks | map(.command))]' "$inst/cfg/settings.json")" '[[["~/.claude/klepsydra-orchestrator.sh"]],[["~/.claude/klepsydra-orchestrator.sh"],["~/.claude/klepsydra-browser.sh --stop || true"]]]'
 check "#1011: the agent card's hook at both start events, once each, in place of one set up by hand" "$(jq -c '[.hooks.SessionStart, .hooks.SubagentStart | [.[].hooks[].command | select(test("agent-card"))]]' "$inst/cfg/settings.json")" '[["~/.claude/klepsydra-agent-card.sh"],["~/.claude/klepsydra-agent-card.sh"]]'
 check "#533: a linked settings file stays a link, its file 0600, no temp file left, the rest kept" \
   "$([[ -L $inst/cfg/settings.json ]] && echo link) $(stat -c %a "$inst/dotfiles/settings.json") $(find "$inst/dotfiles" -name 'settings.json.*' | wc -l) $(jq -c '[.model, (.hooks.SessionEnd | length)]' "$inst/cfg/settings.json")" \
   'link 600 0 ["opus",1]'
 check "#533: the entry matches README's block" "$(jq -c '.hooks.PreToolUse[] | select(.matcher | startswith("mcp__"))' "$inst/cfg/settings.json")" \
   "$(sed -n '/^<!-- browser-settings:start -->$/,/^<!-- browser-settings:end -->$/p' "${here%/fleet}/README.md" | grep -v -e '^<!--' -e '^```' | jq -c '.hooks.PreToolUse[0]')"
+check "#1273: and so does the Stop entry" "$(jq -c '.hooks.Stop[] | select(.hooks[0].command | test("browser"))' "$inst/cfg/settings.json")" \
+  "$(sed -n '/^<!-- browser-settings:start -->$/,/^<!-- browser-settings:end -->$/p' "${here%/fleet}/README.md" | grep -v -e '^<!--' -e '^```' | jq -c '.hooks.Stop[0]')"
 touch -d @1 "$inst/dotfiles/settings.json"
 check "#533: a second install leaves it as it is" "$(binst) $(stat -c %Y "$inst/dotfiles/settings.json")" "0 1"
 printf 'an older script\n' >"$inst/claude/klepsydra-browser.sh"; chmod a-w "$inst/claude/klepsydra-browser.sh"; chmod a-w "$inst/claude"
 printf '%s\n' '{"hooks":{"PreToolUse":[]}}' >"$inst/dotfiles/settings.json"
-check "#533: the script's copy failed: no entry, the install fails, said so" \
-  "$(binst) $(jq -c '[.hooks.PreToolUse[] | select(any(.hooks[]; .command | test("klepsydra-browser")))]' "$inst/dotfiles/settings.json") $(grep -c "its hook is not registered" "$work/instlog/browser.log")" "1 [] 1"
+check "#533: the script's copy failed: neither entry, the install fails, said so for each" \
+  "$(binst) $(jq -c '[(.hooks.PreToolUse, .hooks.Stop // [])[] | select(any(.hooks[]; .command | test("klepsydra-browser")))]' "$inst/dotfiles/settings.json") $(grep -c "its hook is not registered" "$work/instlog/browser.log")" "1 [] 2"
 chmod u+w "$inst/claude" "$inst/claude/klepsydra-browser.sh"
 printf 'not json\n' >"$inst/dotfiles/settings.json"
 check "#533: settings that do not parse are left alone and the install fails" "$(binst) $(cat "$inst/dotfiles/settings.json")" "1 not json"

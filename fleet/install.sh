@@ -198,6 +198,9 @@ register_hook agent-card klepsydra-agent-card.sh SubagentStart "{\"hooks\": [$CA
 # keeps every browser call going whatever the script does.
 BROWSER_HOOK='{"matcher": "mcp__.*playwright.*__browser_.*", "hooks": [{"type": "command", "command": "~/.claude/klepsydra-browser.sh --pre-tool || true", "timeout": 10}]}'
 register_hook browser klepsydra-browser.sh PreToolUse "$BROWSER_HOOK" 'klepsydra-browser\.sh --pre-tool' "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
+# And at the end of a turn: a session that leaves its window open is sent back once (#1273).
+BROWSER_STOP_HOOK='{"hooks": [{"type": "command", "command": "~/.claude/klepsydra-browser.sh --stop || true", "timeout": 10}]}'
+register_hook browser klepsydra-browser.sh Stop "$BROWSER_STOP_HOOK" 'klepsydra-browser\.sh --stop' "$FLEET_DEFAULT_CONFIG/settings.json" || failed=1
 
 do_ mkdir -p -- "$FLEET_STATE" "$UNITS" "$BIN"
 for f in "${SCRIPTS[@]}"; do

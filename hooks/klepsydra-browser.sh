@@ -3,11 +3,13 @@
 # The server (node .../playwright-mcp, started by a Claude Code session) runs
 # Chrome as its own child, with the persistent profile
 # ~/.cache/ms-playwright-mcp/mcp-chrome-<hash> (~/.cache/ms-playwright/ in
-# older releases). Chrome stays open after an agent's last browser step, and a
+# older releases), or with the mcp-<name> folder there its --user-data-dir names
+# (a second server for another account). Chrome stays open after an agent's last browser step, and a
 # server killed with SIGKILL leaves it running with no parent (playwright-mcp
 # #1568, playwright #43618). Only a browser's main process with such a profile
-# (an exact --user-data-dir= argument, no --type=) is ever matched: AJ's own
-# Chrome and Edge never are.
+# (an exact --user-data-dir= argument, no --type=) that Playwright drives (its
+# --remote-debugging- argument) is ever matched: AJ's own Chrome and Edge never
+# are, nor a window he opens by hand on such a profile to sign in.
 #
 #   klepsydra-browser.sh            SessionEnd hook: close the browsers this
 #                                   session's MCP server opened (TERM, then
@@ -27,6 +29,12 @@
 #   klepsydra-browser.sh --pre-tool PreToolUse hook on the Playwright browser
 #                                   tools: exits 0 and never blocks; tells a
 #                                   session whose window closed under it.
+#   klepsydra-browser.sh --stop     Stop hook: sends a session that ends its
+#                                   turn with its MCP browser open back, once a
+#                                   turn, to close it or mark it as waiting.
+#   klepsydra-browser.sh --waiting SESSION
+#                                   that mark: the windows open now stay open
+#                                   for the user, until the session's next prompt.
 # Tests point KLEPSYDRA_PROC at a fake /proc, KLEPSYDRA_KILL at a fake kill
 # and KLEPSYDRA_NOW at a fixed clock; KLEPSYDRA_PPID stands in for the hook's parent.
 set -u
@@ -88,11 +96,14 @@ is_claude() { # pid
 # --- end engine process ---
 
 # The MCP profile of `pid` into `profile` when it is an MCP browser's main
-# process: one argument exactly --user-data-dir=<...>/ms-playwright-mcp/mcp-chrome-<hash>
-# (or the older .../ms-playwright/mcp-chrome-<hash>), and no --type= (Chrome's
-# renderers, zygote and GPU process carry one).
+# process: one argument exactly --user-data-dir=<...>/ms-playwright-mcp/mcp-<name>
+# (or the older .../ms-playwright/mcp-<name>), and no --type= (Chrome's
+# renderers, zygote and GPU process carry one). Playwright gives each Chrome it
+# starts --remote-debugging-pipe, or port 0 for its bidi channels (defaultArgs in
+# playwright-core), which a window opened by hand on the same profile lacks, and
+# so does a server started with its folder in one word.
 mcp_browser() { # pid
-  local arg dir="" main=1
+  local arg dir="" main=1 driven=0
   local -a argv=()
   profile=""
   { mapfile -d '' -t argv <"$PROC_ROOT/$1/cmdline"; } 2>/dev/null || return 1
@@ -100,24 +111,50 @@ mcp_browser() { # pid
     case $arg in
       --type=*) main=0 ;;
       --user-data-dir=*) dir=${arg#--user-data-dir=} ;;
+      --remote-debugging-pipe | --remote-debugging-port=0) driven=1 ;;
     esac
   done
-  (( main )) || return 1
-  [[ $dir == /*/ms-playwright-mcp/mcp-chrome-* || $dir == /*/ms-playwright/mcp-chrome-* ]] || return 1
-  [[ ${dir##*/} == mcp-chrome-* && $dir != *..* ]] || return 1
+  (( main && driven )) || return 1
+  dir=${dir%/}
+  [[ $dir =~ ^/.*/ms-playwright(-mcp)?/mcp-[^/]+$ && $dir != *..* ]] || return 1
   profile=$dir
 }
 
-# Whether `pid` is a Playwright MCP server: an argument naming playwright-mcp
-# or mcp-server-playwright (the old name), a path through @playwright/mcp, or
-# playwright's own run-mcp-server.
+# Whether PATH is that of a Playwright MCP server: playwright-mcp or
+# mcp-server-playwright (the old name), or a script in @playwright/mcp.
+server_path() { # path
+  [[ $1 == *[[:space:]]* && $1 != /* ]] && return 1
+  case ${1##*/} in playwright-mcp | mcp-server-playwright) return 0 ;; esac
+  [[ $1 == */@playwright/mcp/*.js ]]
+}
+
+# Whether `pid` is a Playwright MCP server: its program or the script that runs
+# is one, or it is playwright's own `mcp` or `run-mcp-server`. A name anywhere
+# else (a shell's -c command, a file a script reads, an agent's brief) is none.
+# What only starts a server (npm exec, sh -c) has the server as its child.
 is_mcp_server() { # pid
-  local arg
+  local arg script="" skip=0
   local -a argv=()
   { mapfile -d '' -t argv <"$PROC_ROOT/$1/cmdline"; } 2>/dev/null || return 1
-  for arg in "${argv[@]}"; do
-    case ${arg##*/} in playwright-mcp | mcp-server-playwright | run-mcp-server) return 0 ;; esac
-    [[ $arg == @playwright/mcp || $arg == @playwright/mcp@* || $arg == */@playwright/mcp/* ]] && return 0
+  (( ${#argv[@]} )) && engine_name "${argv[0]##*/}" && return 1 # its prompt may end in the server's name
+  server_path "${argv[0]:-}" && return 0
+  [[ ${argv[0]:-} == */playwright ]] && script=${argv[0]}
+  for arg in "${argv[@]:1}"; do
+    (( skip )) && { skip=0; continue; }
+    if [[ -z $script ]]; then
+      case $arg in
+        --require | --import | --loader | -r) skip=1; continue ;;
+        --eval | --print) return 1 ;;
+        --*) continue ;;
+        -*[cep]*) return 1 ;;
+        -*) continue ;;
+      esac
+      server_path "$arg" && return 0
+      script=$arg
+    elif [[ $arg != -* ]]; then
+      [[ ( ${script##*/} == playwright || $script == */playwright/cli.js ) && ( $arg == mcp || $arg == run-mcp-server ) ]]
+      return
+    fi
   done
   return 1
 }
@@ -141,7 +178,7 @@ browsers() {
       p=${stat[1]}
     done
     printf '%s %s %s %s %s %s\n' "$pid" "$start" "$ppid" "$server" "$claude" "$profile"
-  done < <(grep -lsaF -- 'mcp-chrome-' "$PROC_ROOT"/[0-9]*/cmdline 2>/dev/null)
+  done < <(grep -lsaF -e '/ms-playwright-mcp/mcp-' -e '/ms-playwright/mcp-' "$PROC_ROOT"/[0-9]*/cmdline 2>/dev/null)
 }
 
 # Whether `ppid` is what an orphan is reparented to: pid 1, or a subreaper
@@ -325,7 +362,7 @@ on_this_host() { # boot distro
 # the shared Playwright browser. The fleet hook marks "used" once a Playwright
 # browser tool succeeds and drops the mark at browser_close and the session's
 # end. "used" becomes "open" only once this script sees that claude's own MCP
-# Chrome (an mcp-chrome-* profile), so a setup it cannot see (--isolated, a
+# Chrome (an mcp-* profile), so a setup it cannot see (--isolated, a
 # custom profile, another browser) is never told its window closed. --sync
 # (each resume pass) keeps the marks in step: "open" for a live session whose
 # claude holds one, "closed" once it is gone, none for a "used" one it cannot
@@ -353,34 +390,47 @@ own_data_dir() { # dir
   [[ ! -L $dir ]]
 }
 
-# Whether Claude Code `pid` has an open MCP browser of its own (not one under
-# a nested claude). A walk down task/*/children (at most 512 processes) finds
-# it cheaply. When the walk finds none, or the kernel has no children files,
-# the full scan decides, so a racy walk never calls an open window closed;
-# `walk` trusts a walk that found none (a recheck after a full scan did).
-holds_browser() { # pid [walk]
-  local root=$1 p k f profile seen=0 pid start ppid server claude dir
+# Whether Claude Code `pid` has an open MCP browser of its own: one an MCP
+# server under it runs, with no nested claude between. A walk down
+# task/*/children (at most 512 processes) finds it cheaply. When the walk finds
+# none, or the kernel has no children files, the full scan decides, so a racy
+# walk never calls an open window closed; `walk` trusts a walk that found none
+# (a recheck after a full scan did). `all` walks on, and leaves each in the
+# caller's `windows` as pid:start:profile.
+holds_browser() { # pid [walk|all]
+  local root=$1 how=${2:-} p k f profile seen=0 pid start ppid server claude dir under
   local -a queue=("$1") kids=() stat=()
+  local -A served=()
+  [[ $how == all ]] && windows=()
   if [[ -e $PROC_ROOT/$root/task/$root/children ]]; then
     while (( ${#queue[@]} && seen < 512 )); do
       p=${queue[0]} queue=("${queue[@]:1}")
-      seen=$((seen + 1))
+      seen=$((seen + 1)) under=${served[$p]:-}
       if [[ $p != "$root" ]]; then
-        mcp_browser "$p" && proc_stat "$p" && [[ ${stat[0]} != Z ]] && return 0
+        if [[ -n $under ]]; then
+          if mcp_browser "$p" && proc_stat "$p" && [[ ${stat[0]} != Z ]]; then
+            [[ $how == all ]] || return 0
+            windows+=("$p:${stat[19]}:${profile##*/}")
+            continue
+          fi
+        elif is_mcp_server "$p"; then under=1; fi
         is_claude "$p" && continue
       fi
       for f in "$PROC_ROOT/$p"/task/*/children; do
         kids=()
         { read -r -a kids <"$f"; } 2>/dev/null
-        for k in "${kids[@]}"; do [[ $k =~ ^[0-9]+$ ]] && queue+=("$k"); done
+        for k in "${kids[@]}"; do [[ $k =~ ^[0-9]+$ ]] && queue+=("$k") && served[$k]=$under; done
       done
     done
-    [[ ${2:-} == walk ]] && (( seen < 512 )) && return 1
+    [[ $how == all ]] && (( ${#windows[@]} )) && return 0
+    [[ -n $how ]] && (( seen < 512 )) && return 1
   fi
   while read -r pid start ppid server claude dir; do
-    [[ $claude == "$root" ]] && return 0
+    [[ $claude == "$root" && $server != - ]] || continue
+    [[ $how == all ]] || return 0
+    windows+=("$pid:$start:${dir##*/}")
   done < <(browsers)
-  return 1
+  [[ $how == all ]] && (( ${#windows[@]} ))
 }
 
 # Puts FILE's mark in step under the fleet hook's lock, deciding there from
@@ -436,7 +486,7 @@ sync_marks() {
   [[ -n $SESSIONS && -d $SESSIONS && ! -L $SESSIONS ]] && own_data_dir "$KLEPSYDRA_DIR" || return 0
   host_facts
   while read -r pid start ppid server claude dir; do
-    [[ $claude == - ]] || held[$claude]=1
+    [[ $claude == - || $server == - ]] || held[$claude]=1
   done < <(browsers)
   while IFS=$'\t' read -r name ended boot distro cpid cstart mark; do
     [[ $ended == 0 && $cpid =~ ^[0-9]+$ ]] || continue
@@ -485,6 +535,138 @@ pre_tool() {
   reconcile "$file" "$pid" "$start" tell || return 0
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' "$CLOSED_NOTE"
 }
+
+# --- the end of a turn (#1273) ---
+# An agent whose browser work is done closes its window; only a window the user
+# must act in stays open. The mark for that is a file named for its session in
+# WAITS: the time it was made, then the windows open then (pid:start:profile),
+# so a window opened later is asked about, and one of two that closes leaves the
+# other's mark. The session's next prompt, which its card dates, ends it: the
+# hook cannot tell a scheduled prompt or another session's from the user's. Every
+# doubt lets the turn end: a card that cannot be read, a window that is not
+# certainly this session's own, a background task that may be driving it.
+WAITS=""
+waits_dir() {
+  [[ -n $WAITS ]] && return 0
+  lock_dir && WAITS=$LOCK_DIR/browser-waits
+}
+waits_ready() {
+  waits_dir && { [[ -d $WAITS ]] || mkdir -m 700 -- "$WAITS" 2>/dev/null; } && [[ ! -L $WAITS ]]
+}
+unmark_waiting() { # session
+  waits_dir && [[ -f $WAITS/$1 && ! -L $WAITS && ! -L $WAITS/$1 ]] && rm -f -- "${WAITS:?}/${1:?}"
+  return 0
+}
+
+# Leaves in the caller's `windows` those that do not wait for the user: all, or
+# those not in SESSION's mark while no prompt in the session's FILE is newer. A
+# mark that has ended is removed.
+drop_waiting() { # session file
+  local at="" asked w
+  local -a held=() left=()
+  waits_dir && [[ -f $WAITS/$1 && ! -L $WAITS && ! -L $WAITS/$1 ]] || return 0
+  { mapfile -t -n 64 held <"$WAITS/$1"; } 2>/dev/null
+  at=${held[0]:-}
+  asked=$(jq -r '(.prompt.at | numbers | floor) // 0' "$2" 2>/dev/null)
+  if ! [[ $at =~ ^[1-9][0-9]{0,11}$ && $asked =~ ^(0|[1-9][0-9]{0,11})$ ]] || (( asked > at )); then
+    unmark_waiting "$1"
+    return 0
+  fi
+  for w in "${windows[@]}"; do
+    [[ " ${held[*]:1} " == *" $w "* ]] || left+=("$w")
+  done
+  windows=("${left[@]}")
+}
+
+# Whether this process runs under Claude Code PID, with no nested one between.
+run_by() { # pid
+  local p=${KLEPSYDRA_PPID:-$PPID} i
+  local -a stat=()
+  for ((i = 0; i < 32 && p > 1; i++)); do
+    is_claude "$p" && { [[ $p == "$1" ]]; return; }
+    proc_stat "$p" || return 1
+    p=${stat[1]}
+  done
+  return 1
+}
+
+# Whether Claude Code PID runs headless (-p): its last message is its result,
+# and its end closes its windows.
+is_headless() { # pid
+  local arg
+  local -a argv=()
+  { mapfile -d '' -t argv <"$PROC_ROOT/$1/cmdline"; } 2>/dev/null
+  for arg in "${argv[@]}"; do [[ $arg =~ ^-[a-zA-Z]*p[a-zA-Z]*$ || $arg == --print ]] && return 0; done
+  return 1
+}
+
+# The session file of SID, its claude, its mark and when its turn began, read
+# with builtins into the caller's file, pid, start, mark and turn. Fails unless
+# it is a live session's here.
+own_session() { # sid
+  local text=""
+  [[ $1 =~ $UUID_RE && -n $SESSIONS && ! -L $SESSIONS ]] && own_data_dir "$KLEPSYDRA_DIR" || return 1
+  file=$SESSIONS/$1.json
+  [[ -f $file && ! -L $file ]] || return 1
+  { IFS= read -r text <"$file"; } 2>/dev/null
+  mark="" turn=0
+  [[ $text =~ \"turn_at\":([0-9]+) ]] && turn=${BASH_REMATCH[1]}
+  [[ $text =~ \"browser\":\"(used|open|closed)\" ]] && mark=${BASH_REMATCH[1]}
+  [[ $text =~ \"claude\":\{\"pid\":([0-9]+),\"start\":([0-9]+)\} ]] || return 1
+  pid=${BASH_REMATCH[1]} start=${BASH_REMATCH[2]}
+  proc_is "$pid" "$start"
+}
+
+# Stop hook. `stop_hook_active` says a hook has sent Claude back in this turn
+# already: once is enough. The reference does not say that it stays true once
+# Claude has called a tool, so the turn asked in is written down too, and a turn
+# that cannot be is not asked. Only a session whose card says it used the
+# browser costs more than reading its own file.
+stop_turn() {
+  local payload="" sid file pid start mark turn w told="" asked=""
+  local -a windows=()
+  IFS= read -r -N 20000000 payload # in blocks; -d '' would read a pipe byte by byte
+  [[ $payload =~ \"stop_hook_active\"[[:space:]]*:[[:space:]]*true ]] && return 0
+  [[ $payload =~ \"session_id\"[[:space:]]*:[[:space:]]*\"([^\"]*)\" ]] || return 0
+  sid=${BASH_REMATCH[1]}
+  own_session "$sid" || return 0
+  [[ $mark == used || $mark == open ]] && waits_ready || return 0
+  { IFS= read -r asked <"$WAITS/$sid.asked"; } 2>/dev/null
+  [[ $asked == "$turn" ]] && return 0
+  # A session open in two processes has one card, which names the newer.
+  run_by "$pid" && ! is_headless "$pid" && holds_browser "$pid" all || return 0
+  # No shell can call the MCP server, nor a monitor that watches no server; any other task still out may be driving
+  # the browser. No list at all is an older Claude Code's.
+  printf '%s' "$payload" | jq -e '.background_tasks // [] | type == "array" and all(.[];
+    type == "object" and (.type == "shell" or (.type == "monitor" and .server == null)
+      or (.status | IN("completed", "finished", "failed", "killed", "stopped", "cancelled", "canceled"))))' >/dev/null 2>&1 || return 0
+  drop_waiting "$sid" "$file"
+  (( ${#windows[@]} )) || return 0
+  { printf '%s\n' "$turn" >"$WAITS/$sid.$$.tmp" && mv -fT -- "$WAITS/$sid.$$.tmp" "$WAITS/$sid.asked"; } 2>/dev/null || return 0
+  for w in "${windows[@]}"; do
+    w=${w#*:*:}
+    [[ $w =~ ^[A-Za-z0-9._-]{1,64}$ ]] && told+="${told:+, }$w"
+  done
+  printf '{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":"%s"}}\n' "Your Playwright browser is still open as this turn ends${told:+ (profile $told)}. If your work in it is done, call browser_close now. If the user must act in that window (sign in, solve a CAPTCHA, look at a page your reply names), or you go on with it when something you wait for comes back, keep it open and run \`~/.claude/klepsydra-browser.sh --waiting $sid\`. Then end the turn by giving your last reply again in short, its first line unchanged, as only the newest message is read. You are asked at most once a turn."
+}
+
+# --waiting SESSION, run by the agent: only the session whose claude runs it, and whose windows they are.
+mark_waiting() { # session
+  local file pid start mark turn
+  local -a windows=()
+  [[ $1 =~ $UUID_RE ]] || { echo "Not a session id: '$1'" >&2; return 1; }
+  own_session "$1" || { echo "No running session $1 is on record here; nothing was marked." >&2; return 1; }
+  run_by "$pid" || { echo "Session $1 is not the one running this; nothing was marked." >&2; return 1; }
+  holds_browser "$pid" all || { echo "This session has no Playwright browser open; nothing was marked." >&2; return 1; }
+  if ! waits_ready || [[ -L $WAITS/$1 ]] ||
+    ! { printf '%s\n' "$(now)" "${windows[@]}" >"$WAITS/$1.$$.tmp" && mv -fT -- "$WAITS/$1.$$.tmp" "$WAITS/$1"; } 2>/dev/null; then
+    [[ -d $WAITS && ! -L $WAITS ]] && rm -f -- "${WAITS:?}/${1:?}.$$.tmp"
+    echo "Could not write the mark${LOCK_WHY:+: $LOCK_WHY}." >&2
+    return 1
+  fi
+  echo "Marked: the browser window stays open for the user, until this session's next prompt. Say in your reply what they should do in it."
+}
+# --- end of the end of a turn ---
 # --- end browser holders ---
 
 case ${1:-} in
@@ -493,7 +675,7 @@ case ${1:-} in
     while read -r pid start ppid server claude dir; do
       idle=$(find "$dir" -maxdepth 2 -printf '%Ts\n' 2>/dev/null | sort -rn | head -1)
       [[ $idle =~ ^[0-9]+$ ]] && idle=$((n - idle)) || idle=-
-      (( ${idle/-/0} < 0 )) && idle=0
+      [[ $idle == -?* ]] && idle=0 # changed after this clock's now
       printf '%s\t%s\t%s\t%s\t%s\n' "$pid" "$server" "$claude" "$idle" "$dir"
     done < <(browsers)
     ;;
@@ -534,6 +716,14 @@ case ${1:-} in
     pre_tool
     exit 0
     ;;
+  --stop)
+    stop_turn 2>/dev/null
+    exit 0
+    ;;
+  --waiting)
+    mark_waiting "${2:-}"
+    exit
+    ;;
   "")
     # SessionEnd: the hook runs under this session's Claude Code process.
     cat >/dev/null 2>&1
@@ -565,7 +755,7 @@ case ${1:-} in
     exit 0
     ;;
   *)
-    echo "usage: klepsydra-browser.sh [--list | --reap STATE | --sync | --pre-tool]" >&2
+    echo "usage: klepsydra-browser.sh [--list | --reap STATE | --sync | --pre-tool | --stop | --waiting SESSION]" >&2
     exit 1
     ;;
 esac
