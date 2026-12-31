@@ -1,0 +1,116 @@
+/* The hidden box (#1000): loaded when it is first opened (stillpool.js). The board has all the room; the words have a
+   strip of their own under it, so nothing ever covers a jar. */
+.box {
+  position: fixed; inset: var(--cap-top, 0px) 0 0; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0;
+  background: var(--wall-bg) var(--grain); color: var(--text); font: 14px/1.45 var(--font); overflow: hidden;
+}
+.box[open] { display: flex; flex-direction: column; }
+.box::backdrop { background: var(--wall-bg); }
+.box * { box-sizing: border-box; margin: 0; }
+.box [hidden] { display: none !important; }
+.box:focus-visible { outline: none; }
+.box :focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2px; }
+
+.box-head { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-7); padding: var(--space-3) var(--space-7); }
+.box-title { font: 600 26px/1.2 var(--title); letter-spacing: .02em; }
+.box-acts { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; }
+.box-act, .box-go, .box-asked {
+  min-height: 36px; padding: 0 var(--space-6); border: 1px solid transparent; border-radius: 999px; background: none; color: var(--text);
+  font: 600 14px/1 var(--font); white-space: nowrap; cursor: pointer;
+}
+.box-act:hover { background: var(--button-hover); }
+.box .box-act[aria-disabled="true"] { color: var(--text-faint); background: none; border-color: transparent; cursor: default; }
+.box-act[aria-expanded="true"] { background: var(--button-bg); }
+.box-go { border-color: var(--text); background: var(--text); color: var(--wall-bg); }
+.box-go:hover { background: var(--primary-hover); }
+.box-asked { margin-left: auto; border-color: var(--tone-needs); color: var(--text-needs); }
+.box-asked:not([hidden]) + .box-acts { margin-left: 0; }
+.box-menu { position: absolute; top: calc(100% - 4px); right: var(--space-7); left: auto; min-width: 210px; }
+.box-menu [role="menuitemcheckbox"] { display: flex; justify-content: space-between; gap: var(--space-7); }
+.box-menu [role="menuitemcheckbox"]::after { content: "Off"; color: var(--text-dim); }
+.box-menu [aria-checked="true"]::after { content: "On"; color: var(--text); }
+
+.box-tabs { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--card-quiet); box-shadow: inset 0 0 0 1px var(--card-line); }
+.box-tab { min-height: 32px; padding: 0 var(--space-6); border: 0; border-radius: 999px; background: none; color: var(--text-dim); font: 600 13.5px/1 var(--font); cursor: pointer; }
+.box-tab:hover { color: var(--text); }
+.box-tab[aria-checked="true"] { background: var(--button-hover); color: var(--text); }
+
+.box-play { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+/* The guests: each waits in the shade for one liquid, and lights up in its color once a jar is full of it. */
+.box-guests { position: relative; z-index: 1; /* a jar that pours passes behind them */ display: flex; justify-content: center; gap: clamp(6px, 1.6vw, 34px); padding: clamp(4px, 1.4vh, 16px) var(--space-5) 30px; list-style: none; }
+.box-guest { position: relative; width: clamp(34px, min(9.4vw, 9vh), 92px); aspect-ratio: 1; }
+.box-guest img {
+  display: block; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; object-position: 50% 22%; background: var(--card-bg);
+  box-shadow: 0 0 0 1px var(--card-line); filter: saturate(.35) brightness(.62); transition: filter 500ms ease-out, box-shadow 500ms ease-out;
+}
+.box-sign {
+  position: absolute; right: -8%; bottom: -8%; width: 46%; min-width: 18px; aspect-ratio: 1; border-radius: 50%;
+  background: var(--liquid) center / 74% no-repeat; box-shadow: 0 0 0 2px var(--wall-bg);
+}
+.box-name { position: absolute; top: calc(100% + 11px); left: 50%; translate: -50%; font: 500 12.5px/1 var(--font); color: var(--text-dim); white-space: nowrap; }
+.box-guest.is-served .box-name { color: var(--text); }
+.box-guest.is-served img { filter: none; box-shadow: 0 0 0 2px var(--wall-bg), 0 0 0 4px var(--liquid), 0 0 28px color-mix(in oklab, var(--liquid) 50%, transparent); }
+.box-guest.is-served { animation: box-cheer 620ms cubic-bezier(.3, 1.6, .5, 1); }
+@keyframes box-cheer { 30% { transform: translateY(-14%) rotate(-4deg) scale(1.06); } 60% { transform: translateY(0) rotate(3deg); } }
+
+.box-stage { position: relative; z-index: 1; flex: 1; min-height: 0; }
+.box-play > canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; } /* all of it: a tilted jar and the rings go past the jars' own room */
+.box-jar { position: absolute; padding: 0; border: 0; border-radius: 18px; background: none; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.box .box-jar:hover { background: none; } /* over the wall's own button:hover */
+.box-jar:focus-visible { outline-offset: -2px; }
+
+.box-foot { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; align-content: center; gap: var(--space-2) var(--space-8); height: 104px; padding: var(--space-3) var(--space-7) max(var(--space-5), env(safe-area-inset-bottom)); text-align: center; }
+.box-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-3); }
+.box-word { font: 600 40px/1.1 var(--title); letter-spacing: .03em; animation: box-rise 500ms ease-out; }
+.box-say { font-size: 16px; }
+#box-score { flex-basis: 100%; }
+#box-score:not(.is-on) { visibility: hidden; }
+@keyframes box-rise { from { opacity: 0; transform: translateY(8px); } }
+
+/* Someone waits on the person: the board stays, in the dark behind the card. */
+.box-pause { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; background: color-mix(in oklab, var(--wall-bg) 78%, transparent); }
+.box-pause:focus-visible { outline: none; }
+.box-card { display: grid; justify-items: center; gap: var(--space-4); max-width: min(440px, calc(100vw - 32px)); padding: var(--space-9); border: 1px solid var(--tone-needs); border-radius: 18px; background: var(--card-bg); text-align: center; }
+.box-card img { width: 84px; height: 84px; border-radius: 50%; object-fit: cover; object-position: 50% 22%; box-shadow: 0 0 0 3px var(--tone-needs); }
+.box-who { font: 600 24px/1.2 var(--title); }
+.box-what { overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.box-kept { color: var(--text-dim); }
+
+@media (max-width: 700px) {
+  .box-head { gap: var(--space-2); padding: max(var(--space-2), env(safe-area-inset-top)) var(--space-4) var(--space-2); }
+  .box-title { font-size: 22px; }
+  .box-name { display: none; }
+  .box-guests { gap: 9px; padding-bottom: 6px; }
+  .box-guest.is-served img { box-shadow: 0 0 0 1px var(--wall-bg), 0 0 0 3px var(--liquid); }
+  .box-acts { gap: 0; }
+  .box-head { flex-wrap: wrap; }
+  .box-head .box-acts { margin-left: auto; }
+  .box-head .box-act { padding: 0 var(--space-3); }
+  .box :is(.box-act, .box-go, .box-tab, .box-asked) { min-height: 44px; }
+  .box-tabs { order: 3; flex: 1 1 200px; }
+  .box-tab { flex: 1; padding: 0; }
+  .box-asked { order: 4; margin: 0; padding: 0 var(--space-4); }
+  .box-foot { height: 148px; }
+  .box-word { font-size: 32px; }
+}
+/* A phone on its side has no height to spare: the guests stand beside the board. */
+@media (max-height: 480px) {
+  .box-head { flex-wrap: nowrap; gap: var(--space-3); padding: 2px var(--space-4); }
+  .box-head .box-acts { gap: 0; }
+  .box-head :is(.box-act, .box-tab, .box-asked) { min-height: 44px; padding: 0 var(--space-4); }
+  .box-title { font-size: 20px; }
+  .box-tabs { order: 0; flex: 0 1 auto; }
+  .box-play { display: grid; grid-template: minmax(0, 1fr) auto / auto minmax(0, 1fr); }
+  .box-guests { grid-row: 1 / 3; flex-flow: column wrap; justify-content: center; gap: 6px 10px; }
+  .box-guest { width: 34px; }
+  .box-name { display: none; }
+  .box-foot { height: 56px; padding-block: 2px; flex-wrap: nowrap; }
+  .box-say { font-size: 14px; }
+  #box-score { flex-basis: auto; }
+  .box-word { font-size: 26px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .box-guest.is-served, .box-word { animation: none; }
+  .box-guest img { transition: none; }
+}

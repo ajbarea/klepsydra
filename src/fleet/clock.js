@@ -471,6 +471,7 @@ function layout(trimmed = false, trim = 0) {
     return add({ ...r, strip: lines && kind !== "orchestrator" ? 0 : strip, h, min, max: mostOf(kind, h, S.density) });
   };
   add({ kind: "axis", h: axisSize(least), pin: true });
+  stage.style.setProperty("--axis-h", `${axisSize(least)}px`); // the still pool stands in its corner
   const gateStrip = lines && S.gate.known ? 0 : strip; // it has words only for a gap in the record
   add({ kind: "gate", ref: S.gate, key: "g", h: gateSize(gateStrip, queuedNow(), least), strip: gateStrip, mode: 2, pin: true });
   const orch = S.rivers.find((r) => r.orch);

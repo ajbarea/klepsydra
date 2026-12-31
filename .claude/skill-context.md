@@ -152,6 +152,9 @@ files belong to: the JS guards scan hooks and scripts too.
   them, in parts (`.github/workflows/browser.yml`, #659). Needs Playwright's
   Chromium, or a Chrome at `$KLEPSYDRA_CHROME`. The docstrings of both
   suites, and of most of the wall suite's cases, say what they check.
+- `uv run -q --no-project --with playwright python -I scripts/test_games_browser.py [case ...]`:
+  the still pool's box (#1000) on the real phone server and in the app's wall: Pour by taps and by keys, fast taps, a lost
+  board, an agent that asks, every window size, motion off. CI's phone job runs it.
 - `uv run -q --no-project --with playwright python -I scripts/test_whatsnew_browser.py`:
   What's new (#950) in the app's wall and on the real phone server: the mark only for what is new and
   at no cost to the bar's height, the sheet's lines, links, keys and focus, the Settings row, motion,

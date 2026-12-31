@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Pour, bowls on the still pool</title>
+<link rel="stylesheet" href="shell.css"><body><script src="boards.js"></script><script src="rules.js"></script><script src="liquids.js"></script><script src="shell.js"></script>
+<script>
+// C. The still pool from above, at night. Bowls float on it; the liquids lie in
+// rings, the last one poured in the middle. The middle rises as a drop, crosses
+// the pool and lands, and the dark water carries a ring from every landing.
+const CAP = 4;
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)), mix = (a, b, t) => a + (b - a) * t;
+const ease = (t) => (t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2), out = (t) => 1 - (1 - t) ** 3;
+const rgb = (h) => [1, 3, 5].map((i) => Number.parseInt(h.slice(i, i + 2), 16) / 255);
+const VS = "#version 300 es\nin vec2 p; void main(){ gl_Position = vec4(p, 0., 1.); }";
+const FS = `#version 300 es
+precision highp float;
+uniform vec2 uRes; uniform float uTime, uDpr; uniform vec4 uRing[12]; uniform vec3 uTint[12]; uniform vec4 uBowl[10]; uniform vec3 uGlow[10];
+out vec4 o;
+float h(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
+float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
+void main(){
+  vec2 p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) / uDpr;
+  vec2 slope = vec2(0.); vec3 tint = vec3(0.);
+  for (int i = 0; i < 12; i++) {                      // a ring runs out from each landing and fades
+    vec4 r = uRing[i]; if (r.w <= 0.) continue;
+    vec2 d = p - r.xy; float l = length(d) + .001, front = r.z * 260., w = l - front;
+    float a = r.w * exp(-w*w/900.) * exp(-r.z*1.6);
+    slope += d / l * cos(w*.16) * a; tint += uTint[i] * a * .35 * max(0., sin(w*.16));
+  }
+  vec2 drift = vec2(n(p*.006 + uTime*.05), n(p*.006 + 9. - uTime*.04)) - .5;
+  slope += drift * .22;
+  vec3 c = mix(vec3(.055,.05,.047), vec3(.085,.077,.07), n(p*.004 + drift));
+  c += vec3(.95,.92,.85) * pow(max(0., slope.x*.55 - slope.y*.75 + .02), 2.) * 1.1;   // the light lies top left
+  vec2 q = p + slope * 26.;                            // stars, seen in the water, so a ring bends them
+  vec2 cell = floor(q / 46.), f = fract(q / 46.) - .5; float s = h(cell);
+  if (s > .86) c += vec3(1.,.96,.88) * exp(-dot(f - (vec2(h(cell+3.), h(cell+7.)) - .5)*.7, f - (vec2(h(cell+3.), h(cell+7.)) - .5)*.7) * 900.) * (.25 + .5*h(cell+1.)) * (.75 + .25*sin(uTime*(.6+s) + s*40.));
+  for (int i = 0; i < 10; i++) {                       // each bowl's color lies on the water around it
+    vec4 b = uBowl[i]; if (b.z <= 0.) continue;
+    float l = length(p - b.xy + slope*30.) / b.z; c += uGlow[i] * b.w * exp(-max(0., l - 1.) * 4.5) * .22;
+    c *= 1. - .55 * smoothstep(1.18, .98, length(p - b.xy - vec2(0., b.z*.07)) / b.z);
+  }
+  o = vec4(c + tint, 1.);
+}`;
+
+play((stage, canvas, still) => {
+  const pool = document.createElement("canvas"); stage.prepend(pool);
+  const gl = pool.getContext("webgl2", { antialias: false }), g = canvas.getContext("2d"), line = new Line();
+  const prog = gl.createProgram();
+  for (const [kind, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]]) { const s = gl.createShader(kind); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); gl.attachShader(prog, s); }
+  gl.linkProgram(prog); gl.useProgram(prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  const at = Object.fromEntries(["uRes", "uTime", "uDpr", "uRing", "uTint", "uBowl", "uGlow"].map((n) => [n, gl.getUniformLocation(prog, n)]));
+  let W, H, dpr, n, R, cells = [], bowls = [], round, last = 0, win = -1, rings = [], per = 1;
+  const outer = (k) => R * mix(.9, 0, k / CAP) ; // the outer edge of the kth unit
+  const ring = (x, y, w, c) => { if (still()) return; rings.push({ x, y, t: 0, w, c: rgb(LIQUIDS[c].color) }); if (rings.length > 12) rings.shift(); };
+  function water(t) {
+    const scale = Math.min(dpr, 1), w = Math.round(W * scale), h = Math.round(H * scale);
+    if (pool.width !== w || pool.height !== h) { pool.width = w; pool.height = h; gl.viewport(0, 0, w, h); }
+    const a = new Float32Array(48), b = new Float32Array(36), c = new Float32Array(40), d = new Float32Array(30);
+    rings.forEach((r, i) => { a.set([r.x, r.y, r.t, r.w], i * 4); b.set(r.c, i * 3); });
+    bowls.forEach((u, i) => { const top = u.units.at(-1); c.set([cells[i].x, cells[i].y, R, top === undefined ? 0 : .5 + u.up * .9 + u.done * .8], i * 4); if (top !== undefined) d.set(rgb(LIQUIDS[top].color), i * 3); });
+    gl.uniform2f(at.uRes, w, h); gl.uniform1f(at.uTime, still() ? 0 : t % 1000); gl.uniform1f(at.uDpr, scale); gl.uniform4fv(at.uRing, a); gl.uniform3fv(at.uTint, b); gl.uniform4fv(at.uBowl, c); gl.uniform3fv(at.uGlow, d);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  const disc = (x, y, r) => { g.beginPath(); g.arc(x, y, Math.max(0, r), 0, 7); };
+  function bowl(u, i, t) {
+    const { x, y } = cells[i], sway = still() ? 0 : Math.sin(t * .9 + i * 1.7) * R * .012;
+    g.save(); g.translate(x + sway, y - u.up * R * .05);
+    g.scale(1 + u.up * .035, 1 + u.up * .035);
+    for (const m of [1, -1]) { g.beginPath(); g.ellipse(m * R * 1.02, 0, R * .15, R * .2, 0, 0, 7); g.strokeStyle = "#7d5a42"; g.lineWidth = R * .055; g.stroke(); } // its two handles
+    disc(0, 0, R); g.fillStyle = "#2a1d16"; g.fill();
+    g.strokeStyle = u.up > .3 ? "#edeae7" : "#a87a58"; g.lineWidth = R * .035; g.stroke();
+    for (let k = 0; k < 40; k++) { const a = (k / 40) * Math.PI * 2; g.beginPath(); g.moveTo(Math.cos(a) * R * .935, Math.sin(a) * R * .935); g.lineTo(Math.cos(a + .05) * R * .97, Math.sin(a + .05) * R * .97); g.strokeStyle = "#a87a58"; g.lineWidth = R * .012; g.stroke(); }
+    disc(0, 0, outer(0)); g.fillStyle = "#0b0908"; g.fill();
+    g.strokeStyle = "#2c241e"; g.lineWidth = 1; for (let k = 1; k < CAP; k++) { disc(0, 0, outer(k)); g.stroke(); }
+    u.units.forEach((c, k) => {
+      const L = LIQUIDS[c], top = k === u.units.length - 1, open = u.fill[k] ?? 1, o = outer(k), inn = outer(k + 1), to = mix(o, inn, open);
+      g.beginPath(); g.arc(0, 0, o, 0, Math.PI * 2); if (to > .5) { g.moveTo(to, 0); g.arc(0, 0, to, 0, Math.PI * 2, true); }
+      const s = g.createRadialGradient(-R * .2, -R * .25, 0, 0, 0, R); s.addColorStop(0, L.lit); s.addColorStop(.45, L.color); s.addColorStop(1, L.color); g.fillStyle = s; g.fill();
+      if (k && u.units[k - 1] !== c) { disc(0, 0, o); g.strokeStyle = L.deep; g.lineWidth = Math.max(1, R * .012); g.stroke(); }
+      if (top && u.up > 0) { disc(0, 0, outer(u.units.length - Pour.topRun(u.units))); g.strokeStyle = "#fff"; g.globalAlpha = u.up * .8; g.lineWidth = R * .02; g.stroke(); g.globalAlpha = 1; }
+    });
+    if (u.done < 1) u.units.forEach((c, k) => { if ((u.fill[k] ?? 1) < .9) return; const mid = k === CAP - 1 ? 0 : (outer(k) + outer(k + 1)) / 2, a = -Math.PI / 2 + (k % 2 ? .5 : -.5) * (k < 3 ? 1 : 0); symbol(g, c, Math.cos(a) * mid, Math.sin(a) * mid, R * .27, { alpha: 1 - u.done }); });
+    if (u.done > 0) { const c = u.units[0]; symbol(g, c, 0, 0, R * .8 * out(u.done)); g.strokeStyle = LIQUIDS[c].ink; g.lineWidth = R * .02; g.beginPath(); g.arc(0, 0, R * .7, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * out(u.done)); g.stroke(); }
+    const s = g.createLinearGradient(-R, -R, R, R); s.addColorStop(.2, "#fff2"); s.addColorStop(.45, "#fff0"); s.addColorStop(1, "#0005"); disc(0, 0, outer(0)); g.fillStyle = s; g.fill();
+    g.restore();
+  }
+  const fresh = (jar) => ({ units: jar.slice(), fill: [], up: 0, want: 0, shake: 0, full: Pour.done(jar, CAP), done: Pour.done(jar, CAP) ? 1 : 0 });
+  const span = (p) => (still() ? .08 : .5 + .07 * p.n);
+  function begin(p) { p.set = true; const a = bowls[p.from]; a.units.length -= p.n; p.r0 = outer(a.units.length); p.base = bowls[p.to].units.length; }
+  function settle(p) { if (!p.set) begin(p); land(p); const b = bowls[p.to]; b.fill = []; if (p.full) b.full = true; if (p.solved) { win = 0; bowls.forEach((u, i) => { if (u.full) ring(cells[i].x, cells[i].y, 2.6, u.units[0]); }); } }
+  function land(p) { if (p.landed) return; p.landed = true; const b = bowls[p.to]; for (let k = 0; k < p.n; k++) { b.fill[b.units.length] = 0; b.units.push(p.c); } ring(cells[p.to].x, cells[p.to].y, 1.5, p.c); }
+  const FLY = .62; // the share of a pour that is flight
+  function drop(p, t) {
+    const a = cells[p.from], b = cells[p.to], k = ease(clamp(p.t / FLY)), L = LIQUIDS[p.c], far = Math.hypot(b.x - a.x, b.y - a.y), size = R * .24 * Math.sqrt(p.n) * (1 + Math.sin(k * Math.PI) * .25);
+    const where = (q) => [mix(a.x, b.x, q), mix(a.y, b.y, q) - Math.sin(q * Math.PI) * Math.min(far * .22, R * 1.1)];
+    disc(...[mix(a.x, b.x, k), mix(a.y, b.y, k) + R * .1], size * .9); g.fillStyle = "#0006"; g.fill();
+    for (let q = 9; q >= 0; q--) { const e = Math.max(0, k - q * .028), r = size * (1 - q * .085); disc(...where(e), r); g.fillStyle = L.color; g.globalAlpha = q ? .5 : 1; g.fill(); }
+    const [x, y] = where(k); g.globalAlpha = 1; disc(x - size * .3, y - size * .35, size * .22); g.fillStyle = L.lit; g.fill(); symbol(g, p.c, x, y, size * 1.05);
+  }
+  function draw(t, dt) {
+    line.step(dt, span, settle);
+    for (const p of line.running) { if (!p.set) begin(p); if (p.t >= FLY) { land(p); const b = bowls[p.to]; for (let k = 0; k < p.n; k++) b.fill[p.base + k] = out(clamp(((p.t - FLY) / (1 - FLY)) * p.n - k)); } }
+    rings = rings.filter((r) => (r.t += dt) < 3);
+    bowls.forEach((u) => { u.up += (u.want - u.up) * (still() ? 1 : 1 - Math.exp(-dt * 20)); if (u.full && u.done < 1) u.done = still() ? 1 : Math.min(1, u.done + dt * 1.7); });
+    water(t);
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    bowls.forEach((u, i) => { g.save(); if (u.shake > 0) { u.shake -= dt; g.translate(Math.sin(u.shake * 55) * u.shake * R * .4, 0); } bowl(u, i, t); g.restore(); });
+    for (const p of line.running) if (p.t < FLY) drop(p, t);
+    if (win >= 0 && !still()) { win += dt; for (const [i, u] of bowls.entries()) if (u.full && win < 4 && Math.random() < dt * 1.3) ring(cells[i].x, cells[i].y, 1.7, u.units[0]); }
+    return !still() || line.all.length > 0 || bowls.some((u) => Math.abs(u.want - u.up) > .004);
+  }
+  return {
+    place(k, w, h, d) {
+      [n, W, H, dpr] = [k, w, h, d];
+      let best = null;
+      for (let rows = 1; rows <= 5; rows++) { const cols = Math.ceil(n / rows), size = Math.min((w * .97) / cols / 2.5, (h * .95) / rows / 2.3, 170); if (!best || size > best.size * 1.02) best = { rows, cols, size }; }
+      R = best.size; per = best.cols; const sx = Math.min((w * .97) / per, R * 3), sy = Math.min((h * .95) / best.rows, R * 2.7);
+      cells = Array.from({ length: n }, (_, i) => { const r = Math.floor(i / per), inRow = Math.min(per, n - r * per); return { x: w / 2 + ((i % per) - (inRow - 1) / 2) * sx, y: h / 2 + (r - (best.rows - 1) / 2) * sy }; });
+      return cells.map((c) => ({ x: c.x - R * 1.15, y: c.y - R * 1.1, w: R * 2.3, h: R * 2.2 }));
+    },
+    down: () => per,
+    show(r) { round = r; line.all = []; win = -1; bowls = r.jars.map(fresh); if (r.picked >= 0) bowls[r.picked].want = 1; },
+    event(e) {
+      if (e.kind === "set") this.show(round);
+      if (e.kind === "pick") { if (e.was >= 0) bowls[e.was].want = 0; bowls[e.at].want = 1; ring(cells[e.at].x, cells[e.at].y, .7, round.jars[e.at].at(-1)); }
+      if (e.kind === "drop") bowls[e.at].want = 0;
+      if (e.kind === "no" && !still()) bowls[e.at].shake = .3;
+      if (e.kind === "pour") { bowls[e.from].want = 0; line.add(e); }
+    },
+    busy: () => line.all.length > 0,
+    frame(t) { const dt = Math.min(.05, last ? t - last : .016); last = t; const more = draw(t, dt); if (!more) last = 0; return more; },
+  };
+});
+</script></body></html>

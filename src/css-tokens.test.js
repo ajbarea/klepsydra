@@ -47,6 +47,12 @@ function scriptsOf(page) {
   return [...seen];
 }
 
+/** The stylesheets `page` loads: its own links, and those a script of it adds later (stillpool.js). */
+const sheetsOf = (page) => [
+  ...[...read(page).matchAll(/<link[^>]*rel="stylesheet"[^>]*href="([^"]+)"/g)].map((m) => m[1]),
+  ...scriptsOf(page).flatMap((f) => [...read(f).matchAll(/rel: "stylesheet", href: "([^"]+)"/g)].map((m) => m[1])),
+].filter((h) => !/^https?:/.test(h)).map((h) => join(".", h));
+
 const PAGES = readdirSync(SRC).filter((f) => f.endsWith(".html"));
 
 test("the token check catches an undefined property, with or without a fallback", () => {
@@ -60,8 +66,7 @@ test("the token check catches an undefined property, with or without a fallback"
 for (const page of PAGES) {
   test(`${page}: every custom property its stylesheets use is defined for it`, () => {
     const html = read(page);
-    const sheets = [...html.matchAll(/<link[^>]*rel="stylesheet"[^>]*href="([^"]+)"/g)].map((m) => m[1]).filter((h) => !/^https?:/.test(h));
-    const css = sheets.map(read).join("\n") + [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join("\n");
+    const css = sheetsOf(page).map(read).join("\n") + [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join("\n");
     const defined = new Set([...declared(css), ...written(html), ...scriptsOf(page).flatMap((f) => written(read(f)))]);
     const missing = [...new Set(used(css).filter((u) => !defined.has(u.name)).map((u) => u.name))];
     assert.deepEqual(missing, [], `${page} uses properties nothing defines`);
@@ -69,6 +74,7 @@ for (const page of PAGES) {
 }
 
 test("every stylesheet is loaded by a page, so the check above reads it", () => {
-  const loaded = new Set(PAGES.flatMap((p) => [...read(p).matchAll(/<link[^>]*rel="stylesheet"[^>]*href="([^"]+)"/g)].map((m) => join(".", m[1]))));
+  const loaded = new Set(PAGES.flatMap(sheetsOf));
+  assert.ok(sheetsOf("wall.html").includes("fleet/games/games.css"), "one that a script adds is read too");
   for (const sheet of files(".", ".css")) assert.ok(loaded.has(sheet), `${sheet} is loaded by no page`);
 });

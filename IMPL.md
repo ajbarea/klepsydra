@@ -1,5 +1,12 @@
 # IMPL: klepsydra main
 
+## Branch feat/pour-1000 (#1000, game 1, PR 2 of 2): the hidden box and Pour
+- **Slice**: a still pool in the corner of the Timeline opens a full-window dialog with Pour. Stacks on feat/pour-engine-1000 (the engine); the mockups and why A was picked are in `docs/mockups/2026-12-31-pour/README.md`.
+- **Decided**: `src/fleet/stillpool.js` is all the wall loads (a still button, no motion); `src/games/` is loaded by `import()` on the first open. The page has the rules, for an answer at once; boards and hints come from Rust (`pour_board`, `pour_answer`; on the phone wall `GET /pour/...`, which change nothing on the PC). Page state in localStorage, as other views keep theirs.
+  One guest of the cast waits for each liquid and lights up as its jar is full. Solved: the jars empty into a channel under their own row, which runs off to the sea; no stream crosses a jar. "Solved" and every message have a strip of their own under the board. Hint shows a pour (the jar lifts, the other gets a ring) and does not make it; on a lost board it offers the way back to the last good one, which undo reverses. A board with next to nothing left to try says so by itself. A new ask of an agent pauses the game and keeps the board.
+- **From the orchestrator (12-31)**: the symbol of a leaving liquid sinks with the surface or goes with the stream; a tilted jar never keeps a tap from the jar it covers, whose symbols can be read at once again; use the height at 1920.
+- **Verify**: `node --test src/games-pour.test.js`, `scripts/test_games_browser.py`.
+
 ## Branch feat/pour-engine-1000 (#1000, game 1, PR 1 of 2): Pour's boards and solver
 - **Slice**: `src-tauri/fleet/src/pour.rs`, no window code. `lesson(n)` (three tiny first boards), `board(size, number)`, `answer(jars, limit)` (the hint, or that no way is left), and three measures of difficulty on each board.
 - **Decided**: dealt at random, then solved; one with no answer is dealt again. Never poured backwards: many pours cannot be reversed ([Ito et al.](https://arxiv.org/abs/2202.09495)). The search is A* where the least still needed is the runs beyond one a liquid; a pour ends one run at most, so two stacks do for a queue and the answer is a shortest one. SplitMix64 is written out, since [rand's own book](https://rust-random.github.io/book/crate-reprod.html) says `StdRng` may change its numbers, and a number has to open the same board in every version. A fresh board has two equal tops, so a first step can be found.

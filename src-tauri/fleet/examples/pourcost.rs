@@ -1,5 +1,5 @@
-//! What Pour's boards and hints cost, and how the boards spread over the three
-//! measures of difficulty: `cargo run --release --example pourcost -- [boards]`
+//! What Pour's boards and hints cost, and how long their answers are:
+//! `cargo run --release --example pourcost -- [boards]`
 
 #![expect(
     clippy::print_stdout,
@@ -67,14 +67,12 @@ fn main() {
         .unwrap_or(1000);
     for size in Size::ALL {
         println!("{size:?}, {boards} boards");
-        let (mut ms, mut length, mut wrong, mut stretch) = (vec![], vec![], vec![], vec![]);
+        let (mut ms, mut length) = (vec![], vec![]);
         let (mut hint, mut lost) = (vec![], vec![]);
         for number in 0..boards {
             let (b, took) = timed(|| board(size, number));
             ms.push(took);
-            length.push(b.hard.length as f64);
-            wrong.push(b.hard.wrong_way as f64);
-            stretch.push(b.hard.stretch as f64);
+            length.push(b.length as f64);
             assert!(
                 matches!(answer(&b.jars, usize::MAX), Ok(Answer::Way(_))),
                 "{size:?} {number} cannot be solved"
@@ -89,7 +87,5 @@ fn main() {
         spread("a hint, ms", hint);
         spread("knowing it is lost, ms", lost);
         spread("pours", length);
-        spread("wrong-way pours", wrong);
-        spread("longest wait for a jar", stretch);
     }
 }

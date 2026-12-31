@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Pour, streams and a canal</title>
+<link rel="stylesheet" href="shell.css"><body><script src="boards.js"></script><script src="rules.js"></script><script src="liquids.js"></script><script src="shell.js"></script>
+<script>
+// B. Each jar is a stream like the Timeline's: closed at its spring on the left,
+// open on the right, where all of them meet one canal. Nothing tips: the water
+// at the mouth runs out, along the canal and into the other stream.
+const CAP = 4, CAST = ["chronos", "hesychia", "metis", "argos", "aidos", "kallos", "mneme", "puck", "elpis", "hermes"];
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)), mix = (a, b, t) => a + (b - a) * t;
+const ease = (t) => (t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2), smooth = (t) => t * t * (3 - 2 * t), round01 = (t) => Math.sqrt(Math.max(0, t * (2 - t)));
+const hash = (n) => { const s = Math.sin(n * 127.1) * 43758.5; return s - Math.floor(s); };
+
+play((stage, canvas, still) => {
+  const g = canvas.getContext("2d"), line = new Line();
+  const faces = CAST.map((n) => Object.assign(new Image(), { src: `../../../src/fleet/faces/kourai/${n}-96.webp` }));
+  let W, H, dpr, n, rowH, wh, x0, x1, U, cx, lanes = [], round, last = 0, win = -1, rings = [];
+  faces.forEach((f) => { f.onload = () => requestAnimationFrame((t) => { if (round) draw(t / 1000, 0); }); });
+  const y = (i) => H * .5 + (i - (n - 1) / 2) * rowH;
+  /** Water along `at(s)` = [x, y, nx, ny] from s0 to s1, `hw(s)` high each side, with streaks that run at `speed`. */
+  function water(at, s0, s1, hw, L, t, speed, glow = 0) {
+    if (s1 - s0 < 1) return;
+    const pts = [];
+    for (let s = s0; s < s1; s += 5) pts.push([...at(s), hw(s)]);
+    pts.push([...at(s1), hw(s1)]);
+    const body = (k) => {
+      g.beginPath();
+      pts.forEach(([x, y, nx, ny, h], i) => g[i ? "lineTo" : "moveTo"](x + nx * h * k, y + ny * h * k));
+      for (const [x, y, nx, ny, h] of pts.toReversed()) g.lineTo(x - nx * h * k, y - ny * h * k);
+      g.closePath();
+    };
+    body(1); g.fillStyle = L.lit; g.fill();
+    body(.93); g.fillStyle = L.color; g.fill();
+    g.save(); body(.95); g.clip();
+    g.fillStyle = L.deep; g.globalAlpha = .075; for (let k = .86; k > .1; k -= .11) { body(k); g.fill(); }
+    for (let k = 0; k < 13; k++) { // streaks: each a dash that rides the current
+      const off = (k - 6) / 7, len = 10 + 34 * hash(k + 3), per = len + 120 + 260 * hash(k + 9);
+      const run = (t * speed * (60 + 50 * hash(k)) + 900 * hash(k + 21)) % per;
+      g.strokeStyle = L.lit; g.lineCap = "round"; g.lineWidth = 1.5 + 1.5 * hash(k + 5); g.globalAlpha = .2 + .5 * hash(k + 7);
+      for (let a = Math.floor((s0 - run) / per) * per + run; a < s1; a += per) {
+        const from = Math.max(a, s0), to = Math.min(a + len, s1);
+        if (to - from < 4) continue;
+        g.beginPath();
+        for (let s = from, i = 0; s <= to; s += 6, i++) { const [x, y, nx, ny] = at(s), h = hw(s) * off; g[i ? "lineTo" : "moveTo"](x + nx * h, y + ny * h); }
+        g.stroke();
+      }
+    }
+    g.restore();
+    if (glow > 0) { body(1); g.save(); g.shadowColor = L.lit; g.shadowBlur = 24 * glow; g.strokeStyle = L.lit; g.lineWidth = 1.5; g.stroke(); g.restore(); }
+  }
+  /** A stream's half height along it: round at the spring, pinched where two liquids meet. */
+  const bank = (cuts, end) => (s) => {
+    let k = 1;
+    for (const c of cuts) k = Math.min(k, .5 + .5 * smooth(clamp(Math.abs(s - c) / (wh * .5))));
+    return (wh / 2) * k * round01(clamp(s / (wh * .45))) * (.55 + .45 * round01(clamp((end - s) / (wh * .3)))) + Math.sin(s * .021) * wh * .015;
+  };
+  /** From stream a to stream b by the canal: a path measured by its length. */
+  function route(a, b) {
+    const far = Math.abs(y(b) - y(a)), d = Math.sign(y(b) - y(a)), r = Math.min(wh * .6, far / 2), run = cx - r - x0, down = far - 2 * r, q = (r * Math.PI) / 2, len = run * 2 + 2 * q + down;
+    const at = (s) => {
+      if (s < run) return [x0 + s, y(a), 0, 1];
+      if (s < run + q) { const u = (s - run) / r; return [cx - r + r * Math.sin(u), y(a) + d * r * (1 - Math.cos(u)), -d * Math.sin(u), Math.cos(u)]; }
+      if (s < run + q + down) return [cx, y(a) + d * (r + s - run - q), -d, 0];
+      if (s < run + 2 * q + down) { const u = (s - run - q - down) / r; return [cx - r + r * Math.cos(u), y(b) - d * r * (1 - Math.sin(u)), -d * Math.cos(u), -Math.sin(u)]; }
+      return [cx - r - (s - run - 2 * q - down), y(b), 0, -1];
+    };
+    return { at, len };
+  }
+  const fresh = (jar) => ({ jar: jar.slice(), out: 0, up: false, shake: 0, full: Pour.done(jar, CAP), glow: 0 });
+  const span = (p) => (still() ? .1 : .42 + clamp(route(p.from, p.to).len / (W < 700 ? 900 : 2700), 0, .75));
+  /** A pour's first moment: its water leaves the stream and takes the canal. */
+  function setOff(p) {
+    const a = lanes[p.from], rest = a.jar.length - p.n;
+    a.jar.length = rest;
+    Object.assign(p, { set: true, at1: lanes[p.to].jar.length, start: rest * U + a.out * wh * .5, way: route(p.from, p.to) });
+    a.out = 0; a.up = round.picked === p.from;
+  }
+  function arrive(p) {
+    if (!p.set) setOff(p);
+    const b = lanes[p.to];
+    for (let k = 0; k < p.n; k++) b.jar.push(p.c);
+    if (p.full) b.full = true;
+    rings.push({ i: p.to, x: b.jar.length * U, t: 0 });
+    if (p.solved) win = 0;
+  }
+  function lane(l, i, t, dt) {
+    const want = l.up ? 1 : 0, by = y(i), hb = wh * .56;
+    let busy = l.up && !still();
+    l.out += (want - l.out) * (still() ? 1 : 1 - Math.exp(-dt * 20));
+    if (Math.abs(want - l.out) > .004) busy = true;
+    if (l.full && l.glow < 1) { l.glow = still() ? 1 : Math.min(1, l.glow + dt * 1.6); busy = true; }
+    g.save();
+    if (l.shake > 0) { l.shake -= dt; g.translate(Math.sin(l.shake * 55) * l.shake * wh * .5, 0); busy = true; }
+    // its bed: two dry banks that open into the canal
+    g.beginPath(); g.moveTo(cx - wh * .2, by - hb * .62); g.lineTo(x1 + wh * .1, by - hb); g.lineTo(x0 + hb, by - hb); g.arc(x0 + hb, by, hb, -Math.PI / 2, Math.PI / 2, true); g.lineTo(x1 + wh * .1, by + hb); g.lineTo(cx - wh * .2, by + hb * .62);
+    g.fillStyle = "#0c0a09"; g.fill(); g.strokeStyle = l.up ? "#edeae7" : "#4a4239"; g.lineWidth = l.up ? 2 : 1.4; g.stroke();
+    if (l.full) { g.strokeStyle = "#c08a63"; g.lineWidth = 4; g.beginPath(); g.moveTo(x1 + wh * .16, by - hb * l.glow); g.lineTo(x1 + wh * .16, by + hb * l.glow); g.stroke(); } // its gate is down
+    g.setLineDash([2, 7]); g.strokeStyle = "#38322b"; g.lineWidth = 1.5; g.beginPath();
+    for (let k = l.jar.length + 1; k < CAP; k++) { g.moveTo(x0 + k * U, by - hb * .5); g.lineTo(x0 + k * U, by + hb * .5); }
+    g.stroke(); g.setLineDash([]);
+    // its water, the run at the mouth apart when it is picked
+    const runs = [];
+    l.jar.forEach((c, k) => { if (runs.at(-1)?.c === c) runs.at(-1).b = k + 1; else runs.push({ c, a: k, b: k + 1 }); });
+    const hw = bank(runs.slice(1).map((r) => r.a * U), l.jar.length * U);
+    runs.forEach((r, k) => {
+      const mouth = k === runs.length - 1, push = mouth ? l.out * wh * .5 : 0;
+      const glow = Math.max(mouth ? l.out * .8 : 0, l.full ? .35 * l.glow : 0), speed = l.full ? 1.7 : mouth && l.up ? 1.6 : .28;
+      water((s) => [x0 + s, by, 0, 1], r.a * U + push, r.b * U + push, (s) => hw(s - push) * (mouth ? 1 + .1 * l.out : 1), LIQUIDS[r.c], t, speed, glow);
+      for (let u = r.a; u < r.b; u++) symbol(g, r.c, x0 + (u + .5) * U + push, by, wh * .52);
+    });
+    const f = wh, fx = x0 - f * .78, img = faces[i % CAST.length]; // who keeps this stream
+    g.save(); g.beginPath(); g.arc(fx, by, f / 2, 0, 7); g.fillStyle = "#1c1a18"; g.fill(); g.clip();
+    if (img.complete && img.naturalWidth) g.drawImage(img, fx - f / 2, by - f / 2, f, f);
+    g.restore();
+    g.beginPath(); g.arc(fx, by, f / 2, 0, 7); g.strokeStyle = l.full ? LIQUIDS[l.jar[0]].color : "#4a4239"; g.lineWidth = l.full ? 3 : 1.5; g.stroke();
+    g.restore();
+    return busy;
+  }
+  /** Water on its way through the canal, narrower there. */
+  function going(p, t) {
+    const size = p.n * U, goal = p.way.len - (p.at1 + p.n) * U, tail = mix(p.start, goal, still() ? 1 : ease(p.t)), slim = (x) => clamp((x - x1) / (cx - x1));
+    const thick = (s) => (wh / 2) * mix(1, .52, slim(p.way.at(s)[0])) * (.12 + .88 * round01(clamp((s - tail) / (wh * .5)))) * (.12 + .88 * round01(clamp((tail + size - s) / (wh * .5))));
+    water(p.way.at, tail, tail + size, thick, LIQUIDS[p.c], t, 3.2, .5);
+    for (let u = 0; u < p.n; u++) { const [x, yy] = p.way.at(tail + (u + .5) * U); symbol(g, p.c, x, yy, wh * .52 * mix(1, .62, slim(x))); }
+  }
+  /** Solved: every gate opens and all the streams run off to the sea. */
+  function toSea(t, dt) {
+    win += dt;
+    const k = still() ? 1 : ease(clamp((win - .25) / 1.4));
+    lanes.forEach((l, i) => {
+      if (!l.full) return;
+      const end = mix(CAP * U, W - x0 + 40, k);
+      water((s) => [x0 + s, y(i) + Math.sin(s * .012 - t * 1.6 + i) * wh * .08 * clamp((s - CAP * U) / 200), 0, 1], 0, end, (s) => (wh / 2) * round01(clamp(s / (wh * .45))) * (1 + .12 * Math.sin(s * .01 - t * 3 + i)), LIQUIDS[l.jar[0]], t, 3.4, .4);
+      for (let u = 0; u < CAP; u++) symbol(g, l.jar[0], x0 + (u + .5) * U, y(i), wh * .52);
+    });
+    return !still() && win < 6;
+  }
+  function draw(t, dt) {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    line.step(dt, span, arrive);
+    for (const p of line.running) if (!p.set) setOff(p);
+    let busy = line.all.length > 0;
+    g.lineCap = "round"; g.beginPath(); g.moveTo(cx, y(0)); g.lineTo(cx, y(n - 1));
+    g.strokeStyle = "#2a251f"; g.lineWidth = wh * .64; g.stroke(); g.strokeStyle = "#0c0a09"; g.lineWidth = wh * .56; g.stroke();
+    lanes.forEach((l, i) => { if (lane(l, i, t, dt)) busy = true; });
+    for (const p of line.running) going(p, t);
+    rings = rings.filter((r) => (r.t += dt) < .7);
+    if (rings.length) busy = true;
+    g.strokeStyle = "#fff"; g.lineWidth = 1.5;
+    for (const r of rings) {
+      g.globalAlpha = (1 - r.t / .7) * .7;
+      for (const k of [0, .14]) if (r.t > k) { g.beginPath(); g.ellipse(x0 + r.x - 8, y(r.i), (r.t - k) * wh * 1.2, (r.t - k) * wh * .8, 0, 0, 7); g.stroke(); }
+    }
+    g.globalAlpha = 1;
+    return (win >= 0 && toSea(t, dt)) || busy;
+  }
+  return {
+    place(k, w, h, d) {
+      [n, W, H, dpr] = [k, w, h, d];
+      rowH = Math.min(h / (n + .6), w > 700 ? 116 : 74); wh = rowH * .6;
+      const wide = Math.min(w - (w > 700 ? 120 : 16), 1500), left = (w - wide) / 2;
+      x0 = left + wh * 1.4; cx = left + wide - wh * .5; x1 = cx - wh * 1.15; U = (x1 - x0) / CAP;
+      return Array.from({ length: n }, (_, i) => ({ x: left, y: y(i) - rowH * .48, w: wide, h: rowH * .96 }));
+    },
+    show(r) { round = r; line.all = []; rings = []; win = -1; lanes = r.jars.map(fresh); if (r.picked >= 0) lanes[r.picked].up = true; },
+    event(e) {
+      if (e.kind === "set") this.show(round);
+      if (e.kind === "pick") { if (e.was >= 0) lanes[e.was].up = false; lanes[e.at].up = true; }
+      if (e.kind === "drop") lanes[e.at].up = false;
+      if (e.kind === "no" && !still()) lanes[e.at].shake = .3;
+      if (e.kind === "pour") line.add(e);
+    },
+    busy: () => line.all.length > 0,
+    frame(t) { const dt = Math.min(.05, last ? t - last : .016); last = t; const more = draw(t, dt); if (!more) last = 0; return more; },
+  };
+});
+</script></body></html>

@@ -312,19 +312,31 @@ test("no shell or opener plugin is configured", () => {
   assert.deepEqual(processPlugins('{"plugins":{"window-state":{}}}'), []);
 });
 
-// Ping plays only the chimes built into the binary; the one other sound is a
-// card's reply button, which plays keryx's clip for that session on a press.
+// Ping plays only the chimes built into the binary; a card's reply button plays
+// keryx's clip for that session on a press. The hidden box makes its own water and
+// clay (#1000), and none until its switch is turned on.
 const PING = "src-tauri/src/ping.rs";
 const REPLAY = "src/fleet/replay.js";
 const IDLE = "src/fleet/idle.js";
+const BOX = "src/fleet/games/sound.js";
 const REPLY_AUDIO = '<audio id="reply-audio" preload="none" hidden></audio>';
 
-test("only Ping and a card's reply button make a sound", () => {
+test("only Ping, a card's reply button and the hidden box make a sound", () => {
   assert.ok(RUST.includes(PING), `${PING} not found`);
-  for (const f of FRONTEND.filter((f) => f !== REPLAY && f !== IDLE)) {
+  for (const f of FRONTEND.filter((f) => f !== REPLAY && f !== IDLE && f !== BOX)) {
     const text = f === "src/wall.html" ? read(f).replace(REPLY_AUDIO, "") : read(f);
     assert.deepEqual(makesSound(text), [], f);
   }
+  // The box's sounds are made of tones and noise, never fetched or recorded, and each asks first whether they are on.
+  const box = read(BOX);
+  assert.doesNotMatch(box, /\bfetch\(|decodeAudioData|createElement|\.src\b|\bnew Audio\(|getUserMedia|https?:/, "nothing but what it makes itself");
+  assert.match(box, /const ready = \(\) => \{\n\s*if \(!on\) return null;\n\s*audio \?\?= new AudioContext\(\);/, "off, there is no audio at all");
+  assert.equal(box.match(/new AudioContext\(/g).length, 1);
+  assert.match(box, /let on = false;/);
+  const sounds = box.slice(box.indexOf("  return {\n    set on("), box.indexOf("    rest() {")).split(/^ {4}(?=\w+\([^)]*\) \{)/m).slice(1);
+  assert.deepEqual(sounds.map((f) => f.slice(0, f.indexOf("("))), ["clay", "water", "full", "solved"]);
+  for (const f of sounds) assert.match(f, /^\w+\([^)]*\) \{\n\s*if \(!?ready\(\)\)/, "each asks first");
+  assert.match(read("src/fleet/games/keep.js"), /const FIRST = \{[^}]*\}[^}]*\{\}, sound: false,/, "off until it is switched on");
   // A card's idle loop plays a video it made muted, and nothing else in its module sounds.
   const idle = read(IDLE);
   assert.equal(idle.match(/\.play\(/g).length, 1, "one play call, the loop's");
