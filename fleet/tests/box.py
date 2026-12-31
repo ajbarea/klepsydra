@@ -564,6 +564,11 @@ def enter() -> None:
             say("run the suite as a file, not from a pipe or stdin")
             sys.exit(2)
         os.execv(sys.executable, [sys.executable, "-I", os.path.abspath(__file__), *sys.orig_argv])
+    # In CI (ci_step.py) a failed case's logs are copied; not those of a suite that this one starts.
+    if logs := os.environ.pop("TEST_LOGS", ""):
+        import ci_step
+
+        ci_step.watch_cases(os.environ["TMPDIR"], logs)
 
 
 def main(argv: list[str]) -> int:

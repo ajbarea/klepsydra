@@ -145,7 +145,7 @@ export FLEET_MEMINFO="$work/meminfo"
 . "$here/lib.sh"
 cleanup() {
   tmux -L "$FLEET_SOCK" kill-server 2>/dev/null
-  rm -rf -- "${work:?}"
+  keep_logs; rm -rf -- "${work:?}"
 }
 trap cleanup EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM

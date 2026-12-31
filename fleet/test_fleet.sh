@@ -86,7 +86,7 @@ cleanup() {
   mapfile -t left < <(grep -lszF -- "${work:?}/" /proc/[0-9]*/cmdline | cut -d/ -f3)
   (( ${#left[@]} )) && kill -KILL "${left[@]}" 2>/dev/null
   chmod -R u+w -- "${work:?}" 2>/dev/null
-  rm -rf -- "${work:?}"
+  keep_logs; rm -rf -- "${work:?}"
 }
 trap cleanup EXIT
 # A signal ends the run through exit, so the EXIT trap still stops the server.

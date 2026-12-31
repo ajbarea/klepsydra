@@ -52,6 +52,22 @@ gh api repos/ajbarea/klepsydra/branches/main/protection \
 It must name `Gauge logic + statusLine hook` and both Rust legs, with `admins_too` true. In CI the
 guard's suite is split into parallel parts (`scripts/ci-gate-guard.sh --plan`).
 
+## A skipped check, and the logs of a failed one
+
+In CI a step fails when one of its checks skips itself (`fleet/tests/ci_step.py`, which each suite job's shell
+`fleet/tests/box.sh` starts): a green job then means that every check ran. It reads the step's output for the
+lines our suites, unittest, node and cargo print for a skip. A check that cannot run on GitHub's runner goes in
+`fleet/tests/ci-skips.txt` with the text it prints and the reason. A suite says so in a line that starts with
+`skip` and names the check; a skip it prints in other words, or not at all, is not seen. A step also
+fails when a process it left still holds its output 2 s after its end.
+
+A job that failed or ran out of time uploads the logs of the failed step's suites, with secrets hidden (what the
+guard's log hides, records inside texts and private keys too), and GitHub keeps them for 14 days: `gh run download RUN_ID -n logs-JOB`. A shell suite calls
+`keep_logs` (`isolate.sh`) before it removes its folder. A Python suite that enters the box itself keeps the logs
+of each failed case, and all there is when it is interrupted, but not of a folder the case removed before it ended
+(`with TemporaryDirectory()`), of a failed `setUpClass`, or when it is ended by TERM. A long file is cut to its end when each
+line stands alone (`.log`, `.jsonl`) and left out otherwise, since a cut can part a secret from the name that shows it is one.
+
 The fast tier runs four suites at once, beside other sessions' work, so a tight limit on what
 a piece of code costs counts processor time (`scripts/cpu-ms.sh`, Python's `time.process_time`),
 not the clock: a 60 ms limit by the clock failed a good tree at a load of 16 on six cores.

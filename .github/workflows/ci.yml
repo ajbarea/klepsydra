@@ -35,6 +35,11 @@ jobs:
   # it would only find fewer files.
   # A step that moves between jobs moves its key in ci-gate.toml, whose parity check names
   # every step that has none.
+  # Each step runs through fleet/tests/box.sh: one in which a check skips itself fails, unless
+  # fleet/tests/ci-skips.txt says why (#1282). The last step of such a job uploads the logs of the suite that
+  # failed, its secrets hidden, for 14 days, with hidden folders: the fleet's state is in ~/.local. The step is
+  # written out in each job: Dependabot updates the action's commit there, and not in an action of
+  # our own (docs.github.com, Dependabot supported ecosystems).
   test:
     name: Hooks, lints and the other suites
     runs-on: ubuntu-latest
@@ -94,6 +99,13 @@ jobs:
       # Every suite starts from it, so it goes first: none may reach the machine's own fleet.
       - name: Suite isolation tests
         run: python3 -I fleet/tests/test_isolate.py
+      # What fails a step in which a check skipped itself, and keeps a failed suite's logs.
+      - name: CI step tests
+        run: python3 -I fleet/tests/test_ci_step.py && python3 -I fleet/tests/test_ci_step.py --mutate
+      # A read-only and a full disk are mounts in a user namespace (#518), which Ubuntu gives no plain user
+      # while its AppArmor limit is on.
+      - name: Allow the hook tests a user namespace
+        run: unshare -rm true || sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Fleet hook tests
         env:
           KERYX_SRC: ${{ github.workspace }}/keryx/src
@@ -114,7 +126,7 @@ jobs:
         run: python3 -I scripts/test_faces.py
       - name: The workers' portraits
         # One canvas, one scale, painted to the foot (#824), and every size cut from its source.
-        run: pipx run uv==0.13.6 run scripts/test_cut_workers.py
+        run: pipx run uv==0.14.0 run scripts/test_cut_workers.py
       - name: Needs you scrub tests
         run: python3 -I scripts/test_needs_scrub.py
       - name: Perf fixture tests
@@ -137,6 +149,16 @@ jobs:
       # (scripts/check-install-dir.sh says why; make pre-push runs it too).
       - name: Nothing writes into the install dir
         run: bash scripts/check-install-dir.sh
+      - name: Keep the logs of a failed suite
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-test
+          path: ${{ runner.temp }}/suite-logs
+          include-hidden-files: true
+          retention-days: 14
+          overwrite: true
+          if-no-files-found: ignore
 
   # The sign-in hook, then the fleet's Python helpers; --mutate breaks each decision in turn, and a test must then fail.
   tools:
@@ -203,6 +225,16 @@ jobs:
         run: python3 -I fleet/test_whatsnew.py
       - name: Schedule and rotation cost tests
         run: python3 -I fleet/test_schedule.py && python3 -I fleet/test_orch_cost.py
+      - name: Keep the logs of a failed suite
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-tools
+          path: ${{ runner.temp }}/suite-logs
+          include-hidden-files: true
+          retention-days: 14
+          overwrite: true
+          if-no-files-found: ignore
 
   forks:
     name: Fork budgets and keepalive
@@ -247,6 +279,16 @@ jobs:
         run: python3 -I fleet/tests/test_box.py && python3 -I fleet/tests/test_box.py --mutate
       - name: Ended tmux server tests
         run: python3 -I fleet/tests/test_tmux_died.py && python3 -I fleet/tests/test_tmux_died.py --mutate
+      - name: Keep the logs of a failed suite
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-forks
+          path: ${{ runner.temp }}/suite-logs
+          include-hidden-files: true
+          retention-days: 14
+          overwrite: true
+          if-no-files-found: ignore
 
   # Alone, since it fills the runner's memory.
   lint:
@@ -284,9 +326,19 @@ jobs:
           sudo mkswap /lint.swap
           sudo swapon /lint.swap
           free -m
-          pipx install uv==0.13.6
+          pipx install uv==0.14.0
           make shellcheck FLEET_HEAVY_HELD=1
           free -m
+      - name: Keep the logs of a failed suite
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-lint
+          path: ${{ runner.temp }}/suite-logs
+          include-hidden-files: true
+          retention-days: 14
+          overwrite: true
+          if-no-files-found: ignore
 
   # In three parts, each about a third of the 8 minutes the whole takes; the gate wants all three.
   kept:
@@ -317,6 +369,16 @@ jobs:
       - name: Kept event tests
         # The cases, then each part of the hook broken in turn: a case must then fail.
         run: python3 -I hooks/test_kept.py --mutate --part=${{ matrix.part }}/3
+      - name: Keep the logs of a failed suite
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-kept-${{ matrix.part }}
+          path: ${{ runner.temp }}/suite-logs
+          include-hidden-files: true
+          retention-days: 14
+          overwrite: true
+          if-no-files-found: ignore
 
   # The launcher and the lane suites: launch and delegate start tmux servers.
   lanes:
@@ -359,6 +421,16 @@ jobs:
         run: make test-delegate FLEET_HEAVY_HELD=1
       - name: Headless runner tests
         run: make test-headless
+      - name: Keep the logs of a failed suite
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-lanes
+          path: ${{ runner.temp }}/suite-logs
+          include-hidden-files: true
+          retention-days: 14
+          overwrite: true
+          if-no-files-found: ignore
 
   # Allowances, caps and the heavy pool: cap and heavy lock start tmux servers.
   pool:
@@ -406,6 +478,16 @@ jobs:
             exit 1
           fi
           env -u BASH_ENV SLICE_LIVE_REPEAT="$repeat" make test-slice FLEET_HEAVY_HELD=1
+      - name: Keep the logs of a failed suite
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-pool
+          path: ${{ runner.temp }}/suite-logs
+          include-hidden-files: true
+          retention-days: 14
+          overwrite: true
+          if-no-files-found: ignore
 
   # The whole fleet engine suite in one run (65 min on 12-31): on main, nightly, by hand and
   # on a pull request labelled ci:full, where one group's leftovers can break a later one.
@@ -430,6 +512,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The whole history: a check of `fleet doctor` counts the fleet guard's commits (#1223).
+          fetch-depth: 0
           persist-credentials: false
       - name: Fleet engine tests
         run: |
@@ -437,6 +521,16 @@ jobs:
             bash scripts/ci-apt.sh apt-get install -y tmux acl
           fi
           make test-fleet FLEET_HEAVY_HELD=1
+      - name: Keep the logs of a failed suite
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-fleet
+          path: ${{ runner.temp }}/suite-logs
+          include-hidden-files: true
+          retention-days: 14
+          overwrite: true
+          if-no-files-found: ignore
 
   # Which shards of fleet/test_fleet.sh and which parts of the fleet guard's suite a change
   # reaches: all of them on main, nightly, by hand, with the ci:full label, or when the suite,
@@ -544,6 +638,8 @@ jobs:
         if: steps.need.outputs.run == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The doctor's shard has the check that counts the fleet guard's commits (#1223).
+          fetch-depth: ${{ matrix.shard != 'doctor' && 1 || 0 }}
           persist-credentials: false
       - name: Run the shard
         if: steps.need.outputs.run == 'true'
@@ -556,6 +652,16 @@ jobs:
           jq -e --arg s "$AREA" 'index($s) != null' <<<"$(bash scripts/split-fleet-suite.sh --docs)" >/dev/null || bash scripts/ci-gate-docs.sh --hide
           bash scripts/split-fleet-suite.sh
           bash "fleet/tests/shards/$AREA.sh"
+      - name: Keep the logs of a failed suite
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-fleet-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/suite-logs
+          include-hidden-files: true
+          retention-days: 14
+          overwrite: true
+          if-no-files-found: ignore
 
   # The fleet guard (#709): its cases, five differential seeds, every mutant and the
   # superset sweep, in parallel parts (#906: one job of them all took up to 53 minutes). The
@@ -588,6 +694,16 @@ jobs:
           GUARD_MUTANT_JOBS: '4'
           PART: ${{ matrix.part }}
         run: bash scripts/ci-gate-guard.sh "$PART"
+      - name: Keep the logs of a failed suite
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-guard-${{ strategy.job-index }} # a part's name holds a slash, which an artifact's may not
+          path: ${{ runner.temp }}/suite-logs
+          include-hidden-files: true
+          retention-days: 14
+          overwrite: true
+          if-no-files-found: ignore
 
   # The characters' idle loops (#783, #831): where the backdrop shows bare, every copy holds one
   # colour for the whole loop. On a pull request, only when the loops or their tools changed.
@@ -616,15 +732,25 @@ jobs:
             echo "no idle-loop change"; exit 0
           fi
           command -v ffmpeg >/dev/null || bash scripts/ci-apt.sh apt-get install -y ffmpeg
-          pipx run uv==0.13.6 run scripts/idle/test_key.py
-          pipx run uv==0.13.6 run scripts/idle/test_check_backdrop.py
-          pipx run uv==0.13.6 run scripts/idle/test_ratchet.py
-          pipx run uv==0.13.6 run scripts/idle/test_check_main.py
-          pipx run uv==0.13.6 run scripts/idle/test_character.py
-          pipx run uv==0.13.6 run scripts/idle/test_cut.py
-          pipx run uv==0.13.6 run scripts/idle/test_hevc.py
-          pipx run uv==0.13.6 run scripts/idle/test_mutants.py
-          pipx run uv==0.13.6 run scripts/idle/check_backdrop.py
+          pipx run uv==0.14.0 run scripts/idle/test_key.py
+          pipx run uv==0.14.0 run scripts/idle/test_check_backdrop.py
+          pipx run uv==0.14.0 run scripts/idle/test_ratchet.py
+          pipx run uv==0.14.0 run scripts/idle/test_check_main.py
+          pipx run uv==0.14.0 run scripts/idle/test_character.py
+          pipx run uv==0.14.0 run scripts/idle/test_cut.py
+          pipx run uv==0.14.0 run scripts/idle/test_hevc.py
+          pipx run uv==0.14.0 run scripts/idle/test_mutants.py
+          pipx run uv==0.14.0 run scripts/idle/check_backdrop.py
+      - name: Keep the logs of a failed suite
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-idle-loops
+          path: ${{ runner.temp }}/suite-logs
+          include-hidden-files: true
+          retention-days: 14
+          overwrite: true
+          if-no-files-found: ignore
 
   # The wall, phone and rooms pages in a real browser (#659). Not in the gate below until its
   # runs on main have been steady.
