@@ -491,7 +491,9 @@ def run(command: list[str], check: bool = False, alone: bool = False, sigpipe: i
             break
         if got in STOPS and got not in ignored:
             os.kill(inner, got)
-    if os.path.lexists(box.path) and box.why_not() is None:  # the inner one was killed midway
+    # The inner one did not finish. What it could not remove it named; killed or failed (125), it said nothing.
+    silent = os.WIFSIGNALED(status) or os.waitstatus_to_exitcode(status) == 125
+    if os.path.lexists(box.path) and (silent or box.why_not() is None):
         box.close(0)
     return status
 

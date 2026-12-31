@@ -219,11 +219,18 @@ class Ends(Case):
         self.assertEqual((r.returncode, os.listdir(odd)), (5, []), r.stderr)
         self.assertFalse(alive(self.pid("pid")))
 
+    def test_a_box_that_stays_when_its_cleaner_is_killed_is_named(self):
+        r = self.box('rm "$TEST_BOX/.test-box"; setsid sleep 305 & echo $! >"$OUT/pid"; kill -9 $PPID; sleep 5')
+        self.assertIn("was not removed: its marker is gone", r.stderr)
+        self.assertFalse(alive(self.pid("pid")))
+
     def test_a_closed_stderr_sends_no_word_of_the_box_to_stdout(self):
-        r = self.box(f'exec 2>&-; env -u TEST_BOX "{sys.executable}" -I "{SRC}" --check bash -c \'echo mine; touch "$TMPDIR/planted"\'')
+        # Not through env: a Rust one, as Ubuntu 26.04 has, opens a closed stderr on /dev/null.
+        r = self.box(f'exec 2>&-; unset TEST_BOX; "{sys.executable}" -I "{SRC}" --check bash -c \'echo mine; touch "$TMPDIR/planted"\'')
         self.assertEqual((r.returncode, r.stdout), (1, "mine\n"))
 
     def test_npm_keeps_no_compile_cache(self):
+        self.env.pop("NODE_DISABLE_COMPILE_CACHE", None)  # set when this suite is in a box itself
         self.assertEqual(self.box('echo "$NODE_DISABLE_COMPILE_CACHE"').stdout, "1\n")
 
     def test_a_name_left_from_a_box_that_is_gone_makes_a_new_one(self):
@@ -716,7 +723,8 @@ MUTANTS = {
         ("a closed stderr", "    if sys.stderr is None:", "    if False:"),
         ("orphans", "    prctl(PR_SET_CHILD_SUBREAPER, 1)\n    prctl(PR_SET_PDEATHSIG", "    prctl(PR_SET_PDEATHSIG"),
         ("a killed box", "prctl(PR_SET_PDEATHSIG, signal.SIGTERM)", "pass"),
-        ("a killed cleaner", "    if os.path.lexists(box.path) and box.why_not() is None:", "    if False:"),
+        ("a killed cleaner", "    if os.path.lexists(box.path) and (silent or box.why_not() is None):", "    if False:"),
+        ("a killed cleaner that says nothing", "(silent or box.why_not() is None)", "box.why_not() is None"),
         ("its own session", "    os.setsid()  #", "    pass  #"),
         ("deaf processes", "        h.send(signal.SIGKILL)", "        pass"),
         ("a deaf run", "os.killpg(pid, signal.SIGKILL)", "pass"),
