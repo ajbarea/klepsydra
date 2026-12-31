@@ -230,8 +230,58 @@ class Ends(Case):
         self.box('rm -rf "${TEST_BOX:?}"; setsid sleep 306 & echo $! >"$OUT/pid"; kill -9 $PPID; sleep 5')
         self.assertFalse(alive(self.pid("pid")))
 
+    def test_a_killed_cleaners_orphan_without_the_name_is_ended(self):
+        self.box('(setsid env -i sleep 310 & echo $! >"$OUT/pid"); kill -9 $PPID; sleep 5')
+        self.assertFalse(alive(self.pid("pid")))
+
+    def changed(self, change, *command):
+        """box.py run after CHANGE, code that sees it as `box`: for what no command can time."""
+        code = "import importlib.util, os, signal, sys, time\nspec = importlib.util.spec_from_file_location('box', sys.argv[1])\n"
+        code += "box = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(box)\n" + change + "\nbox.leave(box.run(sys.argv[2:]))"
+        quiet = subprocess.DEVNULL
+        return subprocess.run([sys.executable, "-I", "-c", code, str(SRC), *command], env=self.env, stdin=quiet, stdout=quiet, stderr=quiet, timeout=60, check=False).returncode
+
+    def test_a_fork_that_fails_leaves_no_folder(self):
+        for n in (1, 2, 3):  # the keeper's, the inner one's, COMMAND's
+            with self.subTest(n):
+                self.assertNotEqual(self.changed(f"""
+real, left = os.fork, [{n}]
+def fork():
+    left[0] -= 1
+    if left[0] == 0:
+        raise BlockingIOError(11, "no process left")
+    return real()
+os.fork = fork""", "true"), 0)
+                self.only_theirs()
+
+    def test_a_parent_killed_before_its_child_watches_it_is_a_stop(self):
+        for n in (1, 2):  # the outer one before the keeper watches, the keeper before the inner one does
+            with self.subTest(n):
+                self.changed(f"""
+real, left = box.adopt, [{n}]
+def adopt(parent):
+    left[0] -= 1
+    if left[0] == 0:
+        os.kill(parent, signal.SIGKILL)  # the process that has just forked this one
+        while os.getppid() == parent:
+            time.sleep(0.01)
+    return real(parent)
+box.adopt = adopt""", "sleep", "311")
+                self.assertTrue(wait_for(lambda: len(list(self.tmp.iterdir())) == 1, 20), "the run went on")
+
+    def test_a_signal_the_caller_ignores_does_not_stop_the_run(self):
+        p = subprocess.Popen(
+            ["bash", "-c", 'trap "" HUP; exec "$@"', "bash", *self.argv("bash", "-c", 'touch "$OUT/up"; sleep 3; touch "$OUT/end"')],
+            env=self.env,
+        )
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        self.assertTrue(wait_for((self.top / "up").exists), "the run did not start")
+        p.send_signal(signal.SIGHUP)
+        self.assertEqual((p.wait(30), (self.top / "end").exists()), (0, True))
+
     def test_the_callers_own_jobs_go_on(self):
-        """A shell leaves its jobs to what it becomes. The job's own child comes to the box when the job ends."""
+        """A shell leaves its jobs to what it becomes. "child" has lost its parent when the box cleans."""
         for how, ours in (("exit 125", 0), ("kill -TERM $$", 0), ("kill -9 $PPID; sleep 5", 1), ('rm "$TEST_BOX/.test-box"; kill -9 $PPID; sleep 5', 1)):
             with self.subTest(how):
                 run = f"""setsid sleep 307 & echo $! >"$OUT/ours"; sleep 0.6; {how}""" if ours else f"sleep 0.6; {how}"
@@ -292,15 +342,17 @@ class Ends(Case):
             p = self.start('echo $PPID >"$OUT/inner"; touch "$OUT/up"; sleep 300', pass_fds=[f.fileno()])
             inode = os.fstat(f.fileno()).st_ino
 
-            def held():
+            def held(pid):
                 out = []
-                for fd in Path(f"/proc/{self.pid('inner')}/fd").iterdir():
+                for fd in Path(f"/proc/{pid}/fd").iterdir():
                     with contextlib.suppress(FileNotFoundError):  # closed while we look
                         out.append(fd.stat().st_ino)
                 return out
 
-            # The run can say it is up a moment before the cleaner has closed its own copy.
-            self.assertTrue(wait_for(lambda: inode not in held()), "the cleaner holds the lock")
+            inner = self.pid("inner")
+            # The run can say it is up a moment before the cleaners have closed their own copies.
+            for cleaner in (inner, int(box.stat_of(inner)[1])):
+                self.assertTrue(wait_for(lambda pid=cleaner: inode not in held(pid)), "a cleaner holds the lock")
             p.terminate()
 
 
@@ -747,6 +799,12 @@ MUTANTS = {
         ("a killed box", "prctl(PR_SET_PDEATHSIG, signal.SIGTERM)", "pass"),
         ("a killed cleaner", "    if silent or (os.path.lexists(box.path) and box.why_not() is None):", "    if False:"),
         ("a killed cleaner that says nothing", "if silent or (os.path.lexists(box.path) and box.why_not() is None):", "if os.path.lexists(box.path) and box.why_not() is None:"),
+        ("the keeper keeps the lock", "        inner = child(lambda: supervised(me))\n    let_go()", "        inner = child(lambda: supervised(me))"),
+        ("a killed cleaner's orphans", "    stopped = adopt(outer)", "    stopped = adopt(outer)\n    prctl(PR_SET_CHILD_SUBREAPER, 0)"),
+        ("a caller gone at once", "    if stopped:\n        os.kill(me, signal.SIGTERM)", "    if False:\n        pass"),
+        ("a keeper gone at once", "    if stopped:\n        os.kill(os.getpid(), signal.SIGTERM)", "    if False:\n        pass"),
+        ("a signal the caller ignores", "if got in STOPS and got not in ignored:", "if got in STOPS:"),
+        ("a fork that fails", "        except OSError:\n            self.remove()", "        except OSError:"),
         ("the caller's own jobs", "    return relay(keeper, ignored)", "    return (relay(keeper, ignored), box.close(0))[0]"),
         ("a killed cleaner whose folder is gone", "if silent or (os.path.lexists(box.path) and box.why_not() is None):", "if os.path.lexists(box.path):"),
         ("its own session", "    os.setsid()  #", "    pass  #"),
@@ -793,11 +851,12 @@ def mutate():
             r = subprocess.run([sys.executable, "-I", __file__, "-f", *tests], env=os.environ | {"BOX_SRC": str(copy)}, capture_output=True, text=True, timeout=600)
             if r.returncode != 0 and "\nFAILED (" not in r.stderr:
                 raise RuntimeError(f"the tests did not run: {r.stderr[-2000:]}")
+            if r.returncode and text == source:
+                sys.exit(f"the tests fail with no mutant:\n{r.stderr[-3000:]}")
             return r.returncode != 0
 
         mutants = [(tests, m) for tests, those in MUTANTS.items() for m in those]
-        if failed("", source):
-            sys.exit("the tests fail with no mutant")
+        failed("", source)
 
         def one(job):
             n, (tests, (what, old, new)) = job

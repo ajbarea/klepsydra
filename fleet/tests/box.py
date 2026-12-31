@@ -5,8 +5,8 @@
 COMMAND gets TMPDIR, a new empty folder, and no way to the tmux server of the caller: TMUX and
 TMUX_PANE are gone, and TMUX_TMPDIR is in the box. However the run ends (passed, failed, TERM, Ctrl-C, or one of
 this program's three processes killed), the processes COMMAND left are ended, then the folder is removed.
-Only KILL of the inner two at once leaves them, and no later run looks for them: a box removes no folder
-but its own. The exit status is COMMAND's own. Inside a box COMMAND just runs, and the outer box cleans up; with
+Only KILL of the inner two at once leaves them (or of the keeper before it has started the inner one),
+and no later run looks for them: a box removes no folder but its own. The exit status is COMMAND's own. Inside a box COMMAND just runs, and the outer box cleans up; with
 --check or --alone it gets a box of its own there too, so that no check is skipped in silence.
 
   --check  a passed run that left a file or a process is a failure (exit 1), and each is named
@@ -26,7 +26,8 @@ ends is a tmux server named fleet-test-PID whose suite PID is gone (`end_lost_se
 
 Three processes do this. The outer one is the one the caller knows, and only passes signals on. The
 inner one runs COMMAND and cleans up, also when another is killed. The keeper between them cleans up
-when the inner one is killed. The outer one must not: a shell that starts a job and then becomes this
+when the inner one is killed. After KILL of the outer one or the keeper the caller goes on at once, while
+the inner one gives COMMAND its time to end. The outer one must not clean: a shell that starts a job and then becomes this
 program leaves it that job, so what is below it need not be the run's. The other two begin with no
 child, so all that ever comes below them is.
 """
@@ -337,6 +338,15 @@ class Box:
             return f"{e.strerror}: {e.filename}"
         return None
 
+    @contextlib.contextmanager
+    def unless_none(self):
+        """No process could be started: nothing else will remove the folder."""
+        try:
+            yield
+        except OSError:
+            self.remove()
+            raise
+
     def members(self) -> set[int]:
         """The live processes of this run, this one and its parent aside."""
         named = os.fsencode(f"{VAR}={self.path}")  # a path need not be UTF-8
@@ -468,7 +478,8 @@ def keep(box: Box, outer: int, supervised) -> int:
     """The keeper: SUPERVISED in a child, and what that child left undone; its wait status."""
     stopped = adopt(outer)
     me = os.getpid()
-    inner = child(lambda: supervised(me))
+    with box.unless_none():
+        inner = child(lambda: supervised(me))
     let_go()
     if stopped:
         os.kill(me, signal.SIGTERM)
@@ -527,7 +538,8 @@ def run(command: list[str], check: bool = False, alone: bool = False, sigpipe: i
     before = {f: listed(f) for f in {*map(os.path.realpath, SHARED), os.path.realpath(tempfile.gettempdir())}} if alone else {}
     box = Box()
     me = os.getpid()
-    keeper = child(lambda: keep(box, me, lambda parent: supervise(command, box, check or alone, before, mask, sigpipe, ignored, parent)))
+    with box.unless_none():
+        keeper = child(lambda: keep(box, me, lambda parent: supervise(command, box, check or alone, before, mask, sigpipe, ignored, parent)))
     return relay(keeper, ignored)
 
 
