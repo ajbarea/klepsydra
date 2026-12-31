@@ -8104,6 +8104,74 @@ check "the worker takes %0 and Heph is still relaunched" "$(tr '\n' '|' <<<"$out
 check "Heph's records follow the new Heph" "$(cat "$FLEET_STATE/orchestrator.pane") $(cat "$FLEET_STATE/orchestrator.session")" "%950 heph-new"
 rm -f "$KLEPSYDRA_DIR/fleet/$SNEW.json"
 
+echo "recover: only a brief that started a turn is called recovered (#1276)"
+SOH=aaaaaaaa-0000-4000-8000-0000000000f8 SOW=aaaaaaaa-0000-4000-8000-0000000000f9 SNU=aaaaaaaa-0000-4000-8000-0000000000fa
+# launch.sh as far as recover sees it: what it answers for AGENT is in und.AGENT ("BRIEF alive|gone|bare"; empty: no
+# pane). A worker's row moves to the new pane and session. "alive" has a session file, "bare" only a claude in its pane.
+cat >"$work/launch-und.sh" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$1" >>"$work/rec.log"
+read -r brief how <"$work/und.\$1" || exit 1
+pane=%960; [[ \$how == bare ]] && pane=\$(cat "$work/und.pane")
+[[ \$1 == w ]] && printf '%s\tw\t%s\t%s\t/w\t%s\n' "\$pane" "$work/ba.src" "$SNU" "$work/cfg-new" >"$REGISTRY"
+[[ \$how == alive ]] && jq -c -n --arg p "\$pane" '{v: 1, session_id: "x", started_at: 1, ended: null, claude: {pid: 4242, start: 777}, host: {boot: "$NOWBOOT"}, tmux: {pane: \$p}}' >"$KLEPSYDRA_DIR/fleet/$SNU.json"
+echo "pane=\$pane session=$SNU account=x avail=1MiB brief=\$brief"
+EOF
+und() { # AGENT ANSWER: one recover of AGENT (w or heph); sets OUT, RC, EV (the events logged) and AT (its record after)
+  local who=$1 opts=()
+  rm -f "$KLEPSYDRA_DIR/fleet/$SNU.json"; : >"$REGISTRY"; : >"$FLEET_LOG"
+  if [[ -n $2 ]]; then printf '%s\n' "$2" >"$work/und.$1"; else : >"$work/und.$1"; fi
+  printf '%%0\n' >"$FLEET_STATE/orchestrator.pane"; printf '%s\n' "$SOH" >"$FLEET_STATE/orchestrator.session"
+  sfile "$SOH" 4242 779 "$OLDBOOT" %0
+  if [[ $who == w ]]; then
+    opts=(--no-orchestrator); sfile "$SOW" 4242 779 "$OLDBOOT" %7
+    printf '%s\tw\t%s\t%s\t/w\t%s\n' %7 "$work/ba.src" "$SOW" "$work/cfg-old" >"$REGISTRY"
+  fi
+  OUT=$(LAUNCH="$work/launch-und.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" bash "$here/recover.sh" "${opts[@]}" 2>/dev/null); RC=$?
+  EV=$(jq -r 'select(.event | startswith("fleet.recover.")) | select(.event != "fleet.recover.ran")
+    | "\(.level) \(.event | ltrimstr("fleet.recover."))" + (if .session_gone then " gone=\(.session_gone)" else "" end)' "$FLEET_LOG" | paste -sd'+')
+  if [[ $who == w ]]; then AT=$(cut -f1,4,6 "$REGISTRY" | tr '\t' ' ')
+  else AT="$(cat "$FLEET_STATE/orchestrator.pane") $(cat "$FLEET_STATE/orchestrator.session")"; fi
+}
+und heph "started alive"
+check "#1276: the orchestrator's brief started a turn: recovered, exit 0" "$OUT|$RC|$EV|$AT" "recovered: orchestrator -> %960|0|INFO recovered|%960 $SNU"
+und heph "NOT-DELIVERED gone"
+check "#1276: his brief not delivered, his session gone: NOT STARTED, exit 1, never logged as recovered, his records on the session that worked" \
+  "$OUT|$RC|$EV|$AT" "recovered: orchestrator -> NOT STARTED (his brief was not delivered, and his session is gone)|1|ERROR brief_not_delivered gone=yes|%0 $SOH"
+und heph "NOT-DELIVERED alive"
+check "#1276: his brief not delivered, but he runs: not recovered, exit 1, his records on the pane that runs him" \
+  "$OUT|$RC|$EV|$AT" "not recovered: orchestrator (%960 runs, but his brief has started no turn)|1|ERROR brief_not_delivered gone=no|%960 $SNU"
+: >"$work/rec.log"
+OUT=$(LAUNCH="$work/launch-und.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" bash "$here/recover.sh" 2>/dev/null); RC=$?
+check "#1276: the next recover finds him running, starts no second one, exit 0" "$(head -1 <<<"$OUT")|$RC|$(wc -l <"$work/rec.log")" "running: orchestrator (%960)|0|0"
+unp=$(t new-window -d -P -F '#{pane_id} #{pane_pid}' -t fleet: 'sleep 600'); printf '%s\n' "${unp% *}" >"$work/und.pane"
+undp=$FLEET_PROC/${unp#* }; mkdir -p "$undp"
+printf '%s\0' claude --session-id "$SNU" >"$undp/cmdline"
+und heph "NOT-DELIVERED bare"
+check "#1276: no hook has written his file yet: his pane's command line says he runs" "$OUT|$RC|$EV" \
+  "not recovered: orchestrator (${unp% *} runs, but his brief has started no turn)|1|ERROR brief_not_delivered gone=no"
+printf '%s\0' claude --session-id "$SOW" >"$undp/cmdline"
+und heph "NOT-DELIVERED bare"
+check "#1276: a pane that runs another session is not him" "$RC|$EV" "1|ERROR brief_not_delivered gone=yes"
+t kill-pane -t "${unp% *}" 2>/dev/null; rm -rf -- "${undp:?}"
+und heph "some-new-word gone"
+check "#1276: a word launch.sh does not say today is not read as recovered" "$RC|$EV" "1|ERROR brief_not_delivered gone=yes"
+und heph ""
+check "#1276: no pane at all: NOT STARTED, exit 1, one ERROR" "$OUT|$RC|$EV|$AT" "recovered: orchestrator -> NOT STARTED|1|ERROR launch_failed|%0 $SOH"
+und heph "blocked-by-limit alive"
+check "#1276: his brief met a usage limit: he has it, so exit 0, and the log says at a limit" "$OUT|$RC|$EV" "recovered: orchestrator -> %960|0|WARN at_limit"
+und w "started alive"
+check "#1276: a worker's brief started a turn: recovered, exit 0" "$OUT|$RC|$EV|$AT" "recovered: w -> %960|0|INFO recovered|%960 $SNU $work/cfg-new"
+und w "NOT-DELIVERED gone"
+check "#1276: a worker's brief not delivered, its session gone: NOT STARTED, its row back on the session with the transcript" \
+  "$OUT|$RC|$EV|$AT" "recovered: w -> NOT STARTED (its brief was not delivered, and its session is gone)|1|ERROR brief_not_delivered gone=yes|%7 $SOW $work/cfg-old"
+und w "NOT-DELIVERED alive"
+check "#1276: a worker's brief not delivered, but it runs: not recovered, its row on the pane that runs it" \
+  "$OUT|$RC|$EV|$AT" "not recovered: w (%960 runs, but its brief has started no turn)|1|ERROR brief_not_delivered gone=no|%960 $SNU $work/cfg-new"
+und w ""
+check "#1276: a worker with no pane: NOT STARTED, exit 1, one ERROR" "$OUT|$RC|$EV|$AT" "recovered: w -> NOT STARTED|1|ERROR launch_failed|%7 $SOW $work/cfg-old"
+rm -f "$KLEPSYDRA_DIR/fleet/$SNU.json" "$KLEPSYDRA_DIR/fleet/$SOH.json" "$KLEPSYDRA_DIR/fleet/$SOW.json" "$FLEET_STATE/orchestrator.config" "$work/und.w" "$work/und.heph" "$work/und.pane"; : >"$REGISTRY"
+
 echo "recover: the lost orchestrator's session crons join fleet schedule (#444)"
 SDH=aaaaaaaa-0000-4000-8000-0000000000c8
 sfile "$SDH" 4242 779 "$OLDBOOT" %0

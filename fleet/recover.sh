@@ -18,6 +18,12 @@
 # A launch whose login expired (launch.sh brief=login-expired: its pane closed,
 # its folder marked) is tried once more on the folder picked then, which skips
 # the marked one; failing that the agent is NOT STARTED and its row stays.
+# "recovered" is said and logged only of an agent whose brief started a turn (#1276).
+# With no turn seen, the agent is NOT STARTED if its session is gone too, and its
+# records stay on the old session, so the next recover has its transcript; one
+# whose session still stands keeps its pane (its brief may yet start) and prints
+# "not recovered: NAME (PANE runs, ...)". Either way, and for every NOT STARTED,
+# the exit code is 1.
 set -u
 FLEET_TARGET=fleet::recover
 here=$(dirname "$(readlink -f "$0")")
@@ -130,7 +136,7 @@ if (( ! dry )); then
   fi
 fi
 
-launched=0
+launched=0 failed=0
 # Wait out the stagger before every launch but the first.
 stagger() { (( launched++ )) && sleep "$STAGGER"; return 0; }
 # The recovered Heph comes forward only when recover started the fleet's
@@ -140,8 +146,16 @@ stagger() { (( launched++ )) && sleep "$STAGGER"; return 0; }
 in_view_pane() { t display-message -p -t "$FLEET_SESSION:" '#{pane_id}' 2>/dev/null; }
 cold=1 first_view=""
 t has-session -t "$FLEET_SESSION" 2>/dev/null && cold=0
-launch() { # NAME TEXTFILE [env...]: one launch; prints "PANE SESSION", or "LOGIN FOLDER" when its login expired
-  local name=$1 txt=$2 out
+# Whether session SID, just launched in PANE, still runs: by its own file or, before a hook has written
+# one, by the command line of what the pane runs (a server started since hands the same pane ids out again).
+stands() { # PANE SID
+  session_alive "$2" || { [[ -n $2 ]] && pane_runs_own "$1" "$2" && [[ $RUN_SID == "$2" ]]; }
+}
+# One launch. Prints "PANE SESSION" once its brief started a turn, or met a usage limit (the resume service
+# goes on with it then); "UNSAID PANE SESSION" when no turn was seen and the session stands, "LOST PANE
+# SESSION" when it is gone; "LOGIN FOLDER" when its login expired; nothing when no pane opened.
+launch() { # NAME TEXTFILE [env...]
+  local name=$1 txt=$2 out pane sid brief
   shift 2
   # No stdin and no fd 3: the registry loop reads fd 3, and wt.exe drains
   # whatever it is handed. No fd 9: the launch may start the fleet's
@@ -160,9 +174,25 @@ launch() { # NAME TEXTFILE [env...]: one launch; prints "PANE SESSION", or "LOGI
     printf 'LOGIN %s' "$(grep -o 'account=[^ ]*' <<<"$out" | cut -d= -f2)"
     return 0
   fi
-  flog INFO "recovered" event=fleet.recover.recovered name="$name" result="$out"
-  grep -q 'pane=%[0-9]' <<<"$out" || return 0
-  printf '%s %s' "$(grep -o 'pane=%[0-9]*' <<<"$out" | cut -d= -f2)" "$(grep -o 'session=[^ ]*' <<<"$out" | cut -d= -f2)"
+  pane=$(grep -o 'pane=%[0-9]*' <<<"$out" | cut -d= -f2) sid=$(grep -o 'session=[^ ]*' <<<"$out" | cut -d= -f2)
+  brief=$(grep -o ' brief=[A-Za-z-]*' <<<"$out" | cut -d= -f2)
+  if [[ -z $pane ]]; then
+    flog ERROR "recovery launch failed" event=fleet.recover.launch_failed name="$name" brief="$txt" result="$out"
+    return 0
+  fi
+  case $brief in
+    started) flog INFO "recovered" event=fleet.recover.recovered name="$name" result="$out" ;;
+    blocked-by-limit) flog WARN "relaunched with its brief, at a usage limit: the resume service goes on with it" event=fleet.recover.at_limit name="$name" result="$out" ;;
+    *) # NOT-DELIVERED, or a word this script does not know: never called recovered.
+      if stands "$pane" "$sid"; then
+        flog ERROR "not recovered: its session runs, but its brief started no turn" event=fleet.recover.brief_not_delivered name="$name" brief="$txt" result="$out" session_gone=no
+        printf 'UNSAID '
+      else
+        flog ERROR "not recovered: its brief was not delivered and its session is gone" event=fleet.recover.brief_not_delivered name="$name" brief="$txt" result="$out" session_gone=yes
+        printf 'LOST '
+      fi ;;
+  esac
+  printf '%s %s' "$pane" "$sid"
 }
 
 lost=0
@@ -234,7 +264,7 @@ while IFS=$'\t' read -r -u 3 p name brief sid _; do
       { [[ -z $impl ]] || printf '\nIts newest IMPL.md: %s\n' "$impl"; } &&
       printf '\n' && cat "$brief"
   } >"$txt" || cut=1
-  got=""
+  got="" was_on=$(awk -F'\t' -v p="$p" -v s="$sid" '$1 == p && $4 == s { print $6; exit }' "$REGISTRY")
   if [[ -n $cut ]]; then flog ERROR "recovery not launched: the brief could not be written whole" event=fleet.recover.brief_not_written name="$name" brief="$txt"
   elif [[ -n $cap_said ]]; then got="CAP $cap_said"
   elif [[ -n $marked ]]; then got="LOGIN $marked"
@@ -253,6 +283,7 @@ while IFS=$'\t' read -r -u 3 p name brief sid _; do
     fi
   fi
   if [[ $got == "LOGIN "* ]]; then
+    failed=$((failed + 1))
     echo "recovered: $name -> NOT STARTED (the login on ${got#LOGIN } expired: $(login_cmd "${got#LOGIN }"))"
     if [[ -n $marked ]]; then
       flog INFO "recovery not launched: the login expired on every logged-in config folder" event=fleet.recover.login_expired name="$name" account="$marked"
@@ -271,10 +302,26 @@ while IFS=$'\t' read -r -u 3 p name brief sid _; do
     flog WARN "recovery not needed: the agent was started meanwhile" event=fleet.recover.not_needed name="$name" said="${got#TAKEN }"
     continue
   fi
+  if [[ $got == "LOST "* ]]; then
+    failed=$((failed + 1))
+    echo "recovered: $name -> NOT STARTED (its brief was not delivered, and its session is gone)"
+    # The launch moved the row to that session: back on the one with the transcript.
+    lost_pane=${got#LOST } lost_pane=${lost_pane%% *}
+    with_registry set_pane "$lost_pane" "$p" "$sid" "$was_on" "$name" ||
+      flog ERROR "the row could not be put back on the old session; the next recover has no transcript for it" event=fleet.registry.row_not_restored pane="$p" new_pane="$lost_pane" name="$name"
+    continue
+  fi
+  unsaid=""
+  [[ $got == "UNSAID "* ]] && unsaid=1 got=${got#UNSAID }
   new=${got%% *}
   (( cold )) && [[ -z $first_view ]] && first_view=$(in_view_pane)
-  echo "recovered: $name -> ${new:-NOT STARTED}"
-  [[ -n $new ]] || flog ERROR "recovery launch failed" event=fleet.recover.launch_failed name="$name" brief="$txt"
+  if [[ -n $unsaid ]]; then
+    failed=$((failed + 1))
+    echo "not recovered: $name ($new runs, but its brief has started no turn)"
+  else
+    [[ -n $new ]] || failed=$((failed + 1))
+    echo "recovered: $name -> ${new:-NOT STARTED}"
+  fi
   # The unpause is done once panes.tsv names the new session for the agent
   # (a launch that could not update the row leaves it to be recovered again).
   if (( was_paused )) && [[ -n $new && $got == *" "?* ]] &&
@@ -341,12 +388,18 @@ elif (( orch_too )); then
         heph_on=$again
         new=$(launch "$FLEET_ORCH_NAME" "$txt" FLEET_SETTINGS= FLEET_ACCOUNT="$heph_on")
       fi
+      unsaid=""
+      [[ $new == "UNSAID "* ]] && unsaid=1 new=${new#UNSAID }
+      [[ -z $new || -n $unsaid || $new == "LOGIN "* || $new == "LOST "* ]] && failed=$((failed + 1))
       if [[ -n $heph_marked ]]; then
         flog INFO "recovery not launched: the login expired on every logged-in config folder" event=fleet.recover.login_expired name=orchestrator account="$heph_marked"
         echo "recovered: orchestrator -> NOT STARTED (the login on $heph_marked expired: $(login_cmd "$heph_marked"))"
       elif [[ $new == "LOGIN "* ]]; then
         flog ERROR "recovery launch failed: the login expired" event=fleet.recover.login_expired name=orchestrator account="${new#LOGIN }" brief="$txt"
         echo "recovered: orchestrator -> NOT STARTED (the login on ${new#LOGIN } expired: $(login_cmd "${new#LOGIN }"))"
+      elif [[ $new == "LOST "* ]]; then
+        # His records stay on the session that worked: its transcript has AJ's messages for the next try.
+        echo "recovered: orchestrator -> NOT STARTED (his brief was not delivered, and his session is gone)"
       elif [[ -n $new ]]; then
         printf '%s\n' "${new%% *}" >"$FLEET_STATE/orchestrator.pane"
         # A client still on the lost orchestrator's pane follows him: only on
@@ -365,12 +418,14 @@ elif (( orch_too )); then
         if (( cold )) && [[ -n $first_view && $(in_view_pane) == "$first_view" ]]; then
           t select-window -t "${new%% *}" 2>/dev/null # he opened behind (#216)
         fi
-        if [[ -n $fresh ]]; then echo "started: orchestrator -> ${new%% *}"; else echo "recovered: orchestrator -> ${new%% *}"; fi
+        if [[ -n $unsaid ]]; then echo "not recovered: orchestrator (${new%% *} runs, but his brief has started no turn)"
+        elif [[ -n $fresh ]]; then echo "started: orchestrator -> ${new%% *}"
+        else echo "recovered: orchestrator -> ${new%% *}"; fi
       else
-        flog ERROR "recovery launch failed" event=fleet.recover.launch_failed name=orchestrator brief="$txt"
         echo "recovered: orchestrator -> NOT STARTED"
       fi
     fi
 fi
 (( lost )) || echo "nothing to recover"
-flog INFO "recover ran" event=fleet.recover.ran lost="$lost" dry="$dry"
+flog INFO "recover ran" event=fleet.recover.ran lost="$lost" failed="$failed" dry="$dry"
+(( ! failed ))

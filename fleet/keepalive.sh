@@ -11,7 +11,10 @@
 #     while a worker still runs with its file gone. Alive outside the fleet's
 #     tmux: nothing is done. Unclear or held off: the doctor warns, and after
 #     2 x WAIT_S one line goes under Needs you; keepalive's second recover in one
-#     trouble span (he went down again after the first) tells at once. Still
+#     trouble span (he went down again after the first) tells at once. After a
+#     recover he is looked at again, so the line says what is true: down, or back
+#     after going down so many times. The first pass that sees him alive takes
+#     "down" away; "went down twice, now back" goes once he has stayed up. Still
 #     running in his own pane with his file gone: alive, so nudged as usual.
 #   - a worker running (a live fleet session other than the orchestrator's,
 #     working or waiting on AJ and written within the hour, no finished agent's;
@@ -486,25 +489,51 @@ orch_trouble() { # WHY
   orch_escalate "$1"
   TROUBLE=1 save "$1"
 }
-# One line under Needs you naming WHY, once per span. orch_trouble asks for it
-# once the span has lasted 2 x WAIT_S; a recover that ran asks when it is
-# keepalive's second in the span (he went down again after the first).
-orch_escalate() { # WHY [now]: "now" skips the 2 x WAIT_S wait
-  local w
-  [[ -z ${S[orch_told]:-} ]] || return 0
-  [[ ${2:-} == now ]] || (( now - $(num orch_bad_since) >= 2 * WAIT_S )) || return 0
-  w=yes; needs_you add "- 🔴 **Fleet orchestrator down**: $1; in trouble since $(when "$(num orch_bad_since)"); keepalive cannot bring him back on its own." "$ORCH_MARK" || w=no
-  S[orch_told]=1
-  flog ERROR "keepalive: the orchestrator stays down; AJ told" event=fleet.keepalive.orchestrator_down why="$1" written="$w"
+# The one line about the orchestrator under Needs you, replaced whenever it turns untrue. orch_told is what it
+# says: "down", "back" (went down more than once, now runs) or nothing. "1" is a "down" written before #1276.
+# A line that cannot be taken away stays on record, so the next pass tries again; one that cannot be written is
+# logged and not tried every pass. Sets WRITTEN (yes or no).
+WRITTEN=""
+orch_line() { # down|back|"" [TEXT]
+  if [[ -n ${S[orch_told]:-} ]]; then needs_you drop "$ORCH_MARK" || return 1; fi
+  S[orch_told]=$1 WRITTEN=yes
+  [[ -z $1 ]] || needs_you add "- $2" "$ORCH_MARK" || WRITTEN=no
 }
-# He is back (or running somewhere the fleet can see): the trouble and its line
-# end, but only once he has stayed up 2 x RECOVER_GAP_S after keepalive's last
-# recover: one who goes down again soon after each recover keeps the trouble
-# ageing until AJ is told.
+# He is down: one line under Needs you naming WHY, once per time down. orch_trouble
+# asks for it once the span has lasted 2 x WAIT_S; a recover that ran and left him
+# gone asks when it is keepalive's second in the span. Where the line says he is
+# back, it is wrong now and does not wait.
+orch_escalate() { # WHY [now]: "now" skips the 2 x WAIT_S wait
+  [[ ${S[orch_told]:-} != @(down|1) ]] || return 0
+  [[ ${2:-} == now || ${S[orch_told]:-} == back ]] || (( now - $(num orch_bad_since) >= 2 * WAIT_S )) || return 0
+  orch_line down "🔴 **Fleet orchestrator down**: $1; in trouble since $(when "$(num orch_bad_since)"); keepalive cannot bring him back on its own." || return 0
+  flog ERROR "keepalive: the orchestrator stays down; AJ told" event=fleet.keepalive.orchestrator_down why="$1" written="$WRITTEN"
+}
+# He runs, within the trouble: a line that says he is down goes at once. When
+# keepalive had to recover him more than once it says that instead: he may go
+# down again. AGAIN: a recover just ran, so the count in the line is a new one.
+orch_back() { # [again]
+  local n; n=$(num orch_recovers)
+  if (( n < 2 )); then
+    [[ -z ${S[orch_told]:-} ]] || orch_line "" || :
+    return 0
+  fi
+  [[ ${S[orch_told]:-} != back || ${1:-} == again ]] || return 0
+  orch_line back "🟡 **Fleet orchestrator went down $( (( n == 2 )) && echo twice || echo "$n times"), now back**: in trouble since $(when "$(num orch_bad_since)"), last recovered at $(hm "$(num recover_at)"). This line goes once he has stayed up for $(( 2 * RECOVER_GAP_S / 60 )) min." || return 0
+  flog WARN "keepalive: the orchestrator is back, after going down more than once; AJ told" event=fleet.keepalive.orchestrator_unsteady recovers="$n" written="$WRITTEN"
+}
+# He is back (or running somewhere the fleet can see): the trouble ends, but only
+# once he has stayed up 2 x RECOVER_GAP_S after keepalive's last recover: one who
+# goes down again soon after each recover keeps the trouble ageing until AJ is told.
 orch_fine() {
-  (( $(num orch_bad_since) && now - $(num recover_at) < 2 * RECOVER_GAP_S )) && { WATCH=1; return 0; }
-  if [[ -n ${S[orch_told]:-} ]]; then needs_you drop "$ORCH_MARK" && S[orch_told]=""; fi
+  (( $(num orch_bad_since) && now - $(num recover_at) < 2 * RECOVER_GAP_S )) && { WATCH=1; orch_back; return 0; }
+  [[ -z ${S[orch_told]:-} ]] || orch_line "" || :
   S[orch_bad_since]="" S[orch_recovers]=""
+}
+# His file gone while he runs (orch_runs): alive all the same.
+orch_unfiled() {
+  [[ $ORCH == dead ]] && orch_runs || return 1
+  ORCH=alive OPANE=$(orchestrator) OSID=$RUN_SID FILE_GONE=1
 }
 # A nudge postponed: he is at work, or a prompt reached him, so the next step
 # waits WAIT_S from now; the count stays (only an outcome answers a nudge).
@@ -548,9 +577,8 @@ esac
 if [[ $ORCH == alive && -n ${S[nudged_sid]:-} && ${S[nudged_sid]} != "$OSID" ]]; then reset_cycle; fi
 # His file gone while he runs: alive, so no recover; the pass goes on and a nudge
 # (whose prompt the hook records) brings his file back.
-if [[ $ORCH == dead ]] && orch_runs; then
+if orch_unfiled; then
   [[ ${S[last_result]:-} == *"file gone"* ]] || flog WARN "orchestrator's session file is gone but he still runs: not recovered, nudged as usual" event=fleet.keepalive.session_file_gone pane="$(orchestrator)" session="$RUN_SID"
-  ORCH=alive OPANE=$(orchestrator) OSID=$RUN_SID FILE_GONE=1
 fi
 [[ $ORCH == alive ]] && orch_fine
 if [[ $ORCH == dead ]]; then
@@ -587,6 +615,7 @@ if [[ $ORCH == dead ]]; then
     orch_state
     if [[ $ORCH != dead ]]; then
       flog INFO "orchestrator back on record under the tick lock (a move finished); no recover" event=fleet.keepalive.orchestrator_back pane="$OPANE" state="$ORCH"
+      [[ $ORCH == @(alive|outside) ]] && orch_fine
       save "orchestrator on record again after a move: no recover"; exit 0
     fi
     prev_recover=$(num recover_at)
@@ -603,17 +632,37 @@ if [[ $ORCH == dead ]]; then
       orch_trouble "orchestrator gone: another fleet recover is running"; exit 0
     fi
     # Exit 0 with an agent NOT STARTED (tmux-watch reads that as a failure too), or the orchestrator not recovered, is a failure.
+    all_back=""
     if (( rc == 0 )) && ! grep -qE 'NOT STARTED|not recovered: orchestrator' <<<"$out"; then
+      all_back=1
       flog INFO "fleet recover finished" event=fleet.keepalive.recover_finished result="$(tr '\n' ';' <<<"$out")"
-      # Not fine yet: recover counts a launch whose session dies at once. Only a
-      # pass that sees him ends the trouble (orch_fine), so one crashing after
-      # every recover still reaches AJ.
-      (( $(num orch_bad_since) )) || S[orch_bad_since]=$now
-      S[orch_recovers]=$(( $(num orch_recovers) + 1 ))
-      (( $(num orch_recovers) >= 2 )) && orch_escalate "he went down again after each of $(num orch_recovers) fleet recovers" now
-      save "orchestrator recovered (fleet recover ran)"
     else
       flog ERROR "fleet recover did not bring everyone back" event=fleet.keepalive.recover_failed exit="$rc" result="$(tr '\n' ';' <<<"$out")"
+    fi
+    # What is said of him now is what a look at him says, not what recover said
+    # (#1276): it can fail for a worker with him back, and he can die right after.
+    orch_state
+    orch_unfiled
+    # Not fine yet either way: the trouble ends only once he has stayed up
+    # (orch_fine), so one crashing after every recover still reaches AJ.
+    if [[ -n $all_back || $ORCH == @(alive|outside) ]]; then
+      (( $(num orch_bad_since) )) || S[orch_bad_since]=$now
+      S[orch_recovers]=$(( $(num orch_recovers) + 1 ))
+    fi
+    if [[ $ORCH == @(alive|outside) ]]; then
+      if grep -q '^not recovered: orchestrator (%' <<<"$out"; then
+        # Not called recovered: the next pass nudges him, or finds him gone.
+        save "orchestrator runs, but his brief has started no turn"; exit 1
+      fi
+      orch_back again
+      save "orchestrator recovered (fleet recover ran$([[ -n $all_back ]] || echo "; not everyone back, see fleet log"))"
+      [[ -n $all_back ]]; exit
+    elif [[ -n $all_back && $ORCH != dead ]]; then
+      orch_trouble "orchestrator $([[ $ORCH == unsure ]] && echo unclear || echo unknown) after fleet recover"
+    elif [[ -n $all_back ]]; then
+      (( $(num orch_recovers) >= 2 )) && orch_escalate "he went down again after each of $(num orch_recovers) fleet recovers" now
+      orch_trouble "orchestrator gone again right after fleet recover"
+    else
       orch_trouble "orchestrator gone: fleet recover exited $rc$(grep -qE 'NOT STARTED|not recovered: orchestrator' <<<"$out" && echo ", not everyone back")$(grep -m1 -o 'the login on .* expired: .*claude auth login' <<<"$out" | sed 's/^/; /')"; exit 1
     fi
     exit 0
