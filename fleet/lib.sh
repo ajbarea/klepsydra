@@ -1610,7 +1610,8 @@ pane_runs_own() { # PANE OWN
 # launch.sh started for a worker still runs: its row may name a later session (a /clear),
 # but the pane's start command keeps the agent's name and the session it began with. The
 # session on record wins over that name: one launched as a worker may have taken over.
-# A worker's pane started again with a bare `claude --resume` names no agent and still counts.
+# A worker's pane started again with a bare `claude --resume` names no agent and still counts;
+# one who took over from a worker's pane and then ran /clear does not (the two look the same).
 RUN_SID=""
 orch_runs() {
   local pane se at own begun fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
