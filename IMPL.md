@@ -11,7 +11,7 @@
 - **r2** (another): 2 Blocking (the pause card outlived the box; a second new board still lost a half-played one), 4 Should-fix, 3 Nits; all fixed, and each of 11 fixes was shown to turn its case red when broken.
 - **r3** (a third): 0 Blocking, 3 Should-fix (a third Escape in a row shut the box, as Chromium lets a page refuse only two; the way back vanished with a hint or a failed board; a screen reader heard nothing of a new board), 3 Nits; all fixed. `standing()` alone now says what the strip holds.
 - **r4** (a fourth, on r3's fixes): 0 Blocking, 3 Should-fix (a board was given up before the new one was there; a way back that failed left no buttons; "Solved" came over a board still loading), 3 Nits; all fixed (case `late_boards`).
-- **r5** (a fifth, on r4's fixes, the last by the cap): 0 Blocking, 1 Should-fix ("From here it cannot be solved" went when the box was opened again), 3 Nits; all fixed, the Should-fix and one Nit with a check.
+- **r5** (a fifth, on r4's fixes, the last by the cap): 0 Blocking, 1 Should-fix ("From here it cannot be solved" went when the box was opened again), 3 Nits; all fixed. A sixth reader of that commit (9ef6d140): no regression, 1 Should-fix (the check of the tab to open next passed without its fix) and 3 Nits; the check now reads what is kept after the box was shut, a failed tab is no longer the one a reload opens, and two Nits are on #1000.
 - **Next**: merge; then Escape (`feat/escape-1000`, its engine is drafted in `src-tauri/fleet/src/escape.rs`).
 
 ## Branch fix/asks-drawn-wait (#1096): a check reads the streams once they are drawn

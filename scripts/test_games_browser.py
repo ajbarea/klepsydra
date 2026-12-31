@@ -657,14 +657,45 @@ def late_boards(t):
     page.wait_for_timeout(500)
     s = state(page)
     t.check(s["tab"] == "Small" and len(s["jars"]) == 6 and s["foot"].startswith("Solved Next board"), "one kept stays, though the other comes after all", [s["tab"], s["foot"]])
-    t.check(s["kept"]["tab"] == "small", "and is the one to open next time", s["kept"]["tab"])
     for _ in range(2):
         page.keyboard.press("Escape")
         page.locator(".still-pool").click()
         page.wait_for_timeout(200)
         t.check(state(page)["focus"] == "Next board", "a solved board opened again has the focus on what comes next", state(page)["focus"])
+    kept_tab = state(page)["kept"]["tab"]  # read once the box has been shut, which saves
+    t.check(kept_tab == "small", "and the one kept is the one to open next time", kept_tab)
     page.wrong = [w for w in page.wrong if "ERR_FAILED" not in w]  # the requests this test stopped
     t.done(page, "late boards")
+
+    page = t.play(box=SMALL)
+    page.route("**/pour/middle/*", lambda r: r.abort())
+    page.get_by_role("radio", name="Middle").click()
+    wait_until(page, f"{foot}.startsWith('No board came')", 5)
+    solve(page, [pour])  # the strip is left as it is
+    page.reload()
+    wait_until(page, "document.querySelectorAll('.card').length > 0", 15)
+    page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
+    page.locator(".still-pool").click()
+    wait_until(page, "document.querySelectorAll('.box-jar').length > 0", 10)
+    s = state(page)
+    t.check(s["tab"] == "Small" and kept()["jars"] == first, "after a board that failed, a reload opens the one played on", s["tab"])
+    page.get_by_role("radio", name="Middle").click()
+    wait_until(page, f"{foot}.startsWith('No board came')", 5)
+    page.route("**/pour/large/*", late.append)
+    page.get_by_role("radio", name="Large").click()
+    button("Keep this one")  # of the strip of the one that failed, while another is on its way
+    page.keyboard.press("Escape")  # shut, which saves
+    t.check(not state(page)["open"] and state(page)["kept"]["tab"] == "small", "one kept over a board still on its way is the one to open next", state(page)["kept"]["tab"])
+    late.pop().abort()
+    page.locator(".still-pool").click()
+    page.get_by_role("radio", name="Middle").click()
+    wait_until(page, f"{foot}.startsWith('No board came')", 5)
+    page.unroute("**/pour/middle/*")
+    button("Try again")
+    wait_until(page, "document.querySelectorAll('.box-jar').length === 8", 5)
+    t.check(state(page)["kept"]["tab"] == "middle", "and one that came at the second asking is the one kept", state(page)["kept"]["tab"])
+    page.wrong = [w for w in page.wrong if "ERR_FAILED" not in w]  # the requests this test stopped
+    t.done(page, "a tab that failed")
 
 
 def bad_days(t):

@@ -312,6 +312,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   /** Lay `made` (the engine's board) out and play it on from `saved`. `behind` is the half-played one it takes the place of. */
   function lay(made, saved, behind) {
     if (behind) state.left[made.tab] = behind;
+    if (made.tab !== "lesson") state.tab = made.tab; // one asked for again after it failed, too
     board = made;
     loading = false;
     hinted = null;
@@ -367,7 +368,10 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     } catch (err) {
       if (mine !== asking) return;
       loading = false;
-      if (board) pick.check(board.tab);
+      if (board) {
+        pick.check(board.tab);
+        state.tab = board.tab; // a reload opens the one on screen, whether or not the strip is answered
+      }
       word(`No board came: ${err?.message ?? err}`, button("box-go", "Try again", () => deal(tab, size, number, saved, behind)), ...(board ? [button("box-act", "Keep this one", stay)] : []));
       passing = true;
     } finally {
