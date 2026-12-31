@@ -47,6 +47,13 @@ M = [
     ("callers", "keep: a finished agent's row is not told", '[[ -z ${FLEET_SEND_REPORT:-} ]] ||', "true ||", "send.sh"),
     ("restart", "keep: the orchestrator by a record from an earlier server", '!= "$(pane_of orchestrator)" ]]', '!= "$(orchestrator)" ]]', "send.sh"),
     ("restart", "send: the orchestrator's record from an earlier server", "! orch_rec_here || orchestrator; return", "orchestrator; return", "lib.sh"),
+    ("same_pane", "send: an old record never counts", "  (( at < se )) || return 0\n", "  (( at < se )); return\n", "lib.sh"),
+    ("same_pane", "send: an old record that names a worker's session", '! grep -qxF -- "$sid" < <(cut', '! grep -qxF -- "no $sid" < <(cut', "lib.sh"),
+    ("same_pane", "send: an old record and a session of the last server", 'pane_runs "$pane" "$sid" && on_this_server "$sid" && session_alive', 'pane_runs "$pane" "$sid" && session_alive', "lib.sh"),
+    ("files", "kept: one agent's holds back another's", '      target+=" $server"\n', "", "lib.sh"),
+    ("files", "kept: a stopped sender's mark stays", '[[ -e ${f%.pasted} ]] || rm -f', '[[ -e ${f%.pasted} ]] || : rm -f', "lib.sh"),
+    ("callers", "inbox: a row stays kept though it ended otherwise", '[[ -z $got ]] || with_registry dr_deliver_row "$at" "$name" kept "$rep" "$got" || :', ":", "inbox.sh"),
+    ("worker", "launch: stopped, it leaves its mark", '( ${FLEET_KEEP_MARK:-0} != 1 || -z $told )', '( ${FLEET_KEEP_MARK:-0} != 1 )', "launch.sh"),
     ("restart", "done: to the number on record", 'send.sh" orchestrator -', 'send.sh" "$orch" -', "done.sh"),
     ("files", "kept: an agent's row from an earlier server", '    elif ! pane_runs "$target" "$sid" || ! on_this_server "$sid"; then', "    elif false; then", "send.sh"),
     ("files", "kept: sent again though its paste showed late", 'if [[ $got == not-pasted && -n $kept', 'if [[ -n "" && -n $kept', "send.sh"),
@@ -118,7 +125,7 @@ sys.exit(1 if survived else 0)
 PY
 fi
 
-PARTS=(storm callers handover failed user kept files worker writers clear tick restart moved)
+PARTS=(storm callers handover failed user kept files worker writers clear tick restart same_pane moved)
 ONE=${1:-}
 if [[ -z $ONE ]]; then
   # Each part has a folder and a tmux server of its own, and mostly waits, so they run side by side.
@@ -297,17 +304,17 @@ server_card() { # the stand-in for this tmux server's process: on_this_server re
   mkdir -p "$FLEET_PROC/$pid"
   echo "$pid (tmux: server) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 100" >"$FLEET_PROC/$pid/stat"
 }
+cat >"$work/launcher" <<EOF
+#!/usr/bin/env bash
+sleep 2 # Claude Code takes a while to start
+tmux -L "\$KLEPSYDRA_TMUX_SOCKET" new-window -d -t fleet: -c "\$3" "\$KLEPSYDRA_CLAUDE"
+EOF
 no_rotation() { rm -f -- "$FLEET_STATE/orchestrator.rotate"; }
 
 part_storm() {
 echo "a real move (launch.sh, the resume service) with senders that write all through it"
 reset; orch '{"above":["⏺ Done. done 11:50 AM"],"rc":"on","exit_on_exit":true,"on_submit":"none"}'
 printf '%s' '{"above":["Claude Code"],"rc":"on","on_submit":"reply"}' >"$work/new.json"; : >"$work/new.log"
-cat >"$work/launcher" <<EOF
-#!/usr/bin/env bash
-sleep 2 # Claude Code takes a while to start
-tmux -L "\$KLEPSYDRA_TMUX_SOCKET" new-window -d -t fleet: -c "\$3" "\$KLEPSYDRA_CLAUDE"
-EOF
 rm -f -- "$work/stop"
 writer() { # NAME TARGET WAIT: numbered messages one after another until told to stop
   local i=0 got
@@ -489,6 +496,17 @@ keepfile 5 orchestrator "first"; keepfile 6 orchestrator "second"
 pass_once
 state orch '{"above":["⏺ Done."],"rc":"on","clear":true,"on_submit":"none"}'
 pass_once
+state w1 "$IDLE"; : >"$work/w1.log"
+printf '%%5\tghost\t%s\t%s\t%s\t%s\n' "$work/brief.src" "$S1" "$work" "$work/cfg-a" >>"$REGISTRY"
+keepfile 90 "$w" "for one who never comes back" 1.1 ghost; keepfile 91 "$w" "for w1 himself" "" w1; pass_once
+check "one that cannot go in holds back only those to the same agent, not who has that number now" "$(subs w1 'for w1 himself') $(kept_n)" "1 1"
+rm -f -- "$FLEET_STATE/outbox/90.msg"
+touch -d '-3 days' "$FLEET_STATE/outbox/unsure/"*
+check "the doctor names those set aside until someone has read them" "$(bash "$here/doctor.sh" 2>/dev/null | grep -c 'may or may not have arrived')" "1"
+: >"$FLEET_STATE/outbox/gone.msg.pasted"; : >"$FLEET_STATE/outbox/.new-x"; : >"$FLEET_STATE/outbox/.new-now"
+touch -d '-3 days' "$FLEET_STATE/outbox/.new-x"; touch -d '-40 days' "$FLEET_STATE/outbox/unsure/1.msg"; pass_once
+check "what stopped senders left is cleared away, and what was set aside a month ago" \
+  "$(cd "$FLEET_STATE/outbox" && find . -name '.new-*' -o -name '*.pasted' | paste -sd,) $(find "$FLEET_STATE/outbox/unsure" -type f | wc -l)" "./.new-now 1"
 late='{"above":["⏺ Done."],"rc":"on","echo_delay":7}'
 w=$(pane w2 "$late"); up "$w"
 rm -f -- "$FLEET_STATE/outbox/unsure/"*
@@ -514,6 +532,11 @@ state new "$IDLE"
 check "a message to the number it had finds it" "$(fsend "$w" "a second word") $(subs new 'second word')" "sent 1"
 check "its new pane is marked until the move is decided, and not after" "$(cat "$work/keep-mark") $(find "$FLEET_STATE/launching" -type f | wc -l)" "1 0"
 check "what the move started does not keep the lock" "$(pane_moving "$w" && echo held || echo free) $(pane_moving "$n" && echo held || echo free)" "free free"
+
+FLEET_KEEP_MARK=1 FLEET_LAUNCHER="$work/launcher" FLEET_CLAUDE="python3 -I $fake $work/new.json $work/new.log" setsid bash "$here/launch.sh" w5 "$work/brief.src" >/dev/null 2>&1 & pid=$!
+until_ok 20 compgen -G "$FLEET_STATE/launching/%*" >/dev/null; had=$(find "$FLEET_STATE/launching" -type f | wc -l)
+kill -TERM -- "-$pid"; wait "$pid" 2>/dev/null
+check "a launch that is stopped before it names its pane leaves no mark on it" "$had $(find "$FLEET_STATE/launching" -type f | wc -l)" "1 0"
 
 reset; worker; echo NOT-DELIVERED >"$work/brief-state"
 during <<EOF
@@ -560,7 +583,7 @@ reset; worker
 before=$(date +%s%N); FLEET_MOVE_SETTLE_S=3 pane_hold "$w" true
 check "a mover does not wait for a prompt that nobody typed" "$(( ($(date +%s%N) - before) / 1000000 < 1500 ))" "1"
 fsend "$w" "just before it" >/dev/null; before=$(date +%s%N)
-FLEET_MOVE_SETTLE_S=3 pane_hold "$w" true
+FLEET_MOVE_SETTLE_S=5 pane_hold "$w" true
 check "a mover waits until what was just typed must show" "$(( ($(date +%s%N) - before) / 1000000 >= 1000 ))" "1"
 reset; worker
 card "$S1" "$w"; stamp=$(prompt_stamp "$w")
@@ -622,6 +645,16 @@ hold_pane "$w" env FLEET_MOVE_WAIT_S=1 bash "$here/send.sh" "$w" "for the worker
 check "and one that waits for that worker is kept as the worker's" "$(head -n 1 "$FLEET_STATE"/outbox/*.msg | cut -f1)" "$w"
 }
 
+part_same_pane() {
+echo "after a tmux restart he resumed in a pane of the same number: his record is old, and right"
+reset; orch; no_rotation; server_card; touch -d '-1 hour' "$FLEET_STATE/orchestrator.pane"
+check "a message to 'orchestrator' reaches him" "$(fsend orchestrator "still him") $(subs orch 'still him')" "sent 1"
+printf '%s\tw1\t%s\t%s\t%s\t%s\n' "$o" "$work/brief.src" "$S1" "$work" "$work/cfg-a" >"$REGISTRY"
+check "...but not a worker whose session the record names" "$(fsend orchestrator "not him"; echo $?) $(subs orch 'not him')" "2 0"
+: >"$REGISTRY"; jq -c '.claude.start = 5' "$KLEPSYDRA_DIR/fleet/$S1.json" >"$work/c" && cp "$work/c" "$KLEPSYDRA_DIR/fleet/$S1.json"
+check "...nor who is there when his session is one of the last server's" "$(orch_rec_here; echo $?)" "1"
+}
+
 part_callers() {
 echo "who takes 'kept' for an answer, and who records a move"
 reset; orch; no_rotation
@@ -631,6 +664,16 @@ check "fleet inbox: a report kept during a move counts as delivered" "$(cat "$wo
 pass_once; bash "$here/inbox.sh" deliver --all >"$work/in.out" 2>&1
 check "...and arrives once" "$(subs orch 'a late report') $(cat "$work/in.out")" "1 no unread reports"
 state orch "$IDLE"
+
+state orch '{"above":["⏺ Done."],"rc":"on","enter_ignore":99}'
+: >"$FLEET_STATE/done-reports.tsv"; dr_append "$(( $(date +%s) - 900 ))" w7 %77 not-sent "stays in his box"
+cat >"$work/waits.sh" <<EOF
+FLEET_MOVE_WAIT_S=20 bash "$here/inbox.sh" deliver w7 >"$work/in.out" 2>/dev/null &
+for _ in \$(seq 100); do grep -q kept "$FLEET_STATE/done-reports.tsv" && break; sleep 0.1; done
+EOF
+hold_pane "$o" bash "$work/waits.sh"; until_ok 25 grep -q 'held' "$FLEET_STATE/done-reports.tsv"
+check "one that waited and then stayed in his box is no kept one" "$(cut -f4 "$FLEET_STATE/done-reports.tsv")" "held"
+reset; orch; no_rotation
 
 echo "%77	w9	$work/brief.src	$S1-x	$work	$work/cfg-a" >"$REGISTRY"
 cat >"$work/killed.sh" <<EOF

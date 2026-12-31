@@ -1018,12 +1018,19 @@ pane_moved() { # OLD NEW
     flog ERROR "a pane's move could not be recorded: a message to its old number finds nobody" event=fleet.pane.move_not_recorded pane="$1" new_pane="$2"
 }
 # The orchestrator's record names a pane of this tmux server: it was written after the
-# server started, so the id was not handed out again since.
+# server started, so the id was not handed out again since. An older one counts while the
+# session on record, no agent's, runs in that very pane on this server (he resumed there,
+# or the clock was set back).
 orch_rec_here() {
-  local se at
-  [[ $(orchestrator) =~ ^%[0-9]+$ ]] || return 1
+  local pane se at sid
+  pane=$(orchestrator)
+  [[ $pane =~ ^%[0-9]+$ ]] || return 1
   se=$(t display-message -p '#{start_time}' 2>/dev/null) && [[ $se =~ ^[0-9]+$ ]] || return 1
-  at=$(stat -c %Y -- "$FLEET_STATE/orchestrator.pane" 2>/dev/null) && (( at >= se ))
+  at=$(stat -c %Y -- "$FLEET_STATE/orchestrator.pane" 2>/dev/null) || return 1
+  (( at < se )) || return 0
+  { read -r sid <"$FLEET_STATE/orchestrator.session"; } 2>/dev/null || return 1
+  ! grep -qxF -- "$sid" < <(cut -f4 "$REGISTRY" "${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}" 2>/dev/null) &&
+    pane_runs "$pane" "$sid" && on_this_server "$sid" && session_alive "$sid"
 }
 # The pane TARGET means now: the orchestrator's by name, else the pane itself or
 # where its session went since. One pass: each line is later than those before it.
@@ -1072,17 +1079,20 @@ pane_take() { # TARGET SECONDS
 # agent's name), then the text. FILE.pasted beside it: its paste began.
 OUTBOX=$FLEET_STATE/outbox
 # Try each kept message once, oldest first; one that fails holds back the later ones
-# to the same target. The mover runs it as its move ends, the resume service each pass.
+# to the same target (of the same tmux server: another's %2 is someone else). The mover runs it as its move ends, the resume service each pass.
 kept_flush() {
-  local f target
+  local f target server
   local -A stuck=()
-  compgen -G "$OUTBOX/*.msg" >/dev/null || return 0
+  compgen -G "$OUTBOX/*.msg*" >/dev/null || compgen -G "$OUTBOX/unsure/*" >/dev/null || compgen -G "$OUTBOX/.new-*" >/dev/null || return 0
   (
     flock -n 9 || exit 0
     # What a sender stopped while it wrote left behind, and what was set aside long ago.
-    find "$OUTBOX" -type f \( -name '.new-*' -mtime +0 -o -path '*/unsure/*' -mtime +30 \) -delete 2>/dev/null
+    find "$OUTBOX" -maxdepth 1 -type f -name '.new-*' -mtime +0 -delete 2>/dev/null
+    find "$OUTBOX/unsure" -maxdepth 1 -type f -mtime +30 -delete 2>/dev/null
+    for f in "$OUTBOX"/*.msg.pasted; do [[ -e ${f%.pasted} ]] || rm -f -- "${f:?}"; done
     for f in "$OUTBOX"/*.msg; do
-      { IFS=$'\t' read -r target _ <"$f"; } 2>/dev/null || continue
+      { IFS=$'\t' read -r target _ server _ <"$f"; } 2>/dev/null || continue
+      target+=" $server"
       [[ -z ${stuck[$target]:-} ]] || continue
       bash "${BASH_SOURCE[0]%/*}/send.sh" --kept "$f" >/dev/null 2>&1 </dev/null 9>&- || stuck[$target]=1
     done
@@ -1781,9 +1791,7 @@ pane_runs_own() { # PANE OWN
 }
 # Whether the orchestrator still runs though his session file is gone (the wall's
 # Clear drops a silent card's file; /mnt/c can go unreadable): his recorded pane
-# belongs to this tmux server (orchestrator.pane written after the server
-# started, by tmux's own wall clock, so the id was not handed out again since)
-# and runs him (pane_runs_own). A record naming a registered or finished agent is
+# belongs to this tmux server (orch_rec_here) and runs him (pane_runs_own). A record naming a registered or finished agent is
 # no orchestrator's (fleet recover voids it too). Nor is a pane where the claude that
 # launch.sh started for a worker still runs: its row may name a later session (a /clear),
 # but the pane's start command keeps the agent's name and the session it began with. The
@@ -1792,12 +1800,10 @@ pane_runs_own() { # PANE OWN
 # one who took over from a worker's pane and then ran /clear does not (the two look the same).
 RUN_SID=""
 orch_runs() {
-  local pane se at own begun fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
+  local pane own begun fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
   RUN_SID=""
+  orch_rec_here || return 1
   pane=$(orchestrator)
-  [[ $pane =~ ^%[0-9]+$ ]] || return 1
-  se=$(t display-message -p '#{start_time}' 2>/dev/null) && [[ $se =~ ^[0-9]+$ ]] || return 1
-  at=$(stat -c %Y -- "$FLEET_STATE/orchestrator.pane" 2>/dev/null) && (( at >= se )) || return 1
   own=$(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)
   [[ -n $own ]] && grep -qxF -- "$own" < <(cut -f4 "$REGISTRY" "$fin" 2>/dev/null) && own=""
   pane_runs_own "$pane" "$own" || return 1

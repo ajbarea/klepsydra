@@ -142,11 +142,13 @@ fi
 p=$TAKEN_PANE
 if (( take == 1 && again )) && ! orch_target "$target"; then
   # Whoever it was for has gone and nobody took over: the orchestrator reads it.
-  old=$kept for_whom=${who:-$target}
-  target=orchestrator task=0 TAKEN_PANE=""
-  text="[kept for $for_whom, whose pane has gone] $text"
-  keep || exit 1
-  rm -f -- "${old:?}"
+  for_whom=${who:-$target}
+  tmp=$(umask 077 && mktemp "$OUTBOX/.new-XXXXXX") || exit 1
+  if ! printf 'orchestrator\t0\t%s\t\n[kept for %s, whose pane has gone] %s' "$now_server" "$for_whom" "$text" >"$tmp" ||
+    ! mv -f -- "$tmp" "$kept"; then
+    rm -f -- "${tmp:?}"
+    exit 1
+  fi
   flog WARN "a kept message's pane has gone; it goes to the orchestrator" event=fleet.send.redirected name="$for_whom" chars="${#text}"
   exit 0
 elif (( take )); then

@@ -173,6 +173,8 @@ case $cmd in
             failed=1
           fi
         else
+          # Marked kept while it waited, but it ended otherwise: offered again.
+          [[ -z $got ]] || with_registry dr_deliver_row "$at" "$name" kept "$rep" "$got" || :
           flog WARN "inbox: delivery failed" event=fleet.inbox.not_delivered name="$name" result="$got"
           err "could not deliver $name: $got"
           failed=1

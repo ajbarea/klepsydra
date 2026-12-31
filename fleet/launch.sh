@@ -93,9 +93,10 @@ if login_expired "$account"; then
 fi
 # The worker cap. The reservation counts this launch until it exits,
 # by when its row names the new pane.
-marker=""
+marker="" told=""
 on_exit() {
-  [[ -n $marker && ${FLEET_KEEP_MARK:-0} != 1 ]] && rm -f -- "$marker"
+  # The caller takes the mark away (FLEET_KEEP_MARK) once it was told of the pane, not before.
+  [[ -n $marker && ( ${FLEET_KEEP_MARK:-0} != 1 || -z $told ) ]] && rm -f -- "$marker"
   cap_release "$name" $$
 }
 trap on_exit EXIT
@@ -378,5 +379,6 @@ if [[ $brief == started && ${FLEET_VIEW_FOLLOW:-1} != 0 && ${FLEET_SUCCEEDS:-} =
   [[ $FLEET_SUCCEEDS == "$(tr -d '[:space:]' <"$FLEET_STATE/orchestrator.session" 2>/dev/null)" ]]; then
   view_follow "$(orchestrator)" "$pane" "launch succeeds the orchestrator" >/dev/null
 fi
+told=1
 echo "pane=$pane session=$sid account=$account avail=${avail}MiB brief=$brief"
 screen "$pane" | plain | grep -v '^[[:space:]]*$' | tail -6

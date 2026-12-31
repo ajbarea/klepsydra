@@ -53,7 +53,7 @@ account=${account:-$FLEET_DEFAULT_CONFIG}
 # The new pane keeps its mark until the move is decided, as the resume service's do: a
 # message to it waits, and goes to the old pane if that stays.
 mark=$(mktemp "$FLEET_STATE/.relaunch-XXXXXX") || mark=""
-unmark() { # also when this is stopped: the new pane would take no message for 15 min
+unmark() { # also when this is stopped (launch.sh does it until it has named the pane): else the pane takes no message for 15 min
   local started=""
   [[ -n $mark ]] || return 0
   read -r started <"$mark"
