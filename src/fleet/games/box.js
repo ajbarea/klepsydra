@@ -255,7 +255,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     const mine = ++asking;
     return () => mine === asking;
   }
-  /** Open board `number` of `size` under `tab`. The one on screen gives way only once it is here, and its size is the one a reload opens until then. */
+  /** Open board `number` of `size` under `tab`. The one on screen gives way only once it is here; until then a reload opens the size last played. */
   async function deal(tab, size, number, saved = null, behind = null) {
     const newest = ask();
     loading = true;

@@ -2,10 +2,11 @@
 
 ## Branch refactor/box-frame-1000 (#1000): the box's frame, apart from Pour
 - **Slice**: `src/fleet/games/box.js` is the frame (bar, sizes, menu, strip, pause, what is kept) and `pour.js` what is Pour's, so that Escape (`feat/escape-1000`, next) uses the same frame. A player sees no change but three small faults mended.
-- **Decided**: a game is an object the frame asks (`deal`, `begin`, `place`, `frame`, `standing`, `score` and so on); the frame hands it its parts and `moved`, `won`, `stepped`. The size to open next is written only when its board is laid out, so nothing has to put it back.
+- **Decided**: a game is an object the frame asks (`deal`, `begin`, `place`, `frame`, `standing`, `score` and so on); the frame hands it its parts and `moved`, `won`, `stepped`. The size to open next is written when its board is laid out, so nothing has to put it back; with no board on screen, when it is chosen. So a reload while another size loads now opens the one on screen, where Pour opened the one asked for.
 - **Mended** (the last comment of #1000): "Keep this one" on one of the first three boards no longer forgets the size played before; a board a hint gave up on, or that "Back to where it can" passed over, says so again when undo comes back to it. And "Next board" can be read with the pointer on it: the wall's own `button:hover` had won over its ground.
 - **r1** (fresh Opus): 0 Blocking, 1 Should-fix (a size chosen before any board came was forgotten when the box was shut), 3 Nits; all fixed.
-- **Verify**: `node --test src/games-pour.test.js`, `scripts/test_games_browser.py` (its old cases unchanged; new checks in `lost_board` and `late_boards`).
+- **Verify**: `node --test src/games-pour.test.js`, `scripts/test_games_browser.py` (its old cases unchanged; new checks in `lost_board`, `late_boards` and `in_the_app`).
+- **r2** (another, on r1's fixes and the hover fix): clean at b85035de; 3 Nits, all of words, fixed. It found the same hover fault on main in Needs you's Answer: an issue of its own.
 
 ## Branch fix/audit-truth-1276 (#1276): the fleet's log and AJ's line say what happened to the orchestrator
 - **Slice**: `fleet/recover.sh`, `fleet/keepalive.sh`, their tests, two rows of `docs/fleet.md`.
