@@ -1205,11 +1205,11 @@ def run(name, hook=HOOK):
         return f"{type(e).__name__}: {e}"
 
 
-def mutate(pool):
+def mutate(pool, mutants):
     source, survived = HOOK.read_text(), 0
     with tempfile.TemporaryDirectory(prefix="kept-mutants-") as tmp:
         runs = []
-        for what, old, new, case in MUTANTS:
+        for what, old, new, case in mutants:
             if source.count(old) != 1:
                 sys.exit(f"mutant {what!r}: its text is in the hook {source.count(old)} times: {old!r}")
             hook = pathlib.Path(tmp) / f"{uuid.uuid4()}.sh"
@@ -1219,14 +1219,18 @@ def mutate(pool):
             broke = done.result()
             survived += broke is None
             print(f"{'killed  ' if broke else 'SURVIVED'} {what}" + (f"  ({broke[:160]})" if broke else ""), flush=True)
-    print(f"{len(MUTANTS) - survived} of {len(MUTANTS)} killed")
+    print(f"{len(mutants) - survived} of {len(mutants)} killed")
     return survived
 
 
 def main():
     isolate.here()
     failures = 0
-    names = [a for a in sys.argv[1:] if not a.startswith("-")] or list(CASES)
+    # --part=K/N: every Nth case and mutant from the Kth on, so that CI can share them among N machines.
+    k, n = next((map(int, a[7:].split("/")) for a in sys.argv[1:] if a.startswith("--part=")), (1, 1))
+    if not 1 <= k <= n:
+        sys.exit(f"no such part: {k}/{n}")
+    names = [a for a in sys.argv[1:] if not a.startswith("-")] or list(CASES)[k - 1 :: n]
     if unknown := set(names) - CASES.keys():
         sys.exit(f"no such case: {', '.join(sorted(unknown))}")
     with concurrent.futures.ThreadPoolExecutor(min(2, os.cpu_count() or 1)) as pool:
@@ -1234,7 +1238,7 @@ def main():
             failures += broke is not None
             print(f"{'FAIL' if broke else 'ok  '} {name}" + (f": {broke}" if broke else ""), flush=True)
         if "--mutate" in sys.argv and not failures:
-            failures = mutate(pool)
+            failures = mutate(pool, MUTANTS[k - 1 :: n])
     return failures
 
 

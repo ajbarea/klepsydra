@@ -369,7 +369,7 @@ run = "python3 -I fleet/test_prune_shots.py"
 [[check]]
 id = "kept-events"
 class = "tests"
-ci = ["ci.yml/tools/Kept event tests"]
+ci = ["ci.yml/kept/Kept event tests"]
 paths = ["**"]
 run = "python3 -I hooks/test_kept.py --mutate"
 fast = "python3 -I hooks/test_kept.py"  # CI also breaks each part of the hook in turn
@@ -538,6 +538,7 @@ requires = ["ffmpeg", "uv"]
 ci = [
   "ci.yml/test/Set Git's default branch name",
   "ci.yml/lanes/Set Git's default branch name",
+  "ci.yml/kept/Set Git's default branch name",
   "ci.yml/forks/Set Git's default branch name",
   "ci.yml/pool/Set Git's default branch name",
   "ci.yml/lint/Set Git's default branch name",
@@ -557,7 +558,7 @@ ci = ["ci.yml/shards/Pick the shards this change reaches", "ci.yml/fleet-shard/I
 why = "CI's shard selection; the fleet-shards check selects the same shards with the same script"
 
 [[skip]]
-ci = ["ci.yml/tools/Leave out the documents", "ci.yml/forks/Leave out the documents", "ci.yml/lint/Leave out the documents", "ci.yml/lanes/Leave out the documents", "ci.yml/pool/Leave out the documents"]
+ci = ["ci.yml/tools/Leave out the documents", "ci.yml/forks/Leave out the documents", "ci.yml/lint/Leave out the documents", "ci.yml/lanes/Leave out the documents", "ci.yml/kept/Leave out the documents", "ci.yml/pool/Leave out the documents"]
 why = "takes the documents out of CI's own checkout, so in a job that a docs-only pull request skips, a test that opens one fails"
 
 [[skip]]
