@@ -2316,8 +2316,9 @@ root=${here%/fleet}
 for c in "${HOOK_COPIES[@]}"; do mkdir -p "$(dirname "$FLEET_HOOK_DIR/${c#* }")"; cp "$root/${c%% *}" "$FLEET_HOOK_DIR/${c#* }"; done
 touch "$work/active" "$FLEET_STATE/resume.beat"
 session_file o1 "$o" https://claude.ai/code/session_01O
-# The fleet's server carries the pane-died hook, as install sets it.
+# The fleet's server carries the pane-died and pane-opened hooks, as install sets them.
 t set-hook -g pane-died "run-shell ': klepsydra-pane-died.sh'"
+for h in new-session new-window split-window; do t set-hook -g "after-${h}[1264]" "run-shell ': klepsydra-pane-opened.sh'"; done
 # Readings 30 s old as of this run, however long the cases above took.
 jq -n --argjson at "$(( $(date +%s) - 30 ))" '{usage: [{observed_at: $at}]}' >"$work/fleet.json"
 # Both memory slices capped, as fleet install leaves them.
@@ -7191,7 +7192,7 @@ out=$(printf 'stdin\n' | STAG=1 rec --no-orchestrator) # a pipe, so the launch's
 check "a running agent is left alone; the others are launched fresh" "$out" $'running: a (%1)\nrecovered: b -> %901\nrecovered: c -> %902'
 check "#242: each launch gets no stdin, nor the registry's fd 3 or the recover lock's fd 9" "$(sort -u "$work/rec.fds")" "/dev/null fd3=closed fd9=closed"
 check "the brief: why, its last two replies, its newest IMPL.md, then the brief" \
-  "$(grep -c 'stopped by a hard shutdown' "$work/rec-b.txt") $(grep -c '^> first reply' "$work/rec-b.txt") $(grep -c '^> second reply$' "$work/rec-b.txt") $(grep -c '^> third reply$' "$work/rec-b.txt") $(grep -o 'IMPL.md: .*' "$work/rec-b.txt") | $(tail -1 "$work/rec-b.txt")" \
+  "$(grep -c 'was stopped when the machine restarted' "$work/rec-b.txt") $(grep -c '^> first reply' "$work/rec-b.txt") $(grep -c '^> second reply$' "$work/rec-b.txt") $(grep -c '^> third reply$' "$work/rec-b.txt") $(grep -o 'IMPL.md: .*' "$work/rec-b.txt") | $(tail -1 "$work/rec-b.txt")" \
   "1 0 1 1 IMPL.md: $repo/.claude/worktrees/wt/IMPL.md | brief B"
 check "with no transcript it says so" "$(grep -c 'no transcript found' "$work/rec-c.txt")" "1"
 # The second config folder's projects is a link to the first's, as accounts-sync makes it.
@@ -9965,6 +9966,8 @@ CUR=33333333-3333-4333-8333-333333333333 PREV=22222222-2222-4222-8222-2222222222
 CAP="WSL (1291 - CaptureCrash): Capturing crash for pid: 7001, executable: !usr!bin!tmux, signal: 11, port: 50005"
 jl() { printf '%s %s Nov 03 06:02:27 host unknown: %s\n' "${1//-/}" "$2" "$3" >>"$tw/kernel"; } # BOOT EPOCH TEXT
 stat7001() { printf '7001 (tmux: server) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 %s 0 0\n' "$1" >"$tw/proc/7001/stat"; }
+# A server of the boot before, last seen just after it started; called after gone_server.
+prev_server() { echo "7001 555 $PREV 1793600005" >"$FLEET_STATE/tmux-server"; echo 1793600065 >"$FLEET_STATE/tmux-server.seen"; }
 # W: the watchdog against a socket that answers (FLEET_SOCK) or none (WSOCK=gone).
 W() { FLEET_SOCK=${WSOCK:-$FLEET_SOCK} FLEET_PROC=${WPROC:-/proc} FLEET_BOOT_ID="$tw/boot" FLEET_CRASH_DIR="$tw/crashes" \
   FLEET_JOURNAL="$tw/journal" FLEET_RECOVER="${WREC:-$tw/recover}" WSL_DISTRO_NAME=Test FLEET_INTEROP_PROBE=${WPROBE:-true} \
@@ -9989,8 +9992,8 @@ check "#292 review 3: a record from before the epoch was kept, of the same serve
   "$(awk '{ print NF }' "$FLEET_STATE/tmux-server") $(grep -c "watching the fleet's tmux server" "$FLEET_LOG") $(grep -c 'crashed' "$FLEET_LOG")" "4 1 0"
 W
 check "#290: an unchanged server is logged once" "$(grep -c "watching the fleet's tmux server" "$FLEET_LOG")" "1"
-# A recorded server 7001 (start 555) that has since gone.
-gone_server() { echo "7001 555 $(cat "$tw/boot") 1793700005" >"$FLEET_STATE/tmux-server"; rm -f -- "$tw/proc/7001/stat" "$tw/recover.calls" "$tw/kernel" "$tw"/crashes/*; }
+# A recorded server 7001 (start 555) that has since gone, last seen just after it started.
+gone_server() { echo "7001 555 $(cat "$tw/boot") 1793700005" >"$FLEET_STATE/tmux-server"; echo 1793700065 >"$FLEET_STATE/tmux-server.seen"; rm -f -- "$tw/proc/7001/stat" "$tw/recover.calls" "$tw/kernel" "$tw"/crashes/*; }
 gone_server
 WSOCK=gone-$$ WPROC="$tw/proc" W
 check "#290: gone with no crash record: logged, never recovered" \
@@ -10010,7 +10013,7 @@ check "#292 review: WSL's CaptureCrash line for its pid alone is a crash record"
 gone_server; jl "$CUR" 1793703747 "${CAP/pid: 7001/pid: 7002}"
 WSOCK=gone-$$ WPROC="$tw/proc" W
 check "#292 review 3: a CaptureCrash line for another pid is no crash record" "$(cat "$tw/recover.calls" 2>/dev/null || echo none)" "none"
-gone_server; jl "$CUR" 1793690000 "$CAP"
+gone_server; jl "$CUR" 1793697000 "$CAP"
 WSOCK=gone-$$ WPROC="$tw/proc" W
 check "#292 review 3: one for its pid dated before the server started is none either" "$(cat "$tw/recover.calls" 2>/dev/null || echo none)" "none"
 gone_server; jl "$PREV" 1793703747 "$CAP"
@@ -10028,24 +10031,24 @@ gone_server; : >"$tw/crashes/wsl-crash-1-7001-_usr_bin_tmux-11.dmp"; stat7001 55
 WSOCK=gone-$$ WPROC="$tw/proc" W
 check "#290: the recorded server still runs (it did not answer once): nothing yet" \
   "$(cat "$tw/recover.calls" 2>/dev/null || echo none) $(cut -d' ' -f1 "$FLEET_STATE/tmux-server")" "none 7001"
-gone_server; : >"$tw/crashes/wsl-crash-1-7001-_usr_bin_tmux-11.dmp"; echo "7001 555 $PREV 1793600005" >"$FLEET_STATE/tmux-server"
+gone_server; : >"$tw/crashes/wsl-crash-1-7001-_usr_bin_tmux-11.dmp"; prev_server
 WSOCK=gone-$$ WPROC="$tw/proc" W
 check "#290: a server from an earlier boot is left to fleet keepalive (#661), not recovered here" \
   "$(cat "$tw/recover.calls" 2>/dev/null || echo none) $(grep -c 'from an earlier boot' "$FLEET_LOG")" "none 1"
 # #292 review 2: on 11-03 WSL shut down 17 s after the crash took the fleet's
 # tab, before the watchdog's next minute; the next boot finds the crash in the
 # previous boot's journal and recovers.
-gone_server; echo "7001 555 $PREV 1793600005" >"$FLEET_STATE/tmux-server"; jl "$PREV" 1793603747 "$CAP"
+gone_server; prev_server; jl "$PREV" 1793603747 "$CAP"
 : >"$FLEET_LOG"; WSOCK=gone-$$ WPROC="$tw/proc" W
 check "#292 review 2: a crash before the last shutdown, in the previous boot's journal: fleet recover runs on this boot" \
   "$(cat "$tw/recover.calls" 2>/dev/null || echo none) $(grep -c 'crashed before the last shutdown' "$FLEET_LOG")" "recover 1"
-gone_server; echo "7001 555 $PREV 1793600005" >"$FLEET_STATE/tmux-server"; jl "$CUR" 1793603747 "$CAP"
+gone_server; prev_server; jl "$CUR" 1793603747 "$CAP"
 WSOCK=gone-$$ WPROC="$tw/proc" W
 check "#292 review 3: a record of that pid in this boot's journal, not the previous one's, recovers nothing" "$(cat "$tw/recover.calls" 2>/dev/null || echo none)" "none"
-gone_server; echo "7001 555 $PREV 1793600005" >"$FLEET_STATE/tmux-server"; jl "$PREV" 1793590000 "$CAP"
+gone_server; prev_server; jl "$PREV" 1793597000 "$CAP"
 WSOCK=gone-$$ WPROC="$tw/proc" W
 check "#292 review 3: nor one from that boot dated before the server started (an earlier tmux with its pid)" "$(cat "$tw/recover.calls" 2>/dev/null || echo none)" "none"
-gone_server; echo "7001 555 $PREV 1793600005" >"$FLEET_STATE/tmux-server"; jl "$PREV" 1793603747 "${CAP/pid: 7001/pid: 7002}"
+gone_server; prev_server; jl "$PREV" 1793603747 "${CAP/pid: 7001/pid: 7002}"
 WSOCK=gone-$$ WPROC="$tw/proc" W
 check "#292 review 3: nor a crash of another pid in that boot" "$(cat "$tw/recover.calls" 2>/dev/null || echo none)" "none"
 # #292 review: a recover that cannot reach Windows, or leaves an agent NOT
@@ -10076,20 +10079,20 @@ check "#292 review / #533 / #661 / #444: install passes WSL_DISTRO_NAME into the
 
 echo "the running server reads the installed conf (#292 review)"
 cs="kl-conf-$$" cdir="$work/confdir"; mkdir -p "$cdir"
-cp "$here/../hooks/klepsydra-tmux.conf" "$here/../hooks/klepsydra-pane-died.sh" "$cdir/"
+cp "$here/../hooks/klepsydra-tmux.conf" "$here/../hooks/klepsydra-pane-died.sh" "$here/../hooks/klepsydra-pane-opened.sh" "$cdir/"
 tmux -L "$cs" -f /dev/null new-session -d -s fleet "sleep 600"
 tmux -L "$cs" set -g remain-on-exit failed
 dp=$(tmux -L "$cs" new-window -d -P -F '#{pane_id}' -t fleet: "sh -c 'exit 3'")
 pane_ended "$dp" "$cs"
-check "a doctor run before: the server has no pane-died hook: a warning" \
-  "$(FLEET_SOCK=$cs bash "$here/doctor.sh" 2>/dev/null | grep -c '^warn *pane-died hook: not set')" "1"
+check "a doctor run before: the server has no pane-died hook, nor those that note its panes (#1264): two warnings" \
+  "$(FLEET_SOCK=$cs FLEET_HOOK_DIR=$cdir bash "$here/doctor.sh" 2>/dev/null | grep -cE '^warn *(pane-died hook|pane-opened hooks): not set')" "2"
 FLEET_SOCK=$cs KLEPSYDRA_DEAD_DIR="$work/dead290" bash "$here/tmux-conf.sh" "$cdir" 2>/dev/null; rc=$?
 check "tmux-conf.sh: the running server takes the hook, and a pane already dead there is started again" \
   "$rc $(tmux -L "$cs" show-hooks -g pane-died | grep -c 'klepsydra-pane-died.sh') $(tmux -L "$cs" display -p -t "$dp" '#{pane_dead}') $(tmux -L "$cs" show -pqv -t "$dp" @klepsydra_dead | cut -d' ' -f2-)" \
   "0 1 0 its process exited with status 3"
-check "and the doctor sees the hook" "$(FLEET_SOCK=$cs FLEET_HOOK_DIR=$cdir bash "$here/doctor.sh" 2>/dev/null | grep -c '^ok *pane-died hook')" "1"
+check "and the doctor sees the hooks" "$(FLEET_SOCK=$cs FLEET_HOOK_DIR=$cdir bash "$here/doctor.sh" 2>/dev/null | grep -cE '^ok *(pane-died hook|pane-opened hooks)')" "2"
 check "#292 review 2: the hook set but its script missing: a warning" \
-  "$(FLEET_SOCK=$cs FLEET_HOOK_DIR=$work/nohooks bash "$here/doctor.sh" 2>/dev/null | grep -c '^warn *pane-died hook: set, but .*klepsydra-pane-died.sh is missing')" "1"
+  "$(FLEET_SOCK=$cs FLEET_HOOK_DIR=$work/nohooks bash "$here/doctor.sh" 2>/dev/null | grep -cE '^warn *(pane-died hook: set, but .*klepsydra-pane-died.sh is missing|pane-opened hooks: .*script is missing)')" "2"
 printf '[wsl2]\nmemory=8GB\n' >"$work/wslconfig"
 check "#292 review 2: a .wslconfig that lets WSL shut down when idle: a warning naming the setting" \
   "$(FLEET_SOCK=$cs FLEET_WSLCONFIG=$work/wslconfig bash "$here/doctor.sh" 2>/dev/null | grep -c '^warn *WSL stays up: add instanceIdleTimeout=-1 under \[general\]')" "1"

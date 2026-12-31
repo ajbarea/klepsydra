@@ -1515,6 +1515,16 @@ if t has-session 2>/dev/null; then
   else
     report warn "pane-died hook" "not set on the fleet's tmux server, which tmux 3.4 lets a dead pane crash: fleet install sets it" socket="$FLEET_SOCK" do="fleet install"
   fi
+  # The hooks that note each pane opened: without them nothing says what ran when the server ended.
+  noted=0
+  for h in new-session new-window split-window; do
+    [[ $(t show-hooks -g "after-$h" 2>/dev/null) == *klepsydra-pane-opened.sh* ]] && noted=$((noted + 1))
+  done
+  if (( noted == 3 )) && [[ -f $FLEET_HOOK_DIR/klepsydra-pane-opened.sh ]]; then
+    report ok "pane-opened hooks" "set on the fleet's tmux server"
+  else
+    report warn "pane-opened hooks" "not set on the fleet's tmux server, or their script is missing, so its last panes are not known when it ends: fleet install sets them" socket="$FLEET_SOCK" do="fleet install"
+  fi
 fi
 # A crash ends the fleet's tab, and WSL then shuts down within 15 s unless
 # .wslconfig keeps the distro up ([general] instanceIdleTimeout=-1): the tmux

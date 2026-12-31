@@ -29,27 +29,12 @@ SRC = Path(os.environ.get("BOX_SRC", HERE / "box.py"))
 MUTATE = __name__ == "__main__" and "--mutate" in sys.argv  # starts this file once a mutant, and no test itself
 
 
-def contain():
-    """Start this file again in a sandbox, where the live fleet's processes and sockets are not."""
-    sockets = Path(f"/tmp/tmux-{os.getuid()}")
-    if MUTATE or (Path("/proc/1/comm").read_text() == "bwrap\n" and not sockets.exists()):
-        return
-    if __name__ != "__main__" or not shutil.which("bwrap"):
-        sys.exit("test_box.py: run it as a program, with bwrap installed: outside a sandbox it could reach live processes")
-    own = ["--unshare-pid", "--proc", "/proc", "--die-with-parent"]
-    # /run/user has the user's systemd, which tmux asks to move each new pane by its number: here a
-    # number of the sandbox, there another process's. /mnt/wslg shows WSL's own /tmp a second time.
-    for folder in ("/tmp", "/var/tmp", "/dev/shm", "/run/user", "/mnt/wslg"):
-        own += ["--tmpfs", folder] if os.path.isdir(folder) else []
-    env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE", "TMUX_TMPDIR", "TMPDIR", "TEST_BOX")}
-    own += ["--ro-bind", str(ROOT), str(ROOT)]  # a checkout may itself be under one of them
-    # A script's `&` starts a job with INT and QUIT ignored, nohup with HUP: no shell in a test could trap them then.
-    for sig in (signal.SIGINT, signal.SIGQUIT, signal.SIGHUP, signal.SIGTERM):
-        signal.signal(sig, signal.SIG_DFL)
-    os.execvpe("bwrap", ["bwrap", "--dev-bind", "/", "/", *own, "--ro-bind", str(SRC), str(SRC), sys.executable, "-I", *sys.argv], env)
+sys.dont_write_bytecode = True  # the first start is outside the sandbox: it leaves nothing in the checkout
+sys.path.insert(0, str(HERE))
+import sandbox  # noqa: E402
 
-
-contain()
+if not MUTATE:
+    sandbox.contain(__file__, __name__ == "__main__", ROOT, SRC)
 spec = importlib.util.spec_from_file_location("box_under_test", SRC)
 box = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(box)
