@@ -92,7 +92,7 @@ case ${1:-} in
     own_network
     for suite in wall rooms; do py "scripts/test_${suite}_browser.py" || rc=1; done
     net=() # the phone suite may build its server, which can need the internet
-    py scripts/test_phone_browser.py || rc=1
+    for suite in phone games; do py "scripts/test_${suite}_browser.py" || rc=1; done
     exit "$rc"
     ;;
   --plan)
@@ -111,6 +111,10 @@ case ${1:-} in
     py -m playwright install --only-shell chromium
     ;;
   "wall "[1-9]/[1-9] | "rooms "[1-9]/[1-9]) own_network; k=${1#* }; job "${1%% *}" "${k%/*}" "${k#*/}" ;;
-  phone) py scripts/test_phone_browser.py ;;
+  phone) # and the hidden box, whose boards come from the same server
+    rc=0
+    for suite in phone games; do py "scripts/test_${suite}_browser.py" || rc=1; done
+    exit "$rc"
+    ;;
   *) echo "ci-gate-browser: no suite ${1@Q}" >&2; exit 2 ;;
 esac

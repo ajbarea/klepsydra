@@ -1,0 +1,42 @@
+// What the hidden box remembers on this device (#1000), as other views keep their own small choices: in the page's own
+// storage, never on the PC's disk by the app. Read with care: a board from an older version is dropped, not trusted.
+
+const NAME = "klepsydra.box";
+const FIRST = { lessons: 0, tab: null, boards: {}, left: {}, tally: {}, sound: false, motion: true, symbols: true };
+
+/** The boards one can turn to: three sizes and the day's. */
+export const TABS = ["small", "middle", "large", "day"];
+
+const plain = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+/** The saved state, whole: whatever is missing or of another kind has its first value. */
+export function readBox(storage) {
+  let was = {};
+  try {
+    was = JSON.parse((storage ?? globalThis.localStorage).getItem(NAME)) ?? {}; // to name the storage throws where it is denied
+  } catch {
+    // Blocked, empty or broken: the box begins anew.
+  }
+  const kind = (v) => (v === null ? "string" : typeof v);
+  const good = (k, first) => plain(was) && Object.hasOwn(was, k) && kind(was[k]) === kind(first) && plain(was[k]) === plain(first) && (k !== "tab" || TABS.includes(was[k]));
+  return Object.fromEntries(Object.entries(FIRST).map(([k, first]) => [k, good(k, first) ? was[k] : structuredClone(first)]));
+}
+export function writeBox(state, storage) {
+  try {
+    (storage ?? globalThis.localStorage).setItem(NAME, JSON.stringify(state));
+  } catch {
+    // Blocked or full: this visit still has it.
+  }
+}
+
+/** The board of the day's number: the date where the player is, 20261231. */
+export const dayNumber = (d = new Date()) => d.getFullYear() * 10_000 + (d.getMonth() + 1) * 100 + d.getDate();
+
+/**
+ * `tally` after a board of `size` is solved, `clean` when in the fewest pours and with no hint. A board counts once, however
+ * often it is solved: `mine` says how it was solved before ("solved", "clean" or null).
+ */
+export function counted(tally, size, clean, mine) {
+  const { solved = 0, fewest = 0 } = tally[size] ?? {};
+  return { ...tally, [size]: { solved: solved + (mine ? 0 : 1), fewest: fewest + (clean && mine !== "clean" ? 1 : 0) } };
+}

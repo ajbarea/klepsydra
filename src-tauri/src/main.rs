@@ -5,6 +5,7 @@ mod caption;
 mod early;
 mod fleet;
 mod folder;
+mod games;
 mod geometry;
 mod helper;
 mod jump;
@@ -1199,6 +1200,8 @@ fn main() {
             fleet::health_subscribe,
             fleet::covered_subscribe,
             fleet::day_subscribe,
+            games::pour_board,
+            games::pour_answer,
             whatsnew::whatsnew_subscribe,
             whatsnew::whatsnew_seen,
             whatsnew::whatsnew_open,

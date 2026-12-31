@@ -1456,7 +1456,7 @@ stays dark when the phone is in light mode.
 
 The server answers only GET and HEAD, serves only the wall's own files, its
 snapshot at `/fleet.json`, the stream at `/events`, the day at `/day.json`,
-What's new at `/whatsnew.json`, and the reply clips and the whole latest message (at `/message/<id>`) of the cards it shows. It sends each session without its tmux pane, process or full
+What's new at `/whatsnew.json`, the game's boards and hints under `/pour/`, and the reply clips and the whole latest message (at `/message/<id>`) of the cards it shows. It sends each session without its tmux pane, process or full
 folder path, and each usage reading with only its label, times and session,
 week and spend windows, its account as `a1`, `a2`. Card previews (prompts
 and replies), each card's whole latest message (up to 8,000 characters), the spoken replies, errors and the cost estimate are visible to any tailnet device your Tailscale ACLs
@@ -1821,6 +1821,16 @@ separately. A change is listed once every part it touches has it;
 until then the drawer says how many wait for the next app build or
 `fleet install`. [How it knows](docs/whats-new.md).
 
+### The still pool
+
+The small pool in the corner of the Timeline (on the phone, at the foot of the page)
+opens a box of quiet games, for a break while the agents work. The first is **Pour**: tap a jar, then the jar to pour into,
+until each holds one liquid. Undo and restart are free, and there is no clock.
+Every board can be solved; when yours no longer can, a hint
+offers the way back. Boards come in three sizes, and there is one for each day. When an agent
+needs you the game stops and keeps your board. Nothing of it loads until you open it,
+and your boards and records stay in this browser.
+
 ## How often it refreshes
 
 The status line is event-driven: Claude Code runs it as you work, and the hook
@@ -2050,6 +2060,7 @@ bash scripts/visual-check.sh             # screenshots every state, the strip an
 (cd src-tauri && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings)
 uv run -q --no-project --with playwright python -I scripts/test_wall_browser.py CASE # the wall in Chromium, one case; CI runs them all
 uv run -q --no-project --with playwright python -I scripts/test_phone_browser.py   # the phone wall server in Chromium (CI runs it too)
+uv run -q --no-project --with playwright python -I scripts/test_games_browser.py   # the still pool's games, in the app's wall and on the phone server (CI runs it too)
 uv run -q --no-project --with playwright python -I scripts/test_rooms_browser.py   # Needs you and Agents in Chromium (CI runs it too)
 python3 -I scripts/test_browser_suite.py # how CI cuts those three suites into jobs
 uv run -q --no-project --with playwright python -I scripts/test_whatsnew_browser.py # What's new in both (local only)

@@ -49,7 +49,7 @@ CUT = {"wall": (wall_cases(), SECONDS), "rooms": (rooms_cases(), browser_suite.t
 WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/browser.yml").read_text())
 # Stands in for `uv run ... python -u -I SUITE ARGS`: runs the wall suite's own main() with no browser,
 # and with each case replaced by one that prints its name and passes, or fails for $RED; the rooms suite's
-# the same with its PARTS. The phone suite has no list of cases, so there it is one check that passes or fails.
+# the same with its PARTS. The phone and games suites have no parts, so there each is one check that passes or fails.
 FAKE_UV = """#!/usr/bin/env python3
 import importlib.util, os, pathlib, sys, types
 at = next(i for i, a in enumerate(sys.argv) if a.endswith("_browser.py"))
@@ -72,8 +72,8 @@ sys.path.insert(0, str(path.parent))
 spec = importlib.util.spec_from_file_location("wall_suite", path)
 suite = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(suite)
-if path.name == "test_phone_browser.py":
-    run = suite.Run()
+if path.name in ("test_phone_browser.py", "test_games_browser.py"):
+    run = getattr(suite, "phone", suite).Run()
     print("case", path.name)
     run.check(True, "another")
     run.check(path.name != red, "stand-in")
@@ -155,7 +155,7 @@ class Split(unittest.TestCase):
     def test_no_name_is_defined_twice(self):
         """A second definition replaces the first for every case, wherever it stands: a list of
         calls became a script this way, and its check failed for weeks (#659)."""
-        for name in ("wall", "phone", "rooms"):
+        for name in ("wall", "phone", "rooms", "games"):
             seen = set()
             for n in ast.parse((HERE / f"test_{name}_browser.py").read_text()).body:
                 names = [n.name] if isinstance(n, ast.FunctionDef | ast.ClassDef) else [x.id for x in getattr(n, "targets", []) if isinstance(x, ast.Name)]
@@ -198,7 +198,7 @@ class Job(unittest.TestCase):
     def test_a_change_to_a_file_the_suites_read_runs_them(self):
         """What the suites and the phone server's crate read by name is inside the script's reach."""
         read = set()
-        for name in ("wall", "phone", "rooms"):
+        for name in ("wall", "phone", "rooms", "games"):
             read |= set(re.findall(r'ROOT / f?"([^"{]+)', (HERE / f"test_{name}_browser.py").read_text()))
         for rs in (ROOT / "src-tauri/fleet").glob("src/**/*.rs"):
             for rel in re.findall(r'include_(?:str|bytes)!\(\s*"([^"]+)"', rs.read_text()):
@@ -333,7 +333,7 @@ esac
                 p = subprocess.run(["bash", str(HERE / "ci-gate-browser.sh")], capture_output=True, text=True,
                                    env={**env, **extra, "PATH": f"{tmp}:{env['PATH']}", "CI_GATE_CHANGED_FILE": f"{tmp}/changed"})
                 own = "1" if alone else "0"
-                self.assertEqual(re.findall(r"^part scripts/test_(\w+)_browser.py offline (\d)", p.stdout, re.M), [("wall", own), ("rooms", own), ("phone", "0")], p.stdout + p.stderr)
+                self.assertEqual(re.findall(r"^part scripts/test_(\w+)_browser.py offline (\d)", p.stdout, re.M), [("wall", own), ("rooms", own), ("phone", "0"), ("games", "0")], p.stdout + p.stderr)
 
     def test_an_unknown_suite_is_refused(self):
         for name in ("wal", "wall", "walls 1/2", "rooms", "rooms 9/2", "accounts", "--part"):
@@ -348,12 +348,12 @@ esac
             for f in ("ci-gate-browser.sh", "ci-gate-changed.sh"):
                 shutil.copy(HERE / f, t / "scripts")
             (t / "changed").write_text("src/wall.html\n")
-            for red in ("wall", "rooms", "phone", "none"):
+            for red in ("wall", "rooms", "phone", "games", "none"):
                 (t / "bin/uv").write_text(f'#!/bin/sh\necho "$*"\ncase "$*" in *test_{red}_browser.py*) exit 1 ;; esac\n')
                 (t / "bin/uv").chmod(0o755)
                 p = subprocess.run(["bash", str(t / "scripts/ci-gate-browser.sh")], capture_output=True, text=True,
                                    env={**os.environ, "PATH": f"{t / 'bin'}:{os.environ['PATH']}", "CI_GATE_CHANGED_FILE": str(t / "changed")})
-                self.assertEqual((p.returncode, p.stdout.count("_browser.py")), (red != "none", 3), f"{red}: {p.stdout}{p.stderr}")
+                self.assertEqual((p.returncode, p.stdout.count("_browser.py")), (red != "none", 4), f"{red}: {p.stdout}{p.stderr}")
 
 
     def test_ci_runs_every_case_once_and_a_red_one_reddens_its_job(self):
@@ -361,10 +361,10 @@ esac
         plan = json.loads(script("--plan").stdout)
         ran = {suite: ci_job(suite) for suite in plan}
         self.assertEqual({rc for rc, _ in ran.values()}, {0})
-        self.assertEqual(sorted(c for _, cases in ran.values() for c in cases), sorted([*wall_cases(), "test_phone_browser.py", *rooms_cases()]))
+        self.assertEqual(sorted(c for _, cases in ran.values() for c in cases), sorted([*wall_cases(), "test_phone_browser.py", "test_games_browser.py", *rooms_cases()]))
         for suite, (_, cases) in ran.items():
-            if suite != "phone":  # red in the job's first part, which ends before its last
-                self.assertEqual(ci_job(suite, cases[0]), (1, cases), f"{suite}: {cases[0]}")
+            # red in the job's first part, which ends before its last
+            self.assertEqual(ci_job(suite, cases[0]), (1, cases), f"{suite}: {cases[0]}")
             for how in ("", " raises", " is empty") if suite in (plan[0], f"rooms 1/{sum(s.startswith('rooms ') for s in plan)}") else ("",):
                 self.assertEqual(ci_job(suite, cases[-1] + how), (1, cases), f"{suite}: {cases[-1]}{how}")
 
@@ -373,7 +373,7 @@ esac
         with open(os.devnull, "w") as null, contextlib.redirect_stdout(null), contextlib.redirect_stderr(null):
             got = [browser_suite.verdict(*n) for n in ((3, 0), (3, 1), (0, 1), (0, 0))]
         self.assertEqual(got, [0, 1, 1, 1])
-        for name in ("wall", "phone", "rooms"):
+        for name in ("wall", "phone", "rooms", "games"):
             tree = ast.parse((HERE / f"test_{name}_browser.py").read_text())
             main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
             self.assertRegex(ast.unparse(main.body[-1]), r"^return browser_suite\.verdict\((wall|run)\.passed, \1\.failed\)$", name)

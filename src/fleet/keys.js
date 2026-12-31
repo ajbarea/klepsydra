@@ -10,7 +10,7 @@ const WALL = ["agents", "day", "needs"];
  * One row a key: `key` as KeyboardEvent says it (a letter in lower case; `ctrl` for Ctrl or Cmd with it), the views it
  * works `on`, the handler it is read `by`, the `act` that handler does, and what it `does` in words. Where a button does
  * the same, `goes` is that button's name, by view where it differs. `held`: a held key repeats. `free`: a focused button's own key comes first.
- * `layouts`: only in those of Needs you. `where`: "app" with the meter beside it, "pc" anywhere but the phone wall.
+ * `layouts`: only in those of Needs you. `where`: "app" with the meter beside it, "pc" anywhere but the phone wall, "box" in the hidden box alone. `cap`: what its cap says, for a row that stands for several keys.
  * A view's own keys stand first, as the sheet shows them; of two keys to one button, its tooltip shows the first.
  */
 export const KEYS = [
@@ -51,6 +51,14 @@ export const KEYS = [
   { key: "Enter", on: ["drawer"], by: "drawer", act: "edge-shut", does: "Close it, from its edge" },
   { key: "Escape", on: ["drawer"], by: "drawer", act: "shut", goes: "shut", does: "Leave full screen, then close" },
 
+  { key: "1", cap: "1 to 0", on: ["pour"], by: "pour", act: "jar", where: "box", does: "Pick jar 1 to 10, or pour into it" },
+  { key: "u", on: ["pour"], by: "pour", act: "undo", goes: "pour-undo", where: "box", does: "Take the last step back, a restart too" },
+  { key: "r", on: ["pour"], by: "pour", act: "restart", goes: "pour-restart", where: "box", does: "Start this board again" },
+  { key: "h", on: ["pour"], by: "pour", act: "hint", goes: "pour-hint", where: "box", does: "Show one good pour" },
+  { key: "n", on: ["pour"], by: "pour", act: "next", where: "box", does: "Next board, once this one is solved" },
+  { key: "?", on: ["pour"], by: "pour", act: "keys", where: "box", does: "Show or close the keys of Pour" },
+  { key: "Escape", on: ["pour"], by: "pour", act: "shut", goes: "pour-shut", where: "box", does: "Fold the score or put the jar down, then close; the board stays" },
+
   { key: "a", on: ["agents", "needs"], by: "rooms", act: "agents", goes: "agents", does: "Show the agents" },
   { key: "t", on: WALL, by: "rooms", act: "day", goes: { agents: "day", needs: "day", day: "agents" }, does: "Show the Timeline, or go back from it" },
   { key: "n", on: WALL, by: "rooms", act: "needs", goes: "needs", does: "Open or close Needs you" },
@@ -79,7 +87,7 @@ export const keysTo = (goes, view) => KEYS.filter((r) => r.on.includes(view) && 
 
 const CAPS = { Escape: "Esc", ArrowLeft: "←", ArrowRight: "→", PageUp: "PgUp", PageDown: "PgDn", ArrowDown: "↓", ArrowUp: "↑", " ": "Space" };
 /** `row`'s key as its caps say it: ["Ctrl", ","]. */
-export const capsOf = (row) => [...(row.ctrl ? ["Ctrl"] : []), CAPS[row.key] ?? (row.key.length === 1 ? row.key.toUpperCase() : row.key)];
+export const capsOf = (row) => row.cap ? [row.cap] : [...(row.ctrl ? ["Ctrl"] : []), CAPS[row.key] ?? (row.key.length === 1 ? row.key.toUpperCase() : row.key)];
 /** The first key that does `act`, in words: "Ctrl+,". */
 export const keyFor = (act) => capsOf(KEYS.find((r) => r.act === act)).join("+");
 
@@ -118,17 +126,18 @@ export function fillCaps(root) {
 }
 
 /** The views in the sheet's order, each with its name there. */
-const NAMES = { agents: "The agents", day: "The Timeline", needs: "Needs you", settings: "Settings", drawer: "A side drawer" };
+const NAMES = { agents: "The agents", day: "The Timeline", needs: "Needs you", settings: "Settings", drawer: "A side drawer", pour: "Pour" };
 
 /**
  * What the "?" sheet lists: `[{ view, name, rows: [{ does, keys }] }]`, `view`'s own keys first, then what the other
  * views add; keys that do one thing share a row. `layout` is Needs you's, `has(where)` whether this page is the app
- * ("app") or no phone ("pc"), and `beside` the view next to an open Needs you drawer the focus is not in: the streams there take their keys first.
+ * ("app") or no phone ("pc"), or the hidden box is open ("box"), and `beside` the view next to an open Needs you drawer the focus is not in: the streams there take their keys first.
  */
 export function keySheet(view, { layout = null, beside = null, has = () => true } = {}) {
   const taken = new Set(beside === "day" ? KEYS.filter((r) => r.by === "clock").map((r) => r.key) : []);
   const listed = new Set();
-  return [view, ...Object.keys(NAMES).filter((v) => v !== view)].map((v) => {
+  // The box is modal: no key of the wall behind it acts, so none is listed.
+  return [view, ...(view === "pour" ? [] : Object.keys(NAMES).filter((v) => v !== view))].map((v) => {
     const rows = new Map();
     for (const r of KEYS) {
       if (!r.on.includes(v) || listed.has(r) || (r.layouts && layout && !r.layouts.includes(layout)) || (r.where && !has(r.where))) continue;

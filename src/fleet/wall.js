@@ -35,10 +35,11 @@ import { refit, STEPS as TIGHT_STEPS } from "./tight.js";
 import { carryFit, tighten } from "./tight.js";
 import { clearAll, clearLabel, endedIds, igniteNote, wallState } from "./empty.js";
 import { wireSplit } from "./split.js";
+import { createStillPool } from "./stillpool.js";
 import { follow } from "../ipc.js";
 import { wireCaption } from "./caption.js";
 import { setTip, wireTips } from "./tips.js";
-import { resting, setCovered } from "./rest.js";
+import { resting, setBehind, setCovered } from "./rest.js";
 import { backlogView, ciView } from "./ci.js";
 import { healthView } from "./health.js";
 import { isOld, phoneCounts, taskNow, usageSplit } from "./phonebar.js";
@@ -548,6 +549,23 @@ function followDay() {
   });
 }
 if (!inTauri && served) setInterval(() => clock.shown && readDay(), 30_000);
+
+// The still pool of the Timeline, and the box of small games behind it.
+const pool = createStillPool({
+  place: (el) => (document.documentElement.classList.contains("served") ? clockRoot : document.getElementById("wc-stage")).append(el),
+  dialog: document.getElementById("box"),
+  box: () => ({
+    served,
+    cast: () => cast,
+    showAsk: bringCard,
+    openKeys: () => keySheet.open(),
+    onShown: setBehind,
+  }),
+  failed: (err) => {
+    log.warn("the hidden box did not open", { why: String(err) });
+    toast.show("The pool is only water right now. Try once more.", { key: "box", error: true });
+  },
+});
 
 const rooms = createRooms({
   nodes: {
@@ -1169,6 +1187,7 @@ function render(snapshot) {
   paintTally();
   paintLimits(now);
   const cards = sessions.map((s) => card(s, cast, now, request, native));
+  pool.asks(cards.filter((c) => c.status === "needs_you"));
   const twoAccounts = accountsDiffer(cards);
   const holder = roleHolder(sessions);
   if (served) paintTasks(cards, holder);
@@ -3641,8 +3660,11 @@ function showView() {
 settingsButton.addEventListener("click", () => openSettings());
 addEventListener("hashchange", showView);
 wearKeys(settingsButton, served ? [] : keysTo("settings", "agents"), "Settings");
-/** Where the keys act now, for the "?" sheet: the settings page, or the wall's view. */
-const keysNow = () => ({ ...(settingsEl.hidden ? rooms.keysAt() : { view: "settings", layout: rooms.layout }), has: (where) => (where === "app" ? inTauri : !served) });
+/** Where the keys act now, for the "?" sheet: the open box, the settings page, or the wall's view. */
+const keysNow = () => ({
+  ...(pool.shown ? { view: "pour" } : settingsEl.hidden ? rooms.keysAt() : { view: "settings", layout: rooms.layout }),
+  has: (where) => (where === "app" ? inTauri : where === "box" ? pool.shown : !served),
+});
 const keySheet = createKeySheet({ dialog: document.getElementById("keys-sheet"), now: keysNow });
 addEventListener("keydown", (e) => {
   const act = keyRow(e, "wall", "agents")?.act; // the wall's own keys are the same on every view

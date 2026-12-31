@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Pour, a feast of amphorae</title>
+<link rel="stylesheet" href="shell.css"><body><script src="boards.js"></script><script src="rules.js"></script><script src="liquids.js"></script><script src="shell.js"></script>
+<script>
+// A. Amphorae on a ledge. A jar is lifted, tips over the other and pours: the
+// surface in it stays level whatever its angle, and each layer keeps its area.
+const CLAY = "#c08a63", GLAZE = "#1d1613", CAP = 4;
+const ease = (t) => (t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2), out = (t) => 1 - (1 - t) ** 3, clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)), mix = (a, b, t) => a + (b - a) * t;
+// Half widths up the jar, foot to lip, as shares of its height.
+const OUT = [[0, .125], [.022, .13], [.045, .1], [.075, .085], [.14, .148], [.24, .2], [.38, .232], [.54, .24], [.66, .232], [.745, .2], [.8, .145], [.84, .098], [.88, .083], [.945, .083], [.972, .115], [1, .118]];
+const IN = [[.095, .05], [.14, .12], [.24, .18], [.38, .213], [.54, .221], [.66, .213], [.74, .183], [.795, .13], [.84, .08], [.88, .066], [.945, .066], [1, .09]];
+/** A smooth outline through `pts`, right side up then left side down, y up from the foot. */
+function outline(pts, n = 5) {
+  const side = [], P = (i) => pts[clamp(i, 0, pts.length - 1)];
+  for (let i = 0; i < pts.length - 1; i++) for (let k = 0; k < n; k++) {
+    const t = k / n, c = (d) => { const [a, b, e, f] = [P(i - 1)[d], P(i)[d], P(i + 1)[d], P(i + 2)[d]]; return .5 * (2 * b + (e - a) * t + (2 * a - 5 * b + 4 * e - f) * t * t + (3 * b - a - 3 * e + f) * t * t * t); };
+    side.push([c(1), c(0)]);
+  }
+  side.push([pts.at(-1)[1], pts.at(-1)[0]]);
+  return [...side, ...side.map(([x, y]) => [-x, y]).reverse()];
+}
+const SHAPE = outline(OUT), CAVITY = outline(IN, 3);
+/** The area of `poly` under height `y`. */
+function under(poly, y) {
+  let a = 0, px, py, had = false, fx, fy;
+  const push = (x, v) => { if (had) a += px * v - x * py; else { fx = x; fy = v; had = true; } px = x; py = v; };
+  for (let i = 0; i < poly.length; i++) {
+    const [x0, y0] = poly[i], [x1, y1] = poly[(i + 1) % poly.length];
+    if (y0 <= y) push(x0, y0);
+    if ((y0 <= y) !== (y1 <= y)) push(x0 + ((x1 - x0) * (y - y0)) / (y1 - y0), y);
+  }
+  return had ? Math.abs(a + px * fy - fx * py) / 2 : 0;
+}
+const UNIT = under(CAVITY, .765) / CAP;
+const turn = (poly, a) => { const c = Math.cos(a), s = Math.sin(a); return poly.map(([x, y]) => [x * c + y * s, -x * s + y * c]); }; // clockwise for a > 0
+/** How high the surface stands in `poly` when `units` are in it. */
+function level(poly, units) {
+  let lo = Infinity, hi = -Infinity;
+  for (const [, y] of poly) { lo = Math.min(lo, y); hi = Math.max(hi, y); }
+  if (units <= 0) return lo;
+  for (let i = 0; i < 18; i++) { const m = (lo + hi) / 2; if (under(poly, m) < units * UNIT) lo = m; else hi = m; }
+  return (lo + hi) / 2;
+}
+const LIP = [IN.at(-1)[1], 1];
+/** The angle at which `units` just reach the lip: less is held, more runs out. */
+const tipFor = (() => { const kept = new Map(); return (units) => { const k = Math.round(units * 40); if (!kept.has(k)) { let lo = 0, hi = 2.2; for (let i = 0; i < 16; i++) { const a = (lo + hi) / 2, lip = -LIP[0] * Math.sin(a) + LIP[1] * Math.cos(a); if (level(turn(CAVITY, a), Math.max(k / 40, .02)) < lip) lo = a; else hi = a; } kept.set(k, hi); } return kept.get(k); }; })();
+
+play((stage, canvas, still) => {
+  const g = canvas.getContext("2d"), line = new Line();
+  let W, H, dpr, cells = [], jh, jars = [], round, last = 0, drops = [], win = -1, floor = [];
+  const back = document.createElement("canvas");
+  function backdrop() {
+    back.width = canvas.width; back.height = canvas.height;
+    const c = back.getContext("2d"); c.scale(dpr, dpr);
+    for (const y of floor) {
+      const glow = c.createRadialGradient(W / 2, y - jh * .5, 0, W / 2, y - jh * .5, W * .55);
+      glow.addColorStop(0, "#3a231855"); glow.addColorStop(1, "#3a231800");
+      c.fillStyle = glow; c.fillRect(0, 0, W, H);
+    }
+    for (const y of floor) { // a ledge with a wave scroll cut in it
+      const t = Math.max(8, jh * .05), x0 = Math.max(0, cells[0].x - jh * .5), x1 = W - x0, s = t * 1.7;
+      const top = c.createLinearGradient(0, y - 2, 0, y + t * 2.4); top.addColorStop(0, "#5b4435"); top.addColorStop(.12, "#2c211b"); top.addColorStop(1, "#191310");
+      c.fillStyle = top; c.fillRect(x0, y, x1 - x0, t * 2.1);
+      c.strokeStyle = "#6d4f3b"; c.lineWidth = Math.max(1, t * .13); c.beginPath();
+      for (let x = x0 + s * .6; x < x1 - s * .6; x += s) { c.moveTo(x - s * .5, y + t * 1.6); c.bezierCurveTo(x - s * .1, y + t * 1.6, x - s * .2, y + t * .5, x + s * .15, y + t * .5); c.bezierCurveTo(x + s * .45, y + t * .5, x + s * .4, y + t * 1.25, x + s * .1, y + t * 1.2); }
+      c.stroke();
+    }
+  }
+  const trace = (poly, close = true) => { g.beginPath(); poly.forEach(([x, y], i) => g[i ? "lineTo" : "moveTo"](x, y)); if (close) g.closePath(); };
+  /** The jar with its foot's middle at x,y (px), turned by `a`, holding `layers` [{c, n}] bottom first. */
+  function jar(j, x, y, a, layers, t) {
+    const s = jh, put = (p) => turn(p, a).map(([u, v]) => [x + u * s, y - v * s]);
+    const shape = put(SHAPE), local = turn(CAVITY, a), inside = local.map(([u, v]) => [x + u * s, y - v * s]);
+    g.save();
+    // handles
+    g.lineCap = "round";
+    for (const m of [1, -1]) {
+      const h = put([[m * .083, .93], [m * .2, .96], [m * .245, .86], [m * .2, .73]]);
+      g.beginPath(); g.moveTo(...h[0]); g.bezierCurveTo(...h[1], ...h[2], ...h[3]);
+      g.strokeStyle = CLAY; g.lineWidth = s * .034; g.stroke(); g.strokeStyle = GLAZE; g.lineWidth = s * .02; g.stroke();
+    }
+    trace(shape); g.fillStyle = GLAZE; g.fill();
+    trace(inside); g.fillStyle = "#0b0908"; g.fill();
+    // liquids, the top one first, each later one drawn over it
+    g.save(); trace(inside); g.clip();
+    let sum = 0; const marks = [], tops = layers.map((l) => { const from = sum; sum += l.n; return { ...l, from, to: sum }; });
+    const minX = Math.min(...inside.map((p) => p[0])), maxX = Math.max(...inside.map((p) => p[0])), low = Math.max(...inside.map((p) => p[1])) + 4;
+    for (const l of tops.toReversed()) {
+      if (l.n <= .001) continue;
+      const v = level(local, l.to), py = y - v * s, topmost = l.to === sum, k = topmost ? 1 : .35;
+      const wave = (px) => { const u = (px - x) / (s * .22); return py + k * (j.lean * u * s * .05 + j.chop * s * .012 * Math.sin(u * 5 + t * 17)); };
+      g.beginPath(); g.moveTo(minX - 2, low);
+      for (let i = 0; i <= 14; i++) { const px = mix(minX - 2, maxX + 2, i / 14); g.lineTo(px, wave(px)); }
+      g.lineTo(maxX + 2, low); g.closePath();
+      const L = LIQUIDS[l.c]; g.fillStyle = L.color; g.fill();
+      g.beginPath(); for (let i = 0; i <= 14; i++) { const px = mix(minX - 2, maxX + 2, i / 14); g[i ? "lineTo" : "moveTo"](px, wave(px) + s * .005); }
+      g.strokeStyle = topmost ? L.lit : L.deep; g.lineWidth = s * (topmost ? .012 : .008); g.stroke();
+      if (j.paint < .02) for (let u = Math.ceil(l.from - .01); u + .55 < l.to + .01; u++) { const m = level(local, Math.min(u + .54, l.to)); marks.push([l.c, y - m * s, u]); }
+    }
+    // light on the round of the jar, which turns with it
+    const [r0, r1] = put([[-.23, .5], [.23, .5]]), sh = g.createLinearGradient(...r0, ...r1);
+    sh.addColorStop(0, "#0007"); sh.addColorStop(.16, "#0000"); sh.addColorStop(.24, "#fff3"); sh.addColorStop(.34, "#fff0"); sh.addColorStop(.72, "#0000"); sh.addColorStop(1, "#0008");
+    trace(inside); g.fillStyle = sh; g.fill();
+    for (const [c, my] of marks) {
+      let w = 0, cx = 0, n = 0; // the middle of the liquid at this height
+      for (let i = 0; i < inside.length; i++) { const [ax, ay] = inside[i], [bx, by] = inside[(i + 1) % inside.length]; if ((ay <= my) !== (by <= my)) { const q = ax + ((bx - ax) * (my - ay)) / (by - ay); cx += q; w += n % 2 ? q : -q; n++; } }
+      if (n >= 2) symbol(g, c, cx / n, my, s * .1 * clamp(Math.abs(w) / (s * .16), .4, 1));
+    }
+    g.restore();
+    // painted bands: rays at the foot, a key around the neck
+    trace(shape); g.strokeStyle = CLAY; g.lineWidth = Math.max(1.5, s * .009); g.lineJoin = "round"; g.stroke();
+    g.lineWidth = Math.max(1, s * .006);
+    for (const v of [.876, .95]) { const [p, q] = put([[-.083, v], [.083, v]]); g.beginPath(); g.moveTo(...p); g.lineTo(...q); g.stroke(); }
+    g.beginPath(); for (let i = 0; i < 4; i++) { const u = -.066 + i * .037; put([[u, .888], [u, .938], [u + .026, .938], [u + .026, .905], [u + .012, .905]]).forEach((p, k) => g[k ? "lineTo" : "moveTo"](...p)); } g.stroke();
+    g.beginPath(); for (let i = -3; i <= 3; i++) put([[i * .024, .03], [i * .034, .085]]).forEach((p, k) => g[k ? "lineTo" : "moveTo"](...p)); g.stroke();
+    // one liquid fills it: its sign is painted on, in a wreath that grows
+    if (j.paint > 0 && layers[0]) {
+      const L = LIQUIDS[layers[0].c], p = out(clamp(j.paint)), [cx, cy] = put([[0, .47]])[0], R = s * .15;
+      symbol(g, layers[0].c, cx, cy, s * .2 * (p < 1 ? p * (1 + .5 * Math.sin(p * Math.PI)) : 1));
+      g.strokeStyle = g.fillStyle = L.ink; g.lineWidth = s * .007;
+      for (const m of [1, -1]) {
+        g.beginPath(); g.arc(cx, cy, R, Math.PI / 2, Math.PI / 2 - m * p * 2.6, m > 0); g.stroke();
+        for (let i = 1; i <= 8; i++) { const q = i / 8.6; if (q > p) break; const b = Math.PI / 2 - m * q * 2.6, grow = clamp((p - q) * 6) * s; for (const o of [1, -1]) { g.save(); g.translate(cx + R * Math.cos(b), cy + R * Math.sin(b)); g.rotate(b - m * Math.PI / 2 + o * .7); g.beginPath(); g.ellipse(.018 * grow, 0, .019 * grow, .0075 * grow, 0, 0, 7); g.fill(); g.restore(); } }
+      }
+    }
+    g.restore();
+  }
+  const home = (i) => [cells[i].x, cells[i].y];
+  const layersOf = (jar) => { const o = []; for (const c of jar) { if (o.at(-1)?.c === c) o.at(-1).n++; else o.push({ c, n: 1 }); } return o; };
+  const fresh = (jar) => ({ layers: layersOf(jar), lift: 0, up: 0, lean: 0, vel: 0, chop: 0, paint: Pour.done(jar, CAP) ? 1 : 0, full: Pour.done(jar, CAP), shake: 0, x: 0, was: 0 });
+  /** A pour's own clock: go there, pour, come back, in seconds. */
+  const parts = (p) => (still() ? [.02, .05, .02] : [.24, .17 + .13 * p.n, .24]), span = (p) => parts(p).reduce((a, b) => a + b);
+  /** What both jars hold before a pour's first drop. */
+  function begin(p) {
+    const a = jars[p.from], b = jars[p.to];
+    p.total = a.layers.reduce((q, l) => q + l.n, 0); p.top = a.layers.at(-1).n;
+    if (b.layers.at(-1)?.c !== p.c) b.layers.push({ c: p.c, n: 0 });
+    p.base = b.layers.at(-1).n;
+  }
+  /** A pour that is over, though it may have ended between two frames: its last amounts, to the unit. */
+  function settle(p) {
+    if (p.total === undefined) begin(p);
+    const b = jars[p.to]; jars[p.from].layers.at(-1).n = p.top - p.n; b.layers.at(-1).n = p.base + p.n; if (p.full) b.full = true; jars[p.from].layers = jars[p.from].layers.filter((q) => q.n > .02).map((q) => ({ ...q, n: Math.round(q.n) })); jars[p.from].lift = 0; if (p.solved) win = 0; }
+  function draw(t, dt) {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H); g.drawImage(back, 0, 0, W, H);
+    line.step(dt, span, settle);
+    const moving = new Map(line.running.map((p) => [p.from, p]));
+    let busy = line.all.length > 0;
+    const late = [], streams = [];
+    jars.forEach((j, i) => {
+      const [hx, hy] = home(i), p = moving.get(i);
+      let x = hx, a = 0;
+      const want = j.up; j.lift += (want - j.lift) * (1 - Math.exp(-dt * 22)); if (Math.abs(want - j.lift) > .004) busy = true;
+      let y = hy - j.lift * jh * .09;
+      if (p) {
+        const [ta, tb, tc] = parts(p), T = p.t * (ta + tb + tc), [bx, by] = home(p.to);
+        p.side ??= bx > hx ? 1 : bx < hx ? -1 : bx < W / 2 ? -1 : 1;
+        if (bx - p.side * jh * .95 < 0) p.side = -1; else if (bx - p.side * jh * .95 > W) p.side = 1;
+        const go = T < ta ? ease(T / ta) : T > ta + tb ? 1 - ease((T - ta - tb) / tc) : 1, k = clamp((T - ta) / tb);
+        if (p.total === undefined) begin(p);
+        const gone = p.n * k; j.layers.at(-1).n = p.top - gone; jars[p.to].layers.at(-1).n = p.base + p.n * clamp((T - ta - .05) / (tb - .02));
+        const tip = tipFor(p.total - gone), full = T < ta ? tip * ease(clamp((T / ta - .25) / .75)) : T > ta + tb ? tip * (1 - ease(clamp((T - ta - tb) / tc * 1.25))) : tip;
+        a = full * p.side;
+        const lx = (LIP[0] * Math.cos(full) + Math.sin(full)) * p.side * jh, ly = (-LIP[0] * Math.sin(full) + Math.cos(full)) * jh;
+        x = mix(hx, bx - p.side * jh * .03 - lx, go); y = mix(hy, by - jh * 1.1 + ly, go) - Math.sin(go * Math.PI) * jh * .05;
+        if (k > 0 && k < 1) streams.push({ x: bx - p.side * jh * .03, y: by - jh * 1.1, to: p.to, c: p.c, side: p.side, k });
+      }
+      if (j.shake > 0) { j.shake -= dt; x += Math.sin(j.shake * 55) * j.shake * jh * .08; busy = true; }
+      if (win >= 0) { const w = clamp((win - i * .07) / .5); y -= Math.sin(w * Math.PI) * jh * .1; }
+      // the surface leans against the jar's own speed, and settles like a spring
+      const speed = dt ? (x - (j.x || x)) / dt / jh : 0, push = (speed - j.was) * .55; j.was = speed; j.x = x;
+      j.vel += (-j.lean * 210 - j.vel * 7) * dt - push; j.lean = clamp(j.lean + j.vel * dt, -1.1, 1.1); if (still()) j.lean = j.vel = 0;
+      if (streams.some((q) => q.to === i)) j.chop = 1; else j.chop *= Math.exp(-dt * 5);
+      if (Math.abs(j.lean) + Math.abs(j.vel) * .05 > .01 || j.chop > .02) busy = true;
+      if (j.full && j.paint < 1) { j.paint = still() ? 1 : Math.min(1, j.paint + dt / .75); busy = true; }
+      const it = () => jar(j, x, y, a, j.layers, t);
+      if (p) late.push(it); else { const lit = j.lift > .03; if (lit) { g.save(); g.shadowColor = "#fff6"; g.shadowBlur = 26 * j.lift; it(); g.restore(); } else it(); }
+    });
+    for (const s of streams) stream(s, t);
+    for (const it of late) it();
+    drops = drops.filter((d) => (d.life -= dt) > 0);
+    for (const d of drops) { d.x += d.vx * dt; d.y += d.vy * dt; d.vy += jh * 3.4 * dt; g.fillStyle = LIQUIDS[d.c].color; g.globalAlpha = clamp(d.life * 4); g.beginPath(); g.arc(d.x, d.y, d.r, 0, 7); g.fill(); g.globalAlpha = 1; }
+    if (drops.length) busy = true;
+    if (win >= 0) { win += dt; busy = busy || win < 4; if (!still() && win < 4) feast(win, t); }
+    return busy;
+  }
+  function stream(s, t) {
+    const L = LIQUIDS[s.c], [bx, by] = home(s.to), j = jars[s.to], total = j.layers.reduce((a, l) => a + l.n, 0);
+    const end = by - level(CAVITY, Math.max(total, .05)) * jh, w = jh * .034 * (s.k > .85 ? (1 - s.k) / .15 : 1), y1 = s.k < .12 ? mix(s.y, end, s.k / .12) : end;
+    const y0 = s.k > .9 ? mix(s.y, end, (s.k - .9) / .1) : s.y, wob = (q) => Math.sin(t * 26 + q * 9) * jh * .0035;
+    g.save(); g.beginPath(); g.moveTo(s.x - w * .8, y0);
+    for (let i = 0; i <= 10; i++) { const q = i / 10; g.lineTo(s.x + s.side * jh * .03 * (1 - (1 - q) ** 2) - w * mix(.8, .45, q) + wob(q), mix(y0, y1, q)); }
+    for (let i = 10; i >= 0; i--) { const q = i / 10; g.lineTo(s.x + s.side * jh * .03 * (1 - (1 - q) ** 2) + w * mix(.8, .45, q) + wob(q + .2), mix(y0, y1, q)); }
+    g.closePath(); g.fillStyle = L.color; g.fill();
+    g.beginPath(); g.moveTo(s.x, y0); g.lineTo(s.x + s.side * jh * .02, y1); g.strokeStyle = L.lit; g.lineWidth = w * .35; g.stroke(); g.restore();
+    if (y1 === end && Math.random() < .4) drops.push({ x: bx, y: end, vx: (Math.random() - .5) * jh * .35, vy: -jh * (.25 + Math.random() * .3), r: jh * (.004 + Math.random() * .005), c: s.c, life: .3 });
+  }
+  /** Solved: a ribbon rises out of each jar and all of them run off together, one stream of many strands. */
+  function feast(w, t) {
+    const full = jars.map((j, i) => [j, i]).filter(([j]) => j.full), top = Math.min(...cells.map((c) => c.y)) - jh * 1.22;
+    g.save(); g.lineCap = "round"; g.globalAlpha = clamp((4 - w) / 1.2);
+    full.forEach(([j, i], k) => {
+      const [x, y] = home(i), p = clamp((w - .35 - k * .06) / 1.5); if (p <= 0) return;
+      const lane = top + (k - full.length / 2) * jh * .022, L = LIQUIDS[j.layers[0].c], mouth = y - jh, reach = W + 60, pts = [];
+      const up = mouth - lane, bend = Math.min(jh * .3, up * .8), arc = bend * Math.PI / 2, end = up - bend + arc + reach - x - bend;
+      for (let q = 0; q <= 90; q++) {
+        const d = (q / 90) * end * ease(p), u = (d - up + bend) / bend, e = d - (up - bend + arc);
+        if (d < up - bend) pts.push([x, mouth - d]);
+        else if (e < 0) pts.push([x + bend * (1 - Math.cos(u)), lane + bend * (1 - Math.sin(u))]);
+        else pts.push([x + bend + e, lane + Math.sin((x + e) / (jh * .5) - t * 4) * jh * .02 * clamp(e / jh)]);
+      }
+      for (const [ww, col] of [[.028, L.color], [.008, L.lit]]) { g.beginPath(); pts.forEach((q, n) => g[n ? "lineTo" : "moveTo"](...q)); g.strokeStyle = col; g.lineWidth = jh * ww; g.stroke(); }
+    });
+    g.restore();
+  }
+  return {
+    place(n, w, h, d) {
+      [W, H, dpr] = [w, h, d];
+      let best = null;
+      for (let rows = 1; rows <= 3; rows++) { const per = Math.ceil(n / rows), size = Math.min((w * .94) / per / .56, (h * .95) / (rows * 1.16 + .3), 470); if (!best || size > best.size * 1.08) best = { rows, per, size }; }
+      jh = best.size; const step = Math.min((w * .94) / best.per, jh * .72), gap = Math.max(0, h - best.rows * jh * 1.16 - jh * .3) / 2;
+      floor = Array.from({ length: best.rows }, (_, r) => gap + jh * (.3 + 1.16 * (r + 1) - .1));
+      cells = Array.from({ length: n }, (_, i) => { const r = Math.floor(i / best.per), inRow = Math.min(best.per, n - r * best.per); return { x: w / 2 + ((i % best.per) - (inRow - 1) / 2) * step, y: floor[r] }; });
+      this.per = best.per;
+      backdrop();
+      const bw = Math.min(step, jh * .54);
+      return cells.map((c) => ({ x: c.x - bw / 2, y: c.y - jh * 1.04, w: bw, h: jh * 1.08 }));
+    },
+    down() { return this.per; },
+    show(r) { round = r; line.all = []; win = -1; drops = []; jars = r.jars.map(fresh); if (r.picked >= 0) jars[r.picked].up = 1; },
+    event(e) {
+      if (e.kind === "set") this.show(round);
+      if (e.kind === "pick") { if (e.was >= 0) { jars[e.was].up = 0; jars[e.at].shake = still() ? 0 : .16; } jars[e.at].up = 1; }
+      if (e.kind === "drop") jars[e.at].up = 0;
+      if (e.kind === "no" && !still()) jars[e.at].shake = .3;
+      if (e.kind === "pour") { jars[e.from].up = 0; line.add(e); }
+    },
+    busy: () => line.all.length > 0,
+    frame(t) { const dt = Math.min(.05, last ? t - last : .016); last = t; const more = draw(t, dt); if (!more) last = 0; return more; },
+  };
+});
+</script></body></html>

@@ -19,9 +19,9 @@ use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Empty, Full};
 use hyper::body::{Body, Bytes, Frame, Incoming};
 use hyper::header::{
-    HeaderValue, ACCEPT_RANGES, ALLOW, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH, CONTENT_RANGE,
-    CONTENT_SECURITY_POLICY, CONTENT_TYPE, HOST, LOCATION, ORIGIN, RANGE, REFERRER_POLICY,
-    X_CONTENT_TYPE_OPTIONS,
+    HeaderName, HeaderValue, ACCEPT_RANGES, ALLOW, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH,
+    CONTENT_RANGE, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HOST, LOCATION, ORIGIN, RANGE,
+    REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS,
 };
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -203,6 +203,10 @@ enum Route {
     Clip(String),
     /// The whole of the message a session's card cuts, by its id.
     Message(String),
+    /// A board of the hidden box, by its size and number (`pour::asked`).
+    PourBoard(&'static str, u32),
+    /// What to pour next in the jars named (`pour::hint`).
+    PourAnswer(String),
 }
 
 /// The parts of a request that decide its answer.
@@ -310,6 +314,16 @@ fn route(path: &str) -> Option<Route> {
         "/events" => Some(Route::Events),
         "/day.json" => Some(Route::Day),
         "/whatsnew.json" => Some(Route::WhatsNew),
+        _ if path.starts_with("/pour/") => {
+            let (what, which) = path["/pour/".len()..].split_once('/')?;
+            if what == "answer" {
+                return (which.len() <= 60).then(|| Route::PourAnswer(which.into()));
+            }
+            let size = ["small", "middle", "large", "lesson"]
+                .into_iter()
+                .find(|s| *s == what)?;
+            which.parse().ok().map(|n| Route::PourBoard(size, n))
+        }
         _ if path.starts_with("/audio/") => {
             let id = &path["/audio/".len()..];
             crate::session::is_session_id(id).then(|| Route::Clip(id.into()))
@@ -634,6 +648,20 @@ fn latest(slot: &std::sync::Mutex<Option<Bytes>>, only_head: bool) -> Reply {
     }
 }
 
+/// `what` as JSON: the same address always has the same answer.
+fn worked_out(what: &impl serde::Serialize, only_head: bool) -> Reply {
+    match serde_json::to_vec(what) {
+        Ok(json) => answer(
+            StatusCode::OK,
+            Some("application/json"),
+            "no-store",
+            Some(Bytes::from(json)),
+            only_head,
+        ),
+        Err(_) => refuse(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+
 fn handle(req: &Request<Incoming>, s: &Shared) -> Reply {
     let header = |name| req.headers().get(name).and_then(|v| v.to_str().ok());
     let head = Head {
@@ -689,6 +717,21 @@ fn handle(req: &Request<Incoming>, s: &Shared) -> Reply {
             None => refuse(StatusCode::SERVICE_UNAVAILABLE),
         },
         Route::Day => latest(&s.day, only_head),
+        // The hidden box's boards and hints: worked out from the address alone. They are the two routes that work for their
+        // answers, so not for another site's page, which could ask without end.
+        Route::PourBoard(..) | Route::PourAnswer(_)
+            if header(HeaderName::from_static("sec-fetch-site")) == Some("cross-site") =>
+        {
+            refuse(StatusCode::FORBIDDEN)
+        }
+        Route::PourBoard(size, number) => match crate::pour::asked(size, number) {
+            Some(board) => worked_out(&board, only_head),
+            None => refuse(StatusCode::NOT_FOUND),
+        },
+        Route::PourAnswer(jars) => match crate::pour::hint(&jars) {
+            Ok(way) => worked_out(&way, only_head),
+            Err(_) => refuse(StatusCode::NOT_FOUND),
+        },
         Route::WhatsNew => latest(&s.whatsnew, only_head),
         // Only for a card the phone shows, and only its latest message: more of what the card says.
         Route::Message(id) => match s.snapshots.borrow().clone() {
@@ -1282,10 +1325,29 @@ mod tests {
             ("/events", Some(Route::Events)),
             ("/day.json", Some(Route::Day)),
             ("/whatsnew.json", Some(Route::WhatsNew)),
+            ("/pour/small/0", Some(Route::PourBoard("small", 0))),
+            (
+                "/pour/large/4294967295",
+                Some(Route::PourBoard("large", u32::MAX)),
+            ),
+            ("/pour/lesson/9", Some(Route::PourBoard("lesson", 9))),
+            (
+                "/pour/answer/0011-1100-",
+                Some(Route::PourAnswer("0011-1100-".into())),
+            ),
         ] {
             assert_eq!(route(path), want, "{path}");
         }
         for path in [
+            "/pour",
+            "/pour/",
+            "/pour/small",
+            "/pour/small/",
+            "/pour/small/-1",
+            "/pour/small/4294967296",
+            "/pour/huge/1",
+            "/pour/small/1/2",
+            &format!("/pour/answer/{}", "0".repeat(61)),
             "/dev-fleet.json",
             "/dev-fixture.json",
             "/index.html",
@@ -1690,6 +1752,30 @@ mod tests {
             "speaking": null,
             "receiver": {"addr": "127.0.0.1:4318", "listening": true, "error": null}
         })
+    }
+
+    #[test]
+    fn the_hidden_box_gets_its_boards_and_hints_and_changes_nothing() {
+        let p = serve(QUICK);
+        let addr = p.server.addr();
+        let read = |path: &str| {
+            let (code, _, body) = get(addr, "GET", path, "");
+            (code, serde_json::from_slice::<Value>(&body).ok())
+        };
+        let board = serde_json::to_value(crate::pour::asked("middle", 7)).unwrap();
+        assert_eq!(read("/pour/middle/7"), (200, Some(board)));
+        let (code, way) = read("/pour/answer/0011-1100-");
+        assert_eq!((code, way.unwrap().as_array().unwrap().len()), (200, 3));
+        assert_eq!(read("/pour/answer/0001-1110"), (200, Some(Value::Null)));
+        assert_eq!(read("/pour/answer/001-110").0, 404, "no board's liquids");
+        let other = "Sec-Fetch-Site: cross-site\r\n";
+        for path in ["/pour/answer/0011-1100-", "/pour/large/175"] {
+            assert_eq!(get(addr, "GET", path, other).0, 403, "{path}");
+        }
+        assert_eq!(read("/pour/lesson/3").0, 404, "past the last lesson");
+        assert_eq!(read("/pour/answer/00000").0, 404, "no jar holds five");
+        assert_eq!(read("/pour/answer/%30").0, 404);
+        assert_eq!(get(addr, "POST", "/pour/middle/7", "").0, 405, "read only");
     }
 
     #[test]

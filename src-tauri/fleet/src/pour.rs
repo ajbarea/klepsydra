@@ -13,6 +13,8 @@
 
 use std::collections::HashSet;
 
+use serde::Serialize;
+
 /// Units in a full jar.
 pub const CAP: usize = 4;
 /// Empty jars on a dealt board.
@@ -178,39 +180,6 @@ fn way(nodes: &[Node], mut at: u32) -> Vec<(usize, usize)> {
     out
 }
 
-/// How hard a board is, by three measures. Each says something else, and only
-/// people who play can say which one is right (#1000).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Hard {
-    /// Pours in a shortest answer.
-    pub length: usize,
-    /// Pours in it that bring nothing together: they fill an empty jar, or only
-    /// part of a run fits. Every shortest answer has as many.
-    pub wrong_way: usize,
-    /// The most pours in a row that finish no jar, in the one shortest answer
-    /// that was found: another as short may have fewer or more, so this is a
-    /// rough measure. A board that falls into small parts has a jar to finish
-    /// every few pours.
-    pub stretch: usize,
-}
-
-fn hard(start: &Jars, way: &[(usize, usize)]) -> Hard {
-    let mut jars = *start;
-    let (mut wrong_way, mut stretch, mut since) = (0, 0, 0);
-    for &(a, b) in way {
-        let next = poured(jars, a, b);
-        wrong_way += usize::from(runs(&next) == runs(&jars));
-        since = if done(next[b]) { 0 } else { since + 1 };
-        stretch = stretch.max(since);
-        jars = next;
-    }
-    Hard {
-        length: way.len(),
-        wrong_way,
-        stretch,
-    }
-}
-
 /// How many liquids a board mixes. The player picks it; nothing gets harder unasked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Size {
@@ -232,11 +201,14 @@ impl Size {
 }
 
 /// A board that has been solved.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Board {
     /// Each jar's liquids, 0 up, bottom first.
     pub jars: Vec<Vec<u8>>,
-    pub hard: Hard,
+    /// Pours in a shortest answer. It is how hard the board is: of the three
+    /// measures tried, it alone put the boards in the order the people who
+    /// played them did (#1000).
+    pub length: usize,
 }
 
 /// SplitMix64 (Steele, Lea and Flood, 2014), written out: a board's number has
@@ -305,7 +277,7 @@ pub fn lesson(n: usize) -> Option<Board> {
     match search(packed, jars.len(), LIMIT).0 {
         Answer::Way(way) => Some(Board {
             jars,
-            hard: hard(&packed, &way),
+            length: way.len(),
         }),
         _ => None,
     }
@@ -331,7 +303,7 @@ fn made(size: Size, number: u32) -> (Board, Vec<(usize, usize)>, usize) {
         if let Answer::Way(way) = answer {
             let board = Board {
                 jars: jars[..n].iter().map(|&j| liquids(j)).collect(),
-                hard: hard(&jars, &way),
+                length: way.len(),
             };
             return (board, way, looked);
         }
@@ -370,10 +342,71 @@ pub fn answer(jars: &[Vec<u8>], limit: usize) -> Result<Answer, String> {
     Ok(search(pack(jars)?, jars.len(), limit).0)
 }
 
+/// A board as the page asks for it: `size` "small", "middle", "large" or
+/// "lesson", which has only its first few numbers. `None` for any other.
+pub fn asked(size: &str, number: u32) -> Option<Board> {
+    let size = match size {
+        "small" => Size::Small,
+        "middle" => Size::Middle,
+        "large" => Size::Large,
+        "lesson" => return lesson(number as usize),
+        _ => return None,
+    };
+    Some(board(size, number))
+}
+
+/// Boards a hint may look at: more than any it was seen to need (the longest
+/// took 36 ms). It bounds what an address can ask the phone server for, as
+/// does the rule that the jars hold a real board's liquids: made-up jars that
+/// no board has kept the server busy six times as long.
+const HINT_LIMIT: usize = 60_000;
+
+/// The page's question what to pour, `jars` as "0011-1100-", bottom first: a
+/// shortest way, or `None` when there is none.
+pub fn hint(jars: &str) -> Result<Option<Vec<(usize, usize)>>, String> {
+    let unit = |c: char| {
+        c.to_digit(10)
+            .map(|d| d as u8)
+            .ok_or(format!("no liquid {c}"))
+    };
+    let jars: Vec<Vec<u8>> = jars
+        .split('-')
+        .take(MOST + 1)
+        .map(|j| j.chars().take(CAP + 1).map(unit).collect())
+        .collect::<Result<_, _>>()?;
+    let of = |liquid| jars.iter().flatten().filter(|&&u| u == liquid).count();
+    if (0..Size::Large.liquids() as u8).any(|liquid| !matches!(of(liquid), 0 | CAP)) {
+        return Err("no board has these liquids".into());
+    }
+    match answer(&jars, HINT_LIMIT)? {
+        Answer::Way(way) => Ok(Some(way)),
+        Answer::None => Ok(None),
+        Answer::Unknown => Err("too many ways to look at".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::VecDeque;
+
+    #[test]
+    fn a_page_asks_in_words() {
+        assert_eq!(asked("large", 7), Some(board(Size::Large, 7)));
+        assert_eq!(asked("lesson", 1), lesson(1));
+        assert_eq!(asked("lesson", 3), None);
+        assert_eq!(asked("huge", 1), None);
+        let json = serde_json::to_value(asked("lesson", 0)).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"jars": [[0, 0], [0, 0]], "length": 1})
+        );
+        assert_eq!(hint("0011-1100-").map(|w| w.map(|w| w.len())), Ok(Some(3)));
+        assert_eq!(hint("0001-1110"), Ok(None));
+        for bad in ["8", "a", "00000", "0-0-0-0-0-0-0-0-0-0-0", "0 ", "é"] {
+            assert!(hint(bad).is_err(), "{bad}");
+        }
+    }
 
     type Plain = Vec<Vec<u8>>;
 
@@ -525,7 +558,7 @@ mod tests {
                 plain_solved(&replay(&board.jars, &way)),
                 "{size:?} {number}"
             );
-            assert_eq!(way.len(), board.hard.length);
+            assert_eq!(way.len(), board.length);
             // What a board costs to make, counted and not timed: a clock would judge the machine.
             assert!(looked <= LIMIT, "{size:?} {number}: {looked} looked at");
         }
@@ -549,7 +582,7 @@ mod tests {
     #[test]
     fn the_lessons_can_be_solved_and_grow() {
         let all: Vec<Board> = (0..).map_while(lesson).collect();
-        let lengths: Vec<usize> = all.iter().map(|b| b.hard.length).collect();
+        let lengths: Vec<usize> = all.iter().map(|b| b.length).collect();
         assert_eq!(lengths, [1, 3, 7]);
         assert_eq!(all.len(), LESSONS.len());
     }
@@ -631,46 +664,5 @@ mod tests {
             board(Size::Middle, 1).jars[..4],
             board(Size::Small, 1).jars[..4]
         );
-    }
-
-    #[test]
-    fn the_measures_of_a_board_by_hand() {
-        // One top goes to the free jar, which joins nothing; the next two pours
-        // finish a jar each.
-        let jars = vec![vec![0, 0, 1, 1], vec![1, 1, 0, 0], vec![]];
-        let Ok(Answer::Way(way)) = answer(&jars, LIMIT) else {
-            panic!("no answer")
-        };
-        let hard = hard(&pack(&jars).unwrap(), &way);
-        assert_eq!((hard.length, hard.wrong_way), (3, 1));
-        assert_eq!(hard.stretch, 1);
-        // The third is of the answer found, so it holds the search's order too.
-        let three = |size, number| {
-            let Hard {
-                length,
-                wrong_way,
-                stretch,
-            } = board(size, number).hard;
-            (length, wrong_way, stretch)
-        };
-        assert_eq!(three(Size::Small, 216), (13, 2, 6));
-        assert_eq!(three(Size::Middle, 5), (17, 2, 10));
-        assert_eq!(three(Size::Large, 300), (26, 2, 10));
-        let all: usize = (0..40).map(|n| three(Size::Small, n).2).sum();
-        assert_eq!(
-            all, 215,
-            "a wait that begins after a full jar counts from it"
-        );
-        // On any board the pours that join are its runs beyond one a liquid.
-        for number in 0..40 {
-            let b = board(Size::Middle, number);
-            let runs: usize = b
-                .jars
-                .iter()
-                .filter(|j| !j.is_empty())
-                .map(|j| 1 + j.windows(2).filter(|w| w[0] != w[1]).count())
-                .sum();
-            assert_eq!(b.hard.length - b.hard.wrong_way, runs - 6);
-        }
     }
 }

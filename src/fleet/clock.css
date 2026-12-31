@@ -139,6 +139,22 @@ body[data-view="day"] :is(#wall, #done-strip, #empty, .limits, #queue-file) { di
 #water-clock .band { position: relative; }
 #water-clock .no-rivers:not([hidden]) { position: absolute; left: 0; right: 0; user-select: text; -webkit-user-select: text; padding: 28px 24px 0 62px; color: var(--text-dim); }
 
+/* The still pool where the hours meet the names (stillpool.js): dark water with one star in it. Nothing in it moves. */
+#water-clock .still-pool {
+  position: absolute; top: 0; left: 0; z-index: 1; width: 44px; height: var(--axis-h, 30px); padding: 0; border: 0; background: none; cursor: pointer;
+}
+#water-clock .still-pool::before {
+  content: ""; position: absolute; inset: calc(50% - 7px) calc(50% - 15px); border-radius: 50%;
+  background:
+    radial-gradient(ellipse at 66% 34%, var(--ivory) 0 3%, transparent 5%),
+    linear-gradient(178deg, var(--plinth-bg) 8%, color-mix(in oklab, var(--tone-working, var(--text-dim)) 46%, var(--plinth-bg)) 96%);
+  box-shadow: inset 0 1.5px 2px color-mix(in oklab, var(--plinth-bg) 80%, transparent), 0 0 0 1.5px color-mix(in oklab, var(--text-dim) 60%, var(--wall-bg));
+}
+#water-clock .still-pool:is(:hover, :focus-visible)::before { box-shadow: 0 0 0 1.5px var(--text), 0 0 0 4px var(--wall-bg), 0 0 0 5px color-mix(in oklab, var(--text-dim) 55%, var(--wall-bg)); }
+#water-clock .still-pool:focus-visible { outline-offset: -2px; }
+/* On the phone the hours' row is 24 px between two finger targets: the pool has a row of its own, last on the page. */
+.served #water-clock .still-pool { position: relative; display: block; width: 56px; height: 44px; }
+
 /* A row's face, and its name on the row's own strip: never on the water, and haloed in the wall's colour where a grid
    line, a flood or a flag passes behind it. */
 #water-clock .src {
