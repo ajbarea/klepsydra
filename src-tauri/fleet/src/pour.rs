@@ -270,10 +270,10 @@ fn deal(size: Size, dice: &mut Dice) -> Jars {
 }
 
 /// Boards looked at before a deal is given up for another. It bounds the time
-/// a board takes, and hardly any deal comes near it (examples/pourcost.rs).
-/// It is part of what a number means, as the order of the search is: two of
-/// the first 5,000 large numbers pass over a deal because of it, so another
-/// limit would open another board there.
+/// a board takes: of the first 5,000 large numbers two pass over a deal
+/// because of it, and 77 keep one that took more than half of it. So it is
+/// part of what a number means, and any other limit, higher or lower, would
+/// open other boards at some numbers.
 const LIMIT: usize = 20_000;
 
 /// Whether a fresh deal is worth solving: no jar is full of one liquid yet,
@@ -568,6 +568,17 @@ mod tests {
     }
 
     #[test]
+    fn the_search_gives_up_at_its_limit() {
+        let lost = vec![vec![0, 0, 0, 1], vec![1, 1, 1, 0]];
+        assert_eq!(
+            answer(&lost, 1),
+            Ok(Answer::Unknown),
+            "the only board there is"
+        );
+        assert_eq!(answer(&lost, 2), Ok(Answer::None));
+    }
+
+    #[test]
     fn jars_no_board_has_are_refused() {
         let most = vec![vec![]; MOST];
         assert!(answer(&most, 10).is_ok());
@@ -601,10 +612,12 @@ mod tests {
                 vec![]
             ]
         );
-        // These two pass over a deal that the search gives up at LIMIT.
+        // The first two pass over a deal that a higher LIMIT would keep; the
+        // third keeps one, 18,775 boards deep, that a lower one would give up.
         for (number, want) in [
             (175, "5123-1064-4347-6675-1724-7250-2001-3635--"),
             (3532, "6737-3052-4103-2651-6776-2514-2014-5430--"),
+            (2875, "2525-3460-5323-7146-7350-7041-7612-0641--"),
         ] {
             let jars = board(Size::Large, number).jars;
             let words: Vec<String> = jars
@@ -631,6 +644,23 @@ mod tests {
         let hard = hard(&pack(&jars).unwrap(), &way);
         assert_eq!((hard.length, hard.wrong_way), (3, 1));
         assert_eq!(hard.stretch, 1);
+        // The third is of the answer found, so it holds the search's order too.
+        let three = |size, number| {
+            let Hard {
+                length,
+                wrong_way,
+                stretch,
+            } = board(size, number).hard;
+            (length, wrong_way, stretch)
+        };
+        assert_eq!(three(Size::Small, 216), (13, 2, 6));
+        assert_eq!(three(Size::Middle, 5), (17, 2, 10));
+        assert_eq!(three(Size::Large, 300), (26, 2, 10));
+        let all: usize = (0..40).map(|n| three(Size::Small, n).2).sum();
+        assert_eq!(
+            all, 215,
+            "a wait that begins after a full jar counts from it"
+        );
         // On any board the pours that join are its runs beyond one a liquid.
         for number in 0..40 {
             let b = board(Size::Middle, number);

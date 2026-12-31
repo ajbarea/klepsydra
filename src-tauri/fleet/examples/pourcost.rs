@@ -90,6 +90,6 @@ fn main() {
         spread("knowing it is lost, ms", lost);
         spread("pours", length);
         spread("wrong-way pours", wrong);
-        spread("pours in a row that finish no jar", stretch);
+        spread("longest wait for a jar", stretch);
     }
 }

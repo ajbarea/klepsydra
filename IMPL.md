@@ -7,6 +7,7 @@
 - **Cost** (`cargo run --release --example pourcost`, 1,000 boards a size, this PC): a Large board takes 3.5 ms at the median and 39 ms at most; a hint 30 ms at most here (36 ms in the reviewer's longer run); knowing that a board is lost under 1 ms. The test counts boards looked at, not time.
 - **Verify**: `cd src-tauri && cargo test -p klepsydra-fleet --lib pour::`.
 - **r1** (fresh Opus): 0 Blocking; 2 Should-fix (the third measure is of one answer, now said; `LIMIT` is part of a number's meaning, now said and pinned by Large 175 and 3532) and 5 Nits, all fixed. The search matched a plain one on 7,200 boards.
+- **r2** (another fresh Opus): 1 Should-fix (the pin caught a higher `LIMIT` only; Large 2875 now holds it from below) and 5 Nits, all fixed; each new assertion was shown to go red. **r3** (a third): clean.
 - **Next**: PR 2, the hidden box and the page (`feat/pour-1000`).
 
 ## Branch fix/clip-fits-card-1283 (#1283, closes #1084): a card plays only the reply it shows
