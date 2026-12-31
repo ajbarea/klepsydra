@@ -51,6 +51,8 @@ M = [
     ("same_pane", "send: an old record that names a worker's session", '! grep -qxF -- "$sid" < <(cut', '! grep -qxF -- "no $sid" < <(cut', "lib.sh"),
     ("same_pane", "send: an old record and a session of the last server", 'pane_runs "$pane" "$sid" && on_this_server "$sid" && session_alive', 'pane_runs "$pane" "$sid" && session_alive', "lib.sh"),
     ("same_pane", "send: an old record and a claude that ended", ' && on_this_server "$sid" && session_alive "$sid"\n', ' && on_this_server "$sid"\n', "lib.sh"),
+    ("files", "kept: no name is read as a name", '  [[ $who != - ]] || who=""\n', "", "send.sh"),
+    ("files", "kept: a server not known passes for this one", '$server != "$now_server" ]]', '$server != "$now_server" && $server != - ]]', "send.sh"),
     ("files", "keep: an empty field in its line", '"${agent:--}" "$text"', '"$agent" "$text"', "send.sh"),
     ("files", "kept: one agent's holds back another's", '      target+=" $server"\n', "", "lib.sh"),
     ("files", "kept: a stopped sender's mark stays", '[[ -e ${f%.pasted} ]] || rm -f', '[[ -e ${f%.pasted} ]] || : rm -f', "lib.sh"),
@@ -484,6 +486,8 @@ check "...and a later one to the same session does not overtake it" "$(subs orch
 rm -f -- "$FLEET_STATE/outbox/2.msg" "$FLEET_STATE/outbox/2b.msg"
 keepfile 3 %99999 "for one who left" "" gone1; pass_once; pass_once
 check "one whose pane has gone goes to the orchestrator, saying for whom it was" "$(subs orch 'kept for gone1, whose pane has gone. for one who left') $(kept_n)" "1 0"
+keepfile 3b %99999 "with no name" "" -; pass_once; pass_once
+check "...or its pane's number, where no name is known" "$(subs orch 'kept for %99999, whose pane has gone. with no name') $(kept_n)" "1 0"
 w=$(pane w1 "$IDLE"); up "$w"; server_card
 printf '%s\tw1\t%s\t%s\t%s\t%s\n' "$w" "$work/brief.src" "$S2" "$work" "$work/cfg-a" >"$REGISTRY"
 state orch "$IDLE"
@@ -493,6 +497,8 @@ check "one from an earlier tmux server waits while the agent's row is as old: th
   "$(subs w1 'before the restart') $(subs orch 'before the restart') $(kept_n)" "0 0 1"
 card "$S2" "$w"; pass_once
 check "one from an earlier tmux server goes by the agent's name, never by the number" "$(subs w1 'before the restart') $(subs orch 'before the restart')" "1 0"
+keepfile 4b "$o" "server not known" - w1; pass_once
+check "...as does one whose tmux server is not known" "$(subs w1 'server not known') $(subs orch 'server not known') $(kept_n)" "1 0 0"
 state orch '{"above":["⏺ Done."],"rc":"on","input":"AJ types"}'
 keepfile 5 orchestrator "first"; keepfile 6 orchestrator "second"
 pass_once

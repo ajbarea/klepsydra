@@ -1075,11 +1075,13 @@ pane_take() { # TARGET SECONDS
 # Messages the fleet keeps until a pane can take them: one that outwaited a move, or
 # whose sender was stopped while it waited. A file in outbox/ is written before the
 # wait, locked by its sender for as long as that lives, and removed once the text is
-# in the pane. A line of tabs, "-" for what is not known, says for whom (the target, --task, the tmux server, the
-# agent's name), then the text. FILE.pasted beside it: its paste began.
+# in the pane. A line of tabs says for whom (the target, --task, the tmux server, the
+# agent's name; "-" where not known), then the text. FILE.pasted beside it: its paste
+# began.
 OUTBOX=$FLEET_STATE/outbox
 # Try each kept message once, oldest first; one that fails holds back the later ones
-# to the same target (of the same tmux server: another's %2 is someone else). The mover runs it as its move ends, the resume service each pass.
+# to the same target (of the same tmux server: another's %2 is someone else). The mover
+# runs it as its move ends, the resume service each pass.
 kept_flush() {
   local f target server
   local -A stuck=()
