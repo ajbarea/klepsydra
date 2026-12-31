@@ -287,6 +287,10 @@ SPLIT = way("run", "Split it into simpler commands, one per call.")
 NARROW = way("narrow", "Name the files or folders inside it that you mean, none of them the fleet's.")
 NAME_EACH = way("narrow", "Name the files or folders you mean in place of the pattern: it also finds the fleet's, which must not be among them.")
 NAME_FOLDER = way("name-folder", "Name the folder: cd to it by its absolute path, or write the file by its absolute path.")
+TYPED_FOLDER = way(
+    "name-folder", "Start the line with cd DIR && and name every folder by its absolute path, or run the command as a call of its own. "
+    "To end the program that reads the text, send Ctrl-C or Ctrl-D.",
+)  # fmt: skip
 FULL_PATH = way("name-folder", "Name the file by its absolute path: the guard takes a cd as one that may fail, which leaves the file here.")
 FULL_REPO = way("name-folder", "Name the repository in the git command itself, git -C DIR with its absolute path: the guard takes a cd as one that may fail, which leaves git here.")
 NAME_PROGRAM = way("name-program", "Name the program, or set the variable in the same command before it.")
@@ -389,6 +393,7 @@ class Ctx:
         self.functions = set()  # functions the command defines
         self.renames = False  # the command may give a word a new meaning: an alias, a PATH, a hashed name
         self.posix = False  # sh or dash may run the text being read, where (( )) is two subshells
+        self.typed = False  # the text goes to a shell that already runs, in a folder no call names
         self.script = False  # the text being read is a sed script's: its e command runs what follows it
         self.sources = False  # it reads another file's functions in (fleet/lib.sh's t)
         self.once = {}  # what tracks_main and curl_prints found in the whole command
@@ -3872,6 +3877,18 @@ def in_main_checkout(path, ctx):
     return (r == ctx.checkout or r.startswith(ctx.checkout + "/")) and not r.startswith(ctx.worktrees + "/")
 
 
+TYPED_WHERE = (
+    "in a folder the guard cannot know (a shell that already runs stands in it, or the text names it only at run time), "
+    "which may be the main checkout."
+)
+
+
+def typed_unknown(ctx, bases, ours):
+    """Whether text sent to a running shell is refused only since its folder is unknown: none
+    of BASES the guard does know is klepsydra's, by OURS (in_repo, in_main_checkout)."""
+    return ctx.typed and UNKNOWN_DIR in bases and not any(b != UNKNOWN_DIR and ours(b, ctx) for b in bases)
+
+
 def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
     words = s.words
     nw = len(words)
@@ -3943,6 +3960,8 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         private = sub == "config" and config_files(after) and not named_file
         if (any(in_repo(b, ctx) for b in wide) and not private) or named_file:
             why = shared_git_write(sub, after)
+            if why and not named_file and typed_unknown(ctx, wide, in_repo):
+                return ctx.deny("protected", f"`git {sub}` changes {why} {TYPED_WHERE}", FULL_REPO)
             if why:
                 return ctx.deny(
                     "protected",
@@ -3953,6 +3972,8 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                     CHANGE,
                 )
         if not main_git_ok(sub, after) and not pull_ok and any(in_main_checkout(b, ctx) for b in bases):
+            if typed_unknown(ctx, bases, in_main_checkout):
+                return ctx.deny("protected", f"`git {sub}` changes files {TYPED_WHERE}", FULL_REPO)
             return ctx.deny(
                 "protected",
                 f"`git {sub}` changes the files of the main checkout ({tilde(ctx.checkout, ctx)}), whose fleet/ and "
@@ -3963,6 +3984,8 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
     if p == "gh" and (("pr" in rest and "checkout" in rest) or ("repo" in rest and "sync" in rest)) and any(
         in_main_checkout(b, ctx) for b in bases
     ):
+        if typed_unknown(ctx, bases, in_main_checkout):
+            return ctx.deny("protected", f"`gh {' '.join(rest[:2])}` changes files {TYPED_WHERE}", TYPED_FOLDER)
         return ctx.deny(
             "protected",
             f"`gh {' '.join(rest[:2])}` changes the files of the main checkout ({tilde(ctx.checkout, ctx)}), whose fleet/ "
@@ -4300,6 +4323,10 @@ def deny_unknown(ctx, target, env, prog=None):  # returns True: a refusal was ma
     to $(...), to a variable set outside the command, in a loop): say so, and
     give the absolute path the write has from the folder the call starts in."""
     what = f"`{prog}` may change files" if prog else f"this writes `{target}`"
+    path = UNKNOWN_DIR + ("/" + target if target else "")
+    if ctx.typed:
+        ctx.deny("protected", f"{what} {TYPED_WHERE}", TYPED_FOLDER, path=path)
+        return True
     hint = ""
     if ctx.cwd != UNKNOWN_DIR:
         full = os.path.normpath(os.path.join(ctx.cwd, expand_home(target, ctx, env))) if target else ctx.cwd
@@ -4309,7 +4336,7 @@ def deny_unknown(ctx, target, env, prog=None):  # returns True: a refusal was ma
         f"{what} in a folder this command reaches only at run time (a cd to $(...), to a variable set outside this "
         "command, or in a loop), so the guard cannot know whether it is the main checkout.",
         (NAME_FOLDER[0], NAME_FOLDER[1] + hint, ""),
-        path=UNKNOWN_DIR + ("/" + target if target else ""),
+        path=path,
     )
     return True
 
@@ -5829,6 +5856,7 @@ def decide_detail(payload, ctx_home=None):
         return bad("the hook input's cwd is not a string.")
     home = ctx_home or pwd.getpwuid(os.getuid()).pw_dir
     ctx = Ctx(home, cwd if cwd and cwd.startswith("/") else UNKNOWN_DIR)
+    ctx.typed = bool(data.get("typed"))  # phylax's adapter says so for Antigravity's and Copilot's
     if tool in ("Bash", "Monitor"):  # Monitor runs a shell command as Bash does
         cmd = ti.get("command")
         if not isinstance(cmd, str):
@@ -5907,12 +5935,17 @@ def guard_version():
     return "0+" + seen.hexdigest()[:12]
 
 
+TYPED = "[text sent to a running shell]"  # what a line holds in its place; fleet-guard.sh writes the same
+
+
 def log_refusal(home, data, kind, reason, detail, rid):
     """One fleet.guard.refused line in the fleet log, with lib.sh flog's fields
     (ts, level, target, event, message, service, version, run_id), the rule, the check that refused, the
     command with secrets redacted, the cwd assumed and the path resolved (#775,
     #776). RID is the id the refusal shows; the session's transcript holds the
-    whole call under the tool_use_id, where `fleet guard misfire` reads it (#941)."""
+    whole call under the tool_use_id, where `fleet guard misfire` reads it (#941).
+    Text sent to a running shell (phylax's adapter marks the call `typed`) may be a password
+    for a prompt, which looks like any other word: no field that can quote it is logged."""
     data = data if isinstance(data, dict) else {}
     ti = data.get("tool_input")
     ti = ti if isinstance(ti, dict) else {}
@@ -5941,6 +5974,8 @@ def log_refusal(home, data, kind, reason, detail, rid):
         "agent_id": field("agent_id"),
         "tool_use_id": field("tool_use_id"),
     }
+    if data.get("typed"):
+        line.update(command=TYPED, cwd="", path="", reason=TYPED)
     text = json.dumps(line)
     while len(text) > 3900:  # escapes grow a field: halve the longest until one line is under 4 KB
         k = max(("command", "reason", "cwd", "path", "session_id"), key=lambda f: len(json.dumps(line[f])))

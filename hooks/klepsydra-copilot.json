@@ -9,7 +9,7 @@
       },
       {
         "type": "command",
-        "matcher": "bash|powershell|create|edit|str_replace|str_replace_editor|apply_patch|task",
+        "matcher": "bash|powershell|write_bash|write_powershell|create|edit|str_replace|str_replace_editor|apply_patch|task",
         "bash": "bash ~/.claude/klepsydra-guards.sh copilot",
         "timeoutSec": 90
       }
