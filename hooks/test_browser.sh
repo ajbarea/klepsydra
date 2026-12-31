@@ -24,10 +24,12 @@ check() {
 P=$work/proc H=$work/home NOW=1800000000
 cache=$H/.cache/ms-playwright-mcp
 # proc PID PPID COMM ARG...: a fake process (start time PID*10, so a reused pid
-# differs), listed in its parent's task children file unless NOKIDS=1.
+# differs), listed in its parent's task children file unless NOKIDS=1. A browser
+# gets the argument Playwright drives it by, unless BYHAND=1.
 proc() {
   local pid=$1 ppid=$2 comm=$3
   shift 3
+  [[ $comm =~ ^(chrome|msedge)$ && ${BYHAND:-0} == 0 ]] && set -- "$@" --remote-debugging-pipe
   mkdir -p "$P/$pid/task/$pid"
   [[ ${NOKIDS:-0} == 1 ]] || { mkdir -p "$P/$ppid/task/$ppid"; printf '%s ' "$pid" >>"$P/$ppid/task/$ppid/children"; }
   printf '%s (%s) S %s %s %s\n' "$pid" "$comm" "$ppid" "$(seq -s ' ' 2 18)" "$((pid * 10))" >"$P/$pid/stat"
@@ -53,6 +55,9 @@ tree() {
   proc 403 1 chrome /opt/google/chrome/chrome "--app=--user-data-dir=$cache/mcp-chrome-zz"
   proc 404 1 chrome /opt/google/chrome/chrome "--user-data-dir=$H/notes/mcp-chrome-notes"
   proc 405 1 chrome /opt/google/chrome/chrome
+  # One AJ opened by hand on an MCP profile, to sign in, its launcher gone.
+  BYHAND=1 proc 407 1 chrome /opt/google/chrome/chrome "--user-data-dir=$H/.cache/ms-playwright/mcp-rit-profile" --no-first-run
+  BYHAND=1 proc 408 1 chrome /opt/google/chrome/chrome "--user-data-dir=$cache/mcp-chrome-c35bcf5" --remote-debugging-port=9222
   # An orphan in the older profile folder, and one whose launcher is not init.
   proc 500 1 chrome /opt/google/chrome/chrome "--user-data-dir=$H/.cache/ms-playwright/mcp-chrome-old1"
   proc 600 50 bash bash
@@ -84,7 +89,7 @@ check "this session's: its node server, its claude, idle since the profile's las
   "$(printf '300\t202\t100\t2700\t%s' "$cache/mcp-chrome-c35bcf5")"
 check "an @playwright/mcp/cli.js server is a server" "$(grep '^710' <<<"$out" | cut -f2,3,4)" "$(printf '702\t700\t60')"
 check "an orphan has no server nor claude; a profile gone reads idle -" "$(grep '^500' <<<"$out" | cut -f2-4)" "$(printf -- '-\t-\t-')"
-check "AJ's Chrome, Edge, a .. path, a look-alike argument or folder: never listed" "$(grep -cE '^40[0-5]' <<<"$out")" "0"
+check "AJ's Chrome, Edge, a .. path, a look-alike argument or folder: never listed" "$(grep -cE '^40[0-8]' <<<"$out")" "0"
 proc 302 202 chrome /opt/google/chrome/chrome "--user-data-dir=$cache/mcp-chrome-zombie"
 sed -i 's/ S 202 / Z 202 /' "$P/302/stat"
 check "a zombie is not listed" "$(bash "$script" --list | grep -c '^302')" "0"
@@ -137,7 +142,7 @@ proc 503 1500 chrome /opt/google/chrome/chrome "--user-data-dir=$cache/mcp-chrom
 rm -f "$state"
 run bash "$script" --reap "$state" >/dev/null
 check "an orphan reparented to WSL's init is reaped too" "$(kills)" "TERM 500,TERM 503"
-check "usage on a bad mode exits 1, which never blocks a hook" "$(bash "$script" --bogus 2>&1; echo "rc=$?")" "usage: klepsydra-browser.sh [--list | --reap STATE | --sync | --pre-tool]
+check "usage on a bad mode exits 1, which never blocks a hook" "$(bash "$script" --bogus 2>&1; echo "rc=$?")" "usage: klepsydra-browser.sh [--list | --reap STATE | --sync | --pre-tool | --stop | --waiting SESSION]
 rc=1"
 
 echo "holders (#533)"
@@ -327,7 +332,7 @@ nested() {
 check "nested on the real script tells" "$(nested)" "$(printf 'PreToolUse\ttrue\tfalse')"
 hmutant "a walk into a nested claude takes its browser as the caller's (silent)" 's/is_claude "\$p" \&\& continue/:/' nested ""
 scan_open() { NOKIDS=1 tree; sessions; sess $S1 100 1000 open; pre $S1 ${pw}_click; }
-hmutant "no fallback scan: no children files reads as closed" 's/\[\[ \$claude == "\$root" \]\] \&\& return 0/:/' scan_open \
+hmutant "no fallback scan: no children files reads as closed" 's/^    \[\[ \$claude == "\$root" \&\& \$server != - \]\] || continue$/    continue/' scan_open \
   "$(printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\nrc=0' "$(sed -n "s/^CLOSED_NOTE='\(.*\)'$/\1/p" "$script")")"
 hmutant "closed decided without the mark read under the lock overwrites a drop made meanwhile" 's/    elif \[\[ \$cur == open \]\]; then to=closed/    elif true; then to=closed/' race_drop "closed false"
 hmutant "a write without the ended check writes an ended session" 's/\[\[ \$cur == "live "\* \]\]; then/true; then/' race_end "open true"
@@ -339,6 +344,191 @@ other_distro() { tree; sessions; sess $S4 700 7000 open null Other-Distro; rm -r
 hmutant "no host check drops another distro's mark" 's/^    on_this_host "\$boot" "\$distro" || continue$/    :/' other_distro "-"
 crashed() { tree; sessions; sess $S2 700 7000 open; rm -rf -- "${P:?}/700"; bash "$script" --sync; mark $S2; }
 hmutant "no liveness checks (the sync's and under the lock) keep a dead claude's mark" 's/if ! proc_is "\$cpid" "\$cstart"; then/if false; then/; s/ || ! proc_is "\$pid" "\$start"; then to=""/; then to=""/' crashed "closed"
+
+echo "the end of a turn (#1273)"
+# stop SID [MORE-FIELDS]: a Stop event through the hook; its words, then its exit code.
+stop() {
+  jq -nc --arg s "$1" --argjson more "${2:-{\}}" \
+    '{session_id: $s, hook_event_name: "Stop", stop_hook_active: false, last_assistant_message: "Done. \"stop_hook_active\": true", background_tasks: []} + $more' |
+    KLEPSYDRA_PPID=${KLEPSYDRA_PPID:-201} bash "$script" --stop
+  echo "rc=$?"
+}
+sent_back() { jq -r --arg s "${1:-$S1}" '.hookSpecificOutput | [.hookEventName, (.additionalContext | contains("browser_close") and contains("--waiting " + $s))] | @tsv' 2>/dev/null; }
+back=$(printf 'Stop\ttrue')
+waiting() { KLEPSYDRA_PPID=${2:-100} bash "$script" --waiting "$1" 2>&1; echo "rc=$?"; }
+marks() { find "$KLEPSYDRA_STATE" -path '*browser-waits/*' -type f ! -name '*.asked' 2>/dev/null | wc -l; }
+asked_at() { jq -c --argjson at "$1" '.prompt = {text: "hi \"at\":9", at: $at} | .turn_at = $at' "$K/fleet/$S1.json" >"$K/t" && mv "$K/t" "$K/fleet/$S1.json"; }
+fresh() { tree; sessions; sess $S1 100 1000 "${1:-open}"; asked_at $((NOW - 60)); rm -rf -- "${KLEPSYDRA_STATE:?}"; }
+fresh
+out=$(stop $S1)
+check "stop: its own window open: sent back, with both ways out, exit 0" "$(head -1 <<<"$out" | sent_back),$(tail -1 <<<"$out")" "$back,rc=0"
+check "stop: a window used and not yet confirmed counts" "$(fresh used; stop $S1 | head -1 | sent_back)" "$back"
+fresh
+check "stop: a hook has sent it back in this turn already: it ends" "$(stop $S1 '{"stop_hook_active": true}')" "rc=0"
+check "stop: a session that used no browser: silent, though a window is open" "$(sess $S1 100 1000; stop $S1)" "rc=0"
+check "stop: another session's window is not its own" "$(fresh; rm -rf -- "${P:?}/300"; stop $S1)" "rc=0"
+other_profile() {
+  fresh; rm -rf -- "${P:?}/300"
+  proc 211 202 chrome /opt/google/chrome/chrome "--user-data-dir=$H/.cache/ms-playwright/mcp-rit-profile"
+  stop $S1 | head -1 | sent_back
+}
+check "stop: a window of a second server, whose profile has another name" "$(other_profile)" "$back"
+check "stop: a window that closed" "$(fresh; sed -i 's/ S 202 / Z 202 /' "$P/300/stat"; stop $S1)" "rc=0"
+nested_window() {
+  fresh; rm -rf -- "${P:?}/300"
+  proc 800 100 bash bash; proc 801 800 claude claude; proc 802 801 node node "$H/n/node_modules/@playwright/mcp/cli.js"
+  proc 810 802 chrome /opt/google/chrome/chrome "--user-data-dir=$cache/mcp-chrome-nested"
+  stop $S1 | head -1 | sent_back
+}
+check "stop: a nested claude's window is not its own" "$(nested_window)" ""
+own_chrome() { # AJ's own Chrome, though started from this session's shell
+  fresh; rm -rf -- "${P:?}/300"
+  proc 820 100 chrome /opt/google/chrome/chrome "--user-data-dir=$H/.config/google-chrome"
+  stop $S1 | head -1 | sent_back
+}
+check "stop: the user's own Chrome is never meant" "$(own_chrome)" ""
+byhand() { # opened from this session's shell on an MCP profile, to sign in (am-auth); or driven by a script of the agent's own
+  tree; sessions; sess $S1 100 1000 "${2:-open}"; asked_at $((NOW - 60)); rm -rf -- "${KLEPSYDRA_STATE:?}" "${P:?}/300"
+  proc 820 100 bash bash -c "cat $H/n/node_modules/@playwright/mcp/README.md; am-auth signin rit"
+  BYHAND=$1 proc 821 820 chrome /opt/google/chrome/chrome "--user-data-dir=$H/.cache/ms-playwright/mcp-rit-profile"
+}
+byhand_stop() { byhand 1; stop $S1 | head -1 | sent_back; }
+script_stop() { byhand 0; stop $S1 | head -1 | sent_back; }
+check "stop: nor one opened by hand on an MCP profile, nor one a script drives there" "$(byhand_stop)$(script_stop)" ""
+check "the sync marks neither as the session's" "$(byhand 1 used; bash "$script" --sync; mark $S1),$(byhand 0 used; bash "$script" --sync; mark $S1)" "-,-"
+check "SessionEnd closes neither" "$(byhand 1; run env KLEPSYDRA_PPID=100 bash "$script" </dev/null; kills)$(byhand 0; run env KLEPSYDRA_PPID=100 bash "$script" </dev/null; kills)" ""
+other_process() { fresh; KLEPSYDRA_PPID=700 stop $S1; } # its id open in a second claude, which the card does not name
+check "stop: a hook under another claude than the card's is not asked" "$(other_process)" "rc=0"
+headless() { local f; for f in -p -cp -pc --print; do fresh; printf '%s\0' claude "$f" x >"$P/100/cmdline"; stop $S1; done | sort -u; }
+check "stop: a headless run is not: its last message is its result, and its end closes the window" "$(headless)" "rc=0"
+served_by() { # ARGV...: the session's window under a server started so, driven as bidi channels are
+  fresh; rm -rf -- "${P:?}/300" "${P:?}/202" "${P:?}/201" "${P:?}/200"
+  proc 202 100 node "$@"
+  BYHAND=1 proc 300 202 chrome /opt/google/chrome/chrome "--user-data-dir=$cache/mcp-chrome-c35bcf5" --remote-debugging-port=0
+  KLEPSYDRA_PPID=100 stop $S1 | head -1 | sent_back
+}
+check "stop: a server in a folder with a space" "$(served_by node "$H/My Projects/app/node_modules/.bin/playwright-mcp")" "$back"
+check "stop: playwright's own mcp command" "$(served_by node "$H/n/node_modules/.bin/playwright" mcp),$(served_by node "$H/n/node_modules/playwright/cli.js" mcp)" "$back,$back"
+check "stop: a server behind node's own options" "$(served_by node --max-old-space-size=512 -r /x/hook.js "$H/n/node_modules/@playwright/mcp/cli.js" --headed)" "$back"
+readme=$H/n/node_modules/@playwright/mcp/README.md
+no_server() {
+  local text="cat $readme; node drive.js /x/playwright-mcp"
+  served_by /bin/bash -c "$text"; served_by /bin/bash -c -l "$text"; served_by /bin/bash -lc -- "$text"; served_by node -e "$text"
+  served_by bash x.sh "$readme"; served_by node drive.js "$H/n/node_modules/@playwright/mcp/cli.js"; served_by helper -v "$text"
+}
+check "stop: a process that only names the server is none" "$(no_server)" ""
+nested() { # a nested claude whose brief names the server, its window driven by a script
+  fresh; rm -rf -- "${P:?}/300" "${P:?}/202" "${P:?}/201" "${P:?}/200"
+  proc 202 100 claude claude "$@"
+  proc 300 202 chrome /opt/google/chrome/chrome "--user-data-dir=$cache/mcp-chrome-c35bcf5"
+  run env KLEPSYDRA_PPID=100 bash "$script" </dev/null; kills
+}
+check "the end: a nested claude's window is not this session's, whatever its brief names" "$(nested -p "read $readme")$(nested "/techne:catchup microsoft/playwright-mcp")" ""
+zombie() { # a child of claude that has ended and is not reaped: its command line reads empty
+  fresh used; proc 199 100 sh sh; : >"$P/199/cmdline"; sed -i 's/ S 100 / Z 100 /' "$P/199/stat"
+  printf '199 200 ' >"$P/100/task/100/children"
+  stop $S1 | head -1 | sent_back; bash "$script" --sync; mark $S1
+}
+zombie_stop() { zombie 2>/dev/null | grep -c Stop; }
+check "an ended child of claude's stops neither the hook nor the sync" "$(zombie)" "$back
+open"
+hmutant "an empty command line ends the script" 's/^  (( \${#argv\[@\]} )) \&\& engine_name/  engine_name/' zombie_stop "0"
+command_nested() { nested "/techne:catchup microsoft/playwright-mcp"; }
+hmutant "a nested claude's prompt names it a server" 's/^  (( \${#argv\[@\]} )) \&\& engine_name .*$/  :/' command_nested "TERM 300"
+check "stop: a reply another script reads by its first line keeps it" "$(fresh; stop $S1 | grep -c 'its first line unchanged')" "1"
+check "stop: another command of playwright's is no server" "$(served_by node "$H/n/node_modules/.bin/playwright" test mcp)" ""
+fresh
+task() { fresh; stop $S1 "{\"background_tasks\": [{\"id\": \"t1\", \"type\": \"$1\", \"status\": \"${2:-running}\", \"description\": \"x\"}]}" | head -1 | sent_back; }
+check "stop: a subagent, a workflow or a kind not known here may be driving it: not asked" "$(task subagent)$(task workflow)$(task "MCP task")$(task new-kind)" ""
+check "stop: a shell and a monitor cannot be" "$(task shell),$(task monitor)" "$back,$back"
+monitors() { fresh; stop $S1 '{"background_tasks": [{"id": "t1", "type": "monitor", "status": "running", "server": "playwright-rit", "tool": "browser_snapshot"}]}'; }
+check "stop: a monitor that watches a server may be" "$(monitors)" "rc=0"
+fresh
+odd() { local x; for x in '{}' '"x"' '["x"]' '[{"type": "shell"}, 7]'; do stop $S1 "{\"background_tasks\": $x}"; done | sort -u; }
+check "stop: a list that is none, or holds something else: not asked" "$(odd)" "rc=0"
+check "stop: nor can a subagent that has ended" "$(task subagent completed)" "$back"
+check "stop: no list of tasks (an older Claude Code)" "$(fresh; jq -nc --arg s $S1 '{session_id: $s, hook_event_name: "Stop"}' | KLEPSYDRA_PPID=100 bash "$script" --stop | sent_back)" "$back"
+check "stop: what cannot be read lets the turn end" \
+  "$(bash "$script" --stop </dev/null; echo "rc=$?"; printf 'not json' | bash "$script" --stop; echo "rc=$?"; stop ../$S1; stop $S4; KLEPSYDRA_DIR=$work/elsewhere stop $S1; printf 'junk\n' >"$K/fleet/$S1.json"; stop $S1 | tail -1)" \
+  "$(printf 'rc=0\n%.0s' 1 2 3 4 5 6)"
+fresh
+check "stop: a very long last message" "$(jq -nc --arg s $S1 '{session_id: $s, last_assistant_message: ("x" * 3000000)}' | KLEPSYDRA_PPID=100 bash "$script" --stop | sent_back)" "$back"
+
+fresh
+check "waiting: the session's own mark" "$(waiting $S1),$(marks)" "Marked: the browser window stays open for the user, until this session's next prompt. Say in your reply what they should do in it.
+rc=0,1"
+check "waiting: only its owner can read it" "$(find "$KLEPSYDRA_STATE" -name browser-waits -printf '%m')" "700"
+check "stop: a marked window waits: not asked" "$(stop $S1)" "rc=0"
+check "stop: nor in later turns with no new prompt" "$(KLEPSYDRA_NOW=$((NOW + 5000)) stop $S1)" "rc=0"
+asked_at $((NOW + 10))
+check "stop: the next prompt ends the mark: asked again, the mark gone" "$(stop $S1 | head -1 | sent_back),$(marks)" "$back,0"
+closes() { # the window marked closes, by browser_close, by hand or by its limit, and the agent opens another
+  fresh; waiting $S1 >/dev/null
+  rm -rf -- "${P:?}/300"; proc 303 202 chrome /opt/google/chrome/chrome "--user-data-dir=$cache/mcp-chrome-c35bcf5"
+  stop $S1 | head -1 | sent_back
+}
+check "waiting: the mark is the window's: another is asked about" "$(closes)" "$back"
+two() { # a second server's window beside the first
+  fresh
+  proc 210 100 node node "$H/n/node_modules/.bin/playwright-mcp" --user-data-dir "$H/.cache/ms-playwright/mcp-rit-profile"
+  proc 211 210 chrome /opt/google/chrome/chrome "--user-data-dir=$H/.cache/ms-playwright/mcp-rit-profile"
+}
+named() { jq -r '.hookSpecificOutput.additionalContext | capture("\\(profile (?<p>[^)]*)\\)").p' 2>/dev/null; }
+check "stop: two windows are both named" "$(two; stop $S1 | head -1 | named)" "mcp-rit-profile, mcp-chrome-c35bcf5"
+check "waiting: one of two closes: the other still waits" \
+  "$(two; waiting $S1 >/dev/null; pre $S1 ${pw}_close; rm -rf -- "${P:?}/300"; sess $S1 100 1000 open; asked_at $((NOW - 60)); stop $S1)" "rc=0
+rc=0"
+check "waiting: a window opened beside a waiting one is asked about, alone" "$(fresh; waiting $S1 >/dev/null; proc 210 100 node node "$H/n/node_modules/.bin/playwright-mcp"
+  proc 211 210 chrome /opt/google/chrome/chrome "--user-data-dir=$H/.cache/ms-playwright/mcp-rit-profile"; stop $S1 | head -1 | named)" "mcp-rit-profile"
+in_place() { fresh; waiting $S1 >/dev/null; local f; f=$(find "$KLEPSYDRA_STATE" -name "$S1"); rm -f -- "${f:?}"; mkdir "$f"; waiting $S1 | tail -1; find "$f" "$f".* -mindepth 1 2>/dev/null; }
+check "waiting: a folder in the mark's place: it says so, and leaves nothing" "$(in_place)" "rc=1"
+fresh
+check "waiting: another session's agent cannot set it" "$(waiting $S1 700),$(marks)" "Session $S1 is not the one running this; nothing was marked.
+rc=1,0"
+check "waiting: no window, no mark" "$(rm -rf -- "${P:?}/300"; waiting $S1),$(marks)" "This session has no Playwright browser open; nothing was marked.
+rc=1,0"
+check "waiting: a session id, or it says so" "$(waiting ../x)|$(waiting "")" "Not a session id: '../x'
+rc=1|Not a session id: ''
+rc=1"
+check "waiting: a session not on record" "$(waiting $S4)" "No running session $S4 is on record here; nothing was marked.
+rc=1"
+linked() { # a link for the folder, made by someone else
+  fresh; waiting $S1 >/dev/null
+  local d; d=$(find "$KLEPSYDRA_STATE" -name browser-waits); mv "$d" "$work/moved"; ln -s "$work/moved" "$d"
+  stop $S1 | head -1 | sent_back; waiting $S1 | tail -1
+  rm -rf -- "${work:?}/moved"
+}
+check "a link in place of the folder is not read or written, and nothing is asked that cannot be written down" "$(linked)" "rc=1"
+again() { fresh; stop $S1 '{"stop_hook_active": true}' | head -1 | sent_back; }
+next_stop() { # what a second Stop says, with TURN the card's by then
+  fresh; card_turn 5; stop $S1 >/dev/null; card_turn "$1"; stop $S1 | head -1 | sent_back
+}
+card_turn() { local f=$K/fleet/$S1.json; jq -c --argjson t "$1" '.turn_at = $t' "$f" >"$f.new" && mv -f -- "$f.new" "$f"; }
+check "stop: a second Stop of the same turn is not asked, whatever the hook's input says" "$(next_stop 5)" ""
+check "stop: the next turn is" "$(next_stop 6)" "$back"
+same_turn() { next_stop 5; }
+hmutant "the turn asked in is forgotten" 's/^  \[\[ \$asked == "\$turn" \]\] \&\& return 0$/  :/' same_turn "$back"
+hmutant "sent back without end" 's/^  \[\[ \$payload =~ \\"stop_hook_active.*$/  :/' again "$back"
+busy_agent() { fresh; task subagent; }
+hmutant "a subagent's window is asked for" 's/(.type == "shell" or/(.type == "shell" or .type == "subagent" or/' busy_agent "$back"
+hmutant "a monitor of a server is taken for a shell" 's/ and .server == null)/)/' monitors "$(fresh; stop $S1)"
+hmutant "a window under no server is taken for the session's" 's/^        if \[\[ -n \$under \]\]; then$/        if true; then/' script_stop "$back"
+dash_c() { served_by /bin/bash -c /x/playwright-mcp; }
+hmutant "a shell command that names the server is taken for it" 's/^        -\*\[cep\]\*) return 1 ;;$/        -*[cep]*) continue ;;/' dash_c "$back"
+spaced() { served_by node "$H/My Projects/app/node_modules/.bin/playwright-mcp"; }
+hmutant "a server in a folder with a space is missed" 's/ \&\& \$1 != \/\* \]\] \&\& return 1$/ ]] \&\& return 1/' spaced ""
+hmutant "any claude's hook asks for the card's" 's/^  run_by "\$pid" \&\& ! /  ! /' other_process "$(fresh; stop $S1)"
+hmutant "a headless run is asked" 's/ ! is_headless "\$pid" \&\&//' headless "$({ fresh; stop $S1; } | sort -u)"
+marked() { fresh; waiting $S1 >/dev/null; stop $S1 | head -1 | sent_back; }
+check "marked on the real script waits" "$(marked)" ""
+hmutant "a mark is not read" 's/^  drop_waiting "\$sid" "\$file"$/  :/' marked "$back"
+forgotten() { fresh; waiting $S1 >/dev/null; asked_at $((NOW + 10)); stop $S1 | head -1 | sent_back; }
+hmutant "a forgotten mark never ends" 's/ || (( asked > at ))//' forgotten ""
+hmutant "a mark is for any window" 's/^    \[\[ " \${held\[\*\]:1} " == .*$/    :/' closes ""
+stranger() { fresh; waiting $S1 700 | tail -1; }
+hmutant "any session can mark" 's/^  run_by "\$pid" || .*$/  :/' stranger "rc=0"
+gone() { fresh; rm -rf -- "${P:?}/300"; stop $S1 | head -1 | sent_back; }
+hmutant "a window that is gone is asked for" 's/^    \[\[ -n \$how \]\] \&\& (( seen < 512 )) \&\& return 1$/    [[ $how != all ]] || { windows=(1:1:x); return 0; }/' gone "$back"
 unset KLEPSYDRA_DIR KLEPSYDRA_STATE
 
 # Mutation checks: each guard that keeps AJ's own browsers out, removed in a
@@ -351,23 +541,37 @@ mutant() { # NAME SED
   cmp -s "$script" "$m" && { check "$1: the mutation applies" "unchanged" "changed"; return; }
   check "$1: caught" "$(bash "$m" --list | cut -f1 | sort -n | paste -sd,)" "$3"
 }
-mutant "no profile-folder guard takes a look-alike folder" \
-  '/ms-playwright-mcp\/mcp-chrome-\* || \$dir == /d' "300,404,500,501,710"
+anywhere='s/grep -lsaF .* "\$PROC_ROOT"/grep -lsaF -- "" "$PROC_ROOT"/'
+mutant "no profile-folder guard takes a look-alike folder" 's/\^\/\.\*\/ms-playwright(-mcp)?\/mcp-/mcp-/; '"$anywhere" "300,404,500,501,710"
 mutant "no .. guard takes a path that climbs out of AJ's profile" 's/ \&\& \$dir != \*\.\.\*//' "300,402,500,501,710"
-mutant "no profile guards and no pre-filter: AJ's Chrome and Edge are matched" \
-  '/ms-playwright-mcp\/mcp-chrome-\* || \$dir == /d; /dir##\*\/} == mcp-chrome-/d; s/grep -lsaF -- .mcp-chrome-./grep -lsaF -- "" /' \
-  "1,50,100,200,201,202,300,400,401,402,403,404,405,500,501,600,700,702,710"
+mutant "no profile guard and no pre-filter: AJ's Chrome and Edge are matched" '/ms-playwright(-mcp)?\/mcp-/d; '"$anywhere" \
+  "300,400,401,402,403,404,405,500,501,710"
 mutant "no --type= guard lists the renderer" 's/--type=\*) main=0 ;;/--type=*) ;;/' "300,301,500,501,710"
 mutant "a loose --user-data-dir match takes a look-alike argument" \
   's/--user-data-dir=\*) dir=\${arg#--user-data-dir=}/*--user-data-dir=*) dir=${arg#*--user-data-dir=}/' "300,403,500,501,710"
 proc 406 1 chrome /opt/google/chrome/chrome "--user-data-dir=$cache/mcp-chrome-x/nested/google-chrome"
-mutant "no basename guard takes a nested folder" 's/\[\[ \${dir##\*\/} == mcp-chrome-\* \&\& /[[ /' "300,406,500,501,710"
+mutant "a loose folder guard takes a nested folder" 's/mcp-\[^\/\]+\$/mcp-.+$/' "300,406,500,501,710"
 check "with the guard, the nested folder is not listed" "$(bash "$script" --list | grep -c '^406')" "0"
+# A second server, for another account, has a profile folder of its own name; its own argument may be one word.
+tree
+proc 210 100 node node "$H/.npm/_npx/98/node_modules/.bin/playwright-mcp" "--user-data-dir=$H/.cache/ms-playwright/mcp-rit-profile"
+proc 211 210 chrome /opt/google/chrome/chrome "--user-data-dir=$H/.cache/ms-playwright/mcp-rit-profile" about:blank
+check "a server's profile by another name is listed with its session, the server itself is not" \
+  "$(bash "$script" --list | cut -f1-3 | grep -E '^21[01]' | tr '\t' ' ')" "211 210 100"
+mutant "one opened by hand, or a server started with --user-data-dir=X, is taken for a browser" 's/(( main \&\& driven ))/(( main ))/' "210,211,300,407,408,500,501,710"
+mutant "one opened by hand to debug is taken for Playwright's" 's/--remote-debugging-port=0)/--remote-debugging-port=*)/' "211,300,408,500,501,710"
+proc 212 210 chrome /opt/google/chrome/chrome "--user-data-dir=$H/.cache/ms-playwright/mcp-two/" "https://www.npmjs.com/package/@playwright/mcp/v/0.0.88"
+check "a profile named with a / at its end, open on a page about the server, is listed" "$(bash "$script" --list | grep '^212' | cut -f2,5)" "$(printf '210\t%s' "$H/.cache/ms-playwright/mcp-two")"
+check "a profile dated ahead of this clock is idle for 0 s, with nothing on stderr" \
+  "$(profile "$cache/mcp-chrome-c35bcf5" $((NOW + 50)); KLEPSYDRA_NOW=$NOW bash "$script" --list 2>&1 | grep '^300' | cut -f4)" "0"
 
 echo "install block"
 settings=$(sed -n '/^<!-- browser-settings:start -->$/,/^<!-- browser-settings:end -->$/p' "$here/../README.md" |
   grep -v -e '^<!--' -e '^```')
-check "settings: PreToolUse and SessionEnd" "$(jq -c '.hooks | keys' <<<"$settings" 2>/dev/null)" '["PreToolUse","SessionEnd"]'
+check "settings: PreToolUse, SessionEnd and Stop" "$(jq -c '.hooks | keys' <<<"$settings" 2>/dev/null)" '["PreToolUse","SessionEnd","Stop"]'
+check "settings: the Stop hook is not async (its words would be dropped), never blocks on an older script, and is short" \
+  "$(jq -c '.hooks.Stop[0].hooks[0] | [(.command | ltrimstr("~")), has("async"), .timeout <= 10]' <<<"$settings")" '["/.claude/klepsydra-browser.sh --stop || true",false,true]'
+check "settings: the Playwright server's idle limit, 2 hours in milliseconds" "$(jq -c '.env' <<<"$settings")" '{"PLAYWRIGHT_MCP_IDLE_TIMEOUT":"7200000"}'
 check "settings: pre-tool only on the Playwright browser tools, never blocking, a short timeout" \
   "$(jq -c '.hooks.PreToolUse[0] | [.matcher, .hooks[0].command, .hooks[0].timeout <= 10, has("async")]' <<<"$settings")" \
   '["mcp__.*playwright.*__browser_.*","~/.claude/klepsydra-browser.sh --pre-tool || true",true,false]'

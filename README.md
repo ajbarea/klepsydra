@@ -301,7 +301,7 @@ Merging it adds a second entry to the `Stop` list above; keep both.
 To close the Playwright MCP browser when a session ends (#379), register
 `klepsydra-browser.sh` as a second `SessionEnd` hook (step 1 installs it). It
 closes only the Chrome that this session's Playwright MCP server opened (an
-`ms-playwright-mcp/mcp-chrome-*` profile, never your own Chrome or Edge): TERM,
+`mcp-*` profile in Playwright's own cache folders, never your own Chrome or Edge): TERM,
 then KILL after 1 s. It is not `async`, and its `timeout` raises the 1.5 s that
 Claude Code otherwise gives every SessionEnd hook together. A browser left
 behind by a server that was killed outright is closed by the resume service,
@@ -319,10 +319,28 @@ Claude when its confirmed window was closed, so it tells you. It never blocks a 
 `|| true` keeps a call going even if an older copy of the script is installed.
 `fleet install` registers it, once the script's copy is in place.
 
+An agent that ends its turn with its browser window still open is sent back once
+(#1273). Registered as a `Stop` hook, `--stop` asks it to call `browser_close`,
+or to keep the window for you (a sign-in, a CAPTCHA, a page to look at) with
+`klepsydra-browser.sh --waiting SESSION`. That mark holds for the windows open
+then, until the session's next prompt (a scheduled one too, as a hook cannot
+tell it from yours). The hook asks at most once a turn, only the session whose
+own Playwright window is open, and not while a subagent or another background
+task may be using it, nor a headless run. A window you open by hand on a
+Playwright profile, to sign in, is never meant or closed. On any error the turn
+ends. `fleet install` registers this one too.
+
+For a window nobody comes back to, the Playwright MCP server has a limit of its
+own (`--idle-timeout`, off for a visible window unless set). Put it in `env` in
+each account's `settings.json`, in milliseconds; 2 hours leaves time to fill in
+a form by hand. `fleet doctor` says when an account has none.
+
 <!-- browser-settings:start -->
 ```json
 {
+  "env": { "PLAYWRIGHT_MCP_IDLE_TIMEOUT": "7200000" },
   "hooks": {
+    "Stop": [{ "hooks": [{ "type": "command", "command": "~/.claude/klepsydra-browser.sh --stop || true", "timeout": 10 }] }],
     "PreToolUse": [{ "matcher": "mcp__.*playwright.*__browser_.*", "hooks": [{ "type": "command", "command": "~/.claude/klepsydra-browser.sh --pre-tool || true", "timeout": 10 }] }],
     "SessionEnd": [{ "hooks": [{ "type": "command", "command": "~/.claude/klepsydra-browser.sh", "timeout": 5 }] }]
   }

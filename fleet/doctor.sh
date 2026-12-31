@@ -1039,23 +1039,41 @@ browser_check() {
 }
 browser_check
 
-# The browser hook in each account's settings: an entry without `|| true`
+# The browser hooks in each account's settings: an entry without `|| true`
 # could block every browser call when the installed script misreads its mode,
-# so it fails; none registered, or a script without --pre-tool, warns.
+# so it fails; one of the two not registered, or a script without --pre-tool, warns.
+# Beside them the Playwright server's own idle limit (#1273), which closes a window
+# nobody came back to: it is off for a visible window unless the settings give one
+# in milliseconds, and 0 turns it off (--idle-timeout, playwright-mcp's README).
 browser_hook_check() {
-  local dir cmds ungated="" unregistered="" n=0 script=$FLEET_HOOK_DIR/klepsydra-browser.sh
+  local dir cmds ungated="" unregistered="" n=0 script=$FLEET_HOOK_DIR/klepsydra-browser.sh stops ms unlimited="" limits=""
   for dir in $FLEET_ACCOUNTS; do
     [[ -f $dir/settings.json ]] || continue
     n=$((n + 1))
     cmds=$(jq -r '.hooks.PreToolUse[]?.hooks[]?.command | strings | select(test("klepsydra-browser\\.sh"))' "$dir/settings.json" 2>/dev/null)
-    if [[ -z $cmds ]]; then unregistered+="$(tilde "$dir") "
-    elif grep -qv -- '|| true$' <<<"$cmds"; then ungated+="$(tilde "$dir") "; fi
+    stops=$(jq -r '.hooks.Stop[]?.hooks[]?.command | strings | select(test("klepsydra-browser\\.sh --stop"))' "$dir/settings.json" 2>/dev/null)
+    ms=$(jq -r '.env.PLAYWRIGHT_MCP_IDLE_TIMEOUT // "" | tostring' "$dir/settings.json" 2>/dev/null)
+    # Past 2^31 - 1 a Node timer fires at once.
+    if [[ $ms =~ ^[1-9][0-9]{0,9}$ ]] && (( ms <= 2147483647 )); then
+      if (( ms < 60000 )); then ms="$(( (ms + 999) / 1000 )) s"; else ms="$(( ms / 60000 )) min"; fi
+      [[ "/$limits" == *"/$ms/"* ]] || limits+="$ms/"
+    else unlimited+="$(tilde "$dir") "; fi
+    # One that can block says so, whether or not the other is there.
+    if printf '%s\n' "$cmds" "$stops" | grep . | grep -qv -- '|| true$'; then ungated+="$(tilde "$dir") "
+    elif [[ -z $cmds || -z $stops ]]; then unregistered+="$(tilde "$dir") "; fi
   done
   if (( !n )); then return 0
-  elif [[ -n $ungated ]]; then report FAIL "browser hook" "can block every browser call in ${ungated% } (no || true): fleet install" do="fleet install"
+  elif [[ -n $ungated ]]; then report FAIL "browser hook" "can block every browser call or hold every turn in ${ungated% } (no || true): fleet install" do="fleet install"
   elif [[ -n $unregistered ]]; then report warn "browser hook" "not registered in ${unregistered% }: fleet install" do="fleet install"
   elif ! bash "$script" --pre-tool </dev/null >/dev/null 2>&1; then report warn "browser hook" "$(tilde "$script") has no --pre-tool: fleet install" do="fleet install"
-  else report ok "browser hook" "registered in $n accounts; it never blocks a browser call"; fi
+  elif ! bash "$script" --stop </dev/null >/dev/null 2>&1; then report warn "browser hook" "$(tilde "$script") has no --stop: fleet install" do="fleet install"
+  else report ok "browser hook" "registered in $n accounts; it never blocks a browser call or a turn"; fi
+  if [[ -n $unlimited ]]; then
+    report warn "browser idle limit" "none that works in settings.json of ${unlimited% }: an agent's forgotten window stays open; add \"PLAYWRIGHT_MCP_IDLE_TIMEOUT\": \"7200000\" (2 hours) to env in its settings.json"
+  else
+    limits=${limits%/}
+    report ok "browser idle limit" "a window nobody uses closes after ${limits//\// or }"
+  fi
 }
 browser_hook_check
 
