@@ -237,16 +237,35 @@ def keys_only(t):
 
 def lost_board(t):
     """A board that can no longer be solved: the hint says so and leads back, and undo takes that back."""
+
+    def careless(page):
+        """Pour the last pour that fits."""
+        jars = state(page)["kept"]["boards"]["large"]["jars"]
+        fits = [(a, b) for a, f in enumerate(jars) for b, g in enumerate(jars)
+                if a != b and f and len(g) < 4 and (not g or g[-1] == f[-1]) and not (len(set(f)) == 1 and not g)]  # fmt: skip
+        solve(page, [fits[-1]])
+
+    page = t.play(box={**LARGE, "boards": {"large": {"number": 32}}})
+    careless(page)
+    careless(page)
+    page.wait_for_timeout(200)
+    t.check(state(page)["foot"] == "", "one lost with much left to pour says nothing by itself", state(page)["foot"])
+    page.get_by_role("button", name="Hint").click()
+    wait_until(page, "document.querySelector('.box-foot').innerText.includes('cannot be solved')", 5)
+    page.keyboard.press("Escape")
+    page.locator(".still-pool").click()
+    page.wait_for_timeout(300)
+    t.check(state(page)["foot"].startswith("From here it cannot be solved. Back to where it can"), "and it still says so when the box opens again", state(page)["foot"])
+    t.done(page, "lost with much left to pour")
+
     page = t.play(box=LARGE)
     lost = None
-    for _ in range(200):  # pour the first pour that fits, until no way is left
+    for _ in range(200):  # until no way is left
         jars = state(page)["kept"]["boards"]["large"]["jars"]
         if way(page, jars=jars) is None:
             lost = jars
             break
-        fits = [(a, b) for a, f in enumerate(jars) for b, g in enumerate(jars)
-                if a != b and f and len(g) < 4 and (not g or g[-1] == f[-1]) and not (len(set(f)) == 1 and not g)]  # fmt: skip
-        solve(page, [fits[-1]])
+        careless(page)
     t.check(lost is not None, "a careless hand loses the board")
     page.get_by_role("button", name="Hint").click()
     t.check(wait_until(page, "document.querySelector('.box-foot').innerText.includes('cannot be solved')", 5), "the hint says it", state(page)["foot"])
@@ -638,6 +657,7 @@ def late_boards(t):
     page.wait_for_timeout(500)
     s = state(page)
     t.check(s["tab"] == "Small" and len(s["jars"]) == 6 and s["foot"].startswith("Solved Next board"), "one kept stays, though the other comes after all", [s["tab"], s["foot"]])
+    t.check(s["kept"]["tab"] == "small", "and is the one to open next time", s["kept"]["tab"])
     for _ in range(2):
         page.keyboard.press("Escape")
         page.locator(".still-pool").click()

@@ -99,6 +99,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   let loading = false; // another board is on its way: the one on screen takes no more
   let hinted = null; // the jars a hint was last given for: asked again, it is the same hint
   let aim = -1; // the jar that hint points at
+  let lost = null; // the jars a hint found no way for
   let passing = false; // the strip holds a hint or an error, which the next move takes away
   let owed = null; // what is said once the pours are over: "solved" or "stuck"
   let due = 0; // the timer until it is said
@@ -233,7 +234,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   function ending(what) {
     if (what === "stuck") {
       const words = pours(round.jars) ? "From here it can no longer be solved." : "Nothing is left to pour here.";
-      tell(line(words), button("box-go", "Undo", () => round.undo()), button("box-act", "Back to where it can be solved", goBack), button("box-act", "Restart", () => round.restart()));
+      tell(line(words), button("box-go", "Undo", () => now()?.undo()), button("box-act", "Back to where it can be solved", goBack), button("box-act", "Restart", () => now()?.restart()));
       say(`${words} Undo, or restart.`);
       return;
     }
@@ -301,6 +302,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     const before = round.past.length ? null : state.left[board.tab];
     if (round.solved) ending("solved");
     else if (stuck(round.jars)) ending("stuck");
+    else if (lost === round.jars) noWay();
     else {
       if (before) tell(line("A new board."), button("box-act", "Back to the one before", () => deal(board.tab, board.tab, before.number, before)));
       else tell();
@@ -341,12 +343,15 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     save();
     kick();
   }
+  const noWay = () => word("From here it cannot be solved.", button("box-go", "Back to where it can", goBack), button("box-act", "Undo", () => now()?.undo()));
   /** Stay on the board on screen: whatever was asked for comes too late. */
   function stay() {
     asking += 1;
     loading = false;
     pick.check(board.tab);
+    state.tab = board.tab;
     standing();
+    save();
   }
   /** Open board `number` of `size` under `tab`. The one on screen gives way only once it is here. */
   async function deal(tab, size, number, saved = null, behind = null) {
@@ -410,8 +415,8 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       const way = await pourAnswer(from);
       if (!same()) return;
       if (!way) {
-        tell(line("From here it cannot be solved."), button("box-go", "Back to where it can", goBack), button("box-act", "Undo", () => round.undo()));
-        say("From here it cannot be solved.");
+        lost = from;
+        noWay();
         return;
       }
       const [a, b] = way[0];
@@ -447,8 +452,8 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
         }
       }
     } catch (err) {
-      if (mine !== asking) return;
-      word(`The way back did not come: ${err?.message ?? err}`, button("box-go", "Try again", goBack), button("box-act", "Undo", () => round.undo()));
+      if (mine !== asking || round.past !== past) return;
+      word(`The way back did not come: ${err?.message ?? err}`, button("box-go", "Try again", goBack), button("box-act", "Undo", () => now()?.undo()));
       passing = true;
     }
   }

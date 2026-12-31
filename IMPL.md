@@ -11,7 +11,8 @@
 - **r2** (another): 2 Blocking (the pause card outlived the box; a second new board still lost a half-played one), 4 Should-fix, 3 Nits; all fixed, and each of 11 fixes was shown to turn its case red when broken.
 - **r3** (a third): 0 Blocking, 3 Should-fix (a third Escape in a row shut the box, as Chromium lets a page refuse only two; the way back vanished with a hint or a failed board; a screen reader heard nothing of a new board), 3 Nits; all fixed. `standing()` alone now says what the strip holds.
 - **r4** (a fourth, on r3's fixes): 0 Blocking, 3 Should-fix (a board was given up before the new one was there; a way back that failed left no buttons; "Solved" came over a board still loading), 3 Nits; all fixed (case `late_boards`).
-- **Next**: a last look at r4's fixes; then Escape (`feat/escape-1000`, its engine is drafted in `src-tauri/fleet/src/escape.rs`).
+- **r5** (a fifth, on r4's fixes, the last by the cap): 0 Blocking, 1 Should-fix ("From here it cannot be solved" went when the box was opened again), 3 Nits; all fixed, the Should-fix and one Nit with a check.
+- **Next**: merge; then Escape (`feat/escape-1000`, its engine is drafted in `src-tauri/fleet/src/escape.rs`).
 
 ## Branch feat/pour-engine-1000 (#1000, game 1, PR 1 of 2): Pour's boards and solver
 - **Slice**: `src-tauri/fleet/src/pour.rs`, no window code. `lesson(n)` (three tiny first boards), `board(size, number)`, `answer(jars, limit)` (the hint, or that no way is left), and the length of a shortest answer.
