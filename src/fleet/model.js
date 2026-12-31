@@ -728,6 +728,9 @@ export function card(s, cast, nowMs, request = null, native = false) {
   const saidAt = typeof s.said?.at === "number" ? s.said.at : -Infinity;
   const replyAt = typeof s.reply?.at === "number" ? s.reply.at : -Infinity;
   const nowReply = s.said?.text && saidAt > replyAt ? s.said.text : (s.reply?.text ?? s.said?.text ?? null);
+  // keryx speaks replies, never what is said on the way: the button is the reply's, so it goes with its words.
+  const showsReply = Boolean(s.reply?.text) && !(s.said?.text && saidAt > replyAt);
+  const clip = showsReply && Number.isInteger(s.reply_at) ? s.reply_at : null;
   return {
     id: s.session_id,
     task: s.name || "No session name yet",
@@ -800,9 +803,11 @@ export function card(s, cast, nowMs, request = null, native = false) {
     account: s.account?.label ?? null,
     accountId: s.account?.id ?? null,
     remoteLabel: `Open ${who.name}'s session in Claude`,
-    // keryx's latest spoken reply, when it kept one (replay.js).
-    clip: Number.isInteger(s.reply_at) ? s.reply_at : null,
+    // keryx's clip of the reply shown here (replay.js), or whether it is making one.
+    clip,
+    clipComing: showsReply && clip === null && s.reply_coming === true,
     playLabel: `Play ${who.name}'s last reply`,
+    comingLabel: `${who.name}'s voice is on its way`,
     stopLabel: `Stop ${who.name}'s reply`,
     menuLabel: `Session actions for ${who.name}`,
     // An off button says why in its name too, not only in its tooltip.

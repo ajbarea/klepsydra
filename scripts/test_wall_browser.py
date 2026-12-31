@@ -742,7 +742,8 @@ def one_card_shrinks_no_wall(wall):
     short = []
     for width, height, n in ((1280, 800, 14), (1440, 900, 10), (1440, 900, 24), (700, 850, 14), (1920, 1000, 16), (1440, 930, 10), (1920, 930, 16), (945, 965, 8)):
         page = app_wall(wall, width, height, crowd(1), "B")
-        for reply, clip in ((None, None), (None, int(time.time()) - 50), ({"text": "Read the plan.", "at": time.time() - 60}, None)):
+        read = {"text": "Read the plan.", "at": time.time() - 60}
+        for reply, clip in ((None, None), (read, int(time.time()) - 50), (read, None)):
             snap = crowd(n)
             snap["sessions"][1] |= {"status": "error", "error": LINE, "reason": None, "said": None, "reply": reply, "reply_at": clip}
             refill(page, snap)
@@ -7622,8 +7623,13 @@ WAV_JS = """() => {
 }"""
 
 
+def offers_clip(s):
+    """Whether session `s`'s card can play its words: keryx kept the reply, and the card shows no later narration."""
+    return "reply_at" in s and (s.get("said") or {"at": 0})["at"] <= s["reply"]["at"]
+
+
 def reply_buttons(wall):
-    """A card keryx kept a reply for has a play button by its reply; a press
+    """A card that shows a reply keryx kept has a play button by it; a press
     reads that session's clip through reply_clip and plays it, Stop while it
     plays, Play again once it ends or is pressed; a card without one has none."""
     page = open_app(wall)
@@ -7634,9 +7640,9 @@ def reply_buttons(wall):
       audio.play = () => { window.__audioPlayed = true; return Promise.resolve(); };
       audio.pause = () => {};
     }""")
-    want = sorted(s["session_id"] for s in page.snapshot["sessions"] if "reply_at" in s)
+    want = sorted(s["session_id"] for s in page.snapshot["sessions"] if offers_clip(s))
     shown = page.evaluate("[...document.querySelectorAll('.card')].filter((c) => c.querySelector('.play').checkVisibility()).map((c) => c.dataset.key).sort()")
-    wall.check(shown == want and len(want) == 10, "a play button on exactly the cards keryx kept a reply for", [len(shown), len(want)])
+    wall.check(shown == want and len(want) == 8, "a play button on exactly the cards that show a reply keryx kept", [len(shown), len(want)])
     key = want[0]
     button = page.locator(f'.card[data-key="{key}"] .play')
     name = page.locator(f'.card[data-key="{key}"] .name').text_content()
@@ -7658,7 +7664,7 @@ def reply_buttons(wall):
     wall.check(
         before == f"Play {name}'s last reply"
         and during == f"Stop {name}'s reply"
-        and sent == [["reply_clip", {"id": key}]]
+        and sent == [["reply_clip", {"id": key, "at": next(s["reply_at"] for s in page.snapshot["sessions"] if s["session_id"] == key)}]]
         and src.startswith("blob:")
         and blob == ["audio/wav", "RIFF", "WAVE"],
         "a press reads that session's clip and calls play() on its WAV, Stop while it plays, Play once it ends",
@@ -7671,6 +7677,84 @@ def reply_buttons(wall):
     none = next(s["session_id"] for s in page.snapshot["sessions"] if "reply_at" not in s and s.get("reply"))
     line = page.evaluate(f"[document.querySelector('.card[data-key=\"{none}\"] .play').checkVisibility(), document.querySelector('.card[data-key=\"{none}\"] .reply').checkVisibility()]")
     wall.check(line == [False, True], "a card without a clip keeps its reply and has no button", line)
+    page.close()
+
+
+def reply_on_its_way(wall):
+    """While keryx makes a reply's clip its card says so and cannot be pressed; it is ready by itself;
+    a clip that plays reaches its end, with its Stop, when the card moves on to a newer reply."""
+    page = open_app(wall)
+    page.evaluate(f"window.__clip = {WAV_JS}")
+    page.evaluate("""() => {
+      const audio = document.getElementById('reply-audio');
+      audio.play = () => Promise.resolve();
+      audio.pause = () => { window.__paused = (window.__paused ?? 0) + 1; };
+    }""")
+    key = next(s["session_id"] for s in page.snapshot["sessions"] if offers_clip(s) and s["status"] == "done")
+    at = next(s["reply"]["at"] for s in page.snapshot["sessions"] if s["session_id"] == key)
+
+    def told(text, **clip):
+        snap = json.loads(json.dumps(page.snapshot))
+        s = next(s for s in snap["sessions"] if s["session_id"] == key)
+        del s["reply_at"]
+        s |= {"reply": {"text": text, "at": at + 1}, **clip}
+        feed(page, snap)
+
+    def button():
+        return page.evaluate("""(key) => {
+          const b = document.querySelector(`.card[data-key="${key}"] .play`);
+          const on = (q) => getComputedStyle(b.querySelector(q)).display !== 'none';
+          return { shown: b.checkVisibility(), off: b.getAttribute('aria-disabled') === 'true', name: b.getAttribute('aria-label'),
+            icon: ['.tri', '.sq', '.dots'].filter(on).join() };
+        }""", key)
+
+    name = page.locator(f'.card[data-key="{key}"] .name').text_content()
+    told("The next reply.", reply_coming=True)
+    coming = button()
+    page.locator(f'.card[data-key="{key}"] .play').click(force=True)  # Playwright would wait for it to come on
+    note = page.locator(f'.card[data-key="{key}"] .note').text_content()
+    asked = page.evaluate("window.__calls.filter(([c]) => c === 'reply_clip').length")
+    wall.check(
+        coming == {"shown": True, "off": True, "name": f"{name}'s voice is on its way", "icon": ".dots"}
+        and note == f"{name}'s voice is on its way."
+        and asked == 0,
+        "while its clip is made the button waits, and a press says so and plays nothing",
+        [coming, note, asked],
+    )
+    told("The next reply.", reply_at=at + 9)
+    ready = button()
+    wall.check(ready == {"shown": True, "off": False, "name": f"Play {name}'s last reply", "icon": ".tri"}, "it is ready by itself", ready)
+    page.locator(f'.card[data-key="{key}"] .play').click()
+    page.wait_for_selector(f'.card[data-key="{key}"] .play.playing')
+    page.evaluate("window.__paused = 0")
+    for more in ({}, {"reply_coming": True}, {"reply_at": at + 30}):
+        told("One more reply.", **more)
+        plays = button()
+        wall.check(
+            plays == {"shown": True, "off": False, "name": f"Stop {name}'s reply", "icon": ".sq"} and page.evaluate("window.__paused") == 0,
+            f"new words leave the clip that plays, and its Stop: {more or 'no clip yet'}",
+            plays,
+        )
+    told("One more reply.")
+    page.locator(f'.card[data-key="{key}"] .play').click()
+    gone = button()
+    wall.check(gone["shown"] is False, "once stopped, the older clip is not offered beside the new words", gone)
+
+    # A button that goes with the focus on it leaves that on its card, or in the open view.
+    at_focus = "() => { const e = document.activeElement; return [e.className, e.closest('.card')?.dataset.key ?? e.closest('dialog')?.id ?? null]; }"
+    told("Ready.", reply_at=at + 9)
+    page.locator(f'.card[data-key="{key}"] .play').focus()
+    told("Newer words.")
+    drawn(page)
+    kept = page.evaluate(at_focus)
+    wall.check(kept == ["look", key], "a play button that goes leaves the focus on its card", kept)
+    told("Ready.", reply_at=at + 9)
+    page.evaluate("(k) => document.querySelector(`.card[data-key='${k}'] .task`).click()", key)
+    page.locator(".view-play").focus()
+    told("Newer words.")
+    drawn(page)
+    kept = page.evaluate(at_focus)
+    wall.check(kept == ["view-text", "portrait"], "and in the session view, on its text", kept)
     page.close()
 
 
@@ -16115,6 +16199,7 @@ def main() -> int:
             end_all_ready,
             wrapup_after_every_end,
             reply_buttons,
+            reply_on_its_way,
             bulk_end_waits_on_ready,
             wrapup_dialogs_close_on_change,
             native_flag_reaches_the_cards,

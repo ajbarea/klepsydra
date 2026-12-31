@@ -776,10 +776,14 @@ three icons set the cards' size ([density](#density)). Split and Ledger, as icon
   asks or shows an error (hover for all of it), with the last prompt above it
   in a quoted block under **Full text**; an error takes two lines, with all of
   it on hover; a play
-  button beside the reply when keryx kept that reply's audio (keryx's
-  `reply_clips`, on by default). It plays the session's latest spoken reply on
-  this machine, one card at a time; press it again to stop. keryx writes the
-  clip to `replies/<session id>.wav` beside the fleet folder;
+  button beside a reply whose audio keryx kept (keryx's `reply_clips`, on by
+  default). It plays the reply the card shows, on this
+  machine, one card at a time; press it again to stop. Three dots there mean
+  its voice is on its way. New words leave a clip that plays to reach its end.
+  keryx writes the clip to `replies/<session id>.wav` beside the fleet folder,
+  and, when newer than 0.15.0, which reply it holds to `<session id>.json`; without
+  that, a clip counts as the reply's when it is no older than the reply, so a
+  reply that waited long to be spoken can still sound like the one before it;
 - an icon for the model's maker, with the engine and model on hover, and an
   account chip while live cards run on more than one account (on a narrow card its
   first word, or its icon alone with the name on hover, in the maker's place where the line is full);

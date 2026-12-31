@@ -263,6 +263,9 @@ pub struct SessionFile {
     pub said: Option<Said>,
     #[serde(default)]
     pub reply: Option<Said>,
+    /// keryx's mark of that reply (`reply::mark_in`).
+    #[serde(skip)]
+    pub reply_mark: Option<String>,
     #[serde(default)]
     pub error: Option<String>,
     #[serde(default)]
@@ -371,12 +374,14 @@ pub fn parse(text: &str, stem: &str, modified: i64) -> Result<SessionFile, Rejec
         Some(v) => return Err(Rejected::Version(v.to_string())),
         None => return Err(Rejected::Version("missing".into())),
     }
-    let file: SessionFile =
+    let reply_mark = crate::reply::mark_in(&value);
+    let mut file: SessionFile =
         serde_json::from_value(value).map_err(|e| Rejected::Malformed(e.to_string()))?;
     if file.session_id != stem {
         return Err(Rejected::WrongId);
     }
     file.check_times(modified)?;
+    file.reply_mark = reply_mark;
     Ok(file)
 }
 

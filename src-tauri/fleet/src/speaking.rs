@@ -225,6 +225,8 @@ mod tests {
             model: None,
             orchestrator: false,
             reply_at: None,
+            reply_coming: false,
+            reply_mark: None,
             marks: Default::default(),
         }
     }

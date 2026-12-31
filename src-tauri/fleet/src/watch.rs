@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::ledger::{lock, Shared};
+use crate::reply::{Clips, Fit};
 use crate::scan::{Problem, Reporter, Scanner};
+use crate::session::is_session_id;
 use crate::speaking::{read as read_speaking, speaking};
 use crate::view::{snapshot, Snapshot, Status};
 
@@ -30,7 +32,7 @@ enum Wake {
 
 /// Temp files are written then renamed over a session file, and the rename is
 /// what counts. Opens and closes are the reader's own reads, so they never do.
-/// `dirs` are the watched directories: the fleet's and the wrap-up's.
+/// `dirs` are the watched directories: the fleet's, the wrap-up's and the clips'.
 fn wake(dirs: &[PathBuf], res: notify::Result<notify::Event>) -> Option<Wake> {
     let Ok(event) = res else {
         return Some(Wake::Change);
@@ -41,11 +43,16 @@ fn wake(dirs: &[PathBuf], res: notify::Result<notify::Event>) -> Option<Wake> {
     if event.paths.iter().any(|p| dirs.contains(p)) {
         return Some(Wake::Rewatch);
     }
-    let session = |p: &PathBuf| {
-        matches!(
-            p.extension().and_then(|e| e.to_str()),
-            Some("json" | "beat" | "cleared")
-        )
+    let session = |p: &PathBuf| match p.extension().and_then(|e| e.to_str()) {
+        // keryx names its temp files `tmp-<pid>-<session id>.json`.
+        Some("json" | "beat" | "cleared") => !p
+            .file_name()
+            .is_some_and(|n| n.as_encoded_bytes().starts_with(b"tmp-")),
+        Some("wav") => p
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(is_session_id),
+        _ => false,
     };
     event.paths.iter().any(session).then_some(Wake::Change)
 }
@@ -67,13 +74,24 @@ pub(crate) fn incarnation(dir: &Path) -> Option<u64> {
     }
 }
 
+/// Watch each of `beside` that exists and is not watched yet.
+fn watch_beside(w: &mut RecommendedWatcher, beside: &mut [(PathBuf, Option<Option<u64>>)]) {
+    for (dir, was) in beside.iter_mut().filter(|(_, was)| was.is_none()) {
+        if dir.is_dir() {
+            let now = incarnation(dir);
+            if w.watch(dir, RecursiveMode::NonRecursive).is_ok() {
+                *was = Some(now);
+            }
+        }
+    }
+}
+
 pub struct Reader {
     dir: PathBuf,
     fleet: PathBuf,
-    /// The wrap-up's folder, watched too once it exists.
-    wrapup: PathBuf,
-    /// Its incarnation while the watcher covers it.
-    wrap_watched: Option<Option<u64>>,
+    /// The wrap-up's folder and keryx's clips', each watched too once it
+    /// exists, with its incarnation while the watcher covers it.
+    beside: [(PathBuf, Option<Option<u64>>); 2],
     tx: Sender<Wake>,
     rx: Receiver<Wake>,
     watcher: Option<RecommendedWatcher>,
@@ -81,6 +99,7 @@ pub struct Reader {
     reporter: Reporter,
     scanner: Scanner,
     wraps: crate::wrapup::Reader,
+    clips: Clips,
     last: Option<Snapshot>,
     ledger: Option<Shared>,
     who: crate::who::Who,
@@ -95,8 +114,8 @@ impl Reader {
         Reader {
             dir: klepsydra_dir.to_path_buf(),
             fleet: klepsydra_dir.join("fleet"),
-            wrapup: klepsydra_dir.join(crate::wrapup::DIR),
-            wrap_watched: None,
+            beside: [crate::wrapup::DIR, crate::reply::FOLDER]
+                .map(|name| (klepsydra_dir.join(name), None)),
             tx,
             rx,
             watcher: None,
@@ -104,6 +123,7 @@ impl Reader {
             reporter: Reporter::default(),
             scanner: Scanner::default(),
             wraps: crate::wrapup::Reader::default(),
+            clips: Clips::default(),
             last: None,
             ledger: None,
             who: crate::who::Who::default(),
@@ -116,8 +136,8 @@ impl Reader {
         self
     }
 
-    /// Watch the fleet directory once it exists, and the wrap-up's once it
-    /// does; drop the watch if either goes away, so a recreated directory is
+    /// Watch the fleet directory once it exists, and each one beside it once it
+    /// does; drop the watch if any goes away, so a recreated directory is
     /// watched afresh. A watcher that cannot start is a problem; the re-read
     /// every `POLL` still covers it.
     fn attach(&mut self) -> Option<Problem> {
@@ -125,25 +145,23 @@ impl Reader {
             self.watcher = None;
             return None;
         }
-        let wrap_now = self.wrapup.is_dir().then(|| incarnation(&self.wrapup));
-        if self.watcher.is_some() && self.watched == incarnation(&self.fleet) {
-            match (self.wrap_watched, wrap_now) {
-                (was, now) if was == now => return None,
-                (None, Some(now)) => {
-                    if let Some(w) = &mut self.watcher {
-                        if w.watch(&self.wrapup, RecursiveMode::NonRecursive).is_ok() {
-                            self.wrap_watched = Some(now);
-                        }
-                    }
-                    return None;
-                }
-                _ => {} // gone or remade: start over
+        let stands = |(dir, was): &(PathBuf, Option<Option<u64>>)| {
+            was.is_none() || *was == dir.is_dir().then(|| incarnation(dir))
+        };
+        if self.watched == incarnation(&self.fleet) && self.beside.iter().all(stands) {
+            if let Some(w) = &mut self.watcher {
+                watch_beside(w, &mut self.beside);
+                return None;
             }
         }
+        // None yet, or a folder gone or remade: start over.
         self.watched = incarnation(&self.fleet);
-        self.wrap_watched = None;
+        for (_, was) in &mut self.beside {
+            *was = None;
+        }
         let tx = self.tx.clone();
-        let dirs = vec![self.fleet.clone(), self.wrapup.clone()];
+        let mut dirs = vec![self.fleet.clone()];
+        dirs.extend(self.beside.iter().map(|(dir, _)| dir.clone()));
         let started = notify::recommended_watcher(move |res| {
             if let Some(w) = wake(&dirs, res) {
                 let _ = tx.send(w);
@@ -155,11 +173,7 @@ impl Reader {
         });
         match started {
             Ok(mut w) => {
-                if let Some(now) = wrap_now {
-                    if w.watch(&self.wrapup, RecursiveMode::NonRecursive).is_ok() {
-                        self.wrap_watched = Some(now);
-                    }
-                }
+                watch_beside(&mut w, &mut self.beside);
                 self.watcher = Some(w);
                 None
             }
@@ -240,9 +254,15 @@ impl Reader {
             }
         }
         let problems = self.reporter.fresh(&broken);
-        let clips = crate::reply::written(&self.dir);
+        let clips = self.clips.look(&self.dir);
         for v in &mut snap.sessions {
-            v.reply_at = clips.get(&v.session_id).copied();
+            if let (Some(clip), Some(reply)) = (clips.get(&v.session_id), &v.reply) {
+                match clip.fits(reply, v.reply_mark.as_deref(), t) {
+                    Fit::Plays(at) => v.reply_at = Some(at),
+                    Fit::Coming => v.reply_coming = true,
+                    Fit::None => {}
+                }
+            }
         }
         let ids = snap.sessions.iter().map(|v| v.session_id.as_str());
         if let Some((request, mut answers)) = self.wraps.step(&self.dir, t, ids) {
@@ -700,26 +720,96 @@ mod tests {
     }
 
     #[test]
-    fn a_session_with_a_reply_clip_says_when_keryx_kept_it() {
-        let root = Scratch::new("reply-at");
-        std::fs::create_dir_all(root.0.join("fleet")).unwrap();
-        std::fs::create_dir_all(root.0.join("replies")).unwrap();
-        root.write(&format!("fleet/{A}.json"), &session(A, "done"));
-        root.write(&format!("fleet/{B}.json"), &session(B, "done"));
-        let mut wav = b"RIFF\x24\x00\x00\x00WAVEfmt ".to_vec();
-        wav.resize(100, 0);
-        std::fs::write(root.0.join("replies").join(format!("{A}.wav")), wav).unwrap();
-        let t = unix_now();
-        let snap = Reader::new(&root.0).step(Duration::ZERO, || t).0.unwrap();
-        let at = |id: &str| {
-            snap.sessions
-                .iter()
-                .find(|v| v.session_id == id)
-                .unwrap()
-                .reply_at
+    fn a_temp_file_wakes_nobody_and_what_it_becomes_does() {
+        let told = |name: &str| {
+            let event = notify::Event::new(EventKind::Any).add_path(PathBuf::from("/k").join(name));
+            wake(&[PathBuf::from("/k")], Ok(event)).is_some()
         };
-        assert!(at(A).is_some_and(|s| s > 1_700_000_000));
-        assert_eq!(at(B), None);
+        for name in [format!("{A}.json"), format!("{A}.wav")] {
+            assert!(told(&name) && !told(&format!("tmp-77-{name}")), "{name}");
+        }
+        assert!(!told(&format!("{A}.json.77.tmp")));
+    }
+
+    /// A session whose reply is `text`, said at `at`, in the fleet folder.
+    fn replied(root: &Scratch, id: &str, text: &str, at: i64) {
+        let record = format!(
+            r#"{{"v":1,"session_id":"{id}","state":"done","state_at":{at},"reply":{{"text":"{text}","at":{at}}}}}"#
+        );
+        root.write(&format!("fleet/{id}.json"), &record);
+    }
+
+    /// keryx's clip for `id`, `samples` long, put there as keryx does.
+    fn clip(root: &Scratch, id: &str, samples: usize) -> usize {
+        let mut wav = b"RIFF\x24\x00\x00\x00WAVEfmt ".to_vec();
+        wav.resize(44 + samples * 2, 0);
+        let tmp = root.0.join("replies").join(format!("tmp-{id}.wav"));
+        std::fs::write(&tmp, &wav).unwrap();
+        std::fs::rename(&tmp, root.0.join("replies").join(format!("{id}.wav"))).unwrap();
+        wav.len()
+    }
+
+    #[test]
+    fn a_card_offers_a_clip_of_the_reply_it_shows_and_says_when_one_is_coming() {
+        const DONE: &str = "ed251864987c367e9641fbdc89c1d83e"; // "Done."
+        let root = Scratch::new("reply-at");
+        for d in ["fleet", "replies"] {
+            std::fs::create_dir_all(root.0.join(d)).unwrap();
+        }
+        let t = unix_now();
+        let mut r = Reader::new(&root.0);
+        let mut shown = |id: &str| {
+            r.last = None; // told again, changed or not
+            let snap = r.step(Duration::ZERO, unix_now).0.unwrap();
+            let v = snap.sessions.iter().find(|v| v.session_id == id).unwrap();
+            (v.reply_at.is_some(), v.reply_coming)
+        };
+        let mark = |extra: &str| {
+            let text = format!(r#"{{"v":1,"mark":"{DONE}","at":{t}.5{extra}}}"#);
+            root.write(&format!("replies/{A}.json"), &text);
+        };
+        // An older keryx: no mark, so the times decide.
+        replied(&root, A, "Done.", t - 10);
+        replied(&root, B, "Done.", t + 100);
+        assert_eq!(shown(A), (false, false), "voices off: no clip at all");
+        clip(&root, A, 10);
+        clip(&root, B, 10);
+        assert_eq!(shown(A), (true, false));
+        assert_eq!(shown(B), (false, false), "a clip from before its reply");
+        // The reply is told of, then its clip lands.
+        mark("");
+        assert_eq!(
+            shown(A),
+            (false, true),
+            "the clip there is the last reply's"
+        );
+        let len = clip(&root, A, 20);
+        mark(&format!(r#","bytes":{len}"#));
+        assert_eq!(shown(A), (true, false));
+        // Its next reply's text is there before keryx has said a word of it.
+        replied(&root, A, "Merged.", t - 1);
+        assert_eq!(shown(A), (false, false));
+        mark(r#","bytes":0"#);
+        replied(&root, A, "Done.", t - 1);
+        assert_eq!(shown(A), (false, false), "nothing in it to hear");
+    }
+
+    #[test]
+    fn a_clip_that_lands_wakes_the_reader() {
+        let (root, mut r) = reader("clip-wakes");
+        replied(&root, A, "Done.", unix_now() - 1);
+        r.step(Duration::ZERO, unix_now);
+        // Made by keryx after the reader started: watched from the next step on.
+        std::fs::create_dir_all(root.0.join("replies")).unwrap();
+        r.step(Duration::ZERO, unix_now);
+        clip(&root, A, 10);
+        let started = Instant::now();
+        let (snap, _) = r.step(POLL, unix_now);
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "not by the poll"
+        );
+        assert!(snap.unwrap().sessions[0].reply_at.is_some());
     }
 
     #[test]

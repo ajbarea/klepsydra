@@ -181,6 +181,8 @@ mod tests {
             model: None,
             orchestrator: false,
             reply_at: None,
+            reply_coming: false,
+            reply_mark: None,
             browser: false,
             marks: Marks {
                 state_at: START + at,

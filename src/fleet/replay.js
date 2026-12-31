@@ -23,7 +23,7 @@ export const clipUrl = (id, at) => `/audio/${encodeURIComponent(id)}?at=${encode
 
 /**
  * A player for `audio` (an HTMLAudioElement). `app`: read clips with
- * `invoke("reply_clip", {id})`; else play them from `clipUrl`. `onChange(id)`
+ * `invoke("reply_clip", {id, at})`; else play them from `clipUrl`. `onChange(id)`
  * runs whenever `id` starts or stops playing, so its card can repaint.
  */
 export function createReplayer({ audio, app, invoke, onChange, objectUrl = URL.createObjectURL, revoke = URL.revokeObjectURL }) {
@@ -45,7 +45,7 @@ export function createReplayer({ audio, app, invoke, onChange, objectUrl = URL.c
     if (current?.started && audio.src === current.src) finish();
   });
 
-  /** Play `id`'s clip, or stop it when it is the one playing. Resolves to a note for its card, or null. */
+  /** Play `id`'s clip of time `at`, or stop it when it is the one playing: a newer reply leaves it to its end. Resolves to a note for its card, or null. */
   async function toggle(id, at) {
     if (current?.id === id) {
       finish();
@@ -57,7 +57,7 @@ export function createReplayer({ audio, app, invoke, onChange, objectUrl = URL.c
     onChange(id);
     try {
       if (app) {
-        const bytes = wavBytes(await invoke("reply_clip", { id }));
+        const bytes = wavBytes(await invoke("reply_clip", { id, at }));
         if (current !== mine) return null; // another press came first
         if (!bytes) throw new Error("the clip is not a WAV file.");
         mine.url = objectUrl(new Blob([bytes], { type: "audio/wav" }));
