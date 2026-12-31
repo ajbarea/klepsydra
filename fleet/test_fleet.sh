@@ -10013,7 +10013,7 @@ check "#292 review: WSL's CaptureCrash line for its pid alone is a crash record"
 gone_server; jl "$CUR" 1793703747 "${CAP/pid: 7001/pid: 7002}"
 WSOCK=gone-$$ WPROC="$tw/proc" W
 check "#292 review 3: a CaptureCrash line for another pid is no crash record" "$(cat "$tw/recover.calls" 2>/dev/null || echo none)" "none"
-gone_server; jl "$CUR" 1793690000 "$CAP"
+gone_server; jl "$CUR" 1793697000 "$CAP"
 WSOCK=gone-$$ WPROC="$tw/proc" W
 check "#292 review 3: one for its pid dated before the server started is none either" "$(cat "$tw/recover.calls" 2>/dev/null || echo none)" "none"
 gone_server; jl "$PREV" 1793703747 "$CAP"
@@ -10045,7 +10045,7 @@ check "#292 review 2: a crash before the last shutdown, in the previous boot's j
 gone_server; prev_server; jl "$CUR" 1793603747 "$CAP"
 WSOCK=gone-$$ WPROC="$tw/proc" W
 check "#292 review 3: a record of that pid in this boot's journal, not the previous one's, recovers nothing" "$(cat "$tw/recover.calls" 2>/dev/null || echo none)" "none"
-gone_server; prev_server; jl "$PREV" 1793590000 "$CAP"
+gone_server; prev_server; jl "$PREV" 1793597000 "$CAP"
 WSOCK=gone-$$ WPROC="$tw/proc" W
 check "#292 review 3: nor one from that boot dated before the server started (an earlier tmux with its pid)" "$(cat "$tw/recover.calls" 2>/dev/null || echo none)" "none"
 gone_server; prev_server; jl "$PREV" 1793603747 "${CAP/pid: 7001/pid: 7002}"
