@@ -6,6 +6,9 @@
 - **Decided**: wait for the frame, not for the words. The click asks for its frame first, and callbacks run in the order they were asked for ([HTML](https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#run-the-animation-frame-callbacks)), so a missing word fails at once and a word too many is seen. Broken pages prove it: no tag gives `[]`, the open ask tagged too gives both.
 - **r1** (fresh Opus): 1 Should-fix (two more reads in the rooms suite's `streams_words` ran on a fixed wait; with late frames main fails there too) and 1 Minor (`live_rows` did by hand what `pick_range` does), both fixed. Swept: every canvas read in the rooms suite (three), and every click on Recent or Day.
 - **Verify**: wall cases `compact_ends compact_lines live_rows water_clock_orchestrator_handovers palette_light`, rooms `--only words`.
+- **Done**: r1's fixes are in 29f4bd7f. Run on it: rooms `--only words` 86 passed at normal speed and with every frame 900 ms late, wall `live_rows compact_ends` 52 passed.
+- **Being checked**: r2, a fresh Opus reader over 48c08504..29f4bd7f (do the frame reads work, are they as strict, does `live_rows` still measure the same).
+- **Next**: fix what r2 finds; once a round is clean, `make pre-push`, push, open the pull request (part of #1096, do not close it; labels `tests` and `engine:opus`, assignee ajbarea), a comment on #1096 (cause reproduced; `day_drawn` left, not seen to fail), and report with the head the clean round read. Never merge.
 
 ## Branch feat/pour-engine-1000 (#1000, game 1, PR 1 of 2): Pour's boards and solver
 - **Slice**: `src-tauri/fleet/src/pour.rs`, no window code. `lesson(n)` (three tiny first boards), `board(size, number)`, `answer(jars, limit)` (the hint, or that no way is left), and three measures of difficulty on each board.
