@@ -8144,7 +8144,7 @@ check "#1276: his brief not delivered, but he runs: not recovered, exit 1, his r
 : >"$work/rec.log"
 OUT=$(LAUNCH="$work/launch-und.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" bash "$here/recover.sh" 2>/dev/null); RC=$?
 check "#1276: the next recover finds him running, starts no second one, exit 0" "$(head -1 <<<"$OUT")|$RC|$(wc -l <"$work/rec.log")" "running: orchestrator (%960)|0|0"
-unp=$(t new-window -d -P -F '#{pane_id} #{pane_pid}' -t fleet: "exec env KLEPSYDRA_SESSION=$SNU sleep 600"); printf '%s\n' "${unp% *}" >"$work/und.pane"
+unp=$(t new-window -d -P -F '#{pane_id} #{pane_pid}' -t fleet: "exec env KLEPSYDRA_AGENT=heph KLEPSYDRA_SESSION=$SNU sleep 600"); printf '%s\n' "${unp% *}" >"$work/und.pane"
 undp=$FLEET_PROC/${unp#* }; mkdir -p "$undp"
 printf '%s\0' claude --session-id "$SNU" >"$undp/cmdline"
 und heph "NOT-DELIVERED bare"
@@ -8198,6 +8198,15 @@ und heph "NOT-DELIVERED bare"
 check "#1276: the pane a lost session left on its crash is closed, and the log says how it ended" \
   "$undl|$RC|$EV|$(t list-panes -a -F '#{pane_id}' | grep -cx -- "$undd")|$(jq -r 'select(.event == "fleet.recover.brief_not_delivered") | .dead' "$FLEET_LOG" | cut -c1-11)" \
   "1|1|ERROR brief_not_delivered gone=yes|0|its process"
+# A stale record names a worker's pane, and the worker ran /clear: its claude's own id is in no row any more.
+und heph "started alive"; rm -f "$KLEPSYDRA_DIR/fleet/$SNU.json"
+unp=$(t new-window -d -P -F '#{pane_id} #{pane_pid}' -t fleet: "exec env KLEPSYDRA_AGENT=w KLEPSYDRA_SESSION=$SNX sleep 600")
+undp=$FLEET_PROC/${unp#* }; mkdir -p "$undp"; printf '%s\0' claude --session-id "$SNX" >"$undp/cmdline"
+sfile "$SOW" 4242 777 "$NOWBOOT" "${unp% *}"; printf '%s\tw\t%s\t%s\t/w\t%s\n' "${unp% *}" "$work/ba.src" "$SOW" "$work/cfg-old" >"$REGISTRY"
+printf '%s\n' "${unp% *}" >"$FLEET_STATE/orchestrator.pane"; printf '%s\n' "$SOH" >"$FLEET_STATE/orchestrator.session"
+OUT=$(LAUNCH="$work/launch-und.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" bash "$here/recover.sh" 2>/dev/null)
+check "#1276: a worker's pane is not taken for his after its /clear: he is launched" "$(tr '\n' '|' <<<"$OUT")" "running: w (${unp% *})|recovered: orchestrator -> %960|"
+t kill-pane -t "${unp% *}" 2>/dev/null; rm -rf -- "${undp:?}"; rm -f "$KLEPSYDRA_DIR/fleet/$SOW.json"
 und heph "some-new-word gone"
 check "#1276: a word launch.sh does not say today is not read as recovered" "$RC|$EV" "1|ERROR brief_not_delivered gone=yes"
 und heph ""

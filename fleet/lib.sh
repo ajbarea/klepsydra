@@ -1606,10 +1606,12 @@ pane_runs_own() { # PANE OWN
 # belongs to this tmux server (orchestrator.pane written after the server
 # started, by tmux's own wall clock, so the id was not handed out again since)
 # and runs him (pane_runs_own). A record naming a registered or finished agent is
-# no orchestrator's (fleet recover voids it too).
+# no orchestrator's (fleet recover voids it too). Nor is a pane where the claude that
+# launch.sh started for a worker still runs: its row may name a later session (a /clear),
+# but the pane's start command keeps the agent's name and the session it began with.
 RUN_SID=""
 orch_runs() {
-  local pane se at own fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
+  local pane se at own begun fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
   RUN_SID=""
   pane=$(orchestrator)
   [[ $pane =~ ^%[0-9]+$ ]] || return 1
@@ -1617,7 +1619,10 @@ orch_runs() {
   at=$(stat -c %Y -- "$FLEET_STATE/orchestrator.pane" 2>/dev/null) && (( at >= se )) || return 1
   own=$(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)
   [[ -n $own ]] && grep -qxF -- "$own" < <(cut -f4 "$REGISTRY" "$fin" 2>/dev/null) && own=""
-  pane_runs_own "$pane" "$own"
+  pane_runs_own "$pane" "$own" || return 1
+  [[ -n $RUN_SID ]] || return 0
+  begun=$(t display-message -p -t "$pane" '#{pane_start_command}' 2>/dev/null)
+  [[ $begun != *"KLEPSYDRA_AGENT="*"KLEPSYDRA_SESSION=$RUN_SID "* || $begun == *"KLEPSYDRA_AGENT=$FLEET_ORCH_NAME "* ]]
 }
 # Say MSG in the orchestrator's pane. MSG starts "fleet-watch: ", which marks it as the fleet's own words
 # (FLEET_PROMPT_RE), never AJ's in a handoff. As fleet schedule sends: under its tick lock, which a move of the
