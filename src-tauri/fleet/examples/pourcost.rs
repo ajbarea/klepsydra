@@ -79,7 +79,7 @@ fn main() {
                 matches!(answer(&b.jars, usize::MAX), Ok(Answer::Way(_))),
                 "{size:?} {number} cannot be solved"
             );
-            let jars = astray(b.jars, number as usize % 12 + 1, number);
+            let jars = astray(b.jars, number as usize % 12, number); // 0 pours: the fresh board
             match timed(|| answer(&jars, usize::MAX)) {
                 (Ok(Answer::None), took) => lost.push(took),
                 (_, took) => hint.push(took),
@@ -90,6 +90,6 @@ fn main() {
         spread("knowing it is lost, ms", lost);
         spread("pours", length);
         spread("wrong-way pours", wrong);
-        spread("pours to a full jar", stretch);
+        spread("pours in a row that finish no jar", stretch);
     }
 }

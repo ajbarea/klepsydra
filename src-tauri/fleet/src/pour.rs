@@ -7,8 +7,8 @@
 //!
 //! A board is dealt at random and then solved, and one with no answer is
 //! thrown away. It is never made by pouring backwards from the answer: many
-//! pours cannot be taken back, so that would not prove a thing. Whether a
-//! board can be solved is NP-complete in general (Ito et al., arXiv
+//! pours cannot be taken back, so every step would need its own check.
+//! Whether a board can be solved is NP-complete in general (Ito et al., arXiv
 //! 2202.09495); these are small enough to search to the end.
 
 use std::collections::HashSet;
@@ -103,7 +103,7 @@ pub enum Answer {
     Way(Vec<(usize, usize)>),
     /// Every board that can be reached was looked at: there is no way.
     None,
-    /// The search stopped at its limit; nothing is known.
+    /// The search gave up at its limit; nothing is known.
     Unknown,
 }
 
@@ -113,7 +113,8 @@ struct Node {
     pour: (u8, u8),
 }
 
-/// A shortest answer to the first `n` of `jars`, looking at `limit` boards at most.
+/// A shortest answer to the first `n` of `jars`. It gives up at the `limit`-th
+/// board that is not solved, even if that is the last there is.
 ///
 /// This is A* where the least a board still needs is its runs beyond one a
 /// liquid, since a pour ends one run at the most. A pour that ends one keeps
@@ -186,8 +187,10 @@ pub struct Hard {
     /// Pours in it that bring nothing together: they fill an empty jar, or only
     /// part of a run fits. Every shortest answer has as many.
     pub wrong_way: usize,
-    /// The most pours of the answer in a row that finish no jar. A board that
-    /// falls into small parts has a jar to finish every few pours.
+    /// The most pours in a row that finish no jar, in the one shortest answer
+    /// that was found: another as short may have fewer or more, so this is a
+    /// rough measure. A board that falls into small parts has a jar to finish
+    /// every few pours.
     pub stretch: usize,
 }
 
@@ -268,6 +271,9 @@ fn deal(size: Size, dice: &mut Dice) -> Jars {
 
 /// Boards looked at before a deal is given up for another. It bounds the time
 /// a board takes, and hardly any deal comes near it (examples/pourcost.rs).
+/// It is part of what a number means, as the order of the search is: two of
+/// the first 5,000 large numbers pass over a deal because of it, so another
+/// limit would open another board there.
 const LIMIT: usize = 20_000;
 
 /// Whether a fresh deal is worth solving: no jar is full of one liquid yet,
@@ -358,8 +364,8 @@ fn pack(jars: &[Vec<u8>]) -> Result<Jars, String> {
     Ok(packed)
 }
 
-/// A shortest answer from `jars` as they stand, bottom first, looking at
-/// `limit` boards at most: the hint, and whether there is a way on at all.
+/// A shortest answer from `jars` as they stand, bottom first, or that there is
+/// none; `limit` as in `search`.
 pub fn answer(jars: &[Vec<u8>], limit: usize) -> Result<Answer, String> {
     Ok(search(pack(jars)?, jars.len(), limit).0)
 }
@@ -595,6 +601,18 @@ mod tests {
                 vec![]
             ]
         );
+        // These two pass over a deal that the search gives up at LIMIT.
+        for (number, want) in [
+            (175, "5123-1064-4347-6675-1724-7250-2001-3635--"),
+            (3532, "6737-3052-4103-2651-6776-2514-2014-5430--"),
+        ] {
+            let jars = board(Size::Large, number).jars;
+            let words: Vec<String> = jars
+                .iter()
+                .map(|j| j.iter().map(u8::to_string).collect())
+                .collect();
+            assert_eq!(words.join("-"), want, "{number}");
+        }
         assert_ne!(board(Size::Small, 1).jars, board(Size::Small, 2).jars);
         assert_ne!(
             board(Size::Middle, 1).jars[..4],
