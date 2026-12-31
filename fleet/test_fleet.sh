@@ -8258,6 +8258,7 @@ if [[ \$1 == status ]]; then
   printf '\\nok uv: here\\nresult: missing audio-dir\\n'
   exit 1
 fi
+[[ \$mode != stuck ]] || echo "\$\$" >"$1/pid"
 printf '%s\\n' "\$*" >>"\${XDG_CONFIG_HOME}/keryx/calls"
 [[ \$mode == idle ]] && exit 0
 if [[ \$mode == mute && \$1 == speak-only ]]; then echo "could not write it" >&2; exit 1; fi
@@ -8486,6 +8487,7 @@ killed_run() { # MODE: a run killed, with all it started, inside its first chang
   local pid=$!
   for _ in $(seq 100); do [[ -s $kcalls ]] && break; sleep 0.1; done
   sleep 0.5; kill -9 -- "-$pid"; wait "$pid" 2>/dev/null
+  kill -9 "$(cat "$work/kxstuck/pid")" # timeout gave it a process group of its own
 }
 vreset; fv heph >/dev/null; printf '{"enabled": tr' >"$kc"; killed_run heph
 check "#1176 review: a run killed over a broken config leaves nothing applied, and nobody but the orchestrator speaking" \
