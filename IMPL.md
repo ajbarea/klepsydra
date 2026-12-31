@@ -2,10 +2,12 @@
 
 ## Branch feat/guard-typed-377 (techne#377, after #1265): text sent to a running shell meets the guards too
 - **Slice**: the guards' entry in `klepsydra-agy.json` takes `manage_task`, the one in `klepsydra-copilot.json` takes `write_bash` and `write_powershell`. phylax's adapter (techne#752, installed) hands such text on as a Bash call in no known folder, marked `typed`. For such a call the fleet guard's log line holds no command, folder, path or reason, in `fleet_guard.py` and in the entry's own line (`fleet-guard.sh`).
+  `fleet/engine_guards.py` asks for a guard on each of these tools too, so `fleet doctor` names a hook file from before them.
 - **Decided**: the whole reason still goes to the session; only the log leaves it out. Rule, check and ids stay, so `fleet guard log` and `misfire` work on such a line.
+  No verdict of the fleet guard changes. A line it cannot place in a folder is refused as before, whatever program reads it, with a reason of its own that names the way: a `cd` to an absolute path first, or a call of its own.
 - **Verify**: `python3 -I fleet/test_engine_guards.py --mutate`; `fleet heavy python3 -I fleet/guard/test_guard.py` (`typed_text`, `typed_crash`); `python3 -I fleet/test_guard_log.py`.
 - **Next**: a clean review round and green CI, then the orchestrator merges. Then `fleet install --hooks` for the matchers and root's update of the fleet guard for the log (docs/fleet-guard.md); the update first, so no line is written the old way.
-- **Last**: Copilot live, once its quota is back (2026-12-31 19:00): a refused call and a harmless one.
+- **Last**: one live session of each engine, agy's `manage_task` and Copilot (its quota is back 2026-12-31 19:00): a refused text and a harmless one.
 
 ## Branch headless-rules (part of #1255, its first item): headless jobs on today's rules
 - **Slice**: `fleet accounts sync --headless` (`fleet/accounts-sync.sh`) links the headless folder's `CLAUDE.md` to the main one and adds the main `permissions.deny` rules it lacks. `fleet/install.sh` runs it, also with `--hooks`, and so does the `fleet-accounts-sync` service (a change of the main settings, and hourly); `fleet/doctor.sh` has a line `headless folder DIR` that names each difference and that command.

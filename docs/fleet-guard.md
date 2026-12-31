@@ -240,7 +240,8 @@ gone refuses every call), then: `$env:WSLENV=''; C:\Windows\System32\wsl.exe -u 
 ## Antigravity and Copilot sessions
 
 The same guard judges the commands a session of the other engines gives to its command tool, the text it sends to
-a shell that already runs, and its file writes and edits. `hooks/klepsydra-guards.sh`, their `PreToolUse` hook, hands each call to
+a shell that already runs, and its file writes and edits. No call names that shell's folder, or the program that
+reads the text, so a line that may change files is refused until it starts with a `cd` to an absolute path. `hooks/klepsydra-guards.sh`, their `PreToolUse` hook, hands each call to
 [phylax's adapter](https://ajbarea.github.io/techne/configuration/#other-engines), which puts it in Claude
 Code's form, runs phylax's guards with the options saved in Claude Code, and then this guard, by the entry in
 the managed settings folder above. Nothing is copied: the policy stays in root's files, and phylax is the one
@@ -257,7 +258,8 @@ made of changes (`fleet/engine_guards.py`; its refusals are in the fleet's log u
 The check reads the user's own settings, with their off switches (`enabled` in agy's file, `disableAllHooks` in
 Copilot's).
 
-agy was seen refusing live (1.6.6, December 2026). Copilot's side is built from
+agy was seen refusing a command live (1.6.6, December 2026); text for a running shell is tested on made-up calls
+only. Copilot's side is built from
 [its reference](https://docs.github.com/en/copilot/reference/hooks-reference) and tested on made-up calls.
 
 ## Why allowManagedHooksOnly stays off

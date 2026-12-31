@@ -3868,6 +3868,16 @@ def typed_text(run, home):
                 fails.append(f"typed text: the line of {text!r} (typed: {typed}) lost its rule, check or call: {ev}")
     if word not in run(typed_payload(texts[2])).stdout:
         fails.append("typed text: the refusal no longer names the file")
+    # Refused on purpose, whatever program reads it: the guard sees a line, not who reads it. It
+    # says so in words that fit, and the way it names passes.
+    for text in ("exit\n", ":q\n", "x = 1\n", "SELECT 1;\n", "npm test\n", "echo x > a\n"):
+        for typed in (True, False):
+            out = run(typed_payload(text, typed=typed)).stdout
+            if "(protected)" not in out or ("a shell that already runs" in out and "send Ctrl-C" in out) != typed or ("only at run time (a cd to" in out) == typed:
+                fails.append(f"typed text: the reason for {text!r} (typed: {typed}): {out[:400]!r}")
+    for text in ("cd /tmp && npm test\n", "cd /tmp && echo x > a\n", "ls\n", "echo one\n"):
+        if out := run(typed_payload(text)).stdout:
+            fails.append(f"typed text: {text!r} is refused: {out[:300]!r}")
     return fails
 
 
@@ -5544,6 +5554,9 @@ MUTANTS = [
     ("typed text logged in the folder", 'fleet_guard.py', 'line.update(command=TYPED, cwd="", path="", reason=TYPED)', 'line.update(command=TYPED, path="", reason=TYPED)'),
     ("typed text logged in the path", 'fleet_guard.py', 'line.update(command=TYPED, cwd="", path="", reason=TYPED)', 'line.update(command=TYPED, cwd="", reason=TYPED)'),
     ("typed text logged in the reason", 'fleet_guard.py', 'line.update(command=TYPED, cwd="", path="", reason=TYPED)', 'line.update(command=TYPED, cwd="", path="")'),
+    ("typed text told of a folder the command reaches", 'fleet_guard.py', '    if ctx.typed:\n', '    if False:\n'),
+    ("every command told of a running shell", 'fleet_guard.py', '    if ctx.typed:\n', '    if True:\n'),
+    ("typed text not known as such", 'fleet_guard.py', '    ctx.typed = bool(data.get("typed"))', '    ctx.typed = False'),
     ("typed text logged by the entry", 'fleet-guard.sh', '  [[ $payload =~ \\"typed\\":[[:space:]]*true ]] && why=', '  false && why='),
     ("every reason left out by the entry", 'fleet-guard.sh', '  [[ $payload =~ \\"typed\\":[[:space:]]*true ]] && why=', '  why='),
     ('a refusal not logged', 'fleet_guard.py', '        log_refusal(home or pwd.getpwuid(os.getuid()).pw_dir, data, kind, reason, detail, rid)\n', '        pass\n'),

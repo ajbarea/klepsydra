@@ -287,6 +287,10 @@ SPLIT = way("run", "Split it into simpler commands, one per call.")
 NARROW = way("narrow", "Name the files or folders inside it that you mean, none of them the fleet's.")
 NAME_EACH = way("narrow", "Name the files or folders you mean in place of the pattern: it also finds the fleet's, which must not be among them.")
 NAME_FOLDER = way("name-folder", "Name the folder: cd to it by its absolute path, or write the file by its absolute path.")
+TYPED_FOLDER = way(
+    "name-folder", "Start the line with a cd to its folder by the absolute path, or run the command as a call of its own. "
+    "To end the program that reads the text, send Ctrl-C or Ctrl-D.",
+)  # fmt: skip
 FULL_PATH = way("name-folder", "Name the file by its absolute path: the guard takes a cd as one that may fail, which leaves the file here.")
 FULL_REPO = way("name-folder", "Name the repository in the git command itself, git -C DIR with its absolute path: the guard takes a cd as one that may fail, which leaves git here.")
 NAME_PROGRAM = way("name-program", "Name the program, or set the variable in the same command before it.")
@@ -389,6 +393,7 @@ class Ctx:
         self.functions = set()  # functions the command defines
         self.renames = False  # the command may give a word a new meaning: an alias, a PATH, a hashed name
         self.posix = False  # sh or dash may run the text being read, where (( )) is two subshells
+        self.typed = False  # the text goes to a shell that already runs, in a folder no call names
         self.script = False  # the text being read is a sed script's: its e command runs what follows it
         self.sources = False  # it reads another file's functions in (fleet/lib.sh's t)
         self.once = {}  # what tracks_main and curl_prints found in the whole command
@@ -4300,6 +4305,11 @@ def deny_unknown(ctx, target, env, prog=None):  # returns True: a refusal was ma
     to $(...), to a variable set outside the command, in a loop): say so, and
     give the absolute path the write has from the folder the call starts in."""
     what = f"`{prog}` may change files" if prog else f"this writes `{target}`"
+    path = UNKNOWN_DIR + ("/" + target if target else "")
+    if ctx.typed:
+        why = f"{what} in the folder of a shell that already runs, so the guard cannot know whether it is the main checkout."
+        ctx.deny("protected", why, TYPED_FOLDER, path=path)
+        return True
     hint = ""
     if ctx.cwd != UNKNOWN_DIR:
         full = os.path.normpath(os.path.join(ctx.cwd, expand_home(target, ctx, env))) if target else ctx.cwd
@@ -4309,7 +4319,7 @@ def deny_unknown(ctx, target, env, prog=None):  # returns True: a refusal was ma
         f"{what} in a folder this command reaches only at run time (a cd to $(...), to a variable set outside this "
         "command, or in a loop), so the guard cannot know whether it is the main checkout.",
         (NAME_FOLDER[0], NAME_FOLDER[1] + hint, ""),
-        path=UNKNOWN_DIR + ("/" + target if target else ""),
+        path=path,
     )
     return True
 
@@ -5829,6 +5839,7 @@ def decide_detail(payload, ctx_home=None):
         return bad("the hook input's cwd is not a string.")
     home = ctx_home or pwd.getpwuid(os.getuid()).pw_dir
     ctx = Ctx(home, cwd if cwd and cwd.startswith("/") else UNKNOWN_DIR)
+    ctx.typed = bool(data.get("typed"))  # phylax's adapter says so for Antigravity's and Copilot's
     if tool in ("Bash", "Monitor"):  # Monitor runs a shell command as Bash does
         cmd = ti.get("command")
         if not isinstance(cmd, str):
