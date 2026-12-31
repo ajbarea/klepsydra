@@ -50,6 +50,8 @@ M = [
     ("same_pane", "send: an old record never counts", "  (( at < se )) || return 0\n", "  (( at < se )); return\n", "lib.sh"),
     ("same_pane", "send: an old record that names a worker's session", '! grep -qxF -- "$sid" < <(cut', '! grep -qxF -- "no $sid" < <(cut', "lib.sh"),
     ("same_pane", "send: an old record and a session of the last server", 'pane_runs "$pane" "$sid" && on_this_server "$sid" && session_alive', 'pane_runs "$pane" "$sid" && session_alive', "lib.sh"),
+    ("same_pane", "send: an old record and a claude that ended", ' && on_this_server "$sid" && session_alive "$sid"\n', ' && on_this_server "$sid"\n', "lib.sh"),
+    ("files", "keep: an empty field in its line", '"${agent:--}" "$text"', '"$agent" "$text"', "send.sh"),
     ("files", "kept: one agent's holds back another's", '      target+=" $server"\n', "", "lib.sh"),
     ("files", "kept: a stopped sender's mark stays", '[[ -e ${f%.pasted} ]] || rm -f', '[[ -e ${f%.pasted} ]] || : rm -f', "lib.sh"),
     ("callers", "inbox: a row stays kept though it ended otherwise", '[[ -z $got ]] || with_registry dr_deliver_row "$at" "$name" kept "$rep" "$got" || :', ":", "inbox.sh"),
@@ -299,10 +301,10 @@ hold_pane() { # PANE COMMAND...: run COMMAND while another process holds PANE as
   exec {fd}>&- {gate}>&-
   return "$rc"
 }
-server_card() { # the stand-in for this tmux server's process: on_this_server reads when it started
+server_card() { # [START]: the stand-in for this tmux server's process: on_this_server reads when it started
   local pid; pid=$(t display-message -p '#{pid}')
   mkdir -p "$FLEET_PROC/$pid"
-  echo "$pid (tmux: server) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 100" >"$FLEET_PROC/$pid/stat"
+  echo "$pid (tmux: server) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 ${1:-100}" >"$FLEET_PROC/$pid/stat"
 }
 cat >"$work/launcher" <<EOF
 #!/usr/bin/env bash
@@ -513,6 +515,9 @@ rm -f -- "$FLEET_STATE/outbox/unsure/"*
 keepfile 8 "$w" "shows late" "" w2
 bash "$here/send.sh" --kept "$FLEET_STATE/outbox/8.msg" >"$work/s8.out" 2>/dev/null
 check "one whose paste shows too late is not sent twice: set aside" "$(cat "$work/s8.out") $(kept_n) $(cd "$FLEET_STATE/outbox/unsure" && echo *)" "held 0 8.msg"
+hold_pane "$w" env FLEET_MOVE_WAIT_S=1 bash "$here/send.sh" "$w" "to a pane with no agent" >/dev/null 2>&1
+check "a kept message's line has no empty field, which would shift those after it" "$(head -qn 1 "$FLEET_STATE"/outbox/*.msg | tr '\t' ' ')" "$w 0 $(fleet_server) -"
+rm -f -- "$FLEET_STATE/outbox/"*.msg
 check "kept messages go in the order they were sent" "$(grep -oE 'first|second' "$work/orch.log" | paste -sd,)" "first,second"
 }
 
@@ -651,8 +656,13 @@ reset; orch; no_rotation; server_card; touch -d '-1 hour' "$FLEET_STATE/orchestr
 check "a message to 'orchestrator' reaches him" "$(fsend orchestrator "still him") $(subs orch 'still him')" "sent 1"
 printf '%s\tw1\t%s\t%s\t%s\t%s\n' "$o" "$work/brief.src" "$S1" "$work" "$work/cfg-a" >"$REGISTRY"
 check "...but not a worker whose session the record names" "$(fsend orchestrator "not him"; echo $?) $(subs orch 'not him')" "2 0"
-: >"$REGISTRY"; jq -c '.claude.start = 5' "$KLEPSYDRA_DIR/fleet/$S1.json" >"$work/c" && cp "$work/c" "$KLEPSYDRA_DIR/fleet/$S1.json"
+: >"$REGISTRY"; printf '%s' "$S1" >"$FLEET_STATE/orchestrator.session"
+check "...a record written by hand, with no end of line, is as good" "$(orch_rec_here; echo $?)" "0"
+server_card 9000
 check "...nor who is there when his session is one of the last server's" "$(orch_rec_here; echo $?)" "1"
+server_card; mv -- "$FLEET_PROC/40001" "$FLEET_PROC/gone-40001"
+check "...nor when his claude has ended" "$(orch_rec_here; echo $?)" "1"
+mv -- "$FLEET_PROC/gone-40001" "$FLEET_PROC/40001"
 }
 
 part_callers() {

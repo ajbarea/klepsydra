@@ -1028,7 +1028,7 @@ orch_rec_here() {
   se=$(t display-message -p '#{start_time}' 2>/dev/null) && [[ $se =~ ^[0-9]+$ ]] || return 1
   at=$(stat -c %Y -- "$FLEET_STATE/orchestrator.pane" 2>/dev/null) || return 1
   (( at < se )) || return 0
-  { read -r sid <"$FLEET_STATE/orchestrator.session"; } 2>/dev/null || return 1
+  sid=$(cat -- "$FLEET_STATE/orchestrator.session" 2>/dev/null) && [[ -n $sid ]] || return 1
   ! grep -qxF -- "$sid" < <(cut -f4 "$REGISTRY" "${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}" 2>/dev/null) &&
     pane_runs "$pane" "$sid" && on_this_server "$sid" && session_alive "$sid"
 }
@@ -1075,7 +1075,7 @@ pane_take() { # TARGET SECONDS
 # Messages the fleet keeps until a pane can take them: one that outwaited a move, or
 # whose sender was stopped while it waited. A file in outbox/ is written before the
 # wait, locked by its sender for as long as that lives, and removed once the text is
-# in the pane. A line of tabs says for whom (the target, --task, the tmux server, the
+# in the pane. A line of tabs, "-" for what is not known, says for whom (the target, --task, the tmux server, the
 # agent's name), then the text. FILE.pasted beside it: its paste began.
 OUTBOX=$FLEET_STATE/outbox
 # Try each kept message once, oldest first; one that fails holds back the later ones

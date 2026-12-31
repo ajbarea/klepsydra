@@ -61,6 +61,7 @@ if [[ -n $kept ]]; then
   flock -n "$keptfd" || exit 1
   [[ $kept -ef /proc/self/fd/$keptfd ]] || exit 0
   IFS=$'\t' read -r target task server who <"$kept"
+  [[ $who != - ]] || who=""
   [[ $task == 1 ]] || task=0
   text=$(tail -n +2 -- "$kept")
   again=1
@@ -106,12 +107,13 @@ fi
 # Write the message down before the wait: a sender that is stopped meanwhile (a tool's
 # time limit) loses nothing. The orchestrator's goes by name, whichever pane he has by then.
 keep() {
-  local tmp to=$target
+  local tmp to=$target srv agent
   mkdir -p -- "$OUTBOX"
   [[ -n $TAKEN_PANE && $TAKEN_PANE != "$(pane_of orchestrator)" ]] || to=orchestrator
   tmp=$(umask 077 && mktemp "$OUTBOX/.new-XXXXXX") || return 1
   { exec {keptfd}<"$tmp"; } 2>/dev/null && flock -n "$keptfd" &&
-    printf '%s\t%s\t%s\t%s\n%s' "$to" "$task" "$(fleet_server)" "$(reg_field "$TAKEN_PANE" 2)" "$text" >"$tmp" &&
+    { srv=$(fleet_server) agent=$(reg_field "$TAKEN_PANE" 2) || :; } &&
+    printf '%s\t%s\t%s\t%s\n%s' "$to" "$task" "${srv:--}" "${agent:--}" "$text" >"$tmp" &&
     kept=$OUTBOX/$(date +%s%N)-$$.msg && mv -- "$tmp" "$kept" && {
     # The fleet's to deliver from here: a caller that stops this send must not repeat it.
     [[ -z ${FLEET_SEND_MARK:-} ]] || : 2>/dev/null >"$FLEET_SEND_MARK" || :
@@ -144,7 +146,7 @@ if (( take == 1 && again )) && ! orch_target "$target"; then
   # Whoever it was for has gone and nobody took over: the orchestrator reads it.
   for_whom=${who:-$target}
   tmp=$(umask 077 && mktemp "$OUTBOX/.new-XXXXXX") || exit 1
-  if ! printf 'orchestrator\t0\t%s\t\n[kept for %s, whose pane has gone] %s' "$now_server" "$for_whom" "$text" >"$tmp" ||
+  if ! printf 'orchestrator\t0\t%s\t-\n[kept for %s, whose pane has gone] %s' "$now_server" "$for_whom" "$text" >"$tmp" ||
     ! mv -f -- "$tmp" "$kept"; then
     rm -f -- "${tmp:?}"
     exit 1
