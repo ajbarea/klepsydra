@@ -3691,7 +3691,7 @@ memory_kills() { # SINCE
 
 # Whether WSL recorded a crash of tmux server PID, which started at the epoch SINCE, on BOOT:
 # CRASH_DUMP and CRASH_LINE, its two records, CRASH_SIG, and CRASH_HOW: "crashed ...", "unread"
-# when the journal could not be read, or not in FLEET_CRASH_WAIT seconds (0: no limit), else empty.
+# when the journal could not be read, or not in FLEET_CRASH_WAIT seconds, else empty; CRASH_LOOKED, when it looked.
 # A dump stays in Windows Temp across boots, and pids come again: only one dated no earlier than
 # SINCE counts (wsl-crash-EPOCH-PID-...). WSL's own line names the pid tmux reports (the kernel's
 # segfault line, in another pid namespace, names another). A server crashed after it last answered,
@@ -3699,7 +3699,7 @@ memory_kills() { # SINCE
 # take a minute. Call it before the next server is recorded, which moves that time.
 server_crash() { # PID SINCE BOOT
   local dir=${FLEET_CRASH_DIR:-${KLEPSYDRA_DIR%/*}/Temp/wsl-crashes} now_boot="" b=(-b) from=$2 seen=""
-  CRASH_DUMP="" CRASH_LINE="" CRASH_SIG="" CRASH_HOW=""
+  CRASH_DUMP="" CRASH_LINE="" CRASH_SIG="" CRASH_HOW="" CRASH_LOOKED=${FLEET_NOW:-$EPOCHSECONDS}
   { read -r now_boot <"${FLEET_BOOT_ID:-/proc/sys/kernel/random/boot_id}"; } 2>/dev/null
   if [[ $3 == "$now_boot" ]]; then
     CRASH_DUMP=$(find "$dir" -maxdepth 1 -name "wsl-crash-*-$1-*tmux-*.dmp" -printf '%f\n' 2>/dev/null | awk -F- -v s="$2" '$3 ~ /^[0-9]+$/ && $3 >= s' | head -1)
@@ -3709,7 +3709,7 @@ server_crash() { # PID SINCE BOOT
   fi
   if [[ -z $CRASH_DUMP ]]; then
     { read -r seen <"$FLEET_STATE/tmux-server.seen"; } 2>/dev/null
-    [[ $seen =~ ^[0-9]{1,12}$ ]] && (( seen - 3600 > from )) && from=$((seen - 3600))
+    [[ $seen =~ ^[0-9]{1,12}$ ]] && (( seen - 3600 > from && seen <= CRASH_LOOKED )) && from=$((seen - 3600))
     CRASH_LINE=$(set -o pipefail; timeout "${FLEET_CRASH_WAIT:-10}" "${FLEET_JOURNAL:-journalctl}" "${b[@]}" --since "@$from" --no-pager -q 2>/dev/null |
       { grep -E "CaptureCrash\): Capturing crash for pid: $1, executable: !usr!bin!tmux," || :; } | tail -1) || CRASH_HOW=unread
   fi
@@ -3730,30 +3730,29 @@ server_ended() { # PID START BOOT EPOCH [HOW]
     { read -r seen <"$FLEET_STATE/tmux-server.seen"; } 2>/dev/null
     { read -r now_boot <"${FLEET_BOOT_ID:-/proc/sys/kernel/random/boot_id}"; } 2>/dev/null
     [[ $seen =~ ^[0-9]+$ ]] && (( seen >= ${4:-0} )) || seen=0
-    END_PID=$1 END_START=$2 END_BOOT=$3 END_SEEN=$seen END_BY=${FLEET_NOW:-$EPOCHSECONDS} END_HOW=${5:-}
+    END_PID=$1 END_START=$2 END_BOOT=$3 END_SEEN=$seen END_BY=${CRASH_LOOKED:-${FLEET_NOW:-$EPOCHSECONDS}} END_HOW=${5:-} END_NEXT=""
     END_AGENTS=$(agents_at_end "$2" "$3" "$seen") END_PANES=$(last_panes "$1" "${4:-0}") END_KILLS=unread
     if [[ $3 == "$now_boot" ]]; then
       (( seen )) || seen=${4:-0}
       END_KILLS=$(memory_kills "$seen")
+      END_NEXT=$(fleet_server_start) # an agent that started since then ran on the next server
     fi
   fi
   { exec {lock}>>"$f.lock" && flock -w 5 "$lock"; } 2>/dev/null
   was=$(cut -f1-3,6 "$f" 2>/dev/null)
-  if [[ $END_HOW != crashed* && $was == "$1"$'\t'"$2"$'\t'"$3"$'\t'crashed* ]]; then
-    server_end
-  else
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$END_PID" "$END_START" "$END_BOOT" "$END_SEEN" "$END_BY" "${END_HOW:--}" "${END_AGENTS:--}" "${END_PANES:--}" "${END_KILLS:--}" >"$f.$$" && mv -f -- "$f.$$" "$f"
-  fi
+  [[ $END_HOW != crashed* && $was == "$1"$'\t'"$2"$'\t'"$3"$'\t'crashed* ]] ||
+    { printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$END_PID" "$END_START" "$END_BOOT" "$END_SEEN" "$END_BY" "${END_HOW:--}" "${END_AGENTS:--}" "${END_PANES:--}" "${END_KILLS:--}" "${END_NEXT:--}" >"$f.$$" && mv -f -- "$f.$$" "$f"; }
   [[ -z $lock ]] || exec {lock}>&-
 }
 
 # The last end on record, into END_*; fails, all empty, with none.
 server_end() {
-  END_PID="" END_START="" END_BOOT="" END_SEEN="" END_BY="" END_HOW="" END_AGENTS="" END_PANES="" END_KILLS=""
-  { IFS=$'\t' read -r END_PID END_START END_BOOT END_SEEN END_BY END_HOW END_AGENTS END_PANES END_KILLS <"$FLEET_STATE/tmux-ended"; } 2>/dev/null
+  END_PID="" END_START="" END_BOOT="" END_SEEN="" END_BY="" END_HOW="" END_AGENTS="" END_PANES="" END_KILLS="" END_NEXT=""
+  { IFS=$'\t' read -r END_PID END_START END_BOOT END_SEEN END_BY END_HOW END_AGENTS END_PANES END_KILLS END_NEXT <"$FLEET_STATE/tmux-ended"; } 2>/dev/null
   [[ $END_HOW == - ]] && END_HOW=""
   [[ $END_AGENTS == - ]] && END_AGENTS=""
   [[ $END_PANES == - ]] && END_PANES=""
+  [[ $END_NEXT =~ ^[0-9]+$ ]] || END_NEXT=""
   [[ $END_START =~ ^[0-9]+$ && $END_SEEN =~ ^[0-9]+$ && $END_BY =~ ^[0-9]+$ ]] || { END_PID="" END_BOOT=""; return 1; }
 }
 
@@ -3795,7 +3794,8 @@ session_stop() { # SID NOW_START
   [[ $boot == "$now_boot" ]] || since=", and the machine (the PC, or only WSL) restarted after it had started"
   server_end || :
   if [[ $END_BOOT != "$boot" ]] || (( start < END_START )) || { [[ $began != - ]] && (( began > END_BY )); }; then END_PID=""; fi
-  # It ran on the server that runs now, which started before the older one's end was seen.
+  # It ran on the next server, which had started before the older one's end was seen.
+  [[ -n $END_NEXT ]] && (( start >= END_NEXT )) && END_PID=""
   [[ $boot == "$now_boot" && -n $2 ]] && (( start >= $2 )) && END_PID=""
   [[ $sock == - ]] || fleet_socket "$sock" || { END_PID="" alone="outside the fleet's tmux server"; }
   if [[ -n $END_PID && $at != - ]]; then

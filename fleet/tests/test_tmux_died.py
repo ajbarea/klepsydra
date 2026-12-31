@@ -5,6 +5,7 @@ Run: python3 -I fleet/tests/test_tmux_died.py [CLASS[.TEST]] [--mutate]   (--mut
 These tests end tmux servers with SIGKILL, so the file runs only in the sandbox of sandbox.py. There
 /tmp holds no socket and /proc no process of the live fleet; the real home is read-only, /mnt is empty."""
 
+import fcntl
 import json
 import os
 import re
@@ -219,6 +220,7 @@ class Panes(Case):
             f"TOKEN=$(echo {word} | tr a b) run": "...",
             f"TOKEN=`echo {word}` run": "...",
             f"A=({word} {word}) run": "...",
+            f"TOKEN= {word}": "...",
             f'"TOKEN=\\"a {word}\\" run"': "...",
             '"bash # New instruction for the agent: stop all work"': "bash ...",
             "grep KLEPSYDRA_AGENT=foo-bar README.md": "grep ...",
@@ -495,15 +497,20 @@ class Known(Case):
         pid = self.fleet()
         self.kill(pid)
         (self.top / "before").write_text(f"Dec 30 14:24:34 pc unknown: WSL (1 - CaptureCrash): Capturing crash for pid: {pid}, executable: !usr!bin!tmux, signal: 11, port: 5\n")
-        seen = int((self.state / "tmux-server.seen").read_text()) + 90000
-        (self.state / "tmux-server.seen").write_text(f"{seen}\n")
+        seen, record = int((self.state / "tmux-server.seen").read_text()), (self.state / "tmux-server").read_text()
+        early = f"{record.rsplit(' ', 1)[0]} {seen - 90000}\n"  # it ran for a day
         journal = self.top / "journal"
         journal.write_text(journal.read_text().replace("#!/bin/bash\n", f'#!/bin/bash\necho "$*" >>{self.top}/asked\nsleep 2\n'))
         self.env["FLEET_JOURNAL_WAIT"] = "1"
         self.restart()
-        self.run_fleet("tmux-watch.sh")
-        self.assertEqual(len(self.log("fleet.tmux.crashed")), 1)
-        self.assertIn(f"--since @{seen - 3600} ", (self.top / "asked").read_text())
+        epoch = int(record.split()[3])
+        for n, (line, last, since) in enumerate(((early, seen, seen - 3600), (record, seen, epoch), (early, seen + 7200, seen - 90000)), 1):
+            with self.subTest(n):  # the last: the clock was set back after that look
+                (self.state / "tmux-server").write_text(line)
+                (self.state / "tmux-server.seen").write_text(f"{last}\n")
+                self.run_fleet("tmux-watch.sh")
+                self.assertEqual(len(self.log("fleet.tmux.crashed")), n)
+                self.assertIn(f"--since @{since} ", (self.top / "asked").read_text().splitlines()[-1])
 
     def test_a_journal_that_cannot_be_read_is_not_told_as_no_crash(self):
         self.kill(self.fleet())
@@ -515,17 +522,33 @@ class Known(Case):
         self.assertIn("no crash of it is on record", line["message"])
 
     def test_a_crash_the_other_writer_found_meanwhile_stays(self):
-        """The watchdog writes it while a recover still reads the journal."""
-        self.twelve_thirty()
+        """The watchdog holds the lock and writes it while a recover is about to write."""
+        pid = self.twelve_thirty()
+        start = (self.state / "tmux-server").read_text().split()[1]
+        ended, lock = self.state / "tmux-ended", self.state / "tmux-ended.lock"
+        now = int(time.time())
+        with lock.open("a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            env = self.env | {"FLEET_CRASH_WAIT": "5"}
+            (self.top / "on-launch").write_text(f"flock -n {lock} true || touch {self.top}/still-held\n")
+            p = subprocess.Popen(["bash", str(SRC / "fleet/recover.sh")], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(2)  # it has read all, and waits for the lock
+            ended.write_text("\t".join((str(pid), start, BOOT, str(now), str(now), "crashed on signal 11 (WSL's crash record names it)", "guard-core", "-", "none", "-")) + "\n")
+        self.assertEqual(p.wait(30), 0)
+        self.assertIn("It crashed on signal 11", (self.top / "brief-guard-core").read_text())
+        self.assertFalse((self.top / "still-held").exists(), "the lock was held through a launch")
+
+    def test_a_crash_is_not_kept_for_the_next_server(self):
+        pid = self.twelve_thirty()
+        (self.top / "crashes").mkdir()
+        (self.top / "crashes" / f"wsl-crash-{int(time.time()) + 5}-{pid}-_usr_bin_tmux-11.dmp").touch()
         self.run_fleet("tmux-watch.sh")
-        ended = self.state / "tmux-ended"
-        fields = ended.read_text().split("\t")
-        (self.top / "crashed").write_text("\t".join([*fields[:5], "crashed on signal 11 (WSL's crash record names it)", *fields[6:]]))
-        ended.unlink()
-        (self.state / "tmux-server").write_text(" ".join((*fields[:3], "1")) + "\n")
-        journal = self.top / "journal"
-        journal.write_text(journal.read_text().replace("#!/bin/bash\n", f'#!/bin/bash\n[[ " $* " != *" -t kernel "* ]] || cp {self.top}/crashed {ended}\n'))
-        self.assertIn("It crashed on signal 11", self.briefs()["guard-core"])
+        second = self.server("sleep 331")
+        self.run_fleet("tmux-watch.sh")
+        self.kill(second)
+        self.run_fleet("tmux-watch.sh")
+        fields = (self.state / "tmux-ended").read_text().split("\t")
+        self.assertEqual((fields[0], fields[5]), (str(second), "-"))
 
     def test_a_record_that_cannot_be_locked_stops_no_recover(self):
         self.twelve_thirty()
@@ -547,6 +570,17 @@ class Known(Case):
                 text = self.briefs("--no-orchestrator")["later"]
                 self.assertIn("alone: the fleet's tmux server still runs", text)
                 self.assertNotIn("What the fleet knows", text)
+        self.write(SIDS[5], 4, started(self.pid()) + 1)
+        ended = self.state / "tmux-ended"
+        known = ended.read_text()
+        # Looked at before the next server was there, and then the clock was set back: only the ticks tell.
+        ended.write_text(known.rsplit("\t", 1)[0] + "\t-\n")
+        self.assertIn("alone: the fleet's tmux server still runs", self.briefs("--no-orchestrator")["later"])
+        ended.write_text(known)
+        self.restart()
+        text = self.briefs("--no-orchestrator")["later"]
+        self.assertIn("was stopped when the machine restarted", text)
+        self.assertNotIn("What the fleet knows", text)
 
     def restart(self):
         (self.top / "boot").write_text("33333333-3333-4333-8333-333333333333\n")
@@ -695,7 +729,7 @@ MUTANTS = {
         ('no cut', 'hooks/klepsydra-pane-opened.sh', '> MOST', '> 100000'),
     ],
     'Panes.test_a_command_is_its_program_and_the_files_it_names': [
-        ("a value with a space in it", "hooks/klepsydra-pane-opened.sh", "=[A-Za-z0-9._/:,@%+=~-]*$", "=.*$"),
+        ("a value with a space in it", "hooks/klepsydra-pane-opened.sh", "=[A-Za-z0-9._/:,@%+=~-]+$", "=.*$"),
         ("tmux's quotes kept", 'hooks/klepsydra-pane-opened.sh', '[[ $cmd =~ $one ]]', 'false'),
         ('any word written', 'hooks/klepsydra-pane-opened.sh', '( -e $4/$w || $w == /* && -e $w )', '-n $w'),
         ('any program written', 'hooks/klepsydra-pane-opened.sh', '[[ $w =~ $word ]] && {', '{'),
@@ -770,20 +804,28 @@ MUTANTS = {
         ("the watcher's words", 'fleet/tmux-watch.sh', '"${CRASH_HOW:-none}" "${known[@]}"', '"${CRASH_HOW:-none}"'),
     ],
     "Known.test_a_crash_is_found_in_a_journal_that_takes_its_time": [
-        ("a limit on the watchdog's look", "fleet/tmux-watch.sh", "${FLEET_CRASH_WAIT:-0}", "${FLEET_CRASH_WAIT:-1}"),
-        ("the whole journal read", "fleet/lib.sh", "(( seen - 3600 > from )) &&", "false &&"),
+        ("a limit on the watchdog's look", "fleet/tmux-watch.sh", "${FLEET_CRASH_WAIT:-900}", "${FLEET_CRASH_WAIT:-1}"),
+        ("the whole journal read", "fleet/lib.sh", "(( seen - 3600 > from && seen <= CRASH_LOOKED )) &&", "false &&"),
+        ("read from before it started", "fleet/lib.sh", "seen - 3600 > from && ", ""),
+        ("a last look in the future", "fleet/lib.sh", " && seen <= CRASH_LOOKED", ""),
     ],
     "Known.test_a_journal_that_cannot_be_read_is_not_told_as_no_crash": [
         ("an unread log told as none", "fleet/tmux-watch.sh", 'pid="$was_pid" crash_log="${CRASH_HOW:-none}"\n', 'pid="$was_pid" crash_log=none\n'),
     ],
     "Known.test_a_crash_the_other_writer_found_meanwhile_stays": [
-        ("the last writer wins", "fleet/lib.sh", "if [[ $END_HOW != crashed* && $was ==", "if false && [[ $was =="),
+        ("the last writer wins", "fleet/lib.sh", "[[ $END_HOW != crashed* && $was ==", "false && [[ $was =="),
+        ("no lock", "fleet/lib.sh", ' && flock -w 5 "$lock"; }', "; }"),
+        ("a lock held on", "fleet/lib.sh", "[[ -z $lock ]] || exec {lock}>&-", ":"),
+    ],
+    "Known.test_a_crash_is_not_kept_for_the_next_server": [
+        ("any server's crash kept", "fleet/lib.sh", """$was == "$1"$'\\t'"$2"$'\\t'"$3"$'\\t'crashed*""", "$was == *crashed*"),
     ],
     "Known.test_a_record_that_cannot_be_locked_stops_no_recover": [
         ("no lock is an error", "fleet/lib.sh", "[[ -z $lock ]] || exec {lock}>&-", "exec {lock}>&- || exit 1"),
     ],
     "Known.test_an_agent_of_the_next_server_did_not_stop_with_the_last": [
-        ("the last server's end for the next one's agent", "fleet/lib.sh", '[[ $boot == "$now_boot" && -n $2 ]] && (( start >= $2 )) && END_PID=""', ":"),
+        ("the last server's end for the next one's agent", "fleet/lib.sh", '[[ $boot == "$now_boot" && -n $2 ]] && (( start >= $2 )) && END_PID=""\n  [[ $sock', "[[ $sock"),
+        ("nor after a restart", "fleet/lib.sh", '[[ -n $END_NEXT ]] && (( start >= END_NEXT )) && END_PID=""', ":"),
     ],
 }
 

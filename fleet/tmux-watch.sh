@@ -21,7 +21,9 @@ here=$(dirname "$(readlink -f "$0")")
 . "$here/lib.sh"
 STATE_F=$FLEET_STATE/tmux-server
 RECOVER=${FLEET_RECOVER:-$here/recover.sh}
-FLEET_CRASH_WAIT=${FLEET_CRASH_WAIT:-0} # no limit: a crash is looked for once, and one missed leaves the fleet down
+# A crash not found leaves the fleet down, so its look may take long; one that never ends would hold
+# every later look back, and keepalive's recover, which waits for this service.
+FLEET_CRASH_WAIT=${FLEET_CRASH_WAIT:-900}
 PENDING=$FLEET_STATE/tmux-recover.pending # "PID TRIES": a recover not yet done
 TRIES=${FLEET_RECOVER_TRIES:-5}
 boot=$(cat "${FLEET_BOOT_ID:-/proc/sys/kernel/random/boot_id}" 2>/dev/null)
