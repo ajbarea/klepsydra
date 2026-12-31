@@ -224,6 +224,10 @@ class Ends(Case):
         self.assertIn("was not removed: its marker is gone", r.stderr)
         self.assertFalse(alive(self.pid("pid")))
 
+    def test_a_run_that_removed_its_box_and_killed_the_cleaner_leaves_no_process(self):
+        self.box('rm -rf "${TEST_BOX:?}"; setsid sleep 306 & echo $! >"$OUT/pid"; kill -9 $PPID; sleep 5')
+        self.assertFalse(alive(self.pid("pid")))
+
     def test_a_closed_stderr_sends_no_word_of_the_box_to_stdout(self):
         # Not through env: a Rust one, as Ubuntu 26.04 has, opens a closed stderr on /dev/null.
         r = self.box(f'exec 2>&-; unset TEST_BOX; "{sys.executable}" -I "{SRC}" --check bash -c \'echo mine; touch "$TMPDIR/planted"\'')
@@ -723,8 +727,9 @@ MUTANTS = {
         ("a closed stderr", "    if sys.stderr is None:", "    if False:"),
         ("orphans", "    prctl(PR_SET_CHILD_SUBREAPER, 1)\n    prctl(PR_SET_PDEATHSIG", "    prctl(PR_SET_PDEATHSIG"),
         ("a killed box", "prctl(PR_SET_PDEATHSIG, signal.SIGTERM)", "pass"),
-        ("a killed cleaner", "    if os.path.lexists(box.path) and (silent or box.why_not() is None):", "    if False:"),
-        ("a killed cleaner that says nothing", "(silent or box.why_not() is None)", "box.why_not() is None"),
+        ("a killed cleaner", "    if silent or (os.path.lexists(box.path) and box.why_not() is None):", "    if False:"),
+        ("a killed cleaner that says nothing", "if silent or (os.path.lexists(box.path) and box.why_not() is None):", "if os.path.lexists(box.path) and box.why_not() is None:"),
+        ("a killed cleaner whose folder is gone", "if silent or (os.path.lexists(box.path) and box.why_not() is None):", "if os.path.lexists(box.path):"),
         ("its own session", "    os.setsid()  #", "    pass  #"),
         ("deaf processes", "        h.send(signal.SIGKILL)", "        pass"),
         ("a deaf run", "os.killpg(pid, signal.SIGKILL)", "pass"),
