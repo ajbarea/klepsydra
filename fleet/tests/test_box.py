@@ -43,6 +43,9 @@ def contain():
         own += ["--tmpfs", folder] if os.path.isdir(folder) else []
     env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE", "TMUX_TMPDIR", "TMPDIR", "TEST_BOX")}
     own += ["--ro-bind", str(ROOT), str(ROOT)]  # a checkout may itself be under one of them
+    # A script's `&` starts a job with INT and QUIT ignored, nohup with HUP: no shell in a test could trap them then.
+    for sig in (signal.SIGINT, signal.SIGQUIT, signal.SIGHUP, signal.SIGTERM):
+        signal.signal(sig, signal.SIG_DFL)
     os.execvpe("bwrap", ["bwrap", "--dev-bind", "/", "/", *own, "--ro-bind", str(SRC), str(SRC), sys.executable, "-I", *sys.argv], env)
 
 
