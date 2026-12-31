@@ -5907,12 +5907,17 @@ def guard_version():
     return "0+" + seen.hexdigest()[:12]
 
 
+TYPED = "[text sent to a running shell]"  # what a line holds in its place; fleet-guard.sh writes the same
+
+
 def log_refusal(home, data, kind, reason, detail, rid):
     """One fleet.guard.refused line in the fleet log, with lib.sh flog's fields
     (ts, level, target, event, message, service, version, run_id), the rule, the check that refused, the
     command with secrets redacted, the cwd assumed and the path resolved (#775,
     #776). RID is the id the refusal shows; the session's transcript holds the
-    whole call under the tool_use_id, where `fleet guard misfire` reads it (#941)."""
+    whole call under the tool_use_id, where `fleet guard misfire` reads it (#941).
+    Text sent to a running shell (phylax's adapter marks the call `typed`) may be a password
+    for a prompt, which looks like any other word: no field that can quote it is logged."""
     data = data if isinstance(data, dict) else {}
     ti = data.get("tool_input")
     ti = ti if isinstance(ti, dict) else {}
@@ -5941,6 +5946,8 @@ def log_refusal(home, data, kind, reason, detail, rid):
         "agent_id": field("agent_id"),
         "tool_use_id": field("tool_use_id"),
     }
+    if data.get("typed"):
+        line.update(command=TYPED, cwd="", path="", reason=TYPED)
     text = json.dumps(line)
     while len(text) > 3900:  # escapes grow a field: halve the longest until one line is under 4 KB
         k = max(("command", "reason", "cwd", "path", "session_id"), key=lambda f: len(json.dumps(line[f])))

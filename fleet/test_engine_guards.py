@@ -103,6 +103,27 @@ class Hook(Machine):
         said = self.ask("copilot", **env)
         self.assertEqual((said["permissionDecision"], says in said["permissionDecisionReason"]), ("deny", True), said)
 
+    def test_text_for_a_running_shell_goes_to_the_guards_too(self) -> None:
+        """Each engine's own hook file starts the guards for it, and they get the call as the engine wrote it: the
+        shape techne keeps from each engine's reference (tests/fixtures/engines)."""
+        self.guard()
+        self.wire()
+        agy = json.loads((self.home / ".gemini/config/hooks.json").read_text())["klepsydra"]["PreToolUse"]
+        copilot = json.loads((self.home / ".copilot/hooks/klepsydra-review-cap.json").read_text())["hooks"]["preToolUse"]
+        for text, refused in (("claude 'x'\n", True), ("ls\n", False)):
+            task = {"name": "manage_task", "args": {"Action": "send_input", "TaskId": "t", "Input": text}}
+            shell = {"toolArgs": json.dumps({"shellId": "s1", "input": text})}
+            for tool, groups, key, call in (
+                ("manage_task", agy, "command", {"toolCall": task}),
+                ("write_bash", copilot, "bash", {"toolName": "write_bash"} | shell),
+                ("write_powershell", copilot, "bash", {"toolName": "write_powershell"} | shell),
+            ):
+                (hook,) = eg.guards(groups, tool, key)
+                run = subprocess.run(["sh", "-c", hook[key]], input=json.dumps(call), cwd=self.home, env=self.env(), capture_output=True, text=True, timeout=20)
+                self.assertEqual((run.returncode, "fleet-guard (launch)" in run.stdout), (0, refused), (tool, run))
+        for tool, groups, key in (("manage_tasks", agy, "command"), ("read_bash", copilot, "bash"), ("stop_bash", copilot, "bash")):
+            self.assertEqual(list(eg.guards(groups, tool, key)), [], tool)
+
     def test_the_adapter_gets_the_call_and_the_fleet_guards_file(self) -> None:
         self.guard()
         self.assertIn("fleet-guard", self.ask("agy", "claude 'x'")["reason"])
@@ -561,6 +582,9 @@ class Check(Machine):
 H = "hooks/klepsydra-guards.sh"
 P = "fleet/engine_guards.py"
 BROKEN = [
+    ("agy's text for a running shell", "|manage_task|", "|", "hooks/klepsydra-agy.json"),
+    ("Copilot's text for a running shell", "|write_bash|", "|", "hooks/klepsydra-copilot.json"),
+    ("Copilot's text for PowerShell", "|write_powershell|", "|", "hooks/klepsydra-copilot.json"),
     ("the fleet guard's file is not passed", 'then set -- "$engine" "$fleet"; else', 'then set -- "$engine"; else', H),
     ("a missing phylax lets the call run", '[[ -n $phylax ]] || deny "phylax is', '[[ -n $phylax ]] || echo "{}" "phylax is', H),
     ("a missing adapter", "[[ $phylax == /* && -r $adapter ]] ||", "true ||", H),
