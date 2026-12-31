@@ -667,17 +667,16 @@ def main() -> int:
         raise SystemExit(f"no such case: {', '.join(sorted(unknown))}")
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
         browser = p.chromium.launch(executable_path=os.environ.get("KLEPSYDRA_CHROME") or None)
-        table = Table(browser, pathlib.Path(tmp))
+        run = Table(browser, pathlib.Path(tmp))
         try:
             for case in CASES:
                 if not only or case.__name__ in only:
                     print(case.__name__)
-                    case(table)
+                    case(run)
         finally:
-            table.server.kill()
+            run.server.kill()
         browser.close()
-    print(f"{table.passed} passed, {table.failed} failed")
-    return 1 if table.failed else 0
+    return browser_suite.verdict(run.passed, run.failed)
 
 
 if __name__ == "__main__":
