@@ -8153,7 +8153,16 @@ check "#1276: no hook has written his file yet: his pane's command line says he 
 printf '%s\0' claude --session-id "$SOW" >"$undp/cmdline"
 und heph "NOT-DELIVERED bare"
 check "#1276: a pane that runs another session is not him" "$RC|$EV" "1|ERROR brief_not_delivered gone=yes"
+check "#1276: a pane that still runs something is left open" "$(t display -p -t "${unp% *}" '#{pane_id}' 2>/dev/null)" "${unp% *}"
 t kill-pane -t "${unp% *}" 2>/dev/null; rm -rf -- "${undp:?}"
+# A claude that crashed at its start: tmux keeps its pane on the crash, and no record names it once the old one is back.
+undd=$(t new-window -d -P -F '#{pane_id}' -t fleet: 'sleep 600'); t set -p -t "$undd" remain-on-exit on; t send-keys -t "$undd" C-c
+for _ in $(seq 50); do [[ $(t display -p -t "$undd" '#{pane_dead}' 2>/dev/null) == 1 ]] && break; sleep 0.1; done
+undl=$(t display -p -t "$undd" '#{pane_dead}'); printf '%s\n' "$undd" >"$work/und.pane"
+und heph "NOT-DELIVERED bare"
+check "#1276: the pane a lost session left on its crash is closed, and the log says how it ended" \
+  "$undl|$RC|$EV|$(t list-panes -a -F '#{pane_id}' | grep -cx -- "$undd")|$(jq -r 'select(.event == "fleet.recover.brief_not_delivered") | .dead' "$FLEET_LOG" | cut -c1-11)" \
+  "1|1|ERROR brief_not_delivered gone=yes|0|its process"
 und heph "some-new-word gone"
 check "#1276: a word launch.sh does not say today is not read as recovered" "$RC|$EV" "1|ERROR brief_not_delivered gone=yes"
 und heph ""

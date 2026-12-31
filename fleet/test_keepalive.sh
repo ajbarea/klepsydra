@@ -64,7 +64,7 @@ M = [
     ("room: unread accounts read as spent", 'if [[ -z $ACC || -z $ENG ]]; then ROOM=unread; return; fi', ":"),
     ("work: labelled issues asked for always", "if (( q + r == 0 )); then", "if true; then"),
     ("#444: the nudge never waits for the tick lock", 'if ! tick_lock; then\n  save "miss: held while', 'if false; then\n  save "miss: held while'),
-    ("#444: a recover never waits for the tick lock", '    if ! tick_lock; then\n      orch_trouble', '    if false; then\n      orch_trouble'),
+    ("#444: a recover never waits for the tick lock", '    if ! tick_lock; then\n      MOVING=1', '    if false; then\n      MOVING=1'),
     ("#444: a rotation waiting for quiet holds no nudge", "if rotation_hold; then", "if false; then"),
     ("#444: a move during the pass unseen", '!= "$OREC" ]]; then', '== x ]]; then'),
     ("#444: a mark for any session holds (lib)", '[[ -n $sid && $sid == "$osid" && $at', '[[ -n $sid && $at', "lib.sh"),
@@ -92,13 +92,18 @@ M = [
     ("idle: a span the PC slept through runs on", '[[ -n $ASLEEP ]] && close_span "$(num last_run)"', ":"),
     ("span: a night's gap is continuous", "(( now - $(num last_run) > TROUBLE_GAP_S )) && ASLEEP=1", ":"),
     ("span: the recover count outlives it", '  S[orch_bad_since]="" S[orch_recovers]=""\nfi', '  S[orch_bad_since]=""\nfi'),
-    ("trouble: AJ never told", "  [[ ${2:-} == now || ${S[orch_told]:-} == back ]] || (( now - $(num orch_bad_since) >= 2 * WAIT_S )) || return 0", "  return 0"),
+    ("trouble: AJ never told", "  (( now - from >= 2 * WAIT_S )) || return 0", "  return 0"),
     ("trouble: told every pass", "  [[ ${S[orch_told]:-} != @(down|1) ]] || return 0\n", ""),
     ("trouble: the line kept once he is back", '  [[ -z ${S[orch_told]:-} ]] || orch_line "" || :\n  S[orch_bad_since]', "  S[orch_bad_since]"),
     ("#1276: down stays said within the hour after a recover", '    [[ -z ${S[orch_told]:-} ]] || orch_line "" || :\n    return 0', "    return 0"),
     ("#1276: no look at him after a recover", "    orch_state\n    orch_unfiled\n", ""),
     ("#1276: a recover he is back from says nothing", "      orch_back again\n", ""),
-    ("#1276: back, then down again: the line waits", " || ${S[orch_told]:-} == back ]]", " ]]"),
+    ("#1276: back, then down again: the line waits", "elif [[ ${2:-} == now || ${S[orch_told]:-} == back ]]; then", "elif [[ ${2:-} == now ]]; then"),
+    ("#1276: an unclear reading takes back away", "if [[ $ORCH != dead || -n $MOVING ]]; then (( ", "if false; then (( "),
+    ("#1276: a move under way takes back away", "$ORCH != dead || -n $MOVING ]]", "$ORCH != dead ]]"),
+    ("#1276: when he was last seen not kept", "  S[orch_seen]=$now\n", ""),
+    ("#1276: back kept while he is gone with no room", "    orch_unback\n    save", "    save"),
+    ("#1276: a line not looked at in a quiet", "    case $ORCH in alive | outside) orch_fine ;; dead) orch_unback ;; esac\n", ""),
     ("#1276: back said again every pass", '  [[ ${S[orch_told]:-} != back || ${1:-} == again ]] || return 0\n', ""),
     ("#1276: a brief with no turn called recovered", "if grep -q '^not recovered: orchestrator (%' <<<\"$out\"; then", "if false; then"),
     ("#1276: a line that could not be taken away forgotten", 'needs_you drop "$ORCH_MARK" || return 1; fi', 'needs_you drop "$ORCH_MARK" || :; fi'),
@@ -889,6 +894,38 @@ flips_soon() { # the same inside the first 40 min: a "back" that is wrong does n
   ka $((T0 + 600)) >/dev/null
   check "a line that says back while he is gone, 10 min in: down at once" "$(line | cut -d: -f1)" "🔴 **Fleet orchestrator down**"
 }
+back_at_30() { back_ready; ka $T0 >/dev/null; RECOVER_BACK=2 ka $((T0 + 1800)) >/dev/null; } # gone, back at the second recover
+unclear_after() { # one pass that cannot tell says nothing of him; 40 min of them do
+  back_at_30
+  ka $((T0 + 2400)) >/dev/null; gone; echo "$HEPH" >"$FLEET_STATE/orchestrator.session"
+  register stranger %5 dddddddd-0000-4000-8000-000000000005; session cccccccc-0000-4000-8000-000000000003 %1 "done"
+  ka $((T0 + 3000)) >/dev/null
+  check "back, then one unclear pass: the line still says back" "$(state last_result | cut -c1-20) $(line | cut -d: -f1)" "orchestrator unclear 🟡 **Fleet orchestrator went down twice, now back**"
+  for at in 3600 4200 4800; do ka $((T0 + at)) >/dev/null; done
+  check "unclear for 40 min since he was seen: down" "$(line | cut -d: -f1)" "🔴 **Fleet orchestrator down**"
+}
+moving_after() {
+  back_at_30
+  ka $((T0 + 3000)) >/dev/null; gone
+  ( exec 8>>"$FLEET_STATE/.schedule-tick.lock"; flock 8; : >"$work/lock-held"; sleep 6 ) &
+  wait_file "$work/lock-held"
+  FLEET_KEEPALIVE_LOCK_S=1 ka $((T0 + 3600)) >/dev/null
+  check "back, then his pane gone while a move holds the tick lock: the line still says back" \
+    "$(has "$(state last_result)" "tick lock") $(line | cut -d: -f1)" "yes 🟡 **Fleet orchestrator went down twice, now back**"
+}
+no_room_after() { # and in the quiet that follows a pass with no room
+  back_at_30; acc_spent; gone; ka $((T0 + 2400)) >/dev/null
+  check "back, then gone with no engine free: nothing says he is back" "$(has "$(state last_result)" "no engine has room") $(line | grep -c .)" "yes 0"
+  back_at_30; acc_spent; ka $((T0 + 2400)) >/dev/null
+  check "back, every engine spent while he is up: a quiet, and the line stays" "$(( $(state quiet_until) > T0 + 2400 )) $(line | grep -c .)" "1 1"
+  gone; ka $((T0 + 3000)) >/dev/null
+  check "gone in the quiet: nothing says he is back" "$(state last_result | cut -c1-5) $(line | grep -c .)" "quiet 0"
+  fresh; mv "$KLEPSYDRA_DIR/fleet/$HEPH.json" "$work/back.json"
+  for (( at = 0; at <= 2400; at += 600 )); do RECOVER_OUT=$UNDELIVERED RECOVER_RC=1 ka $((T0 + at)) >/dev/null; done
+  sed -i "s/^quiet_until=.*/quiet_until=$((T0 + 9000))/" "$FLEET_STATE/keepalive.state"
+  cp "$work/back.json" "$KLEPSYDRA_DIR/fleet/$HEPH.json"; ka $((T0 + 3000)) >/dev/null
+  check "down, then alive in a quiet: the down line goes at that pass" "$(state last_result | cut -c1-5) $(line | grep -c .)" "quiet 0"
+}
 for_good() { # down for good
   fresh; gone
   for (( at = 0; at <= 7200; at += 600 )); do RECOVER_OUT=$UNDELIVERED RECOVER_RC=1 ka $((T0 + at)) >/dev/null; done
@@ -930,7 +967,7 @@ unfiled_back() { # he runs after the recover, but no hook has written his file y
   ka $T0 >/dev/null
   check "back after a recover with no session file yet: recovered, not gone again" "$(recovered) $(state last_result | cut -c1-22)" "1 orchestrator recovered"
 }
-apart ends_apart; apart twice; apart flips; apart flips_soon; apart for_good; apart clears down; apart clears 1
+apart ends_apart; apart twice; apart unclear_after; apart moving_after; apart no_room_after; apart flips; apart flips_soon; apart for_good; apart clears down; apart clears 1
 apart old_down; apart turnless; apart worker_lost; apart unfiled_back
 together
 

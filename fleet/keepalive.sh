@@ -86,7 +86,7 @@ MARK="<!-- keepalive -->"
 ORCH_MARK="<!-- keepalive:orchestrator -->"
 
 # The state, one KEY=VALUE a line; only these keys are read, never evaluated.
-KEYS=(last_run last_result quiet_until recover_at idle_since idle_reason idle_logged nudges nudged_at nudged_first nudged_sid nudged_work postponed pushed dead_told orch_bad_since orch_recovers orch_told orch_down orch_watch boot span_reason span_start span_end)
+KEYS=(last_run last_result quiet_until recover_at idle_since idle_reason idle_logged nudges nudged_at nudged_first nudged_sid nudged_work postponed pushed dead_told orch_bad_since orch_seen orch_recovers orch_told orch_down orch_watch boot span_reason span_start span_end)
 declare -A S=()
 load() {
   local k v
@@ -502,10 +502,16 @@ orch_line() { # down|back|"" [TEXT]
 # He is down: one line under Needs you naming WHY, once per time down. orch_trouble
 # asks for it once the span has lasted 2 x WAIT_S; a recover that ran and left him
 # gone asks when it is keepalive's second in the span. Where the line says he is
-# back, it is wrong now and does not wait.
+# back and he is gone, it is wrong now and does not wait. When he is not known to
+# be gone (unclear, unread, a move under way), the wait runs from when he was last
+# seen alive: one such reading says nothing of him.
+MOVING=""
 orch_escalate() { # WHY [now]: "now" skips the 2 x WAIT_S wait
+  local from; from=$(num orch_bad_since)
   [[ ${S[orch_told]:-} != @(down|1) ]] || return 0
-  [[ ${2:-} == now || ${S[orch_told]:-} == back ]] || (( now - $(num orch_bad_since) >= 2 * WAIT_S )) || return 0
+  if [[ $ORCH != dead || -n $MOVING ]]; then (( $(num orch_seen) > from )) && from=$(num orch_seen)
+  elif [[ ${2:-} == now || ${S[orch_told]:-} == back ]]; then from=0; fi
+  (( now - from >= 2 * WAIT_S )) || return 0
   orch_line down "🔴 **Fleet orchestrator down**: $1; in trouble since $(when "$(num orch_bad_since)"); keepalive cannot bring him back on its own." || return 0
   flog ERROR "keepalive: the orchestrator stays down; AJ told" event=fleet.keepalive.orchestrator_down why="$1" written="$WRITTEN"
 }
@@ -514,6 +520,7 @@ orch_escalate() { # WHY [now]: "now" skips the 2 x WAIT_S wait
 # down again. AGAIN: a recover just ran, so the count in the line is a new one.
 orch_back() { # [again]
   local n; n=$(num orch_recovers)
+  S[orch_seen]=$now
   if (( n < 2 )); then
     [[ -z ${S[orch_told]:-} ]] || orch_line "" || :
     return 0
@@ -530,6 +537,9 @@ orch_fine() {
   [[ -z ${S[orch_told]:-} ]] || orch_line "" || :
   S[orch_bad_since]="" S[orch_recovers]=""
 }
+# He is gone with no engine to bring him back on: nobody is told that as trouble,
+# but a line that says he is back is wrong.
+orch_unback() { [[ ${S[orch_told]:-} != back ]] || orch_line "" || :; }
 # His file gone while he runs (orch_runs): alive all the same.
 orch_unfiled() {
   [[ $ORCH == dead ]] && orch_runs || return 1
@@ -559,7 +569,14 @@ needs_you() { # add TEXT [MARK] | drop [MARK]: MARK names the line (MARK, the id
 # rewrites Copilot's gauge reading every 10 minutes, so a busy or quiet fleet
 # never leaves the strip on an old one (#849). room_on reuses this read.
 accounts
-if (( $(num quiet_until) > now )); then save "quiet: all usage spent until $(when "$(num quiet_until)")"; exit 0; fi
+if (( $(num quiet_until) > now )); then
+  # While a line about him stands he is looked at in a quiet too, so it stays true.
+  if [[ -n ${S[orch_told]:-} ]]; then
+    orch_state; orch_unfiled || :
+    case $ORCH in alive | outside) orch_fine ;; dead) orch_unback ;; esac
+  fi
+  save "quiet: all usage spent until $(when "$(num quiet_until)")"; exit 0
+fi
 orch_state
 # No orchestrator on record: this machine runs no fleet, so there is nothing to
 # keep alive and no engine of its to report.
@@ -585,6 +602,7 @@ if [[ $ORCH == dead ]]; then
   room_on
   if [[ -z $ROOM ]]; then
     flog INFO "orchestrator gone, but no engine has room: not recovering" event=fleet.keepalive.recover_held pane="$OPANE"
+    orch_unback
     save "orchestrator gone: no engine has room, so no recover"; exit 0
   fi
   WATCH=1 # every branch below watches him down
@@ -610,6 +628,7 @@ if [[ $ORCH == dead ]]; then
     # Decided again under the tick lock: a move that held it has written the new
     # orchestrator's records, and he is not gone.
     if ! tick_lock; then
+      MOVING=1
       orch_trouble "orchestrator gone: a move or a fleet schedule send held the tick lock; tried next pass"; exit 0
     fi
     orch_state

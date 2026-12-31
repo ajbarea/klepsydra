@@ -188,7 +188,12 @@ launch() { # NAME TEXTFILE [env...]
         flog ERROR "not recovered: its session runs, but its brief started no turn" event=fleet.recover.brief_not_delivered name="$name" brief="$txt" result="$out" session_gone=no
         printf 'UNSAID '
       else
-        flog ERROR "not recovered: its brief was not delivered and its session is gone" event=fleet.recover.brief_not_delivered name="$name" brief="$txt" result="$out" session_gone=yes
+        # Its pane may stay open on the crash with no record naming it: closed, once nothing runs in it.
+        DEAD_WHY=""
+        if pane_dead_why "$pane" >/dev/null && [[ -z $(running_sessions "$pane") ]]; then
+          kill_pane_reaped "$pane" || flog WARN "the lost session's pane would not close" event=fleet.recover.pane_not_closed name="$name" pane="$pane"
+        fi
+        flog ERROR "not recovered: its brief was not delivered and its session is gone" event=fleet.recover.brief_not_delivered name="$name" brief="$txt" result="$out" session_gone=yes dead="${DEAD_WHY:-its pane is gone or shows no end}"
         printf 'LOST '
       fi ;;
   esac
