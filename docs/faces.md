@@ -11,8 +11,8 @@ A session's portrait is how you recognise an agent at a glance, so a session get
 
 ## Rules
 
-1. **Reserved.** Hephaestus (`am_michael`) and Athena (`bf_emma`) go only to a session that is the orchestrator when it starts. Every other session takes one of the theme's other faces, 14 in each theme today.
-2. **For life.** Once written, `face` never changes: not on done, ended, resume, another session's `/clear`, a theme switch or an app restart. A session promoted to orchestrator keeps the face it has.
+1. **Reserved.** Hephaestus (`am_michael`) and Athena (`bf_emma`) go only to a session that is the orchestrator when it starts. The theme's keeper (its `keeper` field, `af_nicole` in each theme today: Hesychia, the Librarian, Luna) stands on the empty wall and means that all is quiet, so no session is given that face. Every other session takes one of the theme's other faces, 13 in each theme today.
+2. **For life.** Once written, `face` never changes: not on done, ended, resume, another session's `/clear`, a theme switch or an app restart. A session promoted to orchestrator keeps the face it has, and one that wears a keeper's face keeps it.
 3. **No repeat in a day while a face is unused.** A worker takes a face that no counted record shows. A record counts while its session was heard from in the last 24 hours, the span the Timeline shows, or its process still runs. When every face is shown the worker takes the least shown, among those one that no running session wears, and then a place in the list from its session id. Helpers (headless runs, a `claude -p`) are sessions and take faces too.
 4. **Voice follows face.** No voice ever sets a face.
 
@@ -45,7 +45,7 @@ A record from before this change has no `face`. Readers do not guess: its card s
 | `voices`, `home_voices`, `picks`, `labels` in the Ledger's day file | now one `faces` map; sessions that repeat a face share its row |
 | the `agent:NAME` lookup in `fleet/launch.sh` | a relaunched worker sharing its old card's face |
 
-A repeat shows the same name twice once all 14 are taken; numbering those ("Chronos II") is #779's open part.
+A repeat shows the same name twice once all 13 are taken; numbering those ("Chronos II") is #779's open part.
 
 ## Why this shape
 

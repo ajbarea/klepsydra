@@ -1,5 +1,12 @@
 # IMPL: klepsydra main
 
+## Branch fix/keeper-face-1272 (#1272): the empty wall's keeper is given to no session
+- **Slice**: `allocate_face` (`hooks/klepsydra-fleet.sh`) leaves the theme's `keeper` out of the workers' faces, in the `jq` that already reads the theme, so it costs no process. The installed `cast.json` carries the field.
+- **Decided**: read from the theme, never typed in the hook; a theme with no keeper gives out all its faces. The orchestrator's branch takes only his two faces, so it needs no change. Who wears her already keeps her (rule 2).
+- **Left as it is**: the demo wall (`?demo`) shows all sixteen faces, hers too: it is a picture of the cast. The portraits' count (fourteen workers' pictures) stays true.
+- **Verify**: `python3 -I scripts/test_faces.py --mutate` (23 mutants, 2 of them new); `bash hooks/test_fleet.sh`.
+- **Next**: at most 3 review rounds, `make pre-push`, PR, CI. Never merge.
+
 ## Branch fix/tmux-died-1264 (#1264 items 1 and 2, #1268): what the fleet says and leaves when its tmux server ends
 - **Slice**: `session_stop` (`fleet/lib.sh`) gives a recovered agent's brief the reason: a restart (boot id), the server's end (process start against the running server's), only this session, or no record. `server_ended` keeps the facts of an end once, in `tmux-ended`, before a recover changes the rows: when, who ran, the last panes, kills for want of memory. `tmux-watch.sh` logs them.
   `hooks/klepsydra-pane-opened.sh` (three tmux hooks in `klepsydra-tmux.conf`) notes each pane opened in `tmux-panes`. `klepsydra-launch.sh tab` is what a Windows tab runs.
