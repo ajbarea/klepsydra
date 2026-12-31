@@ -2892,7 +2892,7 @@ exit_dialog() {
 }
 no_exit_dialog() { ! exit_dialog "$1"; }
 
-# /exit the claude in PANE and close the pane once it has gone, or after 30 s.
+# /exit the claude in PANE and close the pane once it has gone, or after FLEET_RETIRE_WAIT s (30).
 # With INTERRUPT (a pane this pass just launched, busy on its brief), its turn
 # is stopped first. A pane it cannot type /exit into is left running. The
 # dialog /exit opens while background work runs (crons, shells, the pane
@@ -2932,17 +2932,20 @@ retire() { # PANE [INTERRUPT]
       box="$SCR_BOX" input_chars="${#SCR_INPUT}" above="$above" below="$BELOW"
     return 1
   fi
-  local i stopped=0
-  for i in $(seq 30); do
-    pane_listed "$1" || return 0
-    if (( !stopped )) && exit_dialog "$(screen "$1")"; then
-      t send-keys -t "$1" Enter
-      stopped=1
-      flog INFO "retire: answered Exit and stop tasks" event=fleet.pane.exit_answered pane="$1" after_s="$((i - 1))"
-    fi
-    sleep 1
-  done
+  RETIRE_ANSWERED=0
+  local RETIRE_FROM=$SECONDS
+  poll_until "${FLEET_RETIRE_WAIT:-30}" retire_step "$1" && return 0
   kill_pane_reaped "$1"
+}
+# One look of retire's: succeeds once PANE has gone; the dialog /exit opened is answered once.
+retire_step() { # PANE
+  pane_listed "$1" || return 0
+  if (( !RETIRE_ANSWERED )) && exit_dialog "$(screen "$1")"; then
+    t send-keys -t "$1" Enter
+    RETIRE_ANSWERED=1
+    flog INFO "retire: answered Exit and stop tasks" event=fleet.pane.exit_answered pane="$1" after_s="$((SECONDS - RETIRE_FROM))"
+  fi
+  return 1
 }
 
 # A pane in a tmux mode (copy mode, after a scroll) takes keys as mode commands,

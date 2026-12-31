@@ -44,8 +44,8 @@ tail_lines() {
   render_tail | grep .
   root=$(git -C "$here" rev-parse --show-toplevel 2>/dev/null) || return 0
   git -C "$root" log --format='commit %H' --name-only --follow -- fleet/brief-tail.md 2>/dev/null |
-    awk '/^commit / { h = $2; next } NF { print h, $0 }' |
-    while read -r h path; do git -C "$root" show "$h:$path" 2>/dev/null; done | briefing_paths | grep .
+    awk '/^commit / { h = $2; next } NF { print h ":" $0 }' |
+    git -C "$root" cat-file --batch='' 2>/dev/null | grep -vE '^[0-9a-f]{40,64}:.* missing$' | briefing_paths | grep .
 }
 
 # BRIEF without shared rules: no line that is a rule (tail_lines) word for

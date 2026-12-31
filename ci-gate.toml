@@ -305,6 +305,13 @@ run = "bash scripts/test_build_windows.sh"
 requires = ["pwsh"]  # its PowerShell cases skip without it, and CI runs them
 
 [[check]]
+id = "job-times"
+class = "tests"
+ci = ["ci.yml/test/Job time warning tests"]
+paths = ["**"]
+run = "python3 -I scripts/test_ci_job_times.py"
+
+[[check]]
 id = "split-suite"
 class = "tests"
 ci = ["ci.yml/test/Fleet suite split tests"]
@@ -425,7 +432,7 @@ fast = "python3 -I fleet/test_doctor_tell.py"  # CI also breaks each rule in tur
 [[check]]
 id = "engine-guards"
 class = "tests"
-ci = ["ci.yml/tools/Engine guards tests"]
+ci = ["ci.yml/pool/Engine guards tests"]
 paths = ["**"]
 run = "python3 -I fleet/test_engine_guards.py && python3 -I fleet/test_engine_guards.py --mutate"
 fast = "python3 -I fleet/test_engine_guards.py"  # CI also breaks each rule in turn
@@ -584,6 +591,10 @@ why = "lifts a limit Ubuntu's AppArmor sets on GitHub's runner; changes nothing 
 [[skip]]
 ci = ["ci.yml/root-helpers/The paste, as root"]
 why = "installs as root: on GitHub's throwaway runner only, never on a person's machine (fleet/root/ci-root.sh refuses)"
+
+[[skip]]
+ci = ["ci.yml/gate/Warn when a job came near its time limit"]
+why = "it reads the times of CI's own jobs, which a push here has none of; its script is the check job-times"
 
 [[skip]]
 ci = ["ci.yml/gate/Every half passed"]

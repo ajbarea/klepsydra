@@ -300,12 +300,20 @@ dead_engines() {
   local at
   DEAD=""
   # Its own time (WSL's clock), not the file's (Windows', which drifts after a sleep).
-  at=$(jq -r 'if (.checks | type) == "array" then (.observed_at | numbers | floor) else empty end' "$HEALTH" 2>/dev/null)
+  # Nor one of a run that was cut short: an engine it did not come to is not well.
+  at=$(jq -r 'if (.checks | type) == "array" and .cut != true then (.observed_at | numbers | floor) else empty end' "$HEALTH" 2>/dev/null)
   [[ $at =~ ^[0-9]+$ ]] && (( now - at <= 1800 )) || return 1
   DEAD=$(jq -r --arg re "$ENGINE_DEAD_RE" '.checks[] | select((.check | test("^(engine|model) (agy|copilot)$"))
       and (.status != "ok" or (.detail | startswith("put off until ")))
       and (.detail | sub("^put off until .*?\\): "; "") | test($re))) |
     "\(.check | split(" ")[1] | if . == "copilot" then "Copilot" else . end)\t\(.detail // "" | gsub("[\t\n]"; " "))"' "$HEALTH" 2>/dev/null) || { DEAD=""; return 1; }
+  # One it could not look at stays as it was told.
+  local e
+  for e in ${S[dead_told]:-}; do
+    [[ $'\n'$DEAD != *$'\n'"$e"$'\t'* ]] || continue
+    ! jq -e --arg e "${e,,}" 'any(.checks[]; (.check == "engine \($e)" or .check == "model \($e)") and ((.detail // "") | startswith("unknown:")))' "$HEALTH" >/dev/null 2>&1 ||
+      DEAD+=${DEAD:+$'\n'}$e$'\tunknown'
+  done
 }
 # A dead engine is an event: one line under Needs you for each,
 # dropped once the doctor finds it well again; its room is no room meanwhile.

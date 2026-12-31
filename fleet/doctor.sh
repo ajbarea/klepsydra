@@ -44,6 +44,10 @@
 # AJ's needs-you.md: a line that reads as a choice the fleet can settle is a warning.
 # With `--json FILE` (the fleet-doctor timer) it also writes the checks to FILE
 # for the wall. A finding is logged when it is new or its detail changes, not at each run, by hand or by timer.
+# What waits on the network, on Windows or on a slow sweep is asked in the background, all at the same time
+# (ask), and each line comes when its answer does. FILE holds each check's time in ms, and the log each run's
+# total with its slowest checks. A run that is stopped, by hand, by its unit or at its own limit of 100 s, still
+# prints and writes what it found, and that it was cut short ("cut": true in FILE).
 # The timer's run also tells the orchestrator of each new problem, once (doctor_tell.py, #1247).
 # `put-off CHECK DAY WHY` keeps a warning quiet until that day (#1223).
 # `--prune` instead removes finished agents' rows from panes.tsv, with a
@@ -62,6 +66,7 @@ export FLEET_PROC=$proc_root KLEPSYDRA_PROC=$proc_root
 usage="usage: fleet doctor [--json FILE] [--prune] | fleet doctor put-off [CHECK DAY WHY... | --end CHECK]"
 json="" prune=0
 if [[ ${1:-} == put-off ]]; then FLEET_STATE=$FLEET_STATE exec python3 -I "$here/doctor_tell.py" "$@"; fi
+run_args=("$@")
 while (( $# )); do
   case $1 in
     -h | --help) echo "$usage"; exit 0 ;;
@@ -84,16 +89,43 @@ BEAT_MAX_S=${FLEET_BEAT_MAX_S:-600}
 FRESH_MAX_S=120
 now=$(date +%s)
 failed=0
+ms_now() { MS_NOW=${EPOCHREALTIME//[!0-9]/} MS_NOW=${MS_NOW%???}; } # the clock in ms, without a process
+ms_now
+ran_from=$MS_NOW lap=$MS_NOW
+# The report is what a --json run is for, so a reader that leaves does not end it. The timer's has SIGPIPE ignored anyway.
+[[ -z $json ]] || trap '' PIPE
+# Which of a run's two processes this is (see the keeper, below). With no folder there is one, and no background.
+run_dir=${FLEET_DOCTOR_RUN-} role=checks
+unset FLEET_DOCTOR_RUN
+stopped=""
+[[ -d $run_dir && ${run_dir##*/} == fleet-doctor.* ]] || run_dir=""
+if [[ -z $run_dir ]] && (( ! prune )); then
+  trap 'stopped=143' TERM # until the keeper has its own
+  trap 'stopped=130' INT
+  trap 'stopped=129' HUP
+  run_dir=$(mktemp -d "${TMPDIR:-/tmp}/fleet-doctor.XXXXXX" 2>/dev/null) && role=keeper || run_dir=""
+  if [[ $role != keeper ]]; then
+    trap - TERM INT HUP
+    [[ -z $stopped ]] || exit "$stopped"
+  fi
+fi
+answers=""
+[[ $role == keeper ]] || answers=$run_dir
+# A keeper that was killed removes no folder, so its checks do, also when systemd ends them right after it.
+# shellcheck disable=SC2329 # the trap below runs it
+# It runs in the middle of whatever a stop met: a read with an IFS of its own, and systemd's TERM for its rm as well.
+orphaned() { local parent=""; IFS=' ' read -r _ _ _ parent _ <"/proc/$$/stat"; [[ -n $parent && $parent != "$PPID" ]]; }
+[[ -z $answers ]] || trap 'trap "" TERM INT HUP; orphaned && rm -rf -- "${run_dir:?}"' EXIT
 
 # Each check's status at the last --json run.
 declare -A was=() was_quit=()
-if [[ -n $json && -f $json ]]; then
+if [[ $role == checks && -n $json && -f $json ]]; then
   while IFS=$'\t' read -r c s d; do
     [[ -n $c ]] || continue
     was[$c]=$s
     [[ $d != "put off until "* ]] || was[$c]=warn # a second miss still fails
-    # A wall down because klepsydra was quit is no strike against it.
-    [[ $d == "klepsydra is not running"* ]] && was_quit[$c]=1
+    # A wall down because klepsydra was quit is no strike against it, nor one nobody could ask.
+    [[ $d == "klepsydra is not running"* || $d == unknown:* ]] && was_quit[$c]=1
   done < <(jq -r '.checks[]? | [.check, .status, (.detail // "")] | @tsv' "$json" 2>/dev/null)
 fi
 results=()
@@ -102,14 +134,17 @@ declare -A reported=() still=()
 # (until which day, and why).
 SEP=$'\x1f' tell_rows=()
 declare -A stood=() off_day=() off_why=()
-if [[ -e $FLEET_STATE/doctor-told.json || -e $FLEET_STATE/doctor-put-off.json ]]; then
+read_told() { # [SECONDS]
+  local k c a d w
+  [[ -e $FLEET_STATE/doctor-told.json || -e $FLEET_STATE/doctor-put-off.json ]] || return 0
   while IFS=$'\t' read -r k c a d w; do
     case $k in
       put) off_day[$c$SEP$a]=$d off_why[$c$SEP$a]=$w ;;
       since) stood[$c$SEP$a]=$d ;;
     esac
-  done < <(FLEET_STATE=$FLEET_STATE timeout 15 python3 -I "$here/doctor_tell.py" given 2>/dev/null)
-fi
+  done < <(FLEET_STATE=$FLEET_STATE timeout "${1:-15}" python3 -I "$here/doctor_tell.py" given 2>/dev/null)
+}
+[[ $role != checks ]] || read_told
 
 # steady TEXT: TEXT without the numbers that move by themselves (an age, a size, a time of day, a count of
 # runs), in STEADY. Every other number stays: a pane, a pull request or an exit code tells one trouble from another.
@@ -132,8 +167,11 @@ steady() {
 #   about=WHAT  what it is about, several with SEP between, when that is not DETAIL without its moving numbers:
 #               one problem is told once, so nothing that changes from run to run belongs in it.
 #               about=unread: the check could not look, so what it found before still stands
+# Its time is what passed since the line before it, or TOOK, as the background job that asked measured it.
 report() {
-  local st=$1 check detail kv who=orchestrator how="" about="" left="" put="" STEADY
+  local st=$1 check detail kv who=orchestrator how="" about="" left="" put="" STEADY MS_NOW ms=${TOOK:-}
+  ms_now
+  [[ -n $ms ]] || ms=$((MS_NOW - lap))
   check=$(tilde "$2") detail=$(tilde "$3")
   check=${check//[$'\t\r\n']/ } detail=${detail//[$'\t\r\n']/ }
   local -a vals=() subjects=()
@@ -162,8 +200,10 @@ report() {
       put=""
     fi
   fi
-  printf '%-4s %s: %s\n' "$st" "$check" "$detail"
-  results+=("$st"$'\t'"$check"$'\t'"$detail")
+  results+=("$st"$'\t'"$check"$'\t'"$detail"$'\t'"$ms")
+  [[ -z $answers ]] || printf '%s\n' "${results[-1]}" 2>/dev/null >>"$answers/lines" # for the keeper
+  # Printed last, since the reader may be gone and end the run here. A --json run goes on, and says so once.
+  printf '%-4s %s: %s\n' "$st" "$check" "$detail" || exec >/dev/null
   [[ $st == FAIL ]] && failed=1
   # The same trouble as at the last run, the timer's or one by hand, is not logged again; another
   # detail is. A check with several findings in one run has one count for each.
@@ -189,9 +229,175 @@ report() {
       fi
       ;;
   esac
+  ms_now
+  lap=$MS_NOW
 }
 
+# ask NAMES COMMAND...: COMMAND, a function that reports, runs in the background with time limits of its own.
+# NAMES is every check it answers for, one a line. take_answers gives its lines to report, here where the counts
+# are kept, once it has ended; with "all" it waits for those still out. A check whose job ended, or could not
+# write, before its last line came is unknown, never ok and never missing. With no folder to keep answers in,
+# COMMAND runs at once instead.
+asking=() usage_due="" wall_lost="" # usage_due: usage_check waits for both walls
+declare -A asked_pid=() asked_names=()
+ask() {
+  local every=$1 check=${1%%$'\n'*}
+  shift
+  if [[ -z $answers ]]; then "$@"; return; fi
+  printf '%s\n' "$every" >"$answers/$check.asked"
+  (
+    exec {answer_fd}>"$answers/$check.part" >/dev/null || exit
+    unwritten=0
+    ms_now
+    lap=$MS_NOW
+    # shellcheck disable=SC2329 # COMMAND calls it
+    report() { # kept for replay: how many arguments, the time, the arguments, and a mark that they are whole
+      ms_now
+      { printf '%s\0' "$#" "$((MS_NOW - lap))" "$@" . >&"$answer_fd"; } 2>/dev/null || unwritten=1
+      lap=$MS_NOW
+    }
+    "$@"
+    (( unwritten )) || { printf 'end\0' >&"$answer_fd"; } 2>/dev/null || unwritten=1
+    (( unwritten )) || mv -- "$answers/$check.part" "$answers/$check.done"
+  ) &
+  asking+=("$check") asked_pid[$check]=$! asked_names[$check]=$every
+}
+# replay FILE NAMES: the lines a job kept in FILE go to report, as far as they are whole; then each of NAMES
+# without one is unknown, unless the job came to its end.
+replay() {
+  local -a kept=()
+  local i=0 n name got=$'\n' TOOK=""
+  [[ ! -f $1 ]] || mapfile -d '' -t kept <"$1"
+  while [[ ${kept[i]-} =~ ^[1-9][0-9]?$ ]]; do
+    n=${kept[i]}
+    [[ ${kept[i + n + 2]-} == . ]] || break
+    TOOK=${kept[i + 1]}
+    report "${kept[@]:i+2:n}"
+    got+=${kept[i + 3]}$'\n'
+    i=$((i + n + 3))
+  done
+  [[ ${kept[i]-} != end ]] || return 0
+  TOOK=0
+  while IFS= read -r name; do
+    [[ -z $name || $got == *$'\n'"$name"$'\n'* ]] || report warn "$name" "unknown: its check ended without an answer" about=unread
+    [[ $name != "phone wall"* ]] || wall_lost=1
+  done <<<"$2"
+}
+take_answers() { # [all]
+  local check alive took
+  local -a left
+  while (( ${#asking[@]} )); do
+    left=() took=0
+    for check in "${asking[@]}"; do
+      alive=0
+      kill -0 "${asked_pid[$check]}" 2>/dev/null && alive=1 # asked before the look: an answer cannot come after it unseen
+      if [[ ! -e $answers/$check.done ]] && (( alive )); then left+=("$check"); continue; fi
+      unset "asked_pid[$check]"
+      # Taken under another name first: the keeper replays what is .done when the run is cut short.
+      mv -- "$answers/$check.done" "$answers/$check.taken" 2>/dev/null || mv -- "$answers/$check.part" "$answers/$check.taken" 2>/dev/null
+      replay "$answers/$check.taken" "${asked_names[$check]}"
+      rm -f -- "${answers:?}/$check.asked"
+      took=1
+    done
+    asking=("${left[@]}")
+    usage_when_due
+    [[ ${1:-} == all ]] || return 0
+    (( took || ! ${#asking[@]} )) && continue
+    wait -n "${asked_pid[@]}" 2>/dev/null
+    sleep 0.02
+  done
+  usage_when_due
+}
+usage_when_due() {
+  [[ -n $usage_due && -z ${asked_pid[phone wall]-}${asked_pid[phone wall over Tailscale]-} ]] || return 0
+  usage_due=""
+  usage_check
+  [[ -z $answers ]] || rm -f -- "${answers:?}/usage readings.asked"
+}
+
+# The report for the wall: one JSON object, put in place whole. CUT marks one of a run that did not end.
+write_report() { # [CUT]
+  local tmp=$json.tmp.$$ MS_NOW
+  ms_now
+  if printf '%s\n' "${results[@]}" | jq -R -s --argjson at "$now" --argjson failed "$failed" --argjson ms "$((MS_NOW - ran_from))" --arg cut "${1:-}" \
+    '{v: 1, observed_at: $at, failed: $failed, ms: $ms, checks: [split("\n")[] | select(length > 0) | split("\t") | {status: .[0], check: .[1], detail: .[2], ms: (.[3] | tonumber)}]} + if $cut == "" then {} else {cut: true} end' >"$tmp"; then
+    mv -f -- "$tmp" "$json"
+  else
+    rm -f -- "${tmp:?}"
+    flog ERROR "doctor: could not write its report" event=fleet.doctor.report_not_written path="$json"
+  fi
+}
+
+# The keeper: this process has the run's folder, its time limit and its signals, and the checks run in a second one
+# below it. A trap in the checks' own shell would run in the middle of whatever function it met, with that
+# function's variables, and bash 5.2 now and then loses a signal that comes while it starts a program. Here it
+# only waits, so what a stopped run had found is shown, not lost, and the rest is unknown. The
+# orchestrator is told nothing by such a run: a check that did not run found no trouble over.
+end_run() { # STATUS
+  trap '' TERM INT HUP PIPE # a reader that left (head) must not end this one before its folder is gone
+  [[ $1 != 141 ]] || exec >/dev/null
+  local i last="" f name waiting="" from=$ran_from MS_NOW
+  local -a pids=()
+  [[ -z $timer ]] || kill "$timer" 2>/dev/null
+  checks=${checks:-${!:-}} # stopped between its start and the line after it
+  # The whole session: a program outlives the shell that waits for it, and may start another meanwhile.
+  for ((i = 0; i < 12; i++)); do
+    [[ -n $checks ]] || break
+    mapfile -t pids < <(pgrep -s "$checks")
+    ! kill -0 "$checks" 2>/dev/null || pids+=("$checks") # not in its session yet
+    (( ${#pids[@]} )) || break
+    if (( i < 10 )); then kill "${pids[@]}" 2>/dev/null; else kill -KILL "${pids[@]}" 2>/dev/null; fi
+    sleep 0.1
+  done
+  if [[ ! -e $run_dir/whole ]]; then
+    ms_now
+    mapfile -t results < <(cat -- "$run_dir/lines" 2>/dev/null)
+    for f in "${results[@]}"; do [[ $f != FAIL$'\t'* ]] || failed=1; done
+    (( ! ${#results[@]} )) || { last=${results[-1]#*$'\t'} last=${last%%$'\t'*}; }
+    read_told 5
+    for f in "$run_dir"/*.done; do
+      [[ -e $f ]] || continue
+      replay "$f" ""
+      rm -f -- "${f%.done}.asked"
+    done
+    for f in "$run_dir"/*.asked; do
+      [[ -e $f ]] || continue
+      while IFS= read -r name; do waiting+=", $name"; done <"$f"
+    done
+    TOOK=0 report warn "doctor" "unknown past \"$last\": stopped after $(((MS_NOW - from) / 1000)) s with ${#results[@]} lines${waiting:+, no answer yet for: ${waiting#, }}" about=unread
+    [[ -z $json ]] || write_report cut
+  fi
+  rm -rf -- "${run_dir:?}"
+  exit "$1"
+}
+if [[ $role == keeper ]]; then
+  timer="" ended="" checks=""
+  trap 'end_run 143' TERM
+  trap 'end_run 130' INT
+  trap 'end_run 129' HUP
+  [[ -z $stopped ]] || end_run "$stopped"
+  # In a session of its own: a stop of the whole group (Ctrl-C, timeout) reaches the keeper alone, which ends them all.
+  set +m # else setsid starts a process more, and the one waited for ends at once
+  FLEET_DOCTOR_RUN=$run_dir setsid bash "$0" "${run_args[@]}" &
+  checks=$!
+  # A little under the unit's own limit (fleet-doctor.service), so a run too slow is told by what it found.
+  if [[ -n $json ]]; then sleep "${FLEET_DOCTOR_LIMIT_S:-100}" >/dev/null 2>&1 & timer=$!; fi
+  while :; do
+    wait -n -p ended "$checks" ${timer:+"$timer"}
+    rc=$?
+    [[ -n $timer && ${ended-} == "$timer" ]] || break
+    timer=""
+    [[ -e $run_dir/whole ]] || end_run 124 # else it only tells the orchestrator yet
+  done
+  [[ -e $run_dir/whole ]] || end_run "$rc" # it died: its exit code alone does not say so
+  trap '' TERM INT HUP
+  [[ -z $timer ]] || kill "$timer" 2>/dev/null
+  rm -rf -- "${run_dir:?}"
+  exit "$rc"
+fi
+
 # In --json, debounces the wall's red: warns on the first failure and fails on two in a row.
+# shellcheck disable=SC2329 # run through ask
 report_debounced() { # CHECK DETAIL [KEY=VALUE...]
   local check detail
   check=$(tilde "$1") detail=$(tilde "$2")
@@ -482,11 +688,11 @@ done
 # Whether the wall at BASE answers: the pass or fail. A Windows program
 # run from WSL now and then fails once at start, so a miss is tried again.
 # A stalled probe (timeout or interop failure) is a warning, never a failure.
-phone_body=""
 # When the app's log ends on its quit line (src-tauri/src/logging.rs) and no
 # klepsydra.exe runs, the wall is down because AJ quit it, not broken: prints
 # that time, local. A tasklist that cannot answer leaves it a failure.
 TASKLIST=${FLEET_TASKLIST:-tasklist.exe}
+# shellcheck disable=SC2329 # run through ask
 app_quit_at() {
   local ts day procs
   ts=$(tail -n 1 -- "$KLEPSYDRA_DIR/logs/klepsydra.log" 2>/dev/null \
@@ -498,6 +704,7 @@ app_quit_at() {
   [[ ${procs,,} == *klepsydra.exe* ]] && return 1
   if [[ $day == $(date +%F) ]]; then date -d "$ts" '+%-I:%M %p'; else date -d "$ts" '+%b %-d, %-I:%M %p'; fi
 }
+# shellcheck disable=SC2329 # run through ask
 phone() { # CHECK BASE
   local body rc wait_s=${FLEET_CURL_WAIT_S:-5}
   # shellcheck disable=SC2086
@@ -531,7 +738,12 @@ phone() { # CHECK BASE
     # A miss the FAIL above does not cover: logged each time, to show how often.
     flog WARN "doctor: $1 answered only on the second try" event=fleet.doctor.second_try url="$2/fleet.json" curl="$CURL"
   fi
-  [[ -n $phone_body ]] || phone_body=$body
+  # For the readings' age. One that cannot be kept is an answer that was lost.
+  if [[ -z $answers ]]; then
+    phone_body=${phone_body:-$body}
+  elif [[ -n $body ]]; then
+    printf '%s' "$body" 2>/dev/null >"$answers/$1.body" || { rm -f -- "${answers:?}/$1.body" 2>/dev/null; echo >"$answers/body.lost"; }
+  fi
   report ok "$1" "answers at $2"
 }
 # Every setting the app keeps: a file that is not one JSON object is
@@ -545,8 +757,9 @@ case $? in
   2) report warn "phone wall" "prefs.json does not read as one JSON object, so the wall reads it as off: not checked" prefs="$KLEPSYDRA_DIR/prefs.json" who=nobody about=unread ;; # the line above tells it
   *) [[ $pw == true ]] || report ok "phone wall" "off (prefs.json phone_wall): not checked, nor over Tailscale" phone_wall="${pw:-missing}" switched=off ;;
 esac
-if [[ $pw == true ]]; then
-  phone "phone wall" "$PHONE"
+# shellcheck disable=SC2329 # run through ask
+phone_over_tailscale() {
+  local dns_out ts_rc dns serve_out serve_rc
   # shellcheck disable=SC2086
   dns_out=$(timeout 5 $TAILSCALE status --json 2>/dev/null)
   ts_rc=$?
@@ -569,13 +782,25 @@ if [[ $pw == true ]]; then
       phone "phone wall over Tailscale" "https://$dns"
     fi
   fi
+}
+if [[ $pw == true ]]; then
+  ask "phone wall" phone "phone wall" "$PHONE"
+  ask "phone wall over Tailscale" phone_over_tailscale
+  usage_due=1
+  [[ -z $answers ]] || echo "usage readings" 2>/dev/null >"$answers/usage readings.asked"
 fi
 
 # The usage readings' age. Only a session's status line refreshes them,
 # so they age while no turn runs (every agent limited, Heph between turns) and
 # nothing is broken: stale is a warning only while some pane is mid-turn.
 # Missing readings are unknown, never fresh.
-if [[ -n $phone_body ]]; then
+usage_check() { # after both walls: either's fleet.json will do
+  local phone_body=${phone_body:-} newest by mid p age vals
+  [[ -z $answers ]] || phone_body=$(cat -- "$answers/phone wall.body" 2>/dev/null || cat -- "$answers/phone wall over Tailscale.body" 2>/dev/null)
+  if [[ -z $phone_body ]]; then
+    [[ -z $wall_lost && ! -e $answers/body.lost ]] || report warn "usage readings" "unknown: no wall's answer came" about=unread
+    return 0
+  fi
   newest=$(jq -r '[.usage[]?.observed_at // empty] | max // empty' <<<"$phone_body" 2>/dev/null)
   by=$(jq -r '[.usage[]? | select(.observed_at != null)] | max_by(.observed_at) | .label // .account // "" ' <<<"$phone_body" 2>/dev/null)
   mid=""
@@ -598,7 +823,7 @@ if [[ -n $phone_body ]]; then
       report ok "usage readings" "observed $age s ago; no pane runs a turn, so none refreshes them" "${vals[@]}"
     fi
   fi
-fi
+}
 
 # Two accounts: each config folder logged in, the others in step with ~/.claude.
 for dir in $FLEET_ACCOUNTS; do
@@ -975,15 +1200,20 @@ heavy_pool_check() {
   (( line && (now - oldest) / 60 >= warn_min )) && level=warn about="the line"
   # A stopped process (Ctrl-Z, SIGSTOP) holding a pool file's flock holds its
   # slot, or the door every admission needs, until it is continued or killed.
-  for l in "$proc_root"/[0-9]*/fd/*; do
-    for f in "$lock" "$lock".[0-9]* "$lock.door"; do
-      [[ -e $f && $l -ef $f ]] || continue
-      q=${l#"$proc_root"/}; fd=${q##*/}; q=${q%%/*}
-      grep -q '^lock:' "$proc_root/$q/fdinfo/$fd" 2>/dev/null || continue
-      st=$(cat "$proc_root/$q/stat" 2>/dev/null) st=${st##*) }
-      [[ ${st:0:1} == [Tt] ]] && stopped+=("pid $q holds ${f##*/} stopped: kill -CONT $q or kill $q") about+="$SEP$q"
-    done
-  done 2>/dev/null
+  # One walk for all of them: the pool files are listed once, since /tmp can hold tens of thousands of names
+  # and there are as many open files again (#1158: 20 s of a 26 s run).
+  local -a pool=() which=()
+  for f in "$lock" "$lock".[0-9]* "$lock.door"; do
+    [[ -e $f ]] || continue
+    (( ${#which[@]} )) && which+=(-o)
+    which+=(-samefile "$f" -printf "${#pool[@]} %p\\n") pool+=("${f##*/}")
+  done
+  while (( ${#pool[@]} )) && read -r k l; do
+    q=${l#"$proc_root"/}; fd=${q##*/}; q=${q%%/*}
+    grep -q '^lock:' "$proc_root/$q/fdinfo/$fd" 2>/dev/null || continue
+    st=$(cat "$proc_root/$q/stat" 2>/dev/null) st=${st##*) }
+    [[ ${st:0:1} == [Tt] ]] && stopped+=("pid $q holds ${pool[k]} stopped: kill -CONT $q or kill $q") about+="$SEP$q"
+  done < <(find -L "$proc_root"/[0-9]*/fd -maxdepth 1 \( "${which[@]}" \) 2>/dev/null)
   (( ${#stopped[@]} )) && level=warn
   local logs=()
   [[ -r $log.1 ]] && logs+=("$log.1")
@@ -998,6 +1228,7 @@ heavy_pool_check() {
   report "$level" "heavy pool" "$size; ${list}$line in line$( (( line )) && printf ' (first waiting %d min)' $(( (now - oldest) / 60 )) ); last 24 h: ${stats:-no run log}" lock="$lock" about="$about"
 }
 heavy_pool_check
+take_answers
 
 # Open Playwright MCP browsers: pid, owning session (its fleet file's
 # session id by the claude pid, else that pid) and idle time (since its profile
@@ -1346,8 +1577,24 @@ d, src = open(sys.argv[1], "rb").read(), open(sys.argv[2], "rb").read()
 code = compile(src, sys.argv[2], "exec", dont_inherit=True)
 sys.exit(0 if int.from_bytes(d[4:8], "little") == 3 and marshal.loads(d[16:]) == code else 1)' "$1" "$2" 2>/dev/null
 }
+# A path's owner, mode and whether its ACL lets another write, in OWN_O, OWN_M and OWN_ACL: read once a run,
+# as the files checked share most of the folders above them.
+declare -A owned=()
+own_of() { # PATH
+  local o="" m="" acl=0
+  if [[ -z ${owned[x$1]-} ]]; then # x: the path of a link to nowhere is empty
+    read -r o m < <(stat -L -c '%u %a' -- "$1" 2>/dev/null)
+    # An ACL (ls shows a +) can grant a write the mode bits do not show: an
+    # access entry beyond the owner with w that the mask lets through (a
+    # default entry only shapes new files). No getfacl: any ACL counts.
+    [[ $(ls -ld -- "$1" 2>/dev/null) == ??????????+* ]] && acl_writes "$1" && acl=1
+    owned[x$1]="$o $m $acl"
+  fi
+  IFS=' ' read -r OWN_O OWN_M OWN_ACL <<<"${owned[x$1]/#  /- - }"
+  [[ $OWN_O != - ]] || OWN_O="" OWN_M=""
+}
 root_only() { # PATH: adds what is not its owner's alone to the caller's loose, linked and unread (owner, above: the caller's)
-  local dst=$1 top topdir st o m own want
+  local dst=$1 top topdir st o m own want OWN_O OWN_M OWN_ACL
   # The file and every folder above it up to /: a writable one anywhere lets a
   # session rename the guard away and put its own in place.
   # A link could point outside root's folders: the guard's files are plain files.
@@ -1358,14 +1605,11 @@ root_only() { # PATH: adds what is not its owner's alone to the caller's loose, 
   for st in "$top" "$dst"; do
   while :; do
     # owner uid, then the mode's group and other digits (padded): neither may write.
-    o="" m=""
-    read -r o m < <(stat -L -c '%u %a' -- "$st" 2>/dev/null)
+    own_of "$st"
+    o=$OWN_O m=$OWN_M
     # A folder doctor cannot stat: its owner and mode are unknown, not loose.
     [[ -n $o ]] || { [[ " $unread " == *" $st "* ]] || unread+="$st "; }
-    # An ACL (ls shows a +) can grant a write the mode bits do not show: an
-    # access entry beyond the owner with w that the mask lets through (a
-    # default entry only shapes new files). No getfacl: any ACL counts.
-    [[ $(ls -ld -- "$st" 2>/dev/null) == ??????????+* ]] && acl_writes "$st" && { [[ " $loose " == *" $st "* ]] || loose+="$st "; }
+    (( OWN_ACL )) && { [[ " $loose " == *" $st "* ]] || loose+="$st "; }
     m=000$m
     own=0; [[ $st == "$top" || $st == "$topdir" || $st == "$dst" || $st == "${dst%/*}" ]] && own=1
     if (( own )); then want=$owner; else want=$above; fi
@@ -1456,6 +1700,7 @@ guard_check() {
   fi
 }
 guard_check
+take_answers
 # The code root itself runs: only a new paste changes it, so when main moves on this is what says so.
 helpers_check() {
   local f p owner=$helpers_owner above=0 missing="" stale="" newer="" loose="" linked="" unread="" result="" from n=0
@@ -1497,6 +1742,7 @@ helpers_check() {
   fi
 }
 helpers_check
+take_answers
 # The lock folder: without one the fleet hook records no session
 # and the launcher refuses every click. The installed hook's own lock_dir block
 # says whether it can lock now and why not; the line the hook leaves when it
@@ -1521,6 +1767,7 @@ lock_check() {
   fi
 }
 lock_check
+take_answers
 # tmux 3.4 dies on a focus event to a dead pane: the fleet's server must
 # carry the pane-died hook, which a server reads from its conf only at start.
 if t has-session 2>/dev/null; then
@@ -1558,35 +1805,39 @@ fi
 # The auth mode: interactive sessions on the subscription only, and
 # whether one-shot jobs also have the API credit (`fleet headless`). A config
 # folder an interactive session starts on that sets a key or helper is a FAIL.
-keyed=""
-for dir in $FLEET_ACCOUNTS; do f=$(keyed_settings "$dir" "${FLEET_DIR:-$HOME/ajsoftworks}") && keyed+="$f "; done
-wsettings=${FLEET_SETTINGS-$FLEET_STATE/worker-settings.json}
-[[ -n $wsettings && -f $wsettings ]] && key_settings "$wsettings" && keyed+="$wsettings "
-if [[ -n $keyed ]]; then
-  report FAIL "auth mode" "${keyed% } sets an API key or helper, so interactive launches are refused; interactive sessions run on the subscription only (keys belong in $FLEET_HEADLESS_CONFIG)"
-elif ! key_config "$FLEET_HEADLESS_CONFIG"; then
-  report ok "auth mode" "subscription only (no headless credit configured in $FLEET_HEADLESS_CONFIG)"
-elif credit=$(credit_out "${FLEET_NOW:-$(date +%s)}"); then
-  # A spent credit: jobs are refused until the limit lifts.
-  read -r c_at c_known c_job c_ended <<<"$credit"
-  report warn "auth mode" "subscription only until $(credit_label "$c_at" "$c_known"): the headless credit is spent (job $c_job hit the API spend limit at $c_ended), so fleet headless refuses jobs until then" \
-    who=nobody credit_reset="$(date -u -d "@$c_at" +%FT%TZ)" job="$c_job"
-else
-  credit_login=1
-  command -v "${FLEET_ANT:-ant}" >/dev/null && { credit_login=0; headless_login || credit_login=$?; }
-  if (( credit_login == 124 )); then
-    report warn "auth mode" "subscription only for now: ant did not answer within ${FLEET_ANT_TIMEOUT:-15} s for profile $FLEET_HEADLESS_PROFILE (network?)" about=unread
-  elif (( credit_login )); then
-    report warn "auth mode" "subscription only: the headless credit has no ant login (ant --profile $FLEET_HEADLESS_PROFILE auth login)" who=user do="ant --profile $FLEET_HEADLESS_PROFILE auth login"
+# shellcheck disable=SC2329 # run through ask
+auth_check() {
+  local keyed="" dir f wsettings credit c_at c_known c_job c_ended credit_login
+  for dir in $FLEET_ACCOUNTS; do f=$(keyed_settings "$dir" "${FLEET_DIR:-$HOME/ajsoftworks}") && keyed+="$f "; done
+  wsettings=${FLEET_SETTINGS-$FLEET_STATE/worker-settings.json}
+  [[ -n $wsettings && -f $wsettings ]] && key_settings "$wsettings" && keyed+="$wsettings "
+  if [[ -n $keyed ]]; then
+    report FAIL "auth mode" "${keyed% } sets an API key or helper, so interactive launches are refused; interactive sessions run on the subscription only (keys belong in $FLEET_HEADLESS_CONFIG)"
+  elif ! key_config "$FLEET_HEADLESS_CONFIG"; then
+    report ok "auth mode" "subscription only (no headless credit configured in $FLEET_HEADLESS_CONFIG)"
+  elif credit=$(credit_out "${FLEET_NOW:-$(date +%s)}"); then
+    # A spent credit: jobs are refused until the limit lifts.
+    read -r c_at c_known c_job c_ended <<<"$credit"
+    report warn "auth mode" "subscription only until $(credit_label "$c_at" "$c_known"): the headless credit is spent (job $c_job hit the API spend limit at $c_ended), so fleet headless refuses jobs until then" \
+      who=nobody credit_reset="$(date -u -d "@$c_at" +%FT%TZ)" job="$c_job"
   else
-    report ok "auth mode" "subscription + headless credit: interactive sessions on the subscription, fleet headless jobs on ant profile $FLEET_HEADLESS_PROFILE ($FLEET_HEADLESS_CONFIG)"
+    credit_login=1
+    command -v "${FLEET_ANT:-ant}" >/dev/null && { credit_login=0; headless_login || credit_login=$?; }
+    if (( credit_login == 124 )); then
+      report warn "auth mode" "unknown: ant did not answer within ${FLEET_ANT_TIMEOUT:-15} s for profile $FLEET_HEADLESS_PROFILE (network?)" about=unread
+    elif (( credit_login )); then
+      report warn "auth mode" "subscription only: the headless credit has no ant login (ant --profile $FLEET_HEADLESS_PROFILE auth login)" who=user do="ant --profile $FLEET_HEADLESS_PROFILE auth login"
+    else
+      report ok "auth mode" "subscription + headless credit: interactive sessions on the subscription, fleet headless jobs on ant profile $FLEET_HEADLESS_PROFILE ($FLEET_HEADLESS_CONFIG)"
+    fi
+    # A credit-exhausted record it cannot date blocks nothing: said, not hidden.
+    if [[ $credit == '? '* ]]; then
+      read -r _ _ c_job c_ended <<<"$credit"
+      report warn "headless credit" "job $c_job ended credit-exhausted, but its record has no reset or end time to read (ended $c_ended), so it blocks nothing; check the credit in the Console" job="$c_job"
+    fi
   fi
-  # A credit-exhausted record it cannot date blocks nothing: said, not hidden.
-  if [[ $credit == '? '* ]]; then
-    read -r _ _ c_job c_ended <<<"$credit"
-    report warn "headless credit" "job $c_job ended credit-exhausted, but its record has no reset or end time to read (ended $c_ended), so it blocks nothing; check the credit in the Console" job="$c_job"
-  fi
-fi
+}
+ask $'auth mode\nheadless credit' auth_check
 # The engine lanes (`fleet delegate`): each engine's binary, its login where a
 # file shows one, and which lanes are on. A lane never starts without the lock
 # policy and rules, so their absence turns the lanes off.
@@ -1616,6 +1867,7 @@ done
 
 # Whether each engine's installed hook refuses (techne#377): engine_guards.py asks it with a stand-in, and keeps an
 # all-clear for the day, until something the hooks are made of changes; the timer runs every few minutes.
+# shellcheck disable=SC2329 # run through ask
 engine_guards_check() {
   local script=${FLEET_ENGINE_GUARDS:-$here/engine_guards.py} # the tests' own: none may ask this machine's guard
   local -a engines=(claude) only
@@ -1632,10 +1884,12 @@ engine_guards_check() {
     report "$st" "engine guards $e" "$detail${how:+: $how}" about="$kind" ${how:+"do=$how"} "${only[@]}"
   done <<<"$answer"
   for e in "${engines[@]}"; do
-    [[ $got == *" $e "* ]] || report warn "engine guards $e" "engine_guards.py gave no answer${why:+: ${why:0:200}}" about=unread
+    [[ $got == *" $e "* ]] || report warn "engine guards $e" "unknown: engine_guards.py gave no answer${why:+: ${why:0:200}}" about=unread
   done
 }
-engine_guards_check
+guard_names="engine guards claude"
+for e in "${ENGINES[@]}"; do eng_has "$e" && guard_names+=$'\nengine guards '$e; done
+ask "$guard_names" engine_guards_check
 
 # Each engine's model list, kept in models-<engine>.txt (its time: when it
 # was last read). It is asked at most every FLEET_MODELS_EVERY_S, success or not
@@ -1643,8 +1897,9 @@ engine_guards_check
 # A change is a warning for FLEET_MODELS_WARN_S (.changed), so the timer's next
 # runs do not clear it unread; a list not read for two intervals is a warning too.
 models_every=${FLEET_MODELS_EVERY_S:-21600} models_warn=${FLEET_MODELS_WARN_S:-259200}
-for e in "${ENGINES[@]}"; do
-  eng_has "$e" || continue
+# shellcheck disable=SC2329 # run through ask
+models_check() { # ENGINE
+  local e=$1 snap asked seen now_s models added removed detail count list pick missed=""
   snap=${FLEET_MODELS_DIR:-$FLEET_STATE}/models-$e.txt
   asked=${snap%.txt}.asked seen=${snap%.txt}.changed now_s=$(date +%s)
   if [[ ! -e $asked ]] || (( now_s - $(stat -c %Y -- "$asked") >= models_every )); then
@@ -1663,19 +1918,23 @@ for e in "${ENGINES[@]}"; do
         fi
       fi
       printf '%s\n' "$models" >"$snap.tmp" && mv -f -- "$snap.tmp" "$snap"
+    else
+      missed=1
     fi
   fi
   if [[ ! -s $snap ]]; then
     report warn "models $e" "its model list could not be read (asked $(date -r "$asked" '+%m-%d %H:%M')): changes go unseen" about=unread
-    continue
+    return
   fi
   count=$(grep -c . -- "$snap")
   if [[ -s $seen ]] && (( now_s - $(stat -c %Y -- "$seen") < models_warn )); then
     report warn "models $e" "changed $(paste -sd';' - <"$seen" | sed 's/;/; /g'): review routing in docs/engines.md" count="$count"
   elif [[ $asked -nt $snap ]] && (( now_s - $(stat -c %Y -- "$snap") >= 2 * models_every )); then
     report warn "models $e" "not read since $(date -r "$snap" '+%m-%d %H:%M') (its listing failed): changes go unseen" count="$count" about=unread
+  elif [[ -n $missed ]]; then
+    report warn "models $e" "unknown: its listing failed or ran out of time; the $count models read $(date -r "$snap" '+%m-%d %H:%M') stand" count="$count" about=unread
   else
-    report ok "models $e" "$count models" count="$count"
+    report ok "models $e" "$count models$([[ ! $asked -nt $snap ]] || date -r "$snap" '+ (read %m-%d %H:%M, the last listing failed)')" count="$count"
   fi
   # The model delegate runs agy on, against the recorded list: the
   # measured ENG_AGY_MODEL gone means delegates moved to an unmeasured pick, or
@@ -1696,13 +1955,21 @@ for e in "${ENGINES[@]}"; do
       report ok "model agy" "$pick${FLEET_AGY_MODEL:+ (this shell: FLEET_AGY_MODEL $FLEET_AGY_MODEL)}" model="${FLEET_AGY_MODEL:-$pick}"
     fi
   fi
+}
+for e in "${ENGINES[@]}"; do
+  eng_has "$e" || continue
+  of_models="models $e"
+  [[ $e != agy ]] || of_models+=$'\nmodel agy'
+  ask "$of_models" models_check "$e"
 done
 # Every PR a fleet lane opens carries engine:<agy|copilot|opus|sonnet>:
 # the review cap counts free-engine PRs by it and `fleet prs` costs each engine's
 # reviews by it, so an unlabelled one is invisible to both. One GitHub read of the
 # active sisters, cached FLEET_DOCTOR_PRS_TTL seconds (the timer runs every few
 # minutes); FLEET_PRS=0 skips it (the suite).
-if [[ ${FLEET_PRS:-1} != 0 ]]; then
+# shellcheck disable=SC2329 # run through ask
+labels_check() {
+  local prs_out prs_n prs_do prs_why
   if prs_out=$(FLEET_REVIEW_CAP_TTL=${FLEET_DOCTOR_PRS_TTL:-900} timeout 40 python3 -I "$here/review_queue.py" unlabelled 2>/dev/null); then
     prs_n=$(jq ".prs | length" <<<"$prs_out")
     if (( prs_n > 0 )); then
@@ -1712,20 +1979,28 @@ if [[ ${FLEET_PRS:-1} != 0 ]]; then
       report ok "engine labels" "every open fleet PR names its engine"
     fi
   else
-    report warn "engine labels" "the open PRs could not be read: $(jq -r '.error // "no answer"' <<<"$prs_out" 2>/dev/null)" about=unread
+    prs_why=$(jq -r '.error // empty' <<<"$prs_out" 2>/dev/null)
+    report warn "engine labels" "unknown: the open PRs could not be read: ${prs_why:-no answer}" about=unread
   fi
-fi
+}
+[[ ${FLEET_PRS:-1} == 0 ]] || ask "engine labels" labels_check
 # The push gate: every worktree of every repo under FLEET_DIR pushes through the
 # pre-push hook that refuses a tree make pre-push has not stamped (fleet launch and
 # fleet install put it in; fleet ci-gate ensure ROOT does it by hand).
-if gate_out=$(timeout 30 python3 -I "$here/ci_gate.py" doctor "${FLEET_DIR:-$HOME/ajsoftworks}" 2>&1); then
-  report ok "ci gate hook" "$(tail -n 1 <<<"$gate_out")"
-elif (( $? == 124 )); then
-  report warn "ci gate hook" "the sweep of the repos under ${FLEET_DIR:-$HOME/ajsoftworks} took over 30 s and was stopped; run fleet ci-gate doctor" about=slow do="fleet ci-gate doctor"
-else
-  gate_bad=$(grep -vc '^ci-gate hook:' <<<"$gate_out")
-  report warn "ci gate hook" "$(tail -n 1 <<<"$gate_out"): $(head -n 3 <<<"$gate_out" | tr '\n' ' ')(run fleet ci-gate ensure, or fleet ci-gate doctor for the full list)" count="$gate_bad" about="$(grep -v '^ci-gate hook:' <<<"$gate_out" | tr '\n' "$SEP")" do="fleet ci-gate ensure ${FLEET_DIR:-$HOME/ajsoftworks}"
-fi
+# shellcheck disable=SC2329 # run through ask
+gate_check() {
+  local gate_out gate_bad
+  if gate_out=$(timeout 30 python3 -I "$here/ci_gate.py" doctor "${FLEET_DIR:-$HOME/ajsoftworks}" 2>&1); then
+    report ok "ci gate hook" "$(tail -n 1 <<<"$gate_out")"
+  elif (( $? == 124 )); then
+    report warn "ci gate hook" "unknown: the sweep of the repos under ${FLEET_DIR:-$HOME/ajsoftworks} took over 30 s and was stopped; run fleet ci-gate doctor" about=unread do="fleet ci-gate doctor"
+  else
+    gate_bad=$(grep -vc '^ci-gate hook:' <<<"$gate_out")
+    report warn "ci gate hook" "$(tail -n 1 <<<"$gate_out"): $(head -n 3 <<<"$gate_out" | tr '\n' ' ')(run fleet ci-gate ensure, or fleet ci-gate doctor for the full list)" count="$gate_bad" about="$(grep -v '^ci-gate hook:' <<<"$gate_out" | tr '\n' "$SEP")" do="fleet ci-gate ensure ${FLEET_DIR:-$HOME/ajsoftworks}"
+  fi
+}
+ask "ci gate hook" gate_check
+take_answers all
 # A trouble this run did not find is over: some checks say nothing when all is well, and one that found
 # two may find one. Closed now, so that one that returns within the hour is logged again.
 for f in "$FLEET_STATE/repeats/doctor-"*; do
@@ -1760,18 +2035,17 @@ tell_orchestrator() {
   timeout 15 python3 -I "$here/doctor_tell.py" sent 2>/dev/null ||
     flog ERROR "doctor: could not keep what the orchestrator was told, so he may hear it twice" event=fleet.doctor.tell_failed state="$FLEET_STATE"
 }
+# The run's time and its slowest checks: what to look at first when a run is slow.
+ms_now
+slowest=$(printf '%s\n' "${results[@]}" | sort -t$'\t' -k4,4rn | awk -F'\t' 'NR <= 5 { printf "%s%s %d", (NR > 1 ? ", " : ""), $2, $4 }')
 if [[ -n $json ]]; then
-  tmp=$json.tmp.$$
-  if printf '%s\n' "${results[@]}" | jq -R -s --argjson at "$now" --argjson failed "$failed" \
-    '{v: 1, observed_at: $at, failed: $failed, checks: [split("\n")[] | select(length > 0) | split("\t") | {status: .[0], check: .[1], detail: .[2]}]}' >"$tmp"; then
-    mv -f -- "$tmp" "$json"
-  else
-    rm -f -- "${tmp:?}"
-    flog ERROR "doctor: could not write its report" event=fleet.doctor.report_not_written path="$json"
-  fi
+  write_report
+  [[ -z $answers ]] || : >"$answers/whole" # what is left is telling
+  flog INFO "doctor ran" event=fleet.doctor.ran failed="$failed" ms:="$((MS_NOW - ran_from))" checks:="${#results[@]}" slowest_ms="$slowest"
   # Only the timer's run tells: a report written elsewhere is someone looking.
   [[ $(readlink -m -- "$json") != "$(readlink -m -- "$KLEPSYDRA_DIR/fleet-health.json")" ]] || tell_orchestrator
 else
-  flog INFO "doctor ran" event=fleet.doctor.ran failed="$failed"
+  flog INFO "doctor ran" event=fleet.doctor.ran failed="$failed" ms:="$((MS_NOW - ran_from))" checks:="${#results[@]}" slowest_ms="$slowest"
+  [[ -z $answers ]] || : >"$answers/whole"
 fi
 exit "$failed"

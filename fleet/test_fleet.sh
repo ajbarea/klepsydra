@@ -37,6 +37,9 @@ real_keryx_sum=$(sha256sum "$real_keryx_config" 2>/dev/null | cut -d' ' -f1)
 real_keryx_copy="$work/real-keryx-config.json"
 cp -p -- "$real_keryx_config" "$real_keryx_copy" 2>/dev/null || :
 export KLEPSYDRA_DIR="$work/klepsydra" FLEET_TICK=0.1 FLEET_START_WAIT=4 FLEET_TURN_WAIT=6 FLEET_RC_WAIT=12
+# Most fakes take /exit and stay, so each retired pane is waited on for as long as this (#1281: at 30 s,
+# 36 cases took 19 of the suite's 58 minutes).
+export FLEET_RETIRE_WAIT=4
 # Never the host's briefing: `fleet done` writes an undelivered report into this queue file.
 export FLEET_QUEUE_MD="$work/queue.md"
 # Nor the host's briefing folder, so a brief renders the same on WSL and Debian.
@@ -1093,11 +1096,17 @@ p=$(pane clr '{"above":["idle"]}'); settle
 live "$p"
 printf '%s\tclr\t%s\t%s\t/w\n' "$p" "$work/brief.src" "$SID" >"$REGISTRY"
 NEW_SID=99999999-2222-4333-8444-555555555555
-( for _ in $(seq 50); do grep -q '^SUBMIT /clear' "$work/clr.log" 2>/dev/null && break; sleep 0.2; done
-  jq -c '.ended = {reason: "clear"}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/e.json" && mv "$work/e.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
-  jq -c -n --arg p "$p" '{v: 1, ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$NEW_SID.json" ) &
-FLEET_START_WAIT=2 FLEET_TURN_WAIT=2 bash "$here/fresh-now.sh" "$p" >/dev/null 2>&1
-wait
+# fresh-now.sh on pane clr. Its /clear leaves an empty prompt and a new session, as Claude Code's does.
+clear_fresh() {
+  local cleared
+  ( for _ in $(seq 50); do grep -q '^SUBMIT /clear' "$work/clr.log" 2>/dev/null && break; sleep 0.2; done
+    state clr '{"above":["idle"],"busy":false}'
+    jq -c '.ended = {reason: "clear"}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/e.json" && mv "$work/e.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
+    jq -c -n --arg p "$p" '{v: 1, ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$NEW_SID.json" ) & cleared=$!
+  FLEET_START_WAIT=2 FLEET_TURN_WAIT=2 bash "$here/fresh-now.sh" "$p" >/dev/null 2>&1
+  wait "$cleared"
+}
+clear_fresh
 check "S-1: after /clear the registry follows the new session id" "$(cut -f4 "$REGISTRY")" "$NEW_SID"
 check "#317: a session started without the rules flag gets them pasted with its fresh brief" \
   "$(cat "$FLEET_STATE"/fresh-clr-*.src 2>/dev/null | grep -c '^Resources: ')" "1"
@@ -1114,11 +1123,7 @@ rules_proc_pane() {
 rules_proc_pane --append-system-prompt-file "$here/brief-tail.md"
 : >"$work/clr.log"
 printf '%s\tclr\t%s\t%s\t/w\n' "$p" "$work/brief.src" "$SID" >"$REGISTRY"
-( for _ in $(seq 50); do grep -q '^SUBMIT /clear' "$work/clr.log" 2>/dev/null && break; sleep 0.2; done
-  jq -c '.ended = {reason: "clear"}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/e.json" && mv "$work/e.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
-  jq -c -n --arg p "$p" '{v: 1, ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$NEW_SID.json" ) &
-FLEET_START_WAIT=2 FLEET_TURN_WAIT=2 bash "$here/fresh-now.sh" "$p" >/dev/null 2>&1
-wait
+clear_fresh
 kill "$rp" 2>/dev/null; wait "$rp" 2>/dev/null
 check "#317: a session started with --append-system-prompt-file gets only its brief on /clear" \
   "$(cut -f4 "$REGISTRY") $(cat "$FLEET_STATE"/fresh-clr-*.src 2>/dev/null | grep -c '^Resources: ')" "$NEW_SID 0"
@@ -1130,11 +1135,7 @@ p=$(pane clr '{"above":["idle"]}'); settle
 live "$p"
 : >"$work/clr.log"
 printf '%s\tclr\t%s\t%s\t/w\n' "$p" "$work/brief-with-rules.src" "$SID" >"$REGISTRY"
-( for _ in $(seq 50); do grep -q '^SUBMIT /clear' "$work/clr.log" 2>/dev/null && break; sleep 0.2; done
-  jq -c '.ended = {reason: "clear"}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/e.json" && mv "$work/e.json" "$KLEPSYDRA_DIR/fleet/$SID.json"
-  jq -c -n --arg p "$p" '{v: 1, ended: null, tmux: {pane: $p}}' >"$KLEPSYDRA_DIR/fleet/$NEW_SID.json" ) &
-FLEET_START_WAIT=2 FLEET_TURN_WAIT=2 bash "$here/fresh-now.sh" "$p" >/dev/null 2>&1
-wait
+clear_fresh
 check "#317: a pre-flag session with an unrefreshed brief still gets the rules only once on /clear" \
   "$(cut -f4 "$REGISTRY") $(cat "$FLEET_STATE"/fresh-clr-*.src 2>/dev/null | grep -c '^Resources: ')" "$NEW_SID 1"
 rm -f -- "${KLEPSYDRA_DIR:?}/fleet/$NEW_SID.json" "$FLEET_STATE"/fresh-clr-*.src "$work/brief-with-rules.src"
@@ -1292,7 +1293,7 @@ check "#715: a killed pane's process that ignores the hangup ends, and that is l
   "$lalive $(logged "outlived it; sent SIGKILL" | wc -w)" "0 1"
 t kill-window -t "$n" 2>/dev/null
 # A pane that takes /exit but never ends, its process ignoring the hangup, is reaped
-# by retire's own fallback kill too (after its 30 s wait).
+# by retire's own fallback kill too (after its wait).
 : >"$FLEET_LOG"
 o=$(pane lingerexit '{"above":["idle"],"on_submit":"none","linger":true}'); n=$(pane lingerexit-new '{"above":["idle"]}'); settle
 lpids="$(t display -p -t "$o" '#{pane_pid}') $(ps -o pid= --ppid "$(t display -p -t "$o" '#{pane_pid}')" | tr -s ' \n' ' ')"
@@ -2125,11 +2126,11 @@ echo 44444444-4444-4444-8444-444444444444 >"$work/dboot"
 doc_prefs() { local c=${DOC_PREFS-'{"phone_wall": true}'}; rm -f -- "$KLEPSYDRA_DIR/prefs.json"; [[ $c == none ]] || printf '%s' "$c" >"$KLEPSYDRA_DIR/prefs.json"; }
 # doc_run: doctor.sh with every host read stubbed (#846), shared by doctor and djson.
 doc_run() { FLEET_JOURNALCTL="$work/bin/journalctl" FLEET_HEAVY_LOCK="$work/heavy.lock" FLEET_PS="$work/bin/ps" FLEET_SYSTEMCTL="$work/bin/systemctl" FLEET_CURL="${FLEET_CURL:-$work/bin/curl}" FLEET_TAILSCALE="${FLEET_TAILSCALE:-$work/bin/tailscale}" FLEET_TASKLIST="${FLEET_TASKLIST:-$work/bin/tasklist}" \
-  DOC_ACTIVE="$work/active" DOC_FLEET="$work/fleet.json" FLEET_RETRY_S=0 FLEET_PROC="${DOC_PROC:-$work/dproc}" KLEPSYDRA_PROC="${DOC_PROC:-$work/dproc}" FLEET_BOOT_ID="$work/dboot" FLEET_UNITS="${DOC_UNITS:-$work/dunits}" KERYX_VOICES="$work/no-voices.json" FLEET_AGY=/nonexistent FLEET_COPILOT=/nonexistent bash "$here/doctor.sh" "$@"; }
+  DOC_ACTIVE="$work/active" DOC_FLEET="$work/fleet.json" FLEET_RETRY_S=0 FLEET_PROC="${DOC_PROC:-$work/dproc}" KLEPSYDRA_PROC="${DOC_PROC:-$work/dproc}" FLEET_BOOT_ID="$work/dboot" FLEET_UNITS="${DOC_UNITS:-$work/dunits}" KERYX_VOICES="$work/no-voices.json" FLEET_AGY=/nonexistent FLEET_COPILOT=/nonexistent "${DOC_BASH:-bash}" "$here/doctor.sh" "$@"; }
 # Each run here is a first one: what the last run met is dropped, so all it finds is logged.
 doctor() { local rc; rm -rf -- "${FLEET_STATE:?}/repeats"; doc_prefs; doc_run 2>/dev/null; rc=$?
   rm -f -- "$KLEPSYDRA_DIR/prefs.json"; return "$rc"; }
-phone_lines() { grep -E '^(ok|warn|FAIL) +phone wall' | cut -d: -f1 | paste -sd'|'; }
+phone_lines() { grep -E '^(ok|warn|FAIL) +phone wall' | cut -d: -f1 | LC_ALL=C sort -k2 | paste -sd'|'; } # each comes when its answer does
 sid_of() { case $1 in w1) echo dddddddd-0000-4000-8000-000000000001 ;; w2) echo dddddddd-0000-4000-8000-000000000002 ;; *) echo dddddddd-0000-4000-8000-0000000000"${1#o}"0 ;; esac; }
 w=$(pane wpane '{"above":["idle"]}'); o=$(pane opane '{"above":["idle"]}'); settle
 printf '%s\tworker\t%s\t%s\n' "$w" "$FLEET_STATE/task-demo.src" "$(sid_of w1)" >"$REGISTRY"
@@ -2154,6 +2155,161 @@ quit_line() {
   printf '{"ts":"%s","level":"INFO","target":"klepsydra","message":"klepsydra quitting: the phone wall and the gauge stop with it"}\n' \
     "$(date -u -d "$1" +%Y-%m-%dT%H:%M:%S.000Z)" >"$KLEPSYDRA_DIR/logs/klepsydra.log"
 }
+# What waits on Windows or the network is asked at the same time (#1158): each stand-in answers only once the
+# other has been started, so asked one after the other neither would.
+mkdir -p "$work/meet"
+cat >"$work/bin/meet" <<'EOF'
+#!/usr/bin/env bash
+# meet FOLDER ME OTHER: says ME is here, and waits up to 10 s for OTHER.
+: >"$1/$2"
+for _ in {1..100}; do [[ -e $1/$3 ]] && exit 0; sleep 0.1; done
+exit 1
+EOF
+printf '#!/usr/bin/env bash\n%q %q wall tailscale || exit 28\nexec %q "$@"\n' "$work/bin/meet" "$work/meet" "$work/bin/curl" >"$work/bin/curl-meets"
+printf '#!/usr/bin/env bash\n%q %q tailscale wall || exit 124\nexec %q "$@"\n' "$work/bin/meet" "$work/meet" "$work/bin/tailscale" >"$work/bin/tailscale-meets"
+chmod +x "$work/bin/meet" "$work/bin/curl-meets" "$work/bin/tailscale-meets"
+check "#1158: the wall and Tailscale are asked at the same time" \
+  "$(FLEET_CURL_WAIT_S=20 FLEET_CURL="$work/bin/curl-meets" FLEET_TAILSCALE="$work/bin/tailscale-meets" DOC_UP=http DOC_SERVE=$serve_on doctor | phone_lines)" "ok   phone wall|ok   phone wall over Tailscale"
+check "#1158: with no folder to keep answers in, every check still runs" \
+  "$(TMPDIR="$work/no-such-folder" DOC_UP=http DOC_SERVE=$serve_on doctor | grep -E '^[a-zA-Z]+ +(phone wall|phone wall over Tailscale|usage readings|auth mode|ci gate hook):' | cut -d: -f1 | sed 's/^[a-zA-Z]* *//' | paste -sd'|')" \
+  "phone wall|phone wall over Tailscale|usage readings|auth mode|ci gate hook"
+# A background check that dies (out of memory, say) is unknown, never missing and never ok.
+cat >"$work/bin/job-ends" <<'EOF'
+#!/usr/bin/env bash
+# Ends the background shell that asks. Above this one are its own shells, then the run's, then the keeper's.
+p=$PPID above=()
+while [[ ${p:-0} -gt 1 ]]; do
+  tr '\0' ' ' <"/proc/$p/cmdline" | grep -q '^bash [^ ]*/fleet/doctor\.sh' && above+=("$p")
+  p=$(awk '/^PPid:/ { print $2 }' "/proc/$p/status")
+done
+(( ${#above[@]} < 3 )) || kill -KILL "${above[-3]}"
+EOF
+chmod +x "$work/bin/job-ends"
+check "#1158: a check whose job dies is unknown, and hides no other" \
+  "$(FLEET_CURL="$work/bin/job-ends" doctor | grep -E '^[A-Za-z]+ +(phone wall|ci gate hook):' | sed 's/^\([a-z]* *ci gate hook\).*/\1/' | LC_ALL=C sort)" \
+  $'ok   ci gate hook\nwarn phone wall: unknown: its check ended without an answer'
+# A disk that fills up: the stand-in gives a run's folder in which what these three write has no room.
+cat >"$work/bin/mktemp" <<'EOF'
+#!/usr/bin/env bash
+d=$(PATH=/usr/bin:/bin mktemp "$@") || exit
+[[ $d != */fleet-doctor.* ]] || { ln -s /dev/full "$d/auth mode.part"; ln -s /dev/full "$d/ci gate hook.part"; mkdir "$d/phone wall.body"; }
+printf '%s\n' "$d"
+EOF
+chmod +x "$work/bin/mktemp"
+check "#1158 review 1: an answer there is no room for is unknown, not missing" \
+  "$(PATH="$work/bin:$PATH" DOC_UP=http doctor | grep -E '^[A-Za-z]+ +(auth mode|headless credit|ci gate hook|phone wall|usage readings):' | LC_ALL=C sort)" \
+  $'ok   phone wall: answers at http://127.0.0.1:8318\n'"$(printf 'warn %s: unknown: its check ended without an answer\n' "auth mode" "ci gate hook" "headless credit")"$'\nwarn usage readings: unknown: no wall\'s answer came'
+rm -f -- "$work/bin/mktemp"
+# A run stopped part way: the report has what was found, and says it was cut short.
+printf '#!/usr/bin/env bash\necho $$ >%q\nexec sleep 60\n' "$work/hung" >"$work/bin/curl-hangs"
+chmod +x "$work/bin/curl-hangs"; mkdir -p "$work/cut-tmp"
+doc_prefs
+cut_run() { # COMMAND [ARGS...]: a run with a hung wall and "$@", COMMAND run once all else has answered; its exit code
+  rm -f -- "$work/hung" "$work/cut.json"
+  TMPDIR="$work/cut-tmp" FLEET_CURL_WAIT_S=60 FLEET_CURL="$work/bin/curl-hangs" doc_run "${@:2}" >"$work/cut.txt" 2>/dev/null & cut=$!
+  for _ in {1..300}; do [[ -s $work/hung ]] && grep -q '^[a-zA-Z]* *ci gate hook' "$work/cut.txt" && break; sleep 0.1; done
+  "$1"
+  wait "$cut"
+}
+keeper() { pgrep -P "$cut" -f 'doctor\.sh' || echo "$cut"; }
+stop_it() { kill -TERM "$(keeper)"; }
+cut_said() { jq -r '[.cut, (.observed_at | . == floor), (.checks | length > 20), (.checks[] | select(.check == "resume service") | .status), (.checks[-1] | .status, .check, (.detail | gsub("[0-9]+"; "N")))] | map(tostring) | join("|")' "$work/cut.json"; }
+cut_text='true|true|true|FAIL|warn|doctor|unknown past "ci gate hook": stopped after N s with N lines, no answer yet for: phone wall, usage readings'
+left_over() { echo "$(find "$work/cut-tmp" -mindepth 1 | wc -l) $(kill -0 "$(cat "$work/hung")" 2>/dev/null && echo runs)"; }
+cut_run stop_it --json "$work/cut.json"; cut_rc=$?
+check "#1158: a run its unit stops reports what it found, and that it was cut short" "$cut_rc $(cut_said)" "143 $cut_text"
+check "#1158: and leaves no folder, nor the program it waited for" "$(left_over)" "0 "
+FLEET_DOCTOR_LIMIT_S=12 cut_run : --json "$work/cut.json"; cut_rc=$?
+check "#1158 review 1: a run at its own time limit does too, with no signal from its unit" "$cut_rc $(cut_said) $(left_over)" "124 $cut_text 0 "
+stop_group() { kill -TERM "$(keeper)" $(pgrep -P "$(keeper)"); }
+lose_it() { kill -KILL "$(pgrep -P "$(keeper)" -f 'doctor\.sh')"; }
+cut_run lose_it --json "$work/cut.json"; cut_rc=$?
+check "#1158 review 1: and one whose checks die as a whole" "$cut_rc $(cut_said)" "137 $cut_text"
+FLEET_DOCTOR_LIMIT_S=600 cut_run stop_group --json "$work/cut.json"; cut_rc=$?
+check "#1158 review 2: a stop that reaches the checks as well ends every program too" "$cut_rc $(cut_said) $(left_over)" "143 $cut_text 0 "
+cut_run stop_it; cut_rc=$?
+check "#1158 review 1: one by hand prints it, and leaves nothing" "$cut_rc $(tail -n 1 "$work/cut.txt" | sed 's/[0-9][0-9]*/N/g') $(left_over)" \
+  '143 warn doctor: unknown past "ci gate hook": stopped after N s with N lines, no answer yet for: phone wall, usage readings 0 '
+rm -f -- "$work/cut.json"
+# The reader is gone before the first line. CI and the timer start a run with SIGPIPE ignored, a terminal does not.
+for how in SIG_DFL SIG_IGN; do
+  printf '#!%s -I\nimport os, signal, sys\nsignal.signal(signal.SIGPIPE, signal.%s)\nos.execvp("bash", ["bash", *sys.argv[1:]])\n' "$(command -v python3)" "$how" >"$work/$how"
+done
+chmod +x "$work/SIG_DFL" "$work/SIG_IGN"
+unread() { # SIGPIPE [ARGS...]: a run with no reader; its exit code
+  { trap '' PIPE; while printf . 2>/dev/null; do sleep 0.01; done
+    DOC_BASH="$work/$1" TMPDIR="$work/cut-tmp" doc_run "${@:2}" 2>/dev/null; } | true
+  return "${PIPESTATUS[0]}"
+}
+got=""
+for how in SIG_DFL SIG_IGN; do
+  rm -f -- "$work/cut.json"
+  unread "$how" --json "$work/cut.json"
+  got+="$? $(jq -r '[.cut, .failed, (.checks | length > 20), ([.checks[] | select(.status == "FAIL")] | length > 1)] | map(tostring) | join(" ")' "$work/cut.json") $(find "$work/cut-tmp" -mindepth 1 | wc -l)|"
+  unread "$how"
+  got+="$? $(find "$work/cut-tmp" -mindepth 1 | wc -l)|"
+done
+check "#1158 review 2: a reader that leaves takes nothing from the report, and leaves no folder" "$got" "1 null 1 true true 0|141 0|1 null 1 true true 0|1 0|"
+# A reader that does not read: the run waits in its first print, and what it was about to say is in the report.
+mkfifo "$work/full"; exec {full}<>"$work/full"
+python3 -I -c 'import os, sys
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_NONBLOCK)
+try:
+    while os.write(fd, b"." * 4096): pass
+except BlockingIOError: pass' "$work/full"
+rm -f -- "$work/cut.json"
+TMPDIR="$work/cut-tmp" doc_run --json "$work/cut.json" >"$work/full" 2>/dev/null & cut=$!
+for _ in {1..300}; do [[ -n $(find "$work/cut-tmp" -mindepth 2 -name lines -size +0) ]] && break; sleep 0.1; done
+cut_checks=$(pgrep -P "$(keeper)" -x bash); stop_it
+for _ in {1..300}; do kill -0 "$cut_checks" 2>/dev/null || break; sleep 0.1; done # it ends in that print
+cat "$work/full" >/dev/null & drain=$!
+wait "$cut"; cut_rc=$?; kill "$drain"; wait "$drain" 2>/dev/null; exec {full}>&-
+check "#1158: a line is in the report before it is printed" "$cut_rc $(jq -r '"\(.cut) \(.failed) \(.checks | length) \(.checks[0].status)"' "$work/cut.json")" "143 true 1 2 FAIL"
+check "#1158 review 2: a run's folder named by the caller that is none is not used" \
+  "$(FLEET_DOCTOR_RUN="$work/none" doctor | grep -c 'its check ended without an answer')" "0"
+doc_prefs # doctor takes them away
+rm -f -- "$work/cut.json"
+TMPDIR="$work/cut-tmp" doc_run --json "$work/cut.json" >/dev/null 2>&1 & cut=$!
+until [[ -n $(find "$work/cut-tmp" -mindepth 2 -name lines) ]] || ! kill -0 "$cut" 2>/dev/null; do sleep 0.01; done
+kill -KILL "$(keeper)"; wait "$cut" 2>/dev/null
+for _ in {1..300}; do [[ -z $(find "$work/cut-tmp" -mindepth 1) ]] && break; sleep 0.1; done
+check "#1158 review 3: with the keeper killed, the checks write the report and remove the folder" \
+  "$(jq -r '"\(.cut) \(.checks | length > 20)"' "$work/cut.json") $(find "$work/cut-tmp" -mindepth 1 | wc -l)" "null true 0"
+rm -f -- "$work/cut.json"
+doc_prefs; rm -f -- "$work/hung"
+TMPDIR="$work/cut-tmp" FLEET_CURL_WAIT_S=60 FLEET_CURL="$work/bin/curl-hangs" doc_run --json "$work/cut.json" >/dev/null 2>&1 & cut=$!
+for _ in {1..300}; do [[ -s $work/hung ]] && break; sleep 0.1; done
+cut_keeper=$(keeper) cut_checks=$(pgrep -P "$(keeper)" -x bash)
+kill -KILL "$cut_keeper"; wait "$cut" 2>/dev/null; [[ -z $cut_checks ]] || pkill -TERM -s "$cut_checks"
+for _ in {1..50}; do [[ -z $(find "$work/cut-tmp" -mindepth 1) ]] && break; sleep 0.1; done
+check "#1158 review 4: checks that systemd ends right after a killed keeper remove the folder too" \
+  "$([[ -n $cut_checks ]] && echo ran) $(find "$work/cut-tmp" -mindepth 1 | wc -l)" "ran 0"
+rm -f -- "$work/hung" "$work/cut.json"
+printf '#!/usr/bin/env bash\n[[ $* != *schedule.py* ]] || { echo $$ >%q; exec sleep 60; }\nexec %q "$@"\n' "$work/reads" "$(command -v python3)" >"$work/bin/python3"
+chmod +x "$work/bin/python3"
+TMPDIR="$work/cut-tmp" PATH="$work/bin:$PATH" doc_run --json "$work/cut.json" >"$work/cut.txt" 2>/dev/null & cut=$!
+for _ in {1..300}; do [[ -s $work/reads ]] && break; sleep 0.1; done
+stop_it; wait "$cut"; cut_rc=$?; rm -f -- "$work/bin/python3"
+cut_fails=$(sed -n 's/^FAIL \([^:]*\):.*/\1/p' "$work/cut.txt")
+check "#1158 review 5: stopped inside a read with its own IFS, a run still reports every failure it printed" \
+  "$cut_rc $([[ -n $cut_fails ]] && echo some) $(jq -r '.checks[] | select(.status == "FAIL") | .check' "$work/cut.json")" "143 some $cut_fails"
+# Without a terminal bash ignores -m.
+# shellcheck disable=SC2016 # the wrapper expands it
+printf '%s\n' '#!/bin/bash' 'exec script -qec "bash -m ${*@Q}" /dev/null </dev/null' >"$work/tty-bash"; chmod +x "$work/tty-bash"
+rm -f -- "$work/cut.json"
+check "#1158 review 3: a shell with job control has a whole report too" \
+  "$(DOC_BASH="$work/tty-bash" doc_run --json "$work/cut.json" >/dev/null 2>&1; jq -r '"\(.cut) \(.checks | length > 20)"' "$work/cut.json")" "null true"
+# Wherever the signal lands, the report is whole.
+got=""
+for at in 0 0.05 0.2 0.5 0.8 1.1 1.5; do
+  rm -f -- "$work/cut.json"
+  TMPDIR="$work/cut-tmp" FLEET_CURL_WAIT_S=60 FLEET_CURL="$work/bin/curl-hangs" doc_run --json "$work/cut.json" >/dev/null 2>&1 & cut=$!
+  until [[ -n $(find "$work/cut-tmp" -mindepth 1 -print -quit) ]] || ! kill -0 "$cut" 2>/dev/null; do sleep 0.01; done
+  sleep "$at"; stop_it; wait "$cut"
+  got+="$? $(jq -r '[.cut, (.observed_at | . == floor), .checks[-1].check] | map(tostring) | join(" ")' "$work/cut.json") $(find "$work/cut-tmp" -mindepth 1 | wc -l)|"
+done
+check "#1158 review 1: stopped at any time, a run leaves a whole report and nothing else" "$got" "$(for _ in 1 2 3 4 5 6 7; do printf '143 true true doctor 0|'; done)"
+rm -f -- "$KLEPSYDRA_DIR/prefs.json"
 # A quit on an earlier day names the date; checked on its own so the
 # same-day case below can accept either form when -20 min crosses midnight.
 quit_line '-2 days'
@@ -2465,6 +2621,8 @@ check "#726 review 22: so does an empty cache folder others can write" "$(doctor
 rm -r -- "${FLEET_GUARD_LIB:?}/__pycache__"; mkdir -m 755 "$work/pyc-elsewhere"; ln -s "$work/pyc-elsewhere" "$FLEET_GUARD_LIB/__pycache__"
 check "#726 review 22: a cache folder that is a link fails" "$(doctor | grep -c "^FAIL fleet guard: a link, not a root-owned plain file: .*__pycache__")" "1"
 rm -- "$FLEET_GUARD_LIB/__pycache__"; rmdir -- "$work/pyc-elsewhere"; ln -s "$work/pyc-nowhere" "$FLEET_GUARD_LIB/__pycache__"
+check "#1158 review 1: and one to a folder that is not there" \
+  "$(ln -sfn "$work/no/such/folder" "$FLEET_GUARD_LIB/__pycache__"; doctor | grep -c "^FAIL fleet guard: a link, not a root-owned plain file: .*__pycache__"; ln -sfn "$work/pyc-nowhere" "$FLEET_GUARD_LIB/__pycache__")" "1"
 check "#726 review 23: so does a dangling one" "$(doctor | grep -c "^FAIL fleet guard: a link, not a root-owned plain file: .*__pycache__")" "1"
 rm -- "$FLEET_GUARD_LIB/__pycache__"
 gcache checked-hash; rm -- "$gpyc"; ln -s /tmp/elsewhere.pyc "$gpyc"
@@ -2544,6 +2702,8 @@ install -m 755 "$root/fleet/root/wsl-defrag" "$rsbin/"
 check "#830: so does one another user owns" "$(FLEET_GUARD_OWNER=0 helpers | grep -c "^FAIL root helpers: root runs them")" "1"
 mv "$runits/wsl-defrag.timer" "$work/timer.away"; ln -s "$work/timer.away" "$runits/wsl-defrag.timer"
 check "#830: and one that is a link" "$(helpers | grep -c "^FAIL root helpers: root runs them, and they are not root's alone: .*/wsl-defrag.timer$")" "1"
+ln -sfn "$work/no/such/folder" "$runits/wsl-defrag.timer"
+check "#1158 review 1: and one that is a link to nowhere" "$(helpers | grep -c "^FAIL root helpers: root runs them, and they are not root's alone: ")" "1"
 rm -f -- "$runits/wsl-defrag.timer"; mv "$work/timer.away" "$runits/wsl-defrag.timer"; chmod 777 "$rsbin"
 check "#830: and a folder others can write, since a session could swap what is in it" "$(helpers | grep -c "^FAIL root helpers: root runs them, and they are not root's alone: .*/usr/local/sbin$")" "1"
 chmod 755 "$rsbin"; mv "$runits/wsl-defrag.timer" "$work/timer.away"
@@ -2938,6 +3098,11 @@ check "#208: --json writes each check with its status and detail, and exits as d
   "$(djson) $(jq -r --arg a "account $work/cfg-a" '[.v, .failed, (.checks | length), (.checks[] | select(.check == $a) | .status)] | map(tostring) | join(" ")' "$work/health.json")" \
   "1 1 1 $(grep -c . <<<"$out") FAIL"
 check "#208: and its time is now" "$(( $(date +%s) - $(jq .observed_at "$work/health.json") < 30 ))" "1"
+check "#1158: with each check's time and the run's, in ms" \
+  "$(jq -c '[(.checks | map(.ms | type) | unique), (.ms >= (.checks | map(.ms) | max)), .ms > 100]' "$work/health.json")" '[["number"],true,true]'
+check "#1158: and the log has the run's time, its count of lines and the five slowest" \
+  "$(jq -r 'select(.event == "fleet.doctor.ran") | "\(.ms > 100) \(.checks) \(.slowest_ms | split(", ") | map(test(" [0-9]+$")) | tostring)"' "$FLEET_LOG")" \
+  "true $(grep -c . <<<"$out") [true,true,true,true,true]"
 fails=$(jq -c 'select(.level == "ERROR" and (.message | startswith("doctor: ")))' "$FLEET_LOG" | wc -l)
 check "#208: the first --json run logs each failing check" "$(( fails > 0 ))" "1"
 # The second folder's settings drift from the first's (accounts-sync --check).
@@ -2946,8 +3111,8 @@ djson >/dev/null
 logged=$(jq -c 'select(.message | startswith("doctor"))' "$FLEET_LOG" | wc -l)
 all=$(wc -l <"$FLEET_LOG")
 djson >/dev/null
-check "#208: a second run with nothing changed logs nothing more, the settings drift included" \
-  "$(jq -c 'select(.message | startswith("doctor"))' "$FLEET_LOG" | wc -l) $(wc -l <"$FLEET_LOG") $(jq -r '[.checks[] | select(.check | startswith("settings ")) | .status] | join(",")' "$work/health.json")" "$logged $all FAIL"
+check "#208: a second run with nothing changed logs its time and nothing more, the settings drift included" \
+  "$(($(jq -c 'select(.message | startswith("doctor"))' "$FLEET_LOG" | wc -l) - 1)) $(($(wc -l <"$FLEET_LOG") - 1)) $(jq -r '[.checks[] | select(.check | startswith("settings ")) | .status] | join(",")' "$work/health.json")" "$logged $all FAIL"
 doc_prefs; doc_run >/dev/null 2>&1; rm -f -- "$KLEPSYDRA_DIR/prefs.json"
 check "#1048: a run by hand that finds the same trouble logs none of it again" \
   "$(jq -c 'select(.level != "INFO" and (.message | startswith("doctor")))' "$FLEET_LOG" | wc -l)" \
@@ -3012,6 +3177,12 @@ djson >/dev/null
 check "#441 review: quit, then a miss, then another: warn, warn, FAIL" \
   "$first $second $(jq -r '.checks[] | select(.check == "phone wall") | .status' "$work/health.json")" "warn warn FAIL"
 rm -rf -- "$KLEPSYDRA_DIR/logs"
+rm -f "$work/health.json"
+FLEET_CURL="$work/bin/job-ends" djson >/dev/null
+first=$(jq -r '.checks[] | select(.check == "phone wall") | .detail' "$work/health.json")
+djson >/dev/null
+check "#1158 review 1: a wall nobody could ask is no strike: the next miss is a first one" \
+  "${first%%:*} $(jq -r '.checks[] | select(.check == "phone wall") | .status' "$work/health.json")" "unknown warn"
 rm -f "$work/health.json"
 check "#398 review: curl not installed fails at once" \
   "$(FLEET_CURL="$work/bin/no-such-curl" doctor | grep -E '^(ok|warn|FAIL) +phone wall:' | awk '{print $1}')" "FAIL"
@@ -5461,7 +5632,7 @@ live "$p"
 printf '%s\trelv\t%s\t%s\t/w\t%s\n' "$p" "$work/brief.src" "$SID" "$work/cfg-a" >"$REGISTRY"
 t select-window -t "$p"
 rm -f -- "$work/relv.new"
-( LAUNCH="$work/launch-relv.sh" bash "$here/relaunch-fresh.sh" "$p" relv "$work/brief.src" "hint" >/dev/null 2>&1 ) &
+( FLEET_RETIRE_WAIT=30 LAUNCH="$work/launch-relv.sh" bash "$here/relaunch-fresh.sh" "$p" relv "$work/brief.src" "hint" >/dev/null 2>&1 ) &
 relpid=$!
 for _ in $(seq 100); do grep -q 'SUBMIT /exit' "$work/relview3.log" 2>/dev/null && break; sleep 0.1; done
 check "#229 review 2: while the old pane is still exiting, its successor is already in view" \
@@ -7342,9 +7513,21 @@ check "and it hands on the root update the doctor names in its own lines" "$(egu
 mkdir -p "$work/egroot/usr/local/sbin"; touch "$work/egroot/usr/local/sbin/fleet-guard-update"
 check "the one line AJ types, once root's helpers are there" "$(egupdate)" "AJ runs, in PowerShell: $(<"$here/root/update-line.txt")"
 check "an engine with no answer is a warning, never an ok, and hides no other" "$(egdoc 'claude|ok|-|fine|')" \
-  $'ok   engine guards claude: fine\nwarn engine guards agy: engine_guards.py gave no answer'
+  $'ok   engine guards claude: fine\nwarn engine guards agy: unknown: engine_guards.py gave no answer'
 check "and it says what went wrong" "$(egdoc $'claude|ok|-|fine|\nTraceback\nOSError: no room' | tail -1)" \
-  "warn engine guards agy: engine_guards.py gave no answer: OSError: no room"
+  "warn engine guards agy: unknown: engine_guards.py gave no answer: OSError: no room"
+cat >"$work/eguards-end.py" <<'EOF'
+import os, signal
+pid, above = os.getppid(), []
+while pid > 1:
+    if b"/fleet/doctor.sh" in open(f"/proc/{pid}/cmdline", "rb").read():
+        above.append(pid)
+    pid = int(open(f"/proc/{pid}/stat").read().rpartition(")")[2].split()[1])
+os.kill(above[-3], signal.SIGKILL)
+EOF
+check "#1158 review 1: a job that dies is unknown under each name it answers for" \
+  "$(HOME="$work/enghome" FLEET_AGY=/bin/true FLEET_COPILOT=/nonexistent FLEET_ENGINE_GUARDS="$work/eguards-end.py" bash "$here/doctor.sh" 2>/dev/null | grep 'engine guards')" \
+  $'warn engine guards claude: unknown: its check ended without an answer\nwarn engine guards agy: unknown: its check ended without an answer'
 check "no answer at all warns for each" "$(egdoc '' | cut -d: -f1)" $'warn engine guards claude\nwarn engine guards agy'
 egtold() { # SAYS: the timer's run, then each subject kept for agy, with the runs since it was last seen
   HOME="$work/enghome" FLEET_STATE="$work/egstate" KLEPSYDRA_DIR="$work/egk" FLEET_AGY=/bin/true FLEET_COPILOT=/nonexistent FLEET_ENGINE_GUARDS="$work/eguards.py" EG_SAYS="$1" \
@@ -7389,8 +7572,11 @@ printf '%s\n' '#!/usr/bin/env bash' "echo x >>'$work/agy-calls'" 'printf "gemini
 chmod +x "$work/fail-agy"
 : >"$work/agy-calls"; rm -f -- "$models_dir/models-agy.asked"
 check "doctor: #513 a listing that fails partway changes nothing (not read as models gone)" \
-  "$(mdoc "" FLEET_AGY="$work/fail-agy" FLEET_MODELS_EVERY_S=3600 FLEET_MODELS_WARN_S=0; cat "$models_dir/models-agy.txt")" $'ok   models agy: 2 models\ngemini-3.8-flash-high\ngemini-4-neon'
-mdoc "" FLEET_AGY="$work/fail-agy" FLEET_MODELS_EVERY_S=3600 FLEET_MODELS_WARN_S=0 >/dev/null
+  "$(mdoc "" FLEET_AGY="$work/fail-agy" FLEET_MODELS_EVERY_S=3600 FLEET_MODELS_WARN_S=0 | sed 's/[0-9-]* [0-9:]* stand/WHEN stand/'; cat "$models_dir/models-agy.txt")" \
+  $'warn models agy: unknown: its listing failed or ran out of time; the 2 models read WHEN stand\ngemini-3.8-flash-high\ngemini-4-neon'
+check "#1158 review 1: the next run, which does not ask, says how old the list is" \
+  "$(mdoc "" FLEET_AGY="$work/fail-agy" FLEET_MODELS_EVERY_S=3600 FLEET_MODELS_WARN_S=0 | sed 's/read [0-9-]* [0-9:]*/read WHEN/')" \
+  "ok   models agy: 2 models (read WHEN, the last listing failed)"
 mdoc "" FLEET_AGY="$work/fail-agy" FLEET_MODELS_EVERY_S=3600 FLEET_MODELS_WARN_S=0 >/dev/null
 check "doctor: #513 and is asked once within FLEET_MODELS_EVERY_S, failed or not" "$(wc -l <"$work/agy-calls")" "1"
 touch -d '-3 hours' -- "$models_dir/models-agy.txt" "$models_dir/models-agy.asked"
@@ -8176,7 +8362,7 @@ check "#310 review 1: the launcher gets none of the launch's FLEET_* settings, s
 cat >"$work/envclaude.sh" <<EOF
 #!/usr/bin/env bash
 { echo ran; env | grep -E '^KLEPSYDRA_WORKER='; } >"$work/claude-env"
-exec python3 -I $fake $work/nosettings.json $work/nosettings.log
+exec python3 -I $fake $work/nosettings.json $work/nosettings.log "\$@"
 EOF
 chmod +x "$work/envclaude.sh"
 : >"$work/claude-env"

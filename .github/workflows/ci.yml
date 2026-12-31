@@ -27,8 +27,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The suites that are not the fleet engine's, in six jobs that each end within about eight minutes, by the
-  # step times of 12-28 (#547): one job of the first four's steps took 16 to 24. `forks` takes about ten since
+  # The suites that are not the fleet engine's, in six jobs that each end within about ten minutes, by the
+  # step times of 12-31 (#547, #1281): one job of the first four's steps took 16 to 24. `forks` takes 8 to 15 since
   # it tests the box too (#1182). Each timeout is about twice its job's time. All but the first are skipped
   # when a pull request changes only documents, and leave them out of their checkout, so a test in them that
   # opens one fails (scripts/ci-gate-docs.sh). A test that searches the documents belongs in the first: here
@@ -120,6 +120,8 @@ jobs:
         run: bash scripts/test_measure_memory.sh
       - name: Windows build stage check tests
         run: bash scripts/test_build_windows.sh
+      - name: Job time warning tests
+        run: python3 -I scripts/test_ci_job_times.py
       - name: Fleet suite split tests
         run: python3 -I scripts/test_split_fleet_suite.py
       - name: Face allocator tests
@@ -210,9 +212,6 @@ jobs:
       - name: Doctor's messages tests
         # The second run breaks each rule in turn: a test must then fail.
         run: python3 -I fleet/test_doctor_tell.py && python3 -I fleet/test_doctor_tell.py --mutate
-      - name: Engine guards tests
-        # The second run breaks each rule in turn: a test must then fail.
-        run: python3 -I fleet/test_engine_guards.py && python3 -I fleet/test_engine_guards.py --mutate
       - name: Holding folder tests
         # The second run breaks each guard in turn: a test must then fail.
         run: python3 -I fleet/test_holding.py && python3 -I fleet/test_holding.py --mutate
@@ -468,6 +467,9 @@ jobs:
         run: make test-cap FLEET_HEAVY_HELD=1
       - name: Heavy lock release tests
         run: make test-heavy-lock FLEET_HEAVY_HELD=1
+      - name: Engine guards tests
+        # The second run breaks each rule in turn: a test must then fail.
+        run: python3 -I fleet/test_engine_guards.py && python3 -I fleet/test_engine_guards.py --mutate
       - name: Memory slice tests
         env:
           INPUT_REPEAT: ${{ github.event.inputs.slice_live_repeat }}
@@ -489,7 +491,7 @@ jobs:
           overwrite: true
           if-no-files-found: ignore
 
-  # The whole fleet engine suite in one run (65 min on 12-31): on main, nightly, by hand and
+  # The whole fleet engine suite in one run (58 to 65 min on 12-31, 34 and 40 since #1281): on main, nightly, by hand and
   # on a pull request labelled ci:full, where one group's leftovers can break a later one.
   # Any other pull request runs it as parallel shards only (fleet-shard below, #547).
   fleet:
@@ -497,7 +499,7 @@ jobs:
     needs: shards
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.shards.outputs.full == 'true') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 60
     # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.sh).
     # The steps before the checkout have no box yet, and name bash.
     defaults:
@@ -826,6 +828,25 @@ jobs:
             echo "::error::other suites: $SUITES; helpers: $TOOLS; kept events: $KEPT; fork budgets and keepalive: $FORKS; shell lint: $LINT; lanes: $LANES; allowances and pool: $POOL; fleet guard: $GUARD; whole fleet suite: $FLEET (want $want_fleet); helpers to pool want $want_code; shard pick: $PICK; fleet shards: $SHARDS; idle loops: $IDLE; root helpers: $ROOT"
             exit 1
           fi
+      # A job near its limit is told before the limit stops it (#1281). It only tells: nothing here fails the
+      # run. A public repository's jobs are read with no permission of their own
+      # (docs.github.com/en/rest/actions/workflow-jobs).
+      - name: Checkout code
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 1 # the job has five, and it is a required check
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Warn when a job came near its time limit
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" >"$RUNNER_TEMP/jobs.json"
+          python3 -I scripts/ci_job_times.py "$RUNNER_TEMP/jobs.json"
 
   rust:
     name: Rust (fmt + clippy, ${{ matrix.os }})

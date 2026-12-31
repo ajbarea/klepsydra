@@ -347,7 +347,7 @@ check "doctor warns and lists them" "$(doc)" "warn engine labels: 2 open PRs car
 reply one:agy two:copilot
 check "every PR labelled: ok" "$(doc)" "ok   engine labels: every open fleet PR names its engine"
 echo down >"$work/gh-mode"
-check "GitHub down: a warning that says why" "$(doc)" "warn engine labels: the open PRs could not be read: GitHub cannot be read: gh exit 1: HTTP 502: Bad Gateway"
+check "GitHub down: a warning that says why" "$(doc)" "warn engine labels: unknown: the open PRs could not be read: GitHub cannot be read: gh exit 1: HTTP 502: Bad Gateway"
 rm -f "$work/gh-mode"
 check "FLEET_PRS=0 skips the check" "$(FLEET_SOCK="rc-test-$$" FLEET_SYSTEMCTL=false FLEET_CURL=false FLEET_TAILSCALE=false timeout 120 bash "$here/doctor.sh" 2>/dev/null | grep -c 'engine labels')" 0
 
