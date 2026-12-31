@@ -42,7 +42,7 @@ Refused, Unfinished = holding.Refused, holding.Unfinished
 logging.getLogger("fleet::tidy").addHandler(logging.NullHandler())
 logging.getLogger("fleet::tidy").propagate = False
 
-SHM = Path("/dev/shm")
+SHM = Path(os.environ.get("TIDY_SHM", "/dev/shm"))
 NOW = 1_798_000_000.0
 OLD = 1_700_000_000_123_456_789  # a time with nanoseconds, which a sloppy copy loses
 
@@ -1870,7 +1870,9 @@ def mutate(only: list[str]) -> int:
     texts = {n: (HERE / n).read_text(encoding="utf-8") for n in (H, T)}
 
     def suite(file: str = "", old: str = "", new: str = "") -> subprocess.CompletedProcess:
-        with tempfile.TemporaryDirectory(prefix="fleet-tidy-mutant-") as d:
+        # What a run leaves that a mutant ended midway goes too, on either drive.
+        with tempfile.TemporaryDirectory(prefix="fleet-tidy-mutant-") as d, tempfile.TemporaryDirectory(prefix="fleet-tidy-mutant-", dir=SHM) as shm:
+            (Path(d) / "tmp").mkdir()
             for f in HERE.glob("*.py"):  # all: a list would miss the next one tidy.py imports
                 shutil.copy(f, d)
             if old:
@@ -1878,7 +1880,7 @@ def mutate(only: list[str]) -> int:
                 (Path(d) / file).write_text(broken, encoding="utf-8")
             return subprocess.run(
                 [sys.executable, "-I", __file__, "--fast"],
-                env=os.environ | {"TIDY_SRC": d},
+                env=os.environ | {"TIDY_SRC": d, "TIDY_SHM": shm, "TMPDIR": f"{d}/tmp"},
                 capture_output=True,
                 text=True,
                 timeout=120,

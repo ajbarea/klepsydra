@@ -1,5 +1,6 @@
 """Tests for ci_watch.py with a fake GitHub. Run: python3 -I fleet/test_ci_watch.py"""
 
+import atexit
 import http.server
 import json
 import re
@@ -23,6 +24,7 @@ import isolate  # noqa: E402
 
 isolate.here()  # before anything reads a default: never this machine's own fleet
 TMP = Path(tempfile.mkdtemp())
+atexit.register(shutil.rmtree, TMP, ignore_errors=True)
 os.environ |= {
     "FLEET_STATE": str(TMP / "state"),
     "KLEPSYDRA_DIR": str(TMP / "k"),

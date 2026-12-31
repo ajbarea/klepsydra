@@ -205,6 +205,7 @@ class Job(unittest.TestCase):
                 read.add(os.path.relpath(os.path.normpath(rs.parent / rel), ROOT))
         read.discard("shots")  # where a case writes its pictures
         self.assertIn("fleet/voices.sh", read)
+        read.add("fleet/tests/box.py")  # browser_suite.boxed starts each suite in it
         with tempfile.TemporaryDirectory() as tmp:
             changed = pathlib.Path(tmp) / "changed"
             for f in sorted(read):
@@ -376,7 +377,7 @@ esac
             tree = ast.parse((HERE / f"test_{name}_browser.py").read_text())
             main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
             self.assertRegex(ast.unparse(main.body[-1]), r"^return browser_suite\.verdict\((wall|run)\.passed, \1\.failed\)$", name)
-            self.assertEqual(ast.unparse(tree.body[-1].body[0]), "sys.exit(main())", name)
+            self.assertEqual([ast.unparse(n) for n in tree.body[-1].body], ["browser_suite.boxed()", "sys.exit(main())"], name)
         with tempfile.TemporaryDirectory() as tmp:  # nor does a picture that cannot be taken end a suite
             page = types.SimpleNamespace(is_closed=lambda: False, screenshot=lambda **_: (_ for _ in ()).throw(RuntimeError()))
             os.environ["KLEPSYDRA_FAIL_SHOTS"] = tmp

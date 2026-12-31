@@ -93,7 +93,9 @@ class Briefing(unittest.TestCase):
 
 class PruneShots(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
         self.repo = self.tmp / "brief"
         shots = self.repo / "shots"
         for f in [

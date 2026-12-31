@@ -155,7 +155,7 @@ M = [
     ("room: nothing parsed read as spent", "if [[ -z $ACC || -z $ENG ]]; then ROOM=unread", "if [[ -z $ACC ]]; then ROOM=unread"),
 ]
 # A fourth element names the file mutated (lib.sh's shared predicates); else keepalive.sh.
-FILES = ("keepalive.sh", "lib.sh", "flog.jq", "cap.sh", "recover.sh", "doctor.sh", "ci_watch.py", "fleet_version.py", "applog.py", "tests/isolate.sh", "tests/isolate.py", "test_keepalive.sh")
+FILES = ("keepalive.sh", "lib.sh", "flog.jq", "cap.sh", "recover.sh", "doctor.sh", "ci_watch.py", "fleet_version.py", "applog.py", "tests/isolate.sh", "tests/isolate.py", "tests/box.py", "test_keepalive.sh")
 src = {f: open(os.path.join(here, f), encoding="utf-8").read() for f in FILES}
 M = [m if len(m) == 4 else (*m, "keepalive.sh") for m in M]
 bad = [(name, f, src[f].count(a)) for name, a, _, f in M if src[f].count(a) != 1]
@@ -272,7 +272,7 @@ if [[ \$r == sent || \$r == queued ]]; then
     jq -c --arg m "\$msg" --argjson at "\${FLEET_NOW:-0}" '.prompt = {text: \$m, at: \$at}' "\$f" >"\$f.new" && mv "\$f.new" "\$f"
   done
 fi
-[[ -n \${SEND_LINGER:-} ]] && { sleep "\$SEND_LINGER" </dev/null >/dev/null 2>&1 & }
+[[ -n \${SEND_LINGER:-} ]] && { sleep "\$SEND_LINGER" </dev/null >/dev/null 2>&1 & echo "\$!" >>"$work/lingers"; }
 echo "\$r"
 EOF
   cat >"$work/bin/recover" <<EOF
@@ -1089,6 +1089,12 @@ none"
 echo "what a pass leaves behind"
 fresh; SEND_LINGER=20 ka $T0 >/dev/null; ka $((T0 + 1200)) >/dev/null
 check "a child the pass left running (a reader past its timeout) holds no lock: the next pass runs" "$(state last_run)" "$((T0 + 1200))"
+# Each is ended by its number only while that is still the child, which also shows it ran until here.
+ended=""
+while read -r pid; do
+  [[ $(tr '\0' ' ' <"/proc/$pid/cmdline") == "sleep 20 " ]] && kill "$pid" && ended+=y || ended+=n
+done <"$work/lingers"
+check "and the child was running all that time" "${ended//y/}${ended:0:1}" "y"
 
 echo "one pass at a time"
 fresh; exec 7>"$FLEET_STATE/.keepalive.lock"; flock -n 7

@@ -25,9 +25,9 @@ for i in $(seq "$rooms_parts"); do suites+=("rooms $i/$rooms_parts"); done
 suites+=(phone)
 
 # What the suites read: the pages, their fixtures and themselves, and the phone server's crate; the
-# two scripts src-tauri compiles into its unit tests; and what runs them: the workflows, and ci_gate.py, which lists
-# the changed files. test_browser_suite.py looks each file up in the suites and the crate.
-reach='^(src/|scripts/|src-tauri/|fleet/(voices\.sh|ci_gate\.py)$|hooks/klepsydra-launch\.sh$|\.github/workflows/(ci|browser)\.yml$)'
+# two scripts src-tauri compiles into its unit tests; and what runs them: the workflows, box.py, and ci_gate.py,
+# which lists the changed files. test_browser_suite.py looks each file up in the suites and the crate.
+reach='^(src/|scripts/|src-tauri/|fleet/(voices\.sh|ci_gate\.py|tests/box\.py)$|hooks/klepsydra-launch\.sh$|\.github/workflows/(ci|browser)\.yml$)'
 
 reached() {
   local rc=0

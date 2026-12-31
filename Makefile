@@ -26,6 +26,9 @@ install-fleet:
 # fleet/heavy.sh waits for a slot and its target's memory, says why it waits, logs
 # the run, and ends every process the run started at its limit or on Ctrl-C.
 HEAVY = $(if $(filter 1,$(FLEET_HEAVY_HELD)),,FLEET_HEAVY_HELD=1 bash fleet/heavy.sh)
+# One temporary folder for a run, removed at its end, with the processes it left
+# (fleet/tests/box.py). The suites that source isolate.sh start themselves in one.
+BOX = python3 -I fleet/tests/box.py
 # The files and flags CI's shell lint uses. The runner checks a file too big for
 # the room left without dataflow analysis, rather than be killed (#503), and takes
 # its heavy slots itself (#841), so the recipe has no $(HEAVY).
@@ -86,7 +89,7 @@ test-cap:
 # The guard's whole suite (fleet/guard/test_all.sh): its mutants run four checks
 # at a time for most of half an hour, so it takes one heavy slot.
 test-guard:
-	$(HEAVY) bash fleet/guard/test_all.sh
+	$(HEAVY) $(BOX) bash fleet/guard/test_all.sh
 
 test-heavy-lock:
 	$(HEAVY) bash fleet/test_heavy_lock.sh
@@ -120,4 +123,4 @@ shell-files:
 
 # The runner's own tests: stubs only, no tmux, so no lock.
 test-shellcheck:
-	bash scripts/test_shellcheck.sh
+	$(BOX) bash scripts/test_shellcheck.sh

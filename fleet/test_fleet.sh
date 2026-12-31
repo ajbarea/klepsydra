@@ -1977,7 +1977,7 @@ heavy_targets=$(awk '/^[A-Za-z][A-Za-z0-9_-]*:/ { t = $1; sub(/:.*/, "", t) } /^
 check "#291 review 4: the Makefile's heavy targets" "$heavy_targets" "test-fleet test-launch test-delegate test-cap test-guard test-heavy-lock test-slice"
 # What each runs, exactly: "a file that exists" would pass a swapped suite.
 declare -A heavy_runs=([test-fleet]="bash fleet/test_fleet.sh" [test-launch]="bash hooks/test_launch.sh" [test-delegate]="bash fleet/test_delegate.sh" [test-cap]="bash fleet/test_cap.sh"
-  [test-guard]="bash fleet/guard/test_all.sh" [test-heavy-lock]="bash fleet/test_heavy_lock.sh" [test-slice]="bash fleet/test_slice.sh")
+  [test-guard]="python3 -I fleet/tests/box.py bash fleet/guard/test_all.sh" [test-heavy-lock]="bash fleet/test_heavy_lock.sh" [test-slice]="bash fleet/test_slice.sh")
 for ht in $heavy_targets; do
   in_ci="make $ht .*FLEET_HEAVY_HELD=1"
   # The guard's suite runs in CI as parallel parts of the same test_all.sh (#906).
@@ -8258,6 +8258,7 @@ if [[ \$1 == status ]]; then
   printf '\\nok uv: here\\nresult: missing audio-dir\\n'
   exit 1
 fi
+[[ \$mode != stuck ]] || echo "\$\$" >"$1/pid"
 printf '%s\\n' "\$*" >>"\${XDG_CONFIG_HOME}/keryx/calls"
 [[ \$mode == idle ]] && exit 0
 if [[ \$mode == mute && \$1 == speak-only ]]; then echo "could not write it" >&2; exit 1; fi
@@ -8481,11 +8482,12 @@ check "#1176 review: a mode set again that fails is no longer applied, and nobod
 sed -i 's/^heph [0-9]* other /heph 1000 other /' "$FLEET_STATE/voices.failed"
 check "#1176 review: and the service sets it later" "$(fv --if-changed; fv --check)" $'voices: heph (changed: speak_only enabled)\napplied heph'
 killed_run() { # MODE: a run killed, with all it started, inside its first change
-  : >"$kcalls"
+  : >"$kcalls"; rm -f "$work/kxstuck/pid" # never the number of an earlier call's
   FLEET_KERYX="$work/kxstuck/bin/keryx" setsid bash "$here/fleet" voices "$1" >/dev/null 2>&1 &
   local pid=$!
   for _ in $(seq 100); do [[ -s $kcalls ]] && break; sleep 0.1; done
   sleep 0.5; kill -9 -- "-$pid"; wait "$pid" 2>/dev/null
+  [[ ! -s $work/kxstuck/pid ]] || kill -9 "$(cat "$work/kxstuck/pid")" # timeout gave it a process group of its own
 }
 vreset; fv heph >/dev/null; printf '{"enabled": tr' >"$kc"; killed_run heph
 check "#1176 review: a run killed over a broken config leaves nothing applied, and nobody but the orchestrator speaking" \

@@ -28,20 +28,27 @@ concurrency:
 
 jobs:
   # The suites that are not the fleet engine's, in six jobs that each end within about eight minutes, by the
-  # step times of 12-28 (#547): one job of the first four's steps took 16 to 24. Each timeout is about twice
-  # its job's time. All but the first are skipped when a pull request changes only documents, and leave them
-  # out of their checkout, so a test in them that opens one fails (scripts/ci-gate-docs.sh). A test that
-  # searches the documents belongs in the first: here it would only find fewer files.
+  # step times of 12-28 (#547): one job of the first four's steps took 16 to 24. `forks` takes about ten since
+  # it tests the box too (#1182). Each timeout is about twice its job's time. All but the first are skipped
+  # when a pull request changes only documents, and leave them out of their checkout, so a test in them that
+  # opens one fails (scripts/ci-gate-docs.sh). A test that searches the documents belongs in the first: here
+  # it would only find fewer files.
   # A step that moves between jobs moves its key in ci-gate.toml, whose parity check names
   # every step that has none.
   test:
     name: Hooks, lints and the other suites
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.sh).
+    # The steps before the checkout have no box yet, and name bash.
+    defaults:
+      run:
+        shell: bash fleet/tests/box.sh {0}
     steps:
       # actions/checkout runs `git init`, which prints a hint while Git's
       # default branch name is unset.
       - name: Set Git's default branch name
+        shell: bash
         run: git config --global init.defaultBranch main
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -138,8 +145,14 @@ jobs:
     if: ${{ needs.shards.outputs.docs != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.sh).
+    # The steps before the checkout have no box yet, and name bash.
+    defaults:
+      run:
+        shell: bash fleet/tests/box.sh {0}
     steps:
       - name: Set Git's default branch name
+        shell: bash
         run: git config --global init.defaultBranch main
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -196,9 +209,15 @@ jobs:
     needs: shards
     if: ${{ needs.shards.outputs.docs != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.sh).
+    # The steps before the checkout have no box yet, and name bash.
+    defaults:
+      run:
+        shell: bash fleet/tests/box.sh {0}
     steps:
       - name: Set Git's default branch name
+        shell: bash
         run: git config --global init.defaultBranch main
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -218,6 +237,14 @@ jobs:
           make test-forks
       - name: Keepalive tests
         run: make test-keepalive
+      # They end processes and tmux servers, so each run is in a sandbox of its own. Ubuntu lets no
+      # plain user make one while its AppArmor limit is on.
+      - name: Set up the test box's sandbox
+        run: |
+          { command -v bwrap && command -v tmux; } >/dev/null || bash scripts/ci-apt.sh apt-get install -y bubblewrap tmux
+          bwrap --dev-bind / / --unshare-pid --proc /proc true || sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Test box tests
+        run: python3 -I fleet/tests/test_box.py && python3 -I fleet/tests/test_box.py --mutate
 
   # Alone, since it fills the runner's memory.
   lint:
@@ -226,8 +253,14 @@ jobs:
     if: ${{ needs.shards.outputs.docs != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.sh).
+    # The steps before the checkout have no box yet, and name bash.
+    defaults:
+      run:
+        shell: bash fleet/tests/box.sh {0}
     steps:
       - name: Set Git's default branch name
+        shell: bash
         run: git config --global init.defaultBranch main
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -260,8 +293,14 @@ jobs:
     if: ${{ needs.shards.outputs.docs != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.sh).
+    # The steps before the checkout have no box yet, and name bash.
+    defaults:
+      run:
+        shell: bash fleet/tests/box.sh {0}
     steps:
       - name: Set Git's default branch name
+        shell: bash
         run: git config --global init.defaultBranch main
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -296,8 +335,14 @@ jobs:
     if: ${{ needs.shards.outputs.docs != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.sh).
+    # The steps before the checkout have no box yet, and name bash.
+    defaults:
+      run:
+        shell: bash fleet/tests/box.sh {0}
     steps:
       - name: Set Git's default branch name
+        shell: bash
         run: git config --global init.defaultBranch main
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -339,10 +384,16 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.shards.outputs.full == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
+    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.sh).
+    # The steps before the checkout have no box yet, and name bash.
+    defaults:
+      run:
+        shell: bash fleet/tests/box.sh {0}
     steps:
       # actions/checkout runs `git init`, which prints a hint while Git's
       # default branch name is unset.
       - name: Set Git's default branch name
+        shell: bash
         run: git config --global init.defaultBranch main
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -433,8 +484,14 @@ jobs:
       fail-fast: false
       matrix:
         shard: ${{ fromJSON(needs.shards.outputs.all) }}
+    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.sh).
+    # The steps before the checkout have no box yet, and name bash.
+    defaults:
+      run:
+        shell: bash fleet/tests/box.sh {0}
     steps:
       - name: Is this shard needed
+        shell: bash
         id: need
         env:
           RUN: ${{ needs.shards.outputs.run }}
@@ -448,6 +505,7 @@ jobs:
             echo "run=true" >>"$GITHUB_OUTPUT"
           fi
       - name: Set Git's default branch name
+        shell: bash
         if: steps.need.outputs.run == 'true'
         run: git config --global init.defaultBranch main
       - name: Checkout code
@@ -480,8 +538,14 @@ jobs:
       fail-fast: false
       matrix:
         part: ${{ fromJSON(needs.shards.outputs.guard) }}
+    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.sh).
+    # The steps before the checkout have no box yet, and name bash.
+    defaults:
+      run:
+        shell: bash fleet/tests/box.sh {0}
     steps:
       - name: Set Git's default branch name
+        shell: bash
         run: git config --global init.defaultBranch main
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -499,6 +563,11 @@ jobs:
     name: The idle loops hold their backdrop
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.sh).
+    # The steps before the checkout have no box yet, and name bash.
+    defaults:
+      run:
+        shell: bash fleet/tests/box.sh {0}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

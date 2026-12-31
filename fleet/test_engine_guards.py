@@ -702,8 +702,10 @@ def broken(top: str, i: int, name: str, old: str, new: str) -> subprocess.Comple
     text = (HERE.parent / name).read_text()
     (at / name).write_text(text.replace(old, new) if old else text)
     cmd = [sys.executable, "-I", __file__, "-f"]
+    # Without the name of this run's box each run starts one of its own, which ends what a mutant leaves running.
+    env = {k: v for k, v in os.environ.items() if k != "TEST_BOX"} | {"GUARDS_CODE": str(at)}
     try:
-        return subprocess.run(cmd, env=os.environ | {"GUARDS_CODE": str(at)}, capture_output=True, text=True, timeout=60)
+        return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60)
     except subprocess.TimeoutExpired:  # one that waits for ever is caught too
         return subprocess.CompletedProcess(cmd, 1, "", "timed out")
 

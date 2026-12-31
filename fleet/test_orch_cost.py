@@ -43,7 +43,9 @@ def user(text: str) -> dict:
 
 class LoadTest(unittest.TestCase):
     def transcript(self, entries: list[dict]) -> Path:
-        d = Path(tempfile.mkdtemp())
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
         p = d / "aaaaaaaa-0000-4000-8000-000000000001.jsonl"
         p.write_text("\n".join(json.dumps(e) for e in entries) + "\nnot json\n")
         return p

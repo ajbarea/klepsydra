@@ -1,6 +1,7 @@
 """Tests for trace.py (fleet trace) and the trace context lib.sh gives every fleet line.
 Run: python3 -I fleet/test_trace.py"""
 
+import atexit
 import contextlib
 import io
 import json
@@ -22,6 +23,7 @@ import isolate  # noqa: E402
 
 isolate.here()  # before anything reads a default: never this machine's own fleet
 TMP = Path(tempfile.mkdtemp())
+atexit.register(shutil.rmtree, TMP, ignore_errors=True)
 os.environ |= {
     "FLEET_STATE": str(TMP / "state"),
     "KLEPSYDRA_DIR": str(TMP / "k"),

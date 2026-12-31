@@ -436,7 +436,10 @@ def run_check(top, check, base, tree, files, changed_file, logpath, use_cache=Tr
         logpath.write_text(msg, encoding="utf-8")
         return 127
     cmd = check["run"].replace("{files}", " ".join(shlex.quote(f) for f in files))
-    argv = ["bash", "-c", cmd]
+    # In a box: what the check leaves in its temporary folder, or running, is removed and fails it,
+    # as in CI (fleet/tests/box.py). Its path is relative: heavy.sh knows a command by its words, and
+    # what it learned of one's memory in one worktree must count in the next.
+    argv = [sys.executable, "-I", os.path.relpath(GATE.parent / "tests/box.py", top), "--check", "bash", "-c", cmd]
     fleet = os.environ.get("FLEET_CMD") or shutil.which("fleet")
     if check.get("heavy") and os.environ.get("FLEET_HEAVY_HELD") != "1" and fleet:
         argv = [fleet, "heavy", *argv]

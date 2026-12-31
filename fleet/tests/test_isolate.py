@@ -57,11 +57,11 @@ class Isolate(unittest.TestCase):
             "BASH_FUNC_helper%%": "() {  echo inherited; }",
         }
 
-    def suite(self, body, *keep):
+    def suite(self, body, *keep, before=""):
         """BODY as a shell suite would run it, after isolate."""
         text = f"""set -uo pipefail
 work=$(mktemp -d {self.top}/suite.XXXX)
-. {HERE}/isolate.sh && isolate "$work" {" ".join(keep)} || exit 2
+{before}. {HERE}/isolate.sh && isolate "$work" {" ".join(keep)} || exit 2
 trap 'echo cleaned' EXIT
 {body}
 echo reached-the-end
@@ -69,6 +69,31 @@ echo reached-the-end
         return subprocess.run(
             ["bash", "-c", text], env=self.env, capture_output=True, text=True, timeout=30
         )
+
+    def test_a_suite_that_cannot_be_read_again_is_refused(self):
+        """From a pipe or stdin, the second start would go on after isolate: on the machine's own folders."""
+        sh, py = self.top / "a suite.sh", self.top / "a suite.py"
+        sh.write_text(f'work=$(mktemp -d {self.top}/suite.XXXX)\n. {HERE}/isolate.sh && isolate "$work" || exit 2\necho "ran $HOME"\n')
+        py.write_text(f"import os, sys\nsys.path.insert(0, {str(HERE)!r})\nimport isolate\nisolate.here()\nprint('ran', os.environ['HOME'])\n")
+        for line, runs in (
+            ('bash "$1"', True),
+            ('bash -c ". \\"$1\\""', True),
+            ('cd "${1%/*}"; bash "${1##*/}"', True),
+            ('bash <"$1"', False),
+            ('cat "$1" | bash', False),
+            ('cat "$1" | bash -s x', False),
+            ('bash <(cat "$1")', False),
+            ('python3 -I "$2"', True),
+            ('python3 -I -c "$(cat "$2")"', True),
+            ('python3 -I <"$2"', False),
+            ('python3 -I - <"$2"', False),
+            ('python3 -I <(cat "$2")', False),
+        ):
+            with self.subTest(line):
+                r = subprocess.run(["bash", "-c", line, "x", str(sh), str(py)], env=self.env, capture_output=True, text=True, timeout=30)
+                self.assertEqual(r.returncode, 0 if runs else 2, r.stderr)
+                self.assertRegex(r.stdout, r"^ran /.*/(suite\.|fleet-suite-)" if runs else r"^$")
+                self.assertNotIn("/real", r.stdout)
 
     def calls(self):
         f = self.bin / "calls"
@@ -82,7 +107,7 @@ echo reached-the-end
         for name in ("REGISTRY", "XDG_STATE_HOME", "GIT_DIR", "GH_TOKEN", "TMUX", "SSH_AUTH_SOCK"):
             self.assertNotIn(name, got)
         self.assertNotIn("inherited", out)
-        moved = "HOME TMUX_TMPDIR KLEPSYDRA_DIR KLEPSYDRA_STAGE_ROOT FLEET_BRIEFING FLEET_HEAVY_LOCK FLEET_WINDOWS_HOME"
+        moved = "HOME TMUX_TMPDIR KLEPSYDRA_DIR KLEPSYDRA_STAGE_ROOT FLEET_BRIEFING FLEET_HEAVY_LOCK FLEET_WINDOWS_HOME FLEET_ANT"
         for name in moved.split():
             self.assertRegex(got[name], rf"^{self.top}/suite\.")
 
@@ -196,7 +221,15 @@ print(ci_watch.KLEPSYDRA_DIR, ci_watch.BRIEFING, trace.KDIR, prune_shots.REPO, s
         self.assertEqual((self.top / "late").read_text(), "rc=97\n")
         self.assertEqual(self.calls(), [])
 
+    def box(self):
+        """As if the suite ran in a box already, whose folder this test removes."""
+        folder = self.top / "box"
+        folder.mkdir()
+        (folder / ".test-box").write_text("x")
+        self.env["TEST_BOX"] = str(folder)
+
     def test_a_front_never_stops_a_process_that_took_the_suites_number(self):
+        self.box()
         r = self.suite("command -v tmux; echo pid=$$")
         front, pid = Path(r.stdout.splitlines()[0]), re.search(r"pid=(\d+)", r.stdout)[1]
         other = subprocess.Popen(["sleep", "30"])
@@ -219,16 +252,20 @@ print(ci_watch.KLEPSYDRA_DIR, ci_watch.BRIEFING, trace.KDIR, prune_shots.REPO, s
                 self.assertEqual("inner-end" in r.stdout, ends, r.stderr)
         self.assertEqual(self.calls(), ["real: -L mine ls"])
 
-    def test_old_fronts_go_and_new_ones_stay(self):
-        fronts = lambda: sorted(self.top.glob("tmp/fleet-suite-tmux-*/tmux"))  # noqa: E731
-        self.suite(":")
-        self.suite(":")
-        self.assertEqual(len(fronts()), 2)
-        os.utime(fronts()[0], (1, 1))
-        gone = fronts()[0]
-        self.suite(":")
-        self.assertEqual(len(fronts()), 2)
-        self.assertFalse(gone.parent.exists())
+    def test_a_suite_leaves_nothing_however_it_ends(self):
+        """Its folder, its tmux front, what it made beside them and what it started: test_box.py has the rest."""
+        started = 'mktemp -d; sleep 300 & echo pid=$!; '
+        for end in ("exit 0", "exit 1", "kill -TERM $$", "kill -KILL $$", "tmux -L klepsydra ls"):
+            with self.subTest(end):
+                r = self.suite(started + end)
+                pid = re.search(r"pid=(\d+)", r.stdout)[1]
+                self.assertEqual(sorted(p.name for p in (self.top / "tmp").iterdir()), [], r.stderr)
+                self.assertFalse(Path(f"/proc/{pid}").exists(), end)
+
+    def test_a_suite_that_wrote_before_isolate_is_stopped_and_loses_nothing(self):
+        r = self.suite("", before='echo mine >"$work/early"; ')
+        self.assertEqual((r.returncode, "before anything is written" in r.stderr), (2, True), r.stderr)
+        self.assertEqual([p.read_text() for p in self.top.glob("suite.*/early")], ["mine\n"])
 
     def test_no_folder_or_no_python_stops_the_suite(self):
         for broken in ("isolate ''", "isolate /no/such/folder", 'PATH=/nonexistent isolate "$work"'):
@@ -238,6 +275,8 @@ print(ci_watch.KLEPSYDRA_DIR, ci_watch.BRIEFING, trace.KDIR, prune_shots.REPO, s
                 self.assertNotIn("reached-the-end", r.stdout)
         (self.bin / "python3").write_text("#!/bin/sh\n")  # says nothing, and that it went well
         (self.bin / "python3").chmod(0o755)
+        self.assertEqual(self.suite("").returncode, 2)
+        self.box()
         self.assertEqual(self.suite("").returncode, 2)
 
     def test_a_python_suite_gets_the_same(self):
@@ -261,6 +300,18 @@ print("reached-the-end")
 
 
 class EverySuite(unittest.TestCase):
+    def test_a_copy_of_isolate_has_the_box_beside_it(self):
+        """A mutation run copies a suite with the files it names; isolate.sh and isolate.py start box.py."""
+        texts = {
+            str(p.relative_to(ROOT)): p.read_text()
+            for folder in ("fleet", "hooks", "scripts", "statusline")
+            for p in ROOT.glob(f"{folder}/**/*test*")
+            if p.suffix in (".sh", ".py") and p != Path(__file__).resolve()
+        }
+        naming = {name for name, text in texts.items() if re.search(r"""["']tests/isolate\.(sh|py)["']""", text)}
+        self.assertIn("fleet/test_keepalive.sh", naming)
+        self.assertEqual([name for name in naming if not re.search(r"""["']tests/box\.py["']""", texts[name])], [])
+
     # Not looked at here: fleet/guard/ (commands as text), fleet/root/ and scripts/.
     def test_every_suite_uses_it(self):
         suites = [
@@ -277,7 +328,19 @@ class EverySuite(unittest.TestCase):
                 self.assertNotEqual(bool(used), name in OWN_SETUP, "uses isolate, or stands in OWN_SETUP")
                 if used:  # before that line, nothing at the top level starts anything of the fleet's
                     before = text[: used.start()].splitlines()
-                    self.assertEqual([w for w in before if re.match(r"(tmux|bash|t|fleet) ", w)], [])
+                    self.assertEqual([w for w in before if re.match(r"(tmux|bash|t|fleet|cd) ", w)], [])
+                    # isolate starts the suite again in a box, so all that ran before it runs twice, and its traps never.
+                    made = [w for w in before if re.search(r"^\s*[^#]*(\bmktemp\b|\bcoproc\b|[^&>]&\s*$)", w)]
+                    self.assertLessEqual(len(made), 1, made)
+
+    def test_a_script_that_does_more_before_it_enters_the_box_first(self):
+        users = [p for p in (ROOT / "docs").rglob("*.sh") if "tests/isolate.sh" in p.read_text()]
+        self.assertTrue(users)
+        for p in users:
+            text = p.read_text()
+            box = re.search(r'^\[\[ -f \$\{TEST_BOX:-/nowhere\}/\.test-box \]\] \|\| exec python3 -I "\$repo/fleet/tests/box\.py" ', text, re.M)
+            self.assertTrue(box, p)
+            self.assertNotRegex(text[: box.start()], r"(?m)^[^#]*(\bmktemp\b|\bcoproc\b|powershell)", p)
 
 
 if __name__ == "__main__":

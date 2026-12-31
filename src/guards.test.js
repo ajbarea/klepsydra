@@ -1,15 +1,23 @@
 // Guards for the fleet visualizer's rejected ideas. Each one scans the whole
 // app, not only fleet files, so a guard cannot pass by finding nothing to read.
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CLAUDE_MODELS, EFFORTS } from "./fleet/newsession.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
+
+const made = [];
+after(() => made.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+/** A new temporary folder, removed when this file's tests end. */
+const folder = (prefix) => {
+  made.push(mkdtempSync(join(tmpdir(), prefix)));
+  return made.at(-1);
+};
 
 /** Repo-relative paths of the files under `dir` with one of `exts`; none when `dir` is absent. */
 export function filesUnder(dir, exts, root = ROOT) {
@@ -415,7 +423,7 @@ test("every face has a license entry, and every entry a face", () => {
 });
 
 test("the license check catches an unlisted face and a stale entry", () => {
-  const dir = mkdtempSync(join(tmpdir(), "faces-"));
+  const dir = folder("faces-");
   mkdirSync(join(dir, "kourai"));
   writeFileSync(join(dir, "kourai", "puck-96.webp"), "");
   writeFileSync(join(dir, "gone.svg"), "");
@@ -557,7 +565,7 @@ test("the guards reach every fleet source", () => {
 });
 
 test("the reach check reports a planted unscanned file and excuses a test file", () => {
-  const root = mkdtempSync(join(tmpdir(), "reach-"));
+  const root = folder("reach-");
   const put = (f) => {
     mkdirSync(join(root, f, ".."), { recursive: true });
     writeFileSync(join(root, f), "x\n");
@@ -1097,7 +1105,7 @@ test("every vendored file is the pinned upstream file, byte for byte, with its l
 });
 
 test("the vendor check catches an edited, an added and a removed file", () => {
-  const dir = mkdtempSync(join(tmpdir(), "vendor-"));
+  const dir = folder("vendor-");
   writeFileSync(join(dir, "lib.mjs"), "export default 1;\n");
   writeFileSync(join(dir, "LICENSE"), "MIT\n");
   const sha = (t) => createHash("sha256").update(t).digest("hex");

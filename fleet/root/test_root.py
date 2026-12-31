@@ -130,7 +130,7 @@ class Scratch(unittest.TestCase):
 
     def bash(self, code, *args, **kw):
         return subprocess.run(["/bin/bash", "--noprofile", "--norc", "-c", code, "test", *map(str, args)],
-                              capture_output=True, text=True, env=ENV, timeout=60, **kw)
+                              capture_output=True, text=True, env={**ENV, "TMPDIR": str(self.tmp)}, timeout=60, **kw)
 
 
 class Defrag(Scratch):
@@ -587,7 +587,7 @@ class Paste(unittest.TestCase):
                 stub = (f'curl() {{ while [[ $1 != -o ]]; do shift; done; cp {d}/src "$2"; }}; '
                         f'ran() {{ shift 3; echo "$@" >{d}/ran; }}; ')
                 code = stub + body.replace("/bin/bash --noprofile", "ran x --noprofile")
-                p = subprocess.run(["/bin/bash", "--noprofile", "--norc", "-euc", code], env=ENV, capture_output=True, text=True)
+                p = subprocess.run(["/bin/bash", "--noprofile", "--norc", "-euc", code], env={**ENV, "TMPDIR": d}, capture_output=True, text=True)
                 self.assertEqual((p.returncode == 0, Path(d, "ran").exists()), (ran, ran), p.stderr)
                 if ran:
                     self.assertTrue(Path(d, "ran").read_text().endswith(f"/b {sha} --memory-only\n"))
