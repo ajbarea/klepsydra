@@ -499,6 +499,7 @@ orch_line() { # down|back|"" [TEXT]
   S[orch_told]=$1 WRITTEN=yes
   [[ -z $1 ]] || needs_you add "- $2" "$ORCH_MARK" || WRITTEN=no
 }
+orch_unsay() { [[ -z ${S[orch_told]:-} ]] || orch_line "" || :; }
 # He is down: one line under Needs you naming WHY, once per time down. orch_trouble
 # asks for it once the span has lasted 2 x WAIT_S; a recover that ran and left him
 # gone asks when it is keepalive's second in the span. Where the line says he is
@@ -522,7 +523,7 @@ orch_back() { # [again]
   local n; n=$(num orch_recovers)
   S[orch_seen]=$now
   if (( n < 2 )); then
-    [[ -z ${S[orch_told]:-} ]] || orch_line "" || :
+    orch_unsay
     return 0
   fi
   [[ ${S[orch_told]:-} != back || ${1:-} == again ]] || return 0
@@ -534,12 +535,12 @@ orch_back() { # [again]
 # goes down again soon after each recover keeps the trouble ageing until AJ is told.
 orch_fine() {
   (( $(num orch_bad_since) && now - $(num recover_at) < 2 * RECOVER_GAP_S )) && { WATCH=1; orch_back; return 0; }
-  [[ -z ${S[orch_told]:-} ]] || orch_line "" || :
+  orch_unsay
   S[orch_bad_since]="" S[orch_recovers]=""
 }
 # He is gone with no engine to bring him back on: nobody is told that as trouble,
 # but a line that says he is back is wrong.
-orch_unback() { [[ ${S[orch_told]:-} != back ]] || orch_line "" || :; }
+orch_unback() { [[ ${S[orch_told]:-} != back ]] || orch_unsay; }
 # His file gone while he runs (orch_runs): alive all the same.
 orch_unfiled() {
   [[ $ORCH == dead ]] && orch_runs || return 1
@@ -606,6 +607,7 @@ if [[ $ORCH == dead ]]; then
     save "orchestrator gone: no engine has room, so no recover"; exit 0
   fi
   WATCH=1 # every branch below watches him down
+  flock -n "$FLEET_STATE/.schedule-tick.lock" true 2>/dev/null || MOVING=1 # a move, or a fleet schedule send
   if [[ -s $PENDING && -n $(find "$PENDING" -mmin -120 2>/dev/null) ]] ||
     [[ $($SYSTEMCTL --user is-active fleet-tmux-watch.service 2>/dev/null) == @(active|activating) ]]; then
     flog INFO "orchestrator gone; tmux-watch's recover is pending, so it is left to that" event=fleet.keepalive.recover_held pane="$OPANE"
@@ -631,6 +633,7 @@ if [[ $ORCH == dead ]]; then
       MOVING=1
       orch_trouble "orchestrator gone: a move or a fleet schedule send held the tick lock; tried next pass"; exit 0
     fi
+    MOVING="" # the lock is ours: no move is under way
     orch_state
     if [[ $ORCH != dead ]]; then
       flog INFO "orchestrator back on record under the tick lock (a move finished); no recover" event=fleet.keepalive.orchestrator_back pane="$OPANE" state="$ORCH"
@@ -670,7 +673,10 @@ if [[ $ORCH == dead ]]; then
     fi
     if [[ $ORCH == @(alive|outside) ]]; then
       if grep -q '^not recovered: orchestrator (%' <<<"$out"; then
-        # Not called recovered: the next pass nudges him, or finds him gone.
+        # Not called recovered or back: the next pass nudges him, or finds him gone. But he was
+        # seen alive, so no line stands that says he is down, or counts one recover too few.
+        S[orch_seen]=$now
+        orch_unsay
         save "orchestrator runs, but his brief has started no turn"; exit 1
       fi
       orch_back again

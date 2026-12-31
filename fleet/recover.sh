@@ -18,7 +18,8 @@
 # A launch whose login expired (launch.sh brief=login-expired: its pane closed,
 # its folder marked) is tried once more on the folder picked then, which skips
 # the marked one; failing that the agent is NOT STARTED and its row stays.
-# "recovered" is said and logged only of an agent whose brief started a turn (#1276).
+# "recovered" is said only of an agent whose brief started a turn (#1276), or met a
+# usage limit (logged as that: the resume service goes on with it).
 # With no turn seen, the agent is NOT STARTED if its session is gone too, and its
 # records stay on the old session, so the next recover has its transcript; one
 # whose session still stands keeps its pane (its brief may yet start) and prints
@@ -146,10 +147,14 @@ stagger() { (( launched++ )) && sleep "$STAGGER"; return 0; }
 in_view_pane() { t display-message -p -t "$FLEET_SESSION:" '#{pane_id}' 2>/dev/null; }
 cold=1 first_view=""
 t has-session -t "$FLEET_SESSION" 2>/dev/null && cold=0
-# Whether session SID, just launched in PANE, still runs: by its own file or, before a hook has written
-# one, by the command line of what the pane runs (a server started since hands the same pane ids out again).
+# Whether session SID, just launched in PANE, may still run: its own file says so or, before a hook has written
+# one, the command line of the claude in the pane (a server started since hands the same pane ids out again). With
+# no claude there yet, only a pane that is gone or dead proves the session gone: one still starting comes up later.
 stands() { # PANE SID
-  session_alive "$2" || { [[ -n $2 ]] && pane_runs_own "$1" "$2" && [[ $RUN_SID == "$2" ]]; }
+  local runs
+  session_alive "$2" && return 0
+  if runs=$(pane_claude "$1"); then [[ -n $2 && $runs == "$2" ]]; return; fi
+  [[ $(t display-message -p -t "$1" '#{pane_id}' 2>/dev/null) == "$1" ]] && ! pane_dead_why "$1" >/dev/null
 }
 # One launch. Prints "PANE SESSION" once its brief started a turn, or met a usage limit (the resume service
 # goes on with it then); "UNSAID PANE SESSION" when no turn was seen and the session stands, "LOST PANE

@@ -94,14 +94,17 @@ M = [
     ("span: the recover count outlives it", '  S[orch_bad_since]="" S[orch_recovers]=""\nfi', '  S[orch_bad_since]=""\nfi'),
     ("trouble: AJ never told", "  (( now - from >= 2 * WAIT_S )) || return 0", "  return 0"),
     ("trouble: told every pass", "  [[ ${S[orch_told]:-} != @(down|1) ]] || return 0\n", ""),
-    ("trouble: the line kept once he is back", '  [[ -z ${S[orch_told]:-} ]] || orch_line "" || :\n  S[orch_bad_since]', "  S[orch_bad_since]"),
-    ("#1276: down stays said within the hour after a recover", '    [[ -z ${S[orch_told]:-} ]] || orch_line "" || :\n    return 0', "    return 0"),
+    ("trouble: the line kept once he is back", '  orch_unsay\n  S[orch_bad_since]', "  S[orch_bad_since]"),
+    ("#1276: down stays said within the hour after a recover", '    orch_unsay\n    return 0', "    return 0"),
+    ("#1276: alive with no turn, the line stays", "        S[orch_seen]=$now\n        orch_unsay\n", ""),
+    ("#1276: a move seen only by the recover branch", '  flock -n "$FLEET_STATE/.schedule-tick.lock" true 2>/dev/null || MOVING=1', "  :"),
+    ("#1276: a move that ended still counts", '    MOVING="" # the lock is ours', "    : # the lock is ours"),
     ("#1276: no look at him after a recover", "    orch_state\n    orch_unfiled\n", ""),
     ("#1276: a recover he is back from says nothing", "      orch_back again\n", ""),
     ("#1276: back, then down again: the line waits", "elif [[ ${2:-} == now || ${S[orch_told]:-} == back ]]; then", "elif [[ ${2:-} == now ]]; then"),
     ("#1276: an unclear reading takes back away", "if [[ $ORCH != dead || -n $MOVING ]]; then (( ", "if false; then (( "),
     ("#1276: a move under way takes back away", "$ORCH != dead || -n $MOVING ]]", "$ORCH != dead ]]"),
-    ("#1276: when he was last seen not kept", "  S[orch_seen]=$now\n", ""),
+    ("#1276: when he was last seen not kept", "=$(num orch_recovers)\n  S[orch_seen]=$now\n", "=$(num orch_recovers)\n"),
     ("#1276: back kept while he is gone with no room", "    orch_unback\n    save", "    save"),
     ("#1276: a line not looked at in a quiet", "    case $ORCH in alive | outside) orch_fine ;; dead) orch_unback ;; esac\n", ""),
     ("#1276: back said again every pass", '  [[ ${S[orch_told]:-} != back || ${1:-} == again ]] || return 0\n', ""),
@@ -954,6 +957,32 @@ turnless() {
   RECOVER_OUT="not recovered: orchestrator (%1 runs, but his brief has started no turn)" RECOVER_RC=1 RECOVER_BACK=1 ka $T0 >/dev/null
   check "he runs, but his brief started no turn: said so, not recovered" "$(state last_result) $(nlogged "fleet recover finished")" "orchestrator runs, but his brief has started no turn 0"
 }
+turnless_line() { # TOLD: a line stands when a recover leaves him running with no turn
+  back_ready
+  for (( at = 0; at <= 2400; at += 600 )); do RECOVER_OUT=$UNDELIVERED RECOVER_RC=1 ka $((T0 + at)) >/dev/null; done
+  local before; before=$(line | grep -c .)
+  sed -i "s/^orch_told=.*/orch_told=$1/; s/^orch_recovers=.*/orch_recovers=2/" "$FLEET_STATE/keepalive.state"
+  # A line that says back is wrong once he is gone; here it stands until this pass, which finds him gone, then alive.
+  RECOVER_OUT="not recovered: orchestrator (%1 runs, but his brief has started no turn)" RECOVER_RC=1 RECOVER_BACK=3 ka $((T0 + 3600)) >/dev/null
+  check "a line stands (orch_told=$1) when he runs with no turn yet: it goes at that pass" \
+    "$before $(state last_result | cut -c1-17) $(line | grep -c .) $(state orch_told)" "1 orchestrator runs 0 "
+  ka $((T0 + 4200)) >/dev/null
+  check "and the next pass counts every recover (orch_told was $1)" "$(line | cut -d, -f1)" "🟡 **Fleet orchestrator went down 3 times"
+}
+moving_soon() { # the same inside the half hour after a recover, when no recover is due
+  back_at_30; gone
+  ( exec 8>>"$FLEET_STATE/.schedule-tick.lock"; flock 8; : >"$work/lock-held"; sleep 6 ) &
+  wait_file "$work/lock-held"
+  ka $((T0 + 2400)) >/dev/null
+  check "back, then his pane gone during a move 10 min after the recover: the line still says back" "$(line | cut -d: -f1)" "🟡 **Fleet orchestrator went down twice, now back**"
+}
+lock_let_go() { # a send holds the lock as the pass starts, then lets it go: his second death is still told at once
+  back_ready; ka $T0 >/dev/null
+  ( exec 8>>"$FLEET_STATE/.schedule-tick.lock"; flock 8; : >"$work/lock-held"; sleep 4 ) &
+  wait_file "$work/lock-held"
+  FLEET_KEEPALIVE_LOCK_S=20 ka $((T0 + 1800)) >/dev/null
+  check "the tick lock let go before the recover: gone again after the second is told at once" "$(recovered) $(line | cut -d: -f1)" "2 🔴 **Fleet orchestrator down**"
+}
 worker_lost() {
   back_ready
   RECOVER_OUT=$'recovered: w3 -> NOT STARTED\nrecovered: orchestrator -> %1' RECOVER_RC=1 RECOVER_BACK=1 ka $T0 >/dev/null
@@ -968,7 +997,7 @@ unfiled_back() { # he runs after the recover, but no hook has written his file y
   check "back after a recover with no session file yet: recovered, not gone again" "$(recovered) $(state last_result | cut -c1-22)" "1 orchestrator recovered"
 }
 apart ends_apart; apart twice; apart unclear_after; apart moving_after; apart no_room_after; apart flips; apart flips_soon; apart for_good; apart clears down; apart clears 1
-apart old_down; apart turnless; apart worker_lost; apart unfiled_back
+apart turnless_line down; apart turnless_line 1; apart turnless_line back; apart moving_soon; apart lock_let_go; apart old_down; apart turnless; apart worker_lost; apart unfiled_back
 together
 
 echo "who the orchestrator is"

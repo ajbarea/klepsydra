@@ -8153,7 +8153,11 @@ check "#1276: no hook has written his file yet: his pane's command line says he 
 printf '%s\0' claude --session-id "$SOW" >"$undp/cmdline"
 und heph "NOT-DELIVERED bare"
 check "#1276: a pane that runs another session is not him" "$RC|$EV" "1|ERROR brief_not_delivered gone=yes"
-check "#1276: a pane that still runs something is left open" "$(t display -p -t "${unp% *}" '#{pane_id}' 2>/dev/null)" "${unp% *}"
+check "#1276: a pane that runs something else is left open" "$(t display -p -t "${unp% *}" '#{pane_id}' 2>/dev/null)" "${unp% *}"
+printf '%s\0' systemd-run --user --scope claude --session-id "$SNU" >"$undp/cmdline"
+und heph "NOT-DELIVERED bare"
+check "#1276: a pane still starting its claude is no proof that he is gone: his records follow it, so no second one starts" \
+  "$OUT|$RC|$EV|$AT" "not recovered: orchestrator (${unp% *} runs, but his brief has started no turn)|1|ERROR brief_not_delivered gone=no|${unp% *} $SNU"
 t kill-pane -t "${unp% *}" 2>/dev/null; rm -rf -- "${undp:?}"
 # A claude that crashed at its start: tmux keeps its pane on the crash, and no record names it once the old one is back.
 undd=$(t new-window -d -P -F '#{pane_id}' -t fleet: 'sleep 600'); t set -p -t "$undd" remain-on-exit on; t send-keys -t "$undd" C-c
