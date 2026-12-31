@@ -574,7 +574,7 @@ doc() { FLEET_SYSTEMCTL=false FLEET_CURL=false FLEET_TAILSCALE=false bash "$here
 check "subscription + headless credit" "$(doc | cut -c1-46)" "ok   auth mode: subscription + headless credit"
 check "doctor prints no token" "$(FLEET_SYSTEMCTL=false FLEET_CURL=false FLEET_TAILSCALE=false bash "$here/doctor.sh" 2>&1 | grep -c SECRET)" "0"
 echo hang >"$work/rec/ant-mode"
-check "doctor: ant that does not answer is a timeout, not a missing login" "$(FLEET_ANT_TIMEOUT=1 doc | grep -c '^warn auth mode: subscription only for now: ant did not answer')" "1"
+check "doctor: ant that does not answer is a timeout, not a missing login" "$(FLEET_ANT_TIMEOUT=1 doc | grep -c '^warn auth mode: unknown: ant did not answer')" "1"
 echo early >"$work/rec/ant-mode"
 check "doctor: a failed early refresh still has a valid token" "$(doc | cut -c1-46)" "ok   auth mode: subscription + headless credit"
 rm -f "$work/rec/ant-mode"

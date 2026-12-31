@@ -91,13 +91,16 @@ def main() -> None:
         repo = Path(tmp)
         copy_repo(repo)
         every = json.loads(run(repo, "--list").stdout)
-        check("--list names eleven shards", len(every), 11)
+        check("--list names nine shards", len(every), 9)
 
         first = run(repo)
         check("a split of the real suite succeeds", first.returncode, 0)
         a = shards(repo)
         run(repo)
         check("the split is deterministic", shards(repo), a)
+        (repo / "fleet/tests/shards/gone.sh").write_text("exit 0\n")
+        run(repo)
+        check("a shard the table no longer has is removed", shards(repo), a)
         check(
             "one file per shard plus the prelude",
             sorted(a),

@@ -71,13 +71,6 @@ TABLE = [
         ],
     ),
     (
-        "launch",
-        [
-            r"^launch\.sh",
-            r"^launch without worker settings",
-        ],
-    ),
-    (
         "brief",
         [
             r"^briefs$",
@@ -151,8 +144,11 @@ TABLE = [
         ],
     ),
     (
-        "recover",
+        # Three short areas in one job (#1281): the account runs 40 jobs at once, and a whole pull request starts more.
+        "misc",
         [
+            r"^launch\.sh",
+            r"^launch without worker settings",
             r"^recover after a hard shutdown",
             r"^the orchestrator's config folder",
             r"^an agent's own IMPL\.md",
@@ -162,11 +158,6 @@ TABLE = [
             r"^resume: Heph's session is recorded",
             r"^the orchestrator's identity across",
             r"^a pane open with its agent dead",  # #314, on recover's fake /proc
-        ],
-    ),
-    (
-        "misc",
-        [
             r"^fleet voices: keryx follows",
             r"^keryx isolation check",
             r"^the fleet log$",
@@ -602,8 +593,14 @@ def split() -> dict[str, str]:
 
 def write(files: dict[str, str]) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
+    for old in OUT.glob("*.sh"):  # a shard the table no longer has would still run, and pass on old text
+        if old.name not in files:
+            old.unlink(missing_ok=True)
     for name, text in files.items():
-        (OUT / name).write_text(text, encoding="utf-8")
+        # Put in place whole: bash reads a script as it goes, and another shard of this checkout may be running.
+        new = OUT / f"{name}.{os.getpid()}.tmp"
+        new.write_text(text, encoding="utf-8")
+        new.replace(OUT / name)
 
 
 BINARY = (

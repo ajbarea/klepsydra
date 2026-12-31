@@ -132,6 +132,8 @@ M = [
     ("orchestrator: his own turn read as idle", "if orch_busy; then\n  (( $(num nudges)", "if false; then\n  (( $(num nudges)"),
     ("orchestrator: his own async subagent ignored", '    "$ORCH_AT_WORK_JQ" "$KLEPSYDRA_DIR/fleet/$OSID.json"', '    "$TURN_RUNNING_JQ" "$KLEPSYDRA_DIR/fleet/$OSID.json"'),
     ("dead: unknown read as well", "  if ! dead_engines; then", "  if ! dead_engines && false; then"),
+    ("dead: a report cut short read as whole", " and .cut != true", ""),
+    ("dead: a check that could not look read as well", 'startswith("unknown:")', 'startswith("no such")'),
     ("dead: an unknown report read as known", "[[ $at =~ ^[0-9]+$ ]] && (( now - at <= 1800 )) || return 1", "true"),
     ("dead: the file's clock, not the doctor's", "(.observed_at | numbers | floor)", "now | floor"),
     ("doctor: a forgotten pause shows ok", "(( now - $(stat -c %Y -- \"$OFF_F\") > 43200 )) && [[ $st == ok ]] && st=warn", ":"),
@@ -1044,6 +1046,13 @@ rm -f "$work/health.json"; ka $((T0 + 1200)) >/dev/null
 echo garbage >"$work/health.json"; ka $((T0 + 1800)) >/dev/null
 check "a missing or unreadable one too, and nothing logged as well again" \
   "$(grep -c 'keepalive:agy' "$FLEET_NEEDS_YOU") $(state dead_told) $(nlogged "keepalive: an engine is well again")" "1 agy 0"
+# A run of the doctor's that was cut short, or a check of it that could not look (#1158).
+jq -n --argjson at "$((T0 + 2000))" '{v: 1, observed_at: $at, cut: true, checks: [{status: "ok", check: "resume service", detail: "active"}]}' >"$work/health.json"; ka $((T0 + 2000)) >/dev/null
+check "a report cut short, with no line for the engine, is no recovery" \
+  "$(grep -c 'keepalive:agy' "$FLEET_NEEDS_YOU") $(state dead_told) $(nlogged "keepalive: an engine is well again")" "1 agy 0"
+health "unknown: its check ended without an answer" warn $((T0 + 2100)); ka $((T0 + 2100)) >/dev/null
+check "nor is a check that could not look, and its room is still none" \
+  "$(grep -c 'keepalive:agy' "$FLEET_NEEDS_YOU") $(state dead_told) $(nlogged "keepalive: an engine is well again") $(has "$(tail -1 "$work/sent")" "agy")" "1 agy 0 no"
 health "agy delegates fail"; ka $((T0 + 2400)) >/dev/null
 check "fresh again and still dead: AJ is not told a second time" "$(jq -r 'select(.message == "keepalive: an engine is dead; AJ told") | .engine' "$FLEET_LOG" | grep -c .)" "1"
 fresh; jq -n '[{source: "reading", account: "agy-primary", label: "G", windows: {five_hour: 90, seven_day: 90}}, {source: "review", count: 3}]' >"$work/acc.json"
