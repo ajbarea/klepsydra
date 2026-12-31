@@ -2318,7 +2318,7 @@ touch "$work/active" "$FLEET_STATE/resume.beat"
 session_file o1 "$o" https://claude.ai/code/session_01O
 # The fleet's server carries the pane-died and pane-opened hooks, as install sets them.
 t set-hook -g pane-died "run-shell ': klepsydra-pane-died.sh'"
-for h in new-session new-window split-window; do t set-hook -g "after-$h[1264]" "run-shell ': klepsydra-pane-opened.sh'"; done
+for h in new-session new-window split-window; do t set-hook -g "after-${h}[1264]" "run-shell ': klepsydra-pane-opened.sh'"; done
 # Readings 30 s old as of this run, however long the cases above took.
 jq -n --argjson at "$(( $(date +%s) - 30 ))" '{usage: [{observed_at: $at}]}' >"$work/fleet.json"
 # Both memory slices capped, as fleet install leaves them.

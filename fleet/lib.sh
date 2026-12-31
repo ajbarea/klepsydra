@@ -3651,7 +3651,8 @@ agents_at_end() { # START BOOT FROM
   while IFS=$'\t' read -r name sid; do
     [[ $sid =~ ^[0-9a-f-]{36}$ ]] || continue
     IFS=$'\t' read -r boot start reason at _ sock < <(session_times "$sid")
-    [[ $boot == "$2" && $start =~ ^[0-9]+$ ]] && (( start >= $1 )) || continue
+    [[ $boot == "$2" && $start =~ ^[0-9]+$ ]] || continue
+    (( start >= $1 )) || continue
     [[ -n $next ]] && (( start >= next )) && continue
     [[ $sock == - ]] || fleet_socket "$sock" || continue
     case $reason in
@@ -3682,8 +3683,9 @@ last_panes() { # PID SINCE
 # earlyoom's (without the command line a newer one adds): the last three; "none"; or "unread" when this user cannot read the kernel's lines.
 memory_kills() { # SINCE
   local journal=${FLEET_JOURNAL:-journalctl} wait=${FLEET_JOURNAL_WAIT:-10} out
-  if ! out=$(set -o pipefail; timeout "$wait" "$journal" -b -t kernel -t earlyoom --since "@$1" --no-pager -q 2>/dev/null |
-    { grep -E 'Killed process [0-9]+|sending SIG[A-Z]+ to process [0-9]+' || :; } | tail -n 3 | sed 's/,* *cmdline .*//' | cut -c1-200 | tr '\t\n' ' ;'); then printf unread
+  if ! out=$(timeout "$wait" "$journal" -b -t kernel -t earlyoom --since "@$1" --no-pager -q 2>/dev/null |
+    grep -E 'Killed process [0-9]+|sending SIG[A-Z]+ to process [0-9]+' | tail -n 3 | sed 's/,* *cmdline .*//' | cut -c1-200 | tr '\t\n' ' ;'
+    exit "${PIPESTATUS[0]}"); then printf unread
   elif [[ -n $out ]]; then printf '%s' "${out%;}"
   elif [[ -n $(timeout "$wait" "$journal" -b -t kernel -n 1 --no-pager -q 2>/dev/null) ]]; then printf none
   else printf unread; fi
@@ -3710,9 +3712,11 @@ server_crash() { # PID SINCE BOOT
   if [[ -z $CRASH_DUMP ]]; then
     { read -r seen <"$FLEET_STATE/tmux-server.seen"; } 2>/dev/null
     [[ $seen =~ ^[0-9]{1,12}$ ]] && (( seen - 3600 > from && seen <= CRASH_LOOKED )) && from=$((seen - 3600))
-    CRASH_LINE=$(set -o pipefail; timeout "${FLEET_CRASH_WAIT:-10}" "${FLEET_JOURNAL:-journalctl}" "${b[@]}" --since "@$from" --no-pager -q 2>/dev/null |
-      { grep -E "CaptureCrash\): Capturing crash for pid: $1, executable: !usr!bin!tmux," || :; } | tail -1) || CRASH_HOW=unread
+    CRASH_LINE=$(timeout "${FLEET_CRASH_WAIT:-10}" "${FLEET_JOURNAL:-journalctl}" "${b[@]}" --since "@$from" --no-pager -q 2>/dev/null |
+      grep -E "CaptureCrash\): Capturing crash for pid: $1, executable: !usr!bin!tmux," | tail -1
+      exit "${PIPESTATUS[0]}") || CRASH_HOW=unread
   fi
+  # shellcheck disable=SC2034 # read by tmux-watch.sh and recover.sh
   [[ -z $CRASH_DUMP$CRASH_LINE ]] || CRASH_HOW="crashed${CRASH_SIG:+ on signal $CRASH_SIG} (WSL's crash record names it)"
 }
 
@@ -3780,6 +3784,7 @@ server_end_said() {
 # started (fleet_server_start), read before any launch; empty with none. Only what the card and the
 # record hold is said: an end the hook only found later ("gone") has no time of its own, and a
 # session outside the fleet's tmux did not stop with its server.
+# shellcheck disable=SC2034 # STOP_WHY and STOP_FACTS are read by recover.sh
 session_stop() { # SID NOW_START
   local boot start reason at began sock now_boot="" when="" ended="ended with its work open" since="" alone="" booted
   STOP_WHY="is gone, and the fleet has no record of why" STOP_FACTS=""

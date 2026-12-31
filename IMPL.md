@@ -14,6 +14,7 @@
 - **r5** (fresh Opus, 9993694d, r4's fixes): 0 Blocking, 1 Should-fix, 3 Minor. The fixture's earlier-boot cases needed a last look too; an unreadable `/proc/stat` is no boot time. Left as they are, both very rare and still true sentences: a server's end with no record at all gives agents found gone during the recover its own time; a clock step longer than the uptime can change "restarted" to "found gone, and restarted".
 - **Done**: 35 tests and 66 mutants (0 survive). tmux 3.5a and 3.6 end a client as 3.4 does (`client.c`). Live, on a private server and Terminal window: `main` leaves 2 dead tabs after 2 ends, this branch none; a tab that cannot attach stays and shows tmux's words.
 - **Verify read** (fresh Opus, e8cd8c09): clean, 2 Minor, both fixed: two crash lines "dated before the server started" were also older than the last look allows, so they did not test the start date.
+- **First push gate** (525c69ef): 49 of 51 checks. shellcheck: a `set -o pipefail`, also in a subshell, makes SC2337 count in every script that sources `lib.sh`; the journal's exit code is read from `PIPESTATUS` now. The accounts suite missed a 4 s limit under load; alone it passes.
 - **Next**: `make pre-push`, PR, CI, `fleet done`. Never merge. Remove the worktree `tmux-died-frozen` (a frozen copy for the suites).
 
 ## Branch fix/test-leftovers-1182 (#1182, first part of #1242): a test run removes what it made
