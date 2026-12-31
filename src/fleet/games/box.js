@@ -255,7 +255,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     const mine = ++asking;
     return () => mine === asking;
   }
-  /** Open board `number` of `size` under `tab`. The one on screen gives way only once it is here, and is the one a reload opens until then. */
+  /** Open board `number` of `size` under `tab`. The one on screen gives way only once it is here, and its size is the one a reload opens until then. */
   async function deal(tab, size, number, saved = null, behind = null) {
     const newest = ask();
     loading = true;
@@ -280,6 +280,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   const there = (tab, kept) => Number.isInteger(kept?.number) && kept.number >= 0 && kept.number < (tab === "lesson" ? LESSONS : 2 ** 32);
   /** A tab's board: the one left there, else a new one. */
   function turnTo(tab) {
+    if (!board && tab !== "lesson") state.tab = tab; // with none on screen, the one asked for is the one to open next, whether it comes or not
     const kept = state.boards[tab];
     if (tab === "day") {
       const number = dayNumber();
@@ -434,9 +435,6 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   const game = createPour({
     el, button, line, guests, stage, canvas, cast, still, sound, say, tell, word, now, moved, won, stepped, standing, ask,
     marks: () => state.symbols,
-    get round() {
-      return round;
-    },
     get board() {
       return board;
     },

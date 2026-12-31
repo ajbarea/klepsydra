@@ -262,6 +262,15 @@ def lost_board(t):
     wait_until(page, f"document.querySelector('.box-foot').innerText.startsWith('{words}')", 5)
     page.get_by_role("button", name="Undo").first.click()
     t.check(state(page)["foot"].startswith(words), "undone to a board a hint gave up on before, it says so again", state(page)["foot"])
+    careless(page)
+    careless(page)
+    page.get_by_role("button", name="Hint").click()
+    wait_until(page, f"document.querySelector('.box-foot').innerText.startsWith('{words}')", 5)
+    page.get_by_text("Back to where it can").click()
+    page.wait_for_timeout(600)
+    for _ in range(2):  # the way back, then the last pour
+        page.get_by_role("button", name="Undo").first.click()
+    t.check(state(page)["foot"].startswith(words), "nor is one the way back passed over forgotten", state(page)["foot"])
     t.done(page, "lost with much left to pour")
 
     page = t.play(box=LARGE)
@@ -685,6 +694,21 @@ def late_boards(t):
     t.check(not state(page)["open"] and state(page)["kept"]["tab"] == "large", "one of the first three kept leaves the size played before as the one to open", state(page)["kept"]["tab"])
     page.wrong = [w for w in page.wrong if "ERR_FAILED" not in w]  # the request this test stopped
     t.done(page, "a first board kept")
+
+    page = t.page(box={**LARGE, "boards": {"large": {"number": 300}, "middle": {"number": 5}}})
+    page.route("**/pour/*/*", lambda r: r.abort())
+    page.locator(".still-pool").click()
+    wait_until(page, "document.querySelector('.box-foot')?.innerText.startsWith('No board came')", 5)
+    page.get_by_role("radio", name="Middle").click()
+    wait_until(page, f"{foot}.startsWith('No board came')", 5)
+    page.keyboard.press("Escape")
+    page.unroute("**/pour/*/*")
+    page.locator(".still-pool").click()
+    wait_until(page, "document.querySelectorAll('.box-jar').length > 0", 10)
+    s = state(page)
+    t.check(s["tab"] == "Middle", "a size chosen before any board came is the one that opens next", s["tab"])
+    page.wrong = [w for w in page.wrong if "ERR_FAILED" not in w]  # the requests this test stopped
+    t.done(page, "none came at first")
 
     page = t.play(box=SMALL)
     page.route("**/pour/middle/*", lambda r: r.abort())
