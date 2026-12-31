@@ -3869,13 +3869,28 @@ def typed_text(run, home):
     if word not in run(typed_payload(texts[2])).stdout:
         fails.append("typed text: the refusal no longer names the file")
     # Refused on purpose, whatever program reads it: the guard sees a line, not who reads it. It
-    # says so in words that fit, and the way it names passes.
-    for text in ("exit\n", ":q\n", "x = 1\n", "SELECT 1;\n", "npm test\n", "echo x > a\n"):
+    # says so in words that fit, and the ways it names pass.
+    cd, git_c = "Start the line with cd DIR &&", "git -C DIR with its absolute path"
+    for text, says in (
+        ("exit\n", cd), (":q\n", cd), ("x = 1\n", cd), ("SELECT 1;\n", cd), ("npm test\n", cd), ("echo x > a\n", cd),
+        ('cd /tmp && cd "$X" && npm test\n', cd), ("gh pr checkout 5\n", cd), ("gh repo sync\n", cd),
+        ("git add -A\n", git_c), ("git commit -m x\n", git_c), ("git switch -c x\n", git_c), ("git pull\n", git_c),
+        ("git config core.hooksPath x\n", git_c), ("cd /tmp/not-there-1; git commit -m x\n", git_c),
+    ):  # fmt: skip
         for typed in (True, False):
             out = run(typed_payload(text, typed=typed)).stdout
-            if "(protected)" not in out or ("a shell that already runs" in out and "send Ctrl-C" in out) != typed or ("only at run time (a cd to" in out) == typed:
-                fails.append(f"typed text: the reason for {text!r} (typed: {typed}): {out[:400]!r}")
-    for text in ("cd /tmp && npm test\n", "cd /tmp && echo x > a\n", "ls\n", "echo one\n"):
+            fits = "a shell that already runs stands in it" in out and says in out and "worktree add" not in out
+            fits = fits and ("send Ctrl-C or Ctrl-D" in out) == (says == cd)
+            if "(protected)" not in out or fits != typed:
+                fails.append(f"typed text: the reason for {text!r} (typed: {typed}): {out[:500]!r}")
+    for text in (f"git -C {home}/ajsoftworks/klepsydra commit -m x\n", f"cd {home}/ajsoftworks/klepsydra; git commit -m x\n",
+                 f"true || cd {home}/ajsoftworks/klepsydra; git commit -m x\n", f"true || cd {home}/ajsoftworks/klepsydra; gh pr checkout 5\n",
+                 "git config --global core.hooksPath x\n"):  # fmt: skip
+        out = run(typed_payload(text)).stdout
+        if "(protected)" not in out or "a shell that already runs stands in it" in out:
+            fails.append(f"typed text: klepsydra's own folder or config, known: {text!r}: {out[:500]!r}")
+    for text in ("cd /tmp && npm test\n", "cd /tmp && echo x > a\n", "cd /tmp && git commit -m x\n", "git -C /tmp commit -m x\n",
+                 "git -C /tmp config core.hooksPath x\n", "cd /tmp && gh pr checkout 5\n", "ls\n", "echo one\n"):  # fmt: skip
         if out := run(typed_payload(text)).stdout:
             fails.append(f"typed text: {text!r} is refused: {out[:300]!r}")
     return fails
@@ -5556,6 +5571,13 @@ MUTANTS = [
     ("typed text logged in the reason", 'fleet_guard.py', 'line.update(command=TYPED, cwd="", path="", reason=TYPED)', 'line.update(command=TYPED, cwd="", path="")'),
     ("typed text told of a folder the command reaches", 'fleet_guard.py', '    if ctx.typed:\n', '    if False:\n'),
     ("every command told of a running shell", 'fleet_guard.py', '    if ctx.typed:\n', '    if True:\n'),
+    ("typed git told it is in the main checkout", 'fleet_guard.py', '            if typed_unknown(ctx, bases, in_main_checkout):\n', '            if False:\n'),
+    ("typed git told it writes the shared refs", 'fleet_guard.py', 'if why and not named_file and typed_unknown(ctx, wide, in_repo):', 'if False:'),
+    ("the global config told of a folder", 'fleet_guard.py', 'if why and not named_file and typed_unknown(ctx, wide, in_repo):', 'if why and typed_unknown(ctx, wide, in_repo):'),
+    ("typed gh told it is in the main checkout", 'fleet_guard.py', '        if typed_unknown(ctx, bases, in_main_checkout):\n            return ctx.deny("protected", f"`gh', '        if False:\n            return ctx.deny("protected", f"`gh'),
+    ("typed text in the main checkout told its folder is unknown", 'fleet_guard.py', 'return ctx.typed and UNKNOWN_DIR in bases and not any(b != UNKNOWN_DIR and ours(b, ctx) for b in bases)', 'return ctx.typed'),
+    ("one known folder of klepsydra's not named", 'fleet_guard.py', 'return ctx.typed and UNKNOWN_DIR in bases and not any(b != UNKNOWN_DIR and ours(b, ctx) for b in bases)', 'return ctx.typed and UNKNOWN_DIR in bases'),
+    ("the way to end the program that reads it left out", 'fleet_guard.py', 'To end the program that reads the text, send Ctrl-C or Ctrl-D.', ''),
     ("typed text not known as such", 'fleet_guard.py', '    ctx.typed = bool(data.get("typed"))', '    ctx.typed = False'),
     ("typed text logged by the entry", 'fleet-guard.sh', '  [[ $payload =~ \\"typed\\":[[:space:]]*true ]] && why=', '  false && why='),
     ("every reason left out by the entry", 'fleet-guard.sh', '  [[ $payload =~ \\"typed\\":[[:space:]]*true ]] && why=', '  why='),

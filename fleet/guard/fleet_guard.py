@@ -288,7 +288,7 @@ NARROW = way("narrow", "Name the files or folders inside it that you mean, none 
 NAME_EACH = way("narrow", "Name the files or folders you mean in place of the pattern: it also finds the fleet's, which must not be among them.")
 NAME_FOLDER = way("name-folder", "Name the folder: cd to it by its absolute path, or write the file by its absolute path.")
 TYPED_FOLDER = way(
-    "name-folder", "Start the line with a cd to its folder by the absolute path, or run the command as a call of its own. "
+    "name-folder", "Start the line with cd DIR && and name every folder by its absolute path, or run the command as a call of its own. "
     "To end the program that reads the text, send Ctrl-C or Ctrl-D.",
 )  # fmt: skip
 FULL_PATH = way("name-folder", "Name the file by its absolute path: the guard takes a cd as one that may fail, which leaves the file here.")
@@ -3877,6 +3877,18 @@ def in_main_checkout(path, ctx):
     return (r == ctx.checkout or r.startswith(ctx.checkout + "/")) and not r.startswith(ctx.worktrees + "/")
 
 
+TYPED_WHERE = (
+    "in a folder the guard cannot know (a shell that already runs stands in it, or the text names it only at run time), "
+    "which may be the main checkout."
+)
+
+
+def typed_unknown(ctx, bases, ours):
+    """Whether text sent to a running shell is refused only since its folder is unknown: none
+    of BASES the guard does know is klepsydra's, by OURS (in_repo, in_main_checkout)."""
+    return ctx.typed and UNKNOWN_DIR in bases and not any(b != UNKNOWN_DIR and ours(b, ctx) for b in bases)
+
+
 def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
     words = s.words
     nw = len(words)
@@ -3948,6 +3960,8 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
         private = sub == "config" and config_files(after) and not named_file
         if (any(in_repo(b, ctx) for b in wide) and not private) or named_file:
             why = shared_git_write(sub, after)
+            if why and not named_file and typed_unknown(ctx, wide, in_repo):
+                return ctx.deny("protected", f"`git {sub}` changes {why} {TYPED_WHERE}", FULL_REPO)
             if why:
                 return ctx.deny(
                     "protected",
@@ -3958,6 +3972,8 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                     CHANGE,
                 )
         if not main_git_ok(sub, after) and not pull_ok and any(in_main_checkout(b, ctx) for b in bases):
+            if typed_unknown(ctx, bases, in_main_checkout):
+                return ctx.deny("protected", f"`git {sub}` changes files {TYPED_WHERE}", FULL_REPO)
             return ctx.deny(
                 "protected",
                 f"`git {sub}` changes the files of the main checkout ({tilde(ctx.checkout, ctx)}), whose fleet/ and "
@@ -3968,6 +3984,8 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
     if p == "gh" and (("pr" in rest and "checkout" in rest) or ("repo" in rest and "sync" in rest)) and any(
         in_main_checkout(b, ctx) for b in bases
     ):
+        if typed_unknown(ctx, bases, in_main_checkout):
+            return ctx.deny("protected", f"`gh {' '.join(rest[:2])}` changes files {TYPED_WHERE}", TYPED_FOLDER)
         return ctx.deny(
             "protected",
             f"`gh {' '.join(rest[:2])}` changes the files of the main checkout ({tilde(ctx.checkout, ctx)}), whose fleet/ "
@@ -4307,8 +4325,7 @@ def deny_unknown(ctx, target, env, prog=None):  # returns True: a refusal was ma
     what = f"`{prog}` may change files" if prog else f"this writes `{target}`"
     path = UNKNOWN_DIR + ("/" + target if target else "")
     if ctx.typed:
-        why = f"{what} in the folder of a shell that already runs, so the guard cannot know whether it is the main checkout."
-        ctx.deny("protected", why, TYPED_FOLDER, path=path)
+        ctx.deny("protected", f"{what} {TYPED_WHERE}", TYPED_FOLDER, path=path)
         return True
     hint = ""
     if ctx.cwd != UNKNOWN_DIR:

@@ -103,8 +103,8 @@ way it named fails; `--right` takes a mark back) and keeps the call, secrets red
 as a case for the guard's tests. `fleet guard misfires` judges the marked ones again with
 this checkout's guard, `log` lists the last refusals, and `stats` gives refusals per 100
 guarded calls. Marking changes no verdict: the call stays refused.
-For text that Antigravity or Copilot sends to a running shell, the line says only that: the text may be a password for a
-prompt, so its command, folder, path and reason stay out. The session still reads the whole reason.
+For text that Antigravity or Copilot sends to a running shell, the line holds the rule, the check and the ids: the
+text may be a password for a prompt, so its command, folder, path and reason stay out. The session still reads the whole reason.
 
 Two harmless shapes stay refused (#1140). Beside a shell, any quoted text counts as code (`bash t.sh | grep -o 'a.*b'`),
 because a variable, a file or a descriptor can carry it to that shell. In a script, a relative name counts as a file in the
@@ -241,7 +241,8 @@ gone refuses every call), then: `$env:WSLENV=''; C:\Windows\System32\wsl.exe -u 
 
 The same guard judges the commands a session of the other engines gives to its command tool, the text it sends to
 a shell that already runs, and its file writes and edits. No call names that shell's folder, or the program that
-reads the text, so a line that may change files is refused until it starts with a `cd` to an absolute path. `hooks/klepsydra-guards.sh`, their `PreToolUse` hook, hands each call to
+reads the text, so a line that may change files is refused until it names its folder by an absolute path: with
+`cd DIR &&` at its start, or `git -C DIR` for git. `hooks/klepsydra-guards.sh`, their `PreToolUse` hook, hands each call to
 [phylax's adapter](https://ajbarea.github.io/techne/configuration/#other-engines), which puts it in Claude
 Code's form, runs phylax's guards with the options saved in Claude Code, and then this guard, by the entry in
 the managed settings folder above. Nothing is copied: the policy stays in root's files, and phylax is the one
