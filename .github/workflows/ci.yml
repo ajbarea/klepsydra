@@ -166,6 +166,9 @@ jobs:
           node-version: '24'
       - name: Sign-in tests
         run: bash hooks/test_signin.sh
+      - name: Kept event tests
+        # The cases, then each part of the hook broken in turn: a case must then fail.
+        run: python3 -I hooks/test_kept.py --mutate
       - name: Browser suite split tests
         run: python3 -I scripts/test_browser_suite.py
       - name: CI watch tests

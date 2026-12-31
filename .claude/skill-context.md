@@ -94,6 +94,7 @@ files belong to: the JS guards scan hooks and scripts too.
   the multi-account and unwritable cases are built in the script itself.
 - `bash hooks/test_fleet.sh`: the fleet hook's states, where, identity,
   pruning (every refusal first) and the README settings block.
+- `python3 -I hooks/test_kept.py`: an event that finds the fleet lock busy is kept and applied later, against the real hook; `--mutate` breaks each part in turn (CI runs it).
 - `bash scripts/test_measure_memory.sh`: the release memory rule.
 - `make test-fleet FLEET_SHARD=<area>` (it takes the heavy lock and runs one shard, as CI does on a pull request; a `FLEET_SHARD` exported in the shell is ignored. With no shard, `make test-fleet` stops outside CI, since CI runs them all; `FLEET_ALL=1` runs the whole suite here, about an hour): the fleet engine against fake Claude Code panes
   on a private tmux socket (limits, reset parsing, typed lines, launch

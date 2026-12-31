@@ -168,6 +168,9 @@ lock_trace() { # WHY
 }
 lock_dir || lock_trace "$LOCK_WHY"
 LOCK=${LOCK_DIR:+$LOCK_DIR/klepsydra-fleet-$UID.lock}
+# How long an event waits for the fleet lock; one that waits is kept first (keep_event).
+LOCK_WAIT_S=${KLEPSYDRA_LOCK_WAIT_S:-5}
+[[ $LOCK_WAIT_S =~ ^[1-9][0-9]?$ ]] || LOCK_WAIT_S=5
 PROMPT_CHARS=300
 # A message longer than that is also kept nearly whole, for the wall's session view: a snapshot never carries it.
 MESSAGE_CHARS=8000
@@ -681,6 +684,7 @@ mark_gone() { # dir now self
     fi
     [[ $last =~ ^[0-9]+$ ]] || continue
     (( now - last > PRUNE_AFTER )) && continue
+    kept_for "${f%.json}" && continue # its own end may be waiting, and says more
     new=$(jq -c --argjson now "$now" \
       '.state = "ended" | .reason = "gone" | .needs = null | .ended = {reason: "gone", at: $now} | .state_at = $now | .written_at = $now | del(.browser)' \
       "$dir/fleet/$f" 2>/dev/null) || continue
@@ -758,8 +762,10 @@ cleared_link() { # fleet pid start self
   return 0
 }
 
+# The jq programs below are read with -N, in blocks: with -d '' bash reads a
+# here-document one byte at a time, 30,000 reads (10 ms) on every event.
 # State rules the hook and the ask watcher share.
-read -r -d '' STATE_DEFS <<'JQ' || true  # read returns 1 at the end of input
+read -r -N 200000 STATE_DEFS <<'JQ' || true  # read returns 1 at the end of input
 # The session's turn is over: Stop ran (or the prompt sat idle) with work still out.
 def turn_over: .reason == "background" or (.needs.turn_over // false) == true;
 # AJ answered the ask: working, or after the turn ended working in background, or done.
@@ -852,7 +858,8 @@ face_now() { # sid [succeeds]
 
 # The session file after one event, as compact JSON, or nothing when no field
 # changed. `$old` is the current file's text (empty for none).
-read -r -d '' APPLY <<'JQ' || true
+# What reads an event's fields: shared by APPLY and what is kept of an event (KEPT_EVENT).
+read -r -N 200000 EVENT_DEFS <<'JQ' || true
 def clip: if type == "string" and length > 0 then .[0:$chars] else null end;
 def text: if type == "string" and length > 0 then . else null end;
 # A message as the card shows it, and beside it the whole of one that fills the card's cut, so the view knows where it ends: each
@@ -932,7 +939,59 @@ def assistant_text($line):
     end
   ) catch null;
 
-. as $ev
+JQ
+read -r -N 200000 APPLY <<'JQ' || true
+# An event that finds a newer one has set the state: that stays, and the event adds only what the newer one could
+# not know. Input: the file as this event alone would leave it.
+def late($was; $event; $us; $agent; $tool): . as $r
+  | def keep($keys): reduce $keys[] as $k (.; if $was | has($k) then .[$k] = $was[$k] else del(.[$k]) end);
+  # An end, or a start, from before the process the card is about.
+  if $event == "SessionEnd" or ($event == "SessionStart" and ($was.begun_us // 0) > $us) then $was
+  else keep(["state", "reason", "needs", "state_at", "state_us", "state_by", "error", "ended", "background_listed", "shells_live"])
+    | .name = ($was.name // .name)
+    | if ($r.prompt.at // 0) > ($was.prompt.at // 0) then . else keep(["prompt", "task"]) end
+    | if ($r.reply.at // 0) > ($was.reply.at // 0) then . else keep(["reply", "call_tokens"]) end
+    | if ($was.turn_at // 0) > (.turn_at // 0) then keep(["turn_at", "turn_us"]) else . end
+    | if ([$was.said.at, $was.turn_at] | map(numbers) | max // 0) >= $now then keep(["said"]) else . end
+    | if ($was.where.at // 0) > $now then keep(["where", "touched"]) else . end
+    | if $event == "SessionStart" then keep(["browser"]) else . end
+    | if $event == "SubagentStop" or ($was.background_listed != true
+          and ($event | IN("SubagentStart", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit")))
+      then . else keep(["background", "background_stopped"]) end
+    # With no prompt or start since, two things it says still hold.
+    | if ($was.turn_us // (($was.turn_at // 0) * 1000000)) > $us or ($was.begun_us // 0) > $us then .
+      else (($was.state_by | objects) // {}) as $by
+        # An ask is open until its own agent goes on or ends: another's answer closes none, nor does the turn's end a
+        # helper's.
+        | if ($was.state | IN("working", "done")) and $r.state == "needs_you"
+            and ($by.agent != $agent or (($by.event | IN("PostToolUse", "PostToolUseFailure", "answered")) and $by.tool != $tool))
+            and (any($was.background_stopped[]?; .id == $agent and .at >= $now) | not) then
+            .state = $r.state | .reason = $r.reason | .state_at = $r.state_at | .state_by = $r.state_by
+            | .needs = $r.needs + (if $was.state == "done" then {turn_over: true} else {} end)
+          # A turn has begun, whatever a helper asked or was answered since: what the last turn's end left goes.
+          elif $event == "UserPromptSubmit" and ($was.reply.at // 0) <= $now then
+            .background_listed = null
+            | if .state == "needs_you" then .needs |= del(.turn_over)
+              elif ($by.agent // "") != "" and (.state == "done" or (.state == "working" and .reason == "background")) then
+                .state = "working" | .reason = null
+              else . end
+          # The turn is over, whatever a helper asked or was answered since: its list of tasks, with what is newer.
+          elif $event == "Stop" then
+            ([$was.background_stopped[]? | select(.at >= $now) | .id]) as $over
+            | ([$r.background[] | select(.id | IN($over[]) | not)]) as $listed
+            | .background = $listed + [$was.background[]? | select(.at > $now and (.id | IN($listed[].id, $over[]) | not))]
+            | .background_listed = $r.background_listed
+            | if .state == "needs_you" and (.needs.by // "") != "" then .needs.turn_over = true
+              elif .state == "working" and .reason == null and (($by.agent // "") != "" or $by.event == "answered") then
+                if .background != [] then .reason = "background" else .state = "done" end
+              else . end
+          else . end
+      end
+  end;
+
+# A field read as text that holds something else is no text: it would end the whole program (#116).
+(.prompt, .error, .reason) |= (strings // null)
+| . as $ev
 | $ev.hook_event_name as $event
 | ($ev.agent_id // "") as $agent
 # Claude Code names the subagent an event came from; the session's own events carry no agent_id.
@@ -942,11 +1001,22 @@ def assistant_text($line):
 | if $was == null and $event == "SessionEnd" then empty
   elif $was.state == "ended" and $event != "SessionStart" then empty
   else
-  ($was // {v: 1, session_id: $ev.session_id, name: null, started_at: $now,
+  # Whether a newer event has set the state. `state_us` is the time of the event that set it, in microseconds; a
+  # writer that counts in seconds (mark_gone, fleet/close.sh) moves `state_at` alone, which is then the newer.
+  # `begun_us` is the newest start's: only that, or a prompt after it, makes an end an older process's. A start
+  # proves its process, so an end that was only inferred ("gone", "exited") says nothing against it, whatever its time. A time
+  # still to come was written before the clock was set back, and says nothing.
+  ((if $event == "SessionEnd" then [$was.begun_us, ($was.turn_at | numbers * 1000000)]
+    elif $event == "SessionStart" then [$was.state_us, $was.begun_us, (if $was.state == "ended" and $was.ended.reason != "closed" then null else $was.state_at | numbers * 1000000 end)]
+    # A prompt proves its process as well: one stamped just before its own start is that start's.
+    elif $event == "UserPromptSubmit" and $was.state_us == $was.begun_us and $was.begun_us != null and ($was.begun_us // 0) - $us < 1000000 then []
+    else [$was.state_us, ($was.state_at | numbers * 1000000), $was.begun_us] end)
+   | any(.[] | numbers; . > $us and . <= $clock)) as $late
+  | ($was // {v: 1, session_id: $ev.session_id, name: null, started_at: $now,
             launch_dir: null, claude: null, tmux: null, host: null,
             face: [$old | scan("\"face\":\"([a-z0-9_]{1,64})\"")[0]][0],
             state: (if $event | IN("PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop") then "working" else "new" end),
-            reason: null, needs: null, state_at: $now,
+            reason: null, needs: null, state_at: $now, state_us: $us,
             where: null, touched: [], prompt: null, reply: null, said: null, error: null,
             ended: null, turns: 0, written_at: $now}) as $s
   | $s
@@ -1000,7 +1070,7 @@ def assistant_text($line):
   | ($r_parts[0] // "") as $rc_remote
   | ($r_parts[1] // "") as $said_line
   | (if $fresh then $now - 30 else (.remote_since | numbers) // 0 end) as $rc_since
-  | (if $fresh then .remote_since = $rc_since else . end)
+  | (if $fresh then .remote_since = $rc_since | .begun_us = $us else . end)
   | [$rc_remote | split("\n")[] | try fromjson catch empty | objects
       | select((rc_time // 0) >= $rc_since) | (rc_time // 0) as $at | rc_word + {at: $at}] as $words
   # Remote Control on from startup and /remote-control answered at its menu
@@ -1059,8 +1129,9 @@ def assistant_text($line):
 
   # Background work: one entry per subagent or background shell still running,
   # so a turn that ends with work out stays working. An absent field is none.
-  | ($ev.tool_input // {}) as $in
-  | ($ev.tool_response // {}) as $out
+  # Text in place of an object has no field to read, and would end the whole program (#116).
+  | (($ev.tool_input | objects) // {}) as $in
+  | (($ev.tool_response | objects) // {}) as $out
   | (.background | if type == "array" then map(select(type == "object" and (.id | text) != null
        and (.kind | IN("agent", "shell", "task")) and (.at | type) == "number")) else [] end) as $bg
   # Stopped agents, one entry each, until STOPPED_TTL passes: their late launch
@@ -1179,7 +1250,7 @@ def assistant_text($line):
   # A Stop does, whatever the reason was: its turn is over, though a command of it runs on.
   | (if $t.state != .state or ($t.reason != .reason and [.engine, .state] != ["agy", "working"]) or $event == "UserPromptSubmit"
        or ($event == "Stop" and [.engine, .state] == ["agy", "working"])
-     then .state_at = $now else . end)
+     then .state_at = $now | .state_us = $us | .state_by = {event: $event, agent: $agent, tool: (($ev.tool_name | strings) // null)} else . end)
   | .needs = (if $t.state != "needs_you" then null else ($t.needs // .needs) end)
   | .state = $t.state
   | .reason = $t.reason
@@ -1191,7 +1262,7 @@ def assistant_text($line):
   # as a prompt starting <task-notification>; it is not AJ's.
   | if $event == "UserPromptSubmit" then
       # Every prompt starts a turn, a background task's notification too.
-      .error = null | .turn_at = $now | del(.said)
+      .error = null | .turn_at = $now | .turn_us = $us | del(.said)
       | if ($ev.prompt // "" | test("^\\s*<task-notification>")) then .
         else .prompt = (($ev.prompt | clip) as $p | if $p then {text: $p, at: $now} else .prompt end)
           # A brief gives the task until the next one: the heading of the file the prompt points to, or the one it
@@ -1225,28 +1296,36 @@ def assistant_text($line):
     elif ($was | type) == "object" and $was.call_tokens != null then .call_tokens = $was.call_tokens
     else . end
 
+  | if $late then late($was; $event; $us; $agent; $ev.tool_name) else . end
+
   | if .background == [] then del(.background) else . end
   | if .background_stopped == [] then del(.background_stopped) else . end
   | if .background_listed == null then del(.background_listed) else . end
 
   # An event that changes nothing still refreshes written_at, once a minute. A model call does at once: an agy job
   # with no pane has no other sign of life, and view.rs calls it silent after 90 s without one.
+  # written_at is the write's own time, never a late event's: the reader takes what lies between it and the file's
+  # time, past 2 s, for the drift of two clocks (skew in session.rs), and moves every time on the card by it.
   # turns_at stamps the count with the write, so a reader can tell a count an
   # older hook carried along unchanged from one this hook kept.
+  | ($clock / 1000000 | floor | if . - $now <= 1 then $now else . end) as $wall
   | if $was != null and $event != "ModelCall" and (del(.written_at, .turns_at) == ($was | del(.written_at, .turns_at)))
-       and $now - $was.written_at < 60 then empty
-    else .written_at = $now | .turns_at = $now end
+       and $wall - $was.written_at < 60 then empty
+    else .written_at = ([$wall, ($was.written_at | numbers | select(. * 1000000 <= $clock))] | max) | .turns_at = .written_at
+      # A kept event's file goes only after this write: its name tells a hook that finds it again (#1275).
+      | if $kept_as != "" then .kept_last = ([.kept_last[]? | strings] + [$kept_as])[-4:] else . end end
   end
 JQ
-APPLY=$STATE_DEFS$'\n'$APPLY
+APPLY=$STATE_DEFS$'\n'$EVENT_DEFS$'\n'$APPLY
 
 # The fields main reads from the event, joined by \x1f. For the day log:
 # a tool call's seconds when it ran TOOL_WAIT_MS or longer and what it
 # ran (a word from a fixed list, never the command's text; heredoc bodies and
 # quoted text are cut first), and the seconds of a Bash call that exited 0 in
 # the foreground, the window reflog_ships reads git's own record in.
-read -r -d '' FIELD_DEFS <<'JQ' || true
-def s: if type == "string" then gsub("[\u001f\n]"; " ") else "" end;
+# jq's gsub takes 3 s for a prompt of 160 KB: its time grows with the square.
+read -r -N 200000 FIELD_DEFS <<'JQ' || true
+def s: if type == "string" then split("\u001f") | join(" ") | split("\n") | join(" ") else "" end;
 def raw: if type == "string" then . else "" end;
 def simple_cmds:
   .[0:65536]
@@ -1268,8 +1347,9 @@ def tool_note:
   elif (.tool_name | IN("Agent", "Task", "WebFetch", "WebSearch", "Skill", "Workflow", "Monitor", "TaskOutput", "BashOutput")) then .tool_name
   else "tool" end;
 JQ
-read -r -d '' FIELD_ROW <<'JQ' || true
-.hook_event_name as $e
+read -r -N 200000 FIELD_ROW <<'JQ' || true
+(if (.tool_input | type) == "object" then . else .tool_input = {} end) # text has no field to read (#116)
+| .hook_event_name as $e
 | (($e | IN("PostToolUse", "PostToolUseFailure")) and ((.duration_ms | numbers) // 0) >= $tool_ms) as $long
 | [ (.session_id | s), ($e | s), (.cwd | s),
     (if $e == "PostToolUse" and (.tool_name | IN("Edit", "Write", "NotebookEdit"))
@@ -1287,7 +1367,7 @@ FIELDS=$FIELD_DEFS$'\n'$FIELD_ROW
 # The same row for an event that can log no tool call or change shipped (most
 # events): stubs in place of the command readers, which jq would otherwise
 # compile on every run.
-FIELDS_LITE='def s: if type == "string" then gsub("[\u001f\n]"; " ") else "" end; def raw: ""; def simple_cmds: []; def tool_note: "";'$'\n'$FIELD_ROW
+FIELDS_LITE='def s: if type == "string" then split("\u001f") | join(" ") | split("\n") | join(" ") else "" end; def raw: ""; def simple_cmds: []; def tool_note: "";'$'\n'$FIELD_ROW
 
 # Replace the file with `text` through a temp file in the same directory, so a
 # reader never sees half of it. Its owner's alone: a session's file holds what was said.
@@ -1464,9 +1544,10 @@ ask_answered() { # file asked_at now
   local lock new
   [[ -n $LOCK ]] || return 0
   { exec {lock}>>"$LOCK"; } 2>/dev/null || { lock_trace "cannot open $LOCK"; return 0; }
-  flock -w 5 "$lock" || { exec {lock}>&-; return 1; }
+  flock -w "$LOCK_WAIT_S" "$lock" || { exec {lock}>&-; return 1; }
   new=$(jq -c --argjson asked "$2" --argjson now "$3" "$STATE_DEFS"'
     select(.state == "needs_you" and .state_at == $asked) | answered as $t
+    | .state_by = {event: "answered", agent: (.needs.by // ""), tool: .needs.tool}
     | .state = $t.state | .reason = $t.reason | .needs = null | .state_at = $now | .written_at = $now | .turns_at = $now' "$1" 2>/dev/null) || new=""
   if [[ -n $new ]]; then
     write_atomic "$1" "$new"
@@ -1538,15 +1619,25 @@ reflog_ships() { # gitdir now seconds
 
 # The day log's lines for this event, from main's locals, under the
 # fleet lock: the session's new state when it changed, a long tool call, and
-# each change shipped. Built with printf alone: no process.
+# each change shipped. Built with printf alone: no process. For an event that
+# is on its card already (`again`), what the log lacks of them.
 history_lines() {
-  local hist="" line=""
-  if [[ -n $new ]]; then state_line "$now" "$session" "$old" "$new"; hist+=$line; fi
+  local hist="" line="" lines=""
+  if (( again )); then
+    (( written )) && return 0 # its hook had come past this
+    [[ $old == *"\"state_us\":$((10#$stamp)),"* && $old == *"\"state_at\":$now,"* ]] && { state_line "$now" "$session" "" "$old"; hist+=$line; }
+  elif [[ -n $new ]]; then state_line "$now" "$session" "$old" "$new"; hist+=$line; fi
   if [[ $tool_s =~ ^[0-9]{1,7}$ && $tool_note =~ ^[A-Za-z0-9.\ _-]{1,24}$ ]]; then
     printf -v line '{"v":1,"t":%s,"sid":"%s","k":"tool","from":%s,"note":"%s"}\n' "$now" "$session" "$(( now - 10#$tool_s ))" "$tool_note"
     hist+=$line
   fi
   hist+=$ships
+  if (( again )); then
+    lines=$hist hist=""
+    while IFS= read -r line; do
+      [[ -z $line ]] || grep -qsxF -- "$line" "${KLEPSYDRA_DIR:-}"/history/hook-* || hist+=$line$'\n'
+    done <<<"$lines"
+  fi
   history_append "${KLEPSYDRA_DIR:-}" "$now" "$hist"
 }
 
@@ -1591,8 +1682,374 @@ pick_fields() { # reads main's `input`, never copied: it may be MiBs
   return 0
 }
 
+# Sets REPLY to the time in microseconds, 16 digits.
+clock_us() {
+  REPLY=${EPOCHREALTIME:-}
+  REPLY=${REPLY/[.,]/}
+  [[ $REPLY =~ ^[0-9]{16}$ ]] || printf -v REPLY '%(%s)T000000' -1
+}
+# Sets `now` (seconds) and `stamp` (microseconds, 16 digits) to when this hook
+# started, `began` to the same by the real clock, whatever KLEPSYDRA_NOW says,
+# and `skew` to the difference.
+hook_clock() {
+  clock_us
+  began=$REPLY stamp=$REPLY now=${REPLY%??????}
+  if [[ ${KLEPSYDRA_NOW:-} =~ ^[0-9]{1,10}$ ]]; then
+    now=$KLEPSYDRA_NOW
+    printf -v stamp '%010d000000' "$((10#$now))"
+  fi
+  skew=$(( 10#$stamp - 10#$began ))
+  # The resume service gives its pass's start: the pass has run for a while, and no event since is one to come.
+  (( skew < 0 && skew > -600000000 )) && skew=0
+  return 0
+}
+
+# One line in the fleet log. With no fleet installed only an ERROR is noted,
+# where lock_trace leaves a refused lock (doctor reads it as an event lost).
+# Never under the fleet lock, and in the background where an engine may wait
+# for this hook: it reads all of lib.sh.
+flog() { # LEVEL MESSAGE event=NAME [KEY=VALUE...]
+  local lib=${KLEPSYDRA_FLEET_LIB:-}
+  [[ -n $lib ]] || lib=$(dirname -- "$(readlink -f -- "${FLEET_BIN:-${HOME:-}/.local/bin}/fleet" 2>/dev/null || echo /nonexistent/fleet)")/lib.sh
+  if [[ -r $lib ]]; then
+    # shellcheck source=/dev/null
+    # shellcheck disable=SC2034 # lib.sh reads FLEET_TARGET
+    ( . "$lib" && FLEET_TARGET=fleet::hook && flog "$@" && [[ -n $FLOG_LINE ]] ) </dev/null >/dev/null 2>&1 && return 0
+  fi
+  [[ $1 != ERROR ]] || lock_trace "$2 (${*:3})"
+}
+
+# --- kept events ---
+# An event that finds the fleet lock busy is written to a file of its own
+# before it waits, so neither a wait that runs out nor a hook that is killed
+# loses it (#1275). Whoever next holds the lock puts every kept event older
+# than its own on its card first, in the order they happened; the resume pass
+# (mark-gone) does it when no event comes. A file is <stamp>-<session>-<pid> in
+# $LOCK_DIR/kept, a folder of ours for this boot. It holds what main had
+# gathered (KEPT_VARS), each ended by a NUL, then KEPT_END. It is renamed into
+# place whole, without the lock, and read with it. Once its card is written the
+# file goes, or, when the event has work for after the lock (the registry), it
+# is after.<pid of its hook>.<name> until that is done: a hook that finds one
+# whose hook has ended does that work.
+KEPT=${LOCK_DIR:+$LOCK_DIR/kept}
+KEPT_MAX=500
+KEPT_END=klepsydra-kept-1
+KEPT_RE='^([0-9]{16})-([0-9a-fA-F-]{36})-[0-9]+$'
+# How long a hook goes on with its own session's events, and with others', from
+# its own start: its engine may wait for it, and other hooks wait for the lock.
+KEPT_OWN_US=4000000
+KEPT_OTHERS_US=2000000
+KEPT_VARS=(KLEPSYDRA_DIR CAST session event source now stamp by remote account prompt call_tokens tool_s tool_note ships
+  where_repo where_worktree where_branch where_git where_dir where_remote live found_pid found_start host_boot host_distro
+  tmux_socket tmux_pane launched_as helper agent orchestrator orch_state orch_sid orch_pane reg told_face takes_over ask_watch input)
+# The event and the transcript's lines ($remote) cut to what APPLY reads of them, joined by \x1d. What a tool was
+# given or gave back is never kept, nor more of a prompt or a reply than the card can hold.
+read -r -N 200000 KEPT_EVENT <<'JQ' || true
+def watch: if watcher then . else null end;
+def upto($n): if type == "string" then .[:$n] else null end;
+# A prompt's first $chars letters, its first line as far as a task is read from it with what follows that line, and
+# the ids of the tasks it says are over. A "." past the letters a card shows stands for the text that was cut, so no
+# end is read where there is none.
+def asked_part:
+  . as $p
+  | [notified[] | "<task-id>\(.)</task-id>"] as $ids
+  | "<task-notification>\($ids | add // "")</task-notification>" as $over
+  | if test("^\\s*<task-notification>") then $over
+    elif length <= $chars then .
+    else ([match("\\A\\s*(?:#{1,3} +)?(?:Task: *)?([^\\r\\n]*)(\\r?\\n[ \\t]*(?:\\r?\\n|[^\\r\\n \\t]|\\z))?")][0]) as $m
+      | $m.captures[0] as $line
+      | ($m.captures[1].string // ($p[$line.offset + $line.length:][:1] | if . == "" then . else . + "." end)) as $after
+      | ((if $line.length > $chars then $p[:$line.offset + $chars] + (if $line.string[$chars:1000] | test("\\S") then "." else "" end)
+          else $p[:$line.offset + $line.length] end) + $after) as $head
+      | (if ($head | length) > $chars then $head else $p[:$chars] + "." end)
+        + (if $ids != [] then "\n\n" + $over else "" end)
+    end;
+. as $ev
+| ($ev.hook_event_name | IN("PostToolUse", "PostToolUseFailure") and ($ev.agent_id // "") == "") as $narrates
+| (with_entries(select(.key | IN("session_id", "hook_event_name", "cwd", "source", "reason", "agent_id", "engine", "prompt",
+    "session_title", "delegated", "tool_name", "tool_use_id", "tool_input", "tool_response", "background_tasks",
+    "notification_type", "error", "error_details", "last_assistant_message", "transcript_path")))
+  | (if (.prompt | type) == "string" then .prompt |= asked_part else del(.prompt) end)
+  | (if .hook_event_name == "StopFailure" then .error_details |= upto($chars) else del(.error, .error_details) end)
+  | (if .hook_event_name == "Stop" or $narrates then .last_assistant_message |= upto($whole)
+     elif .hook_event_name == "StopFailure" then .last_assistant_message |= upto($chars) else del(.last_assistant_message) end)
+  | (if has("tool_input") then .tool_input |= ((objects | {run_in_background, task_id, shell_id, command: (.command | watch)}) // null) else . end)
+  | (if has("tool_response") then .tool_response |= ((objects | {backgroundTaskId, isAsync, agentId, task_id}) // null) else . end)
+  | (if (.background_tasks | type) == "array" then .background_tasks |= map(objects | {id, type, status, command: (.command | watch)}) else . end)
+  | tojson)
+  + "\u001d"
+  + ($remote | split("\u001e") | . as $parts
+     | ([($parts[0] // "") | split("\n")[] | try fromjson catch empty | objects | select([rc_word] != [])
+         | {type, subtype, timestamp, url, bridgeSessionId, attachment: ([.attachment | objects | {type, url, sendUserFileHint}][0]),
+            content: (if .content | type == "string" and startswith("Remote Control disconnected") then "Remote Control disconnected" else null end)}
+         | tojson] | join("\n"))
+       + "\u001e"
+       + (if $narrates then assistant_text($parts[1]) else null end | upto($whole) | if . == null then "" else {type: "PLANNER_RESPONSE", content: .} | tojson end))
+JQ
+KEPT_EVENT=$STATE_DEFS$'\n'$EVENT_DEFS$'\n'$KEPT_EVENT
+
+# Keeps main's event, and sets kept_file to its file. Fails when it cannot.
+keep_event() {
+  local cut input_was=$input prompt_was=$prompt name file
+  local input prompt="" remote_was=$remote remote
+  local -a have=()
+  cut=$(printf '%s' "$input_was" | jq -j --argjson now "$now" --argjson chars "$PROMPT_CHARS" --argjson whole "$MESSAGE_CHARS" \
+    --argjson bg_max "$BACKGROUND_MAX" --argjson places_max "$HELPER_PLACES_MAX" --rawfile remote /dev/fd/4 "$KEPT_EVENT" 4<<<"$remote_was" 2>/dev/null) || return 1
+  [[ $cut == '{'*$'\x1d'* ]] || return 1
+  input=${cut%%$'\x1d'*} remote=${cut#*$'\x1d'}
+  # Of the prompt's text the card's name takes the brief it points to.
+  if [[ $prompt_was =~ ^[[:space:]]*(Read\ your\ brief\ at\ [^[:space:]]+) ]]; then prompt=${BASH_REMATCH[1]}
+  elif [[ $prompt_was =~ Read\ your\ brief\ at\ [^[:space:]]+ ]]; then prompt="- ${BASH_REMATCH[0]}"; fi
+  [[ -d $KEPT ]] || mkdir -m 700 -- "$KEPT" 2>/dev/null
+  [[ -d $KEPT && ! -L $KEPT ]] || return 1
+  have=("$KEPT"/*)
+  (( ${#have[@]} < KEPT_MAX )) || return 1
+  name=$stamp-$session-$$
+  file=$KEPT/.$name
+  if (
+    umask 077
+    for v in "${KEPT_VARS[@]}"; do printf '%s\0' "${!v}" || exit 1; done >"$file" &&
+      printf '%s\0' "$KEPT_END" >>"$file" && mv -f -- "$file" "$KEPT/$name"
+  ) 2>/dev/null; then
+    kept_file=$KEPT/$name kept_as=$name
+    return 0
+  fi
+  rm -f -- "${file:?}" 2>/dev/null
+  return 1
+}
+
+# Whether an event of SESSION is kept.
+kept_for() { # session
+  local -a have=("${KEPT:-/nonexistent}"/*-"$1"-*)
+  [[ -e ${have[0]} ]]
+}
+
+# Puts the kept event in FILE on its card and removes the file. Its variables
+# are main's own names, here as the event left them.
+apply_kept() { # file
+  local "${KEPT_VARS[@]}" i name=${1##*/} kept_as written=0 told=${#AFTER[@]}
+  [[ $name == after.* ]] && name=${name#after.*.} written=1
+  kept_as=$name
+  local -a vals=()
+  { mapfile -d '' -t vals <"$1"; } 2>/dev/null
+  if (( ${#vals[@]} != ${#KEPT_VARS[@]} + 1 )) || [[ ${vals[-1]} != "$KEPT_END" ]]; then return 1; fi
+  for i in "${!KEPT_VARS[@]}"; do printf -v "${KEPT_VARS[i]}" '%s' "${vals[i]}"; done
+  [[ $name == "$stamp-$session-"* && $now =~ ^[0-9]+$ && -n $KLEPSYDRA_DIR ]] || return 1
+  apply_event || return 1
+  settle "$1" "$told"
+}
+
+# FILE's event is on its card: the file goes, or waits for what apply_event has
+# added to the TOLD fields there were in AFTER.
+settle() { # file told
+  local to name=${1##*/}
+  if (( ${#AFTER[@]} > $2 )); then
+    to=$KEPT/after.$$.${name#after.*.}
+    mv -f -- "$1" "$to" 2>/dev/null && { AFTER[-1]=$to; return 0; }
+  fi
+  rm -f -- "${1:?}"
+}
+
+# Applies the kept events from before stamp UPTO (all when empty), oldest
+# first: session OWN's until the real time OWN_UNTIL, others' until
+# OTHERS_UNTIL. Says in own_left whether it left one of OWN's. One whose hook
+# can no longer be waiting is counted in LATE, by its age. One that cannot be
+# applied goes at that age too (BAD).
+drain_kept() { # upto own own_until others_until
+  local f name at sid age pid
+  own_left=0
+  for f in "${KEPT:-/nonexistent}"/*; do
+    name=${f##*/} pid=""
+    [[ $name =~ ^after\.([0-9]+)\. ]] && pid=${BASH_REMATCH[1]} name=${name#after.*.}
+    [[ $name =~ $KEPT_RE && -f $f && ! -L $f && $f != "$kept_file" ]] || continue
+    at=${BASH_REMATCH[1]} sid=${BASH_REMATCH[2]}
+    [[ -z $1 || $at < $1 ]] || continue
+    clock_us
+    age=$(( 10#$REPLY + skew - 10#$at ))
+    # Its hook is at it, unless that number is another process's by now.
+    [[ -n $pid ]] && (( age < 600000000 )) && kill -0 "$pid" 2>/dev/null && continue
+    if [[ $sid == "$2" ]]; then
+      (( REPLY < $3 )) || { own_left=1; continue; }
+    else
+      (( REPLY < $4 )) || continue
+    fi
+    if apply_kept "$f"; then
+      [[ -z $pid ]] && (( age > LOCK_WAIT_S * 1000000 )) && LATE+=("$(( age / 1000000 ))")
+    elif (( age > LOCK_WAIT_S * 1000000 )); then
+      rm -f -- "${f:?}"
+      BAD+=("$name")
+    fi
+  done
+  return 0
+}
+# --- end kept events ---
+
+# One event on its session's card, under the fleet lock, from main's variables
+# (or a kept event's). What must wait until the lock is let go goes to AFTER.
+# Fails when the card is there and cannot be read.
+apply_event() {
+  local fleet=$KLEPSYDRA_DIR/fleet file old="" new="" face="" cleared="" cleared_face="" cleared_orch="" cleared_sid="" old_git="" where_gone=false
+  file=$fleet/$session.json
+  if [[ -f $file ]]; then
+    # A record that cannot be opened is left alone: starting it over would lose
+    # its face. A damaged one is started over with the face its text still names.
+    { old=$(<"$file"); } 2>/dev/null || return 1
+  fi
+  # Written already, by a hook that ended before it removed the file: only what came after the write is still to do.
+  local again=$written
+  [[ -n $kept_as && $old == *"\"$kept_as\""* ]] && again=1
+  # The session this one follows in its process: a /clear takes its Remote
+  # Control link, the orchestrator its face, and one started by hand, who has no
+  # name to go by, the role, while that session is on record. Looked up at any
+  # start but a process's first, and at events that land before the start.
+  local follows=0 cast=0
+  # Only a session with no face yet asks (a test over 9P costs ms, every event).
+  [[ $old != *'"face":"'* && -n $CAST && -r $CAST ]] && cast=1
+  if [[ $event == SessionStart && $source == clear ]]; then follows=1
+  elif [[ $event != SessionEnd && $source != startup && $old != *'"face":"'* && $helper == 0 && ( $cast == 1 || $agent == heph ) ]]; then
+    [[ -z $agent || ( $agent == heph && $launched_as != "$session" ) ]] && follows=1
+  fi
+  if (( follows )); then
+    IFS=$'\x1f' read -r cleared cleared_face cleared_sid cleared_orch < <(cleared_link "$fleet" "$found_pid" "$found_start" "$session")
+    [[ $cleared_face == "?" ]] && cleared_face=""
+    [[ -z $agent && $helper == 0 && $cleared_orch == true && -n $orch_sid && $cleared_sid == "$orch_sid" ]] && orchestrator=true
+    [[ $event == SessionStart && $source == clear ]] || cleared="" cleared_sid=""
+  fi
+  # One started by hand stays it on later events, in his pane before
+  # orchestrator.session names the new session.
+  if [[ -z $agent && $orchestrator == false && $helper == 0 && -n $orch_sid && -n $tmux_pane && $orch_pane == "$tmux_pane" && $old == *'"orchestrator":true'* ]]; then
+    orchestrator=true
+  fi
+  # The session's face, under the lock, so two starting together never take one.
+  # Hooks land out of order: an event that creates the record without being its
+  # start leaves the face to the next event, so a /clear is known by then.
+  if [[ $old != *'"face":"'* && $event != SessionEnd && ( $event == SessionStart || -n $old ) && ( $cast == 1 || $orchestrator == true ) ]]; then
+    local clear_pane="" succeeds=""
+    (( follows )) && [[ -z $cleared_face ]] && clear_pane=$tmux_pane
+    [[ $agent == heph && $takes_over =~ ^[0-9a-f-]{36}$ ]] && succeeds=$takes_over
+    if [[ $orchestrator == true && $agent == heph && $launched_as == "$session" && -z $cleared_face ]] && reserved_face "$told_face"; then
+      face=$told_face # the face the launch told him (face_now)
+    else
+      face=$(allocate_face "$fleet" "$session" "$now" "$orchestrator" "$(face_hint)" "$cleared_face" "$clear_pane" "$succeeds")
+    fi
+  fi
+  # The git dir the file last named (an escaped path is not read): gone means the checkout was removed.
+  [[ $old =~ \"git\":\"(/[^\"\\]*)\" ]] && old_git=${BASH_REMATCH[1]}
+  [[ -n $old_git && ! -e $old_git ]] && where_gone=true
+  # A session with no name yet is named after its brief's first line (or,
+  # in jq below, its worktree's branch), never a number.
+  local brief_title="" brief_file="" brief_here="" reg_p
+  if [[ $prompt =~ ^[[:space:]]*Read\ your\ brief\ at\ ([^[:space:]]+) ]]; then
+    brief_file=${BASH_REMATCH[1]} brief_here=1
+  elif [[ $old == *'"name":"'* ]]; then :
+  elif [[ $prompt =~ Read\ your\ brief\ at\ ([^[:space:]]+) ]]; then
+    brief_file=${BASH_REMATCH[1]}
+  elif [[ -n $tmux_pane && -r $reg ]]; then
+    while IFS=$'\t' read -r reg_p _ brief_file _; do
+      [[ $reg_p == "$tmux_pane" ]] && break
+      brief_file=""
+    done <"$reg" 2>/dev/null
+  fi
+  ((${#brief_file} > 4096)) && brief_file="" # no path (PATH_MAX), and the trims below are slow on a long word
+  brief_file=${brief_file#[\`\"\']}
+  [[ $brief_file == ~* ]] && brief_file="${HOME:-}${brief_file#\~}"
+  # A path at a sentence's end or in quotes: a few characters at most, as the fleet's lock is held.
+  local _trim
+  for _trim in 1 2 3 4; do
+    [[ $brief_file == *[.,\;:\`\"\'\)] && ! -e $brief_file ]] || break
+    brief_file=${brief_file%?}
+  done
+  if [[ -n $brief_file && -f $brief_file ]]; then
+    # Its first line, never more: a title is short, and the fleet's lock is held.
+    { IFS= read -r -n 1000 brief_title <"$brief_file"; } 2>/dev/null
+    [[ $brief_title =~ ^---[[:space:]]*$ ]] && brief_title="" # front matter
+    brief_title=${brief_title#"${brief_title%%[!#]*}"}
+    brief_title=${brief_title# }
+    brief_title=${brief_title#Task: }
+    brief_title=${brief_title#"${brief_title%%[![:space:]]*}"}
+    brief_title=${brief_title%"${brief_title##*[![:space:]]}"}
+  fi
+  # The old file and the transcript's lines hold what was said: they go in through file descriptors, since any user
+  # may read a command line.
+  local failed=0
+  clock_us
+  (( again )) || new=$(printf '%s' "$input" | jq -c --rawfile old /dev/fd/3 --argjson now "$now" --argjson us "$((10#$stamp))" --argjson clock "$(( 10#$REPLY + skew ))" --arg kept_as "$kept_as" --argjson chars "$PROMPT_CHARS" --argjson whole "$MESSAGE_CHARS" --argjson bg_max "$BACKGROUND_MAX" --argjson stopped_ttl "$STOPPED_TTL" --argjson places_max "$HELPER_PLACES_MAX" --argjson shipped "$([[ -n $ships ]] && echo true || echo false)" \
+    --arg repo "$where_repo" --arg worktree "$where_worktree" --arg branch "$where_branch" --arg brief_title "$brief_title" --arg brief_here "$brief_here" \
+    --arg git "$where_git" --argjson where_gone "$where_gone" --arg by "$by" --arg dir "$where_dir" --arg gh "$where_remote" \
+    --arg tmux_socket "$tmux_socket" --arg tmux_pane "$tmux_pane" --arg boot "$host_boot" --arg distro "$host_distro" \
+    --arg face "$face" --arg pid "$found_pid" --arg start "$found_start" --rawfile remote /dev/fd/4 --arg cleared "$cleared" --argjson account "$account" --arg live "$live" \
+    --arg fleet_agent "$agent" --argjson orchestrator "$orchestrator" \
+    --arg call_tokens "$call_tokens" \
+    "$APPLY" 3<<<"$old" 4<<<"$remote" 2>/dev/null) || new="" failed=1
+  # A cast newer than this session's file: the theme changed under it. The
+  # file's time is moved past the cast's, so one switch recolours it once.
+  local recolour=0
+  if [[ ${tmux_socket##*/} == klepsydra && -n $tmux_pane && -f $file && -n $CAST && $CAST -nt $file ]]; then recolour=1; fi
+  if [[ -n $new ]]; then
+    write_atomic "$file" "$new"
+    # The wall's Clear hid this card until its session was heard from (clear.rs);
+    # its end is no sign of life.
+    [[ $event != SessionEnd && -e $fleet/$session.cleared ]] && rm -f -- "$fleet/${session:?}.cleared"
+  fi
+  (( recolour )) && touch -c -- "$file" 2>/dev/null
+  history_lines
+  # Only a start, a face just given or a new theme touches the window.
+  local worn_face="" watch=0
+  if [[ $event == SessionStart || -n $face ]]; then recolour=1; fi
+  (( recolour )) && worn_face=$(file_face "${new:-$old}")
+  [[ $event == PermissionRequest && -n $tmux_pane && $ask_watch == 1 && ${new:-$old} == *'"state":"needs_you"'* ]] && watch=1
+  # A start or end that a newer one has overtaken is not the registry's to hear: a late end would
+  # record a running agent as finished, and a late start would drop a finish.
+  local heard=""
+  if [[ $event == SessionEnd || ( $event == SessionStart && $source != compact ) ]]; then
+    heard=$event
+    if (( ! failed )); then
+      case $event:${new:-$old} in
+        SessionStart:*'"state":"ended"'*) heard="" ;;
+        SessionEnd:*'"state":"ended"'*) ;;
+        SessionEnd:?*) heard="" ;;
+      esac
+    fi
+  fi
+  if [[ -n $heard || -n $worn_face ]] || (( watch )); then
+    AFTER+=("$orch_state" "$heard" "$session" "$source" "$input" "$cleared_sid" "$tmux_socket" "$tmux_pane" "$watch" "$worn_face" "")
+  fi
+  return 0
+}
+
+# What apply_event left for after the lock: tmux can hang for its timeout, and
+# no other hook may wait on it.
+after_events() {
+  local tmux_socket tmux_pane
+  set -- "${AFTER[@]}"
+  while (( $# >= 11 )); do
+    tmux_socket=$7 tmux_pane=$8
+    fleet_registry_event "$1" "$2" "$3" "$4" "$5" "$6"
+    # A permission prompt in a tmux pane gets a watcher for its answer,
+    # started after the lock is let go: a child holding its fd would keep it.
+    (( $9 )) && setsid -f bash "${BASH_SOURCE[0]}" watch-ask "$3" </dev/null >/dev/null 2>&1
+    [[ -n ${10} ]] && colour_window "${10}"
+    [[ -z ${11} ]] || rm -f -- "${11:?}"
+    shift 11
+  done
+  AFTER=()
+}
+
+# What became of the kept events, for the log. After the lock too.
+kept_lines() {
+  if (( ${#LATE[@]} )); then
+    flog INFO "events kept while the fleet lock was busy are on their cards now" event=fleet.hook.applied_late count:="${#LATE[@]}" oldest_s:="${LATE[0]}" &
+  fi
+  if (( ${#BAD[@]} )); then
+    flog WARN "a kept event could not be put on its card; removed" event=fleet.hook.kept_unusable count:="${#BAD[@]}" name="${BAD[0]}" &
+  fi
+  return 0
+}
+
 main() {
-  local input fields session event cwd edited transcript source tool_s tool_note call_s git_call=0 now file old new lock face="" cleared_face="" cleared_orch="" by=cwd remote="" cleared="" cleared_sid="" old_git where_gone=false account=null engine="" call_tokens="" prompt=""
+  local input fields session event cwd edited transcript source tool_s tool_note call_s git_call=0 now stamp began lock by=cwd remote="" account=null engine="" call_tokens="" prompt="" kept_file="" kept_as="" written=0 skew=0 own_left=0
+  local -a AFTER=() LATE=() BAD=()
+  hook_clock
   input=$(cat)
   local program
   pick_fields
@@ -1600,8 +2057,6 @@ main() {
   IFS=$'\x1f' read -r session event cwd edited transcript source engine prompt tool_s tool_note call_s <<<"$fields"
   [[ $session =~ $UUID_RE && " $EVENTS " == *" $event "* ]] || return 0
 
-  now=${KLEPSYDRA_NOW:-}
-  [[ $now =~ ^[0-9]+$ ]] || printf -v now '%(%s)T' -1
   git_where "$cwd"
   if [[ -n $edited ]]; then
     by=edit
@@ -1638,6 +2093,7 @@ main() {
   # so only while no session is on record.
   local agent=${KLEPSYDRA_AGENT:-} orchestrator=false orch_pane="" orch_sid=""
   local orch_state=${FLEET_STATE:-${HOME:-}/.local/state/fleet-orchestrator}
+  local reg=${REGISTRY:-$orch_state/panes.tsv} told_face=${KERYX_VOICE:-} takes_over=${KLEPSYDRA_SUCCEEDS:-} ask_watch=${KLEPSYDRA_ASK_WATCH:-1}
   [[ $agent =~ ^[A-Za-z0-9._-]{1,64}$ ]] || agent=""
   { read -r orch_sid <"$orch_state/orchestrator.session"; } 2>/dev/null
   { read -r orch_pane <"$orch_state/orchestrator.pane"; } 2>/dev/null
@@ -1658,8 +2114,7 @@ main() {
     fi
   fi
   [[ -n ${KLEPSYDRA_DIR:-} ]] || return 0
-  local fleet=$KLEPSYDRA_DIR/fleet
-  mkdir -p "$fleet" 2>/dev/null || return 0
+  mkdir -p "$KLEPSYDRA_DIR/fleet" 2>/dev/null || return 0
   # Read before the lock: no other session waits on this one's transcript.
   [[ $event == SessionEnd ]] || remote=$(remote_lines "$transcript")
   [[ $event == Stop ]] && call_tokens=$(context_tokens "$transcript")
@@ -1690,140 +2145,74 @@ main() {
     reflog_ships "$where_git" "$now" "$call_s"
   fi
   { exec {lock}>>"$LOCK"; } 2>/dev/null || { lock_trace "cannot open $LOCK"; return 0; }
-  flock -w 5 "$lock" || return 0
-
-  file=$fleet/$session.json
-  old=""
-  if [[ -f $file ]]; then
-    # A record that cannot be opened is left alone: starting it over would lose
-    # its face. A damaged one is started over with the face its text still names.
-    { old=$(<"$file"); } 2>/dev/null || return 0
-  fi
-  # The session this one follows in its process: a /clear takes its Remote
-  # Control link, the orchestrator its face, and one started by hand, who has no
-  # name to go by, the role, while that session is on record. Looked up at any
-  # start but a process's first, and at events that land before the start.
-  local follows=0 cast=0
-  # Only a session with no face yet asks (a test over 9P costs ms, every event).
-  [[ $old != *'"face":"'* && -n $CAST && -r $CAST ]] && cast=1
-  if [[ $event == SessionStart && $source == clear ]]; then follows=1
-  elif [[ $event != SessionEnd && $source != startup && $old != *'"face":"'* && $helper == 0 && ( $cast == 1 || $agent == heph ) ]]; then
-    [[ -z $agent || ( $agent == heph && $launched_as != "$session" ) ]] && follows=1
-  fi
-  if (( follows )); then
-    IFS=$'\x1f' read -r cleared cleared_face cleared_sid cleared_orch < <(cleared_link "$fleet" "$found_pid" "$found_start" "$session")
-    [[ $cleared_face == "?" ]] && cleared_face=""
-    [[ -z $agent && $helper == 0 && $cleared_orch == true && -n $orch_sid && $cleared_sid == "$orch_sid" ]] && orchestrator=true
-    [[ $event == SessionStart && $source == clear ]] || cleared="" cleared_sid=""
-  fi
-  # One started by hand stays it on later events, in his pane before
-  # orchestrator.session names the new session.
-  if [[ -z $agent && $orchestrator == false && $helper == 0 && -n $orch_sid && -n $tmux_pane && $orch_pane == "$tmux_pane" && $old == *'"orchestrator":true'* ]]; then
-    orchestrator=true
-  fi
-  # The session's face, under the lock, so two starting together never take one.
-  # Hooks land out of order: an event that creates the record without being its
-  # start leaves the face to the next event, so a /clear is known by then.
-  if [[ $old != *'"face":"'* && $event != SessionEnd && ( $event == SessionStart || -n $old ) && ( $cast == 1 || $orchestrator == true ) ]]; then
-    local clear_pane="" succeeds=""
-    (( follows )) && [[ -z $cleared_face ]] && clear_pane=$tmux_pane
-    [[ $agent == heph && ${KLEPSYDRA_SUCCEEDS:-} =~ ^[0-9a-f-]{36}$ ]] && succeeds=$KLEPSYDRA_SUCCEEDS
-    if [[ $orchestrator == true && $agent == heph && $launched_as == "$session" && -z $cleared_face ]] && reserved_face "${KERYX_VOICE:-}"; then
-      face=$KERYX_VOICE # the face the launch told him (face_now)
-    else
-      face=$(allocate_face "$fleet" "$session" "$now" "$orchestrator" "$(face_hint)" "$cleared_face" "$clear_pane" "$succeeds")
+  if ! flock -n "$lock"; then
+    local ms
+    clock_us
+    ms=$REPLY
+    keep_event
+    # Keeping it is part of the wait, so no hook takes longer for it.
+    clock_us
+    ms=$(( LOCK_WAIT_S * 1000 - (REPLY - ms) / 1000 ))
+    (( ms >= 1 && ms <= LOCK_WAIT_S * 1000 )) || ms=1 # too late, or a clock set meanwhile
+    printf -v ms '%d.%03d' "$(( ms / 1000 ))" "$(( ms % 1000 ))"
+    if ! LC_ALL=C flock -w "$ms" "$lock"; then
+      { exec {lock}>&-; } 2>/dev/null
+      if [[ -n $kept_file ]]; then
+        flog WARN "the fleet lock stayed busy; the event is kept for the next hook or resume pass" event=fleet.hook.kept hook="$event" session_id="$session" waited_s:="$LOCK_WAIT_S" &
+      else
+        flog ERROR "the fleet lock stayed busy and the event could not be kept; it is lost" event=fleet.hook.lost hook="$event" session_id="$session" waited_s:="$LOCK_WAIT_S" &
+      fi
+      return 0
     fi
   fi
-  # The git dir the file last named (an escaped path is not read): gone means the checkout was removed.
-  old_git=""
-  [[ $old =~ \"git\":\"(/[^\"\\]*)\" ]] && old_git=${BASH_REMATCH[1]}
-  [[ -n $old_git && ! -e $old_git ]] && where_gone=true
-  # A session with no name yet is named after its brief's first line (or,
-  # in jq below, its worktree's branch), never a number.
-  local brief_title="" brief_file="" brief_here="" reg reg_p
-  reg=${REGISTRY:-${FLEET_STATE:-${HOME:-}/.local/state/fleet-orchestrator}/panes.tsv}
-  if [[ $prompt =~ ^[[:space:]]*Read\ your\ brief\ at\ ([^[:space:]]+) ]]; then
-    brief_file=${BASH_REMATCH[1]} brief_here=1
-  elif [[ $old == *'"name":"'* ]]; then :
-  elif [[ $prompt =~ Read\ your\ brief\ at\ ([^[:space:]]+) ]]; then
-    brief_file=${BASH_REMATCH[1]}
-  elif [[ -n $tmux_pane && -r $reg ]]; then
-    while IFS=$'\t' read -r reg_p _ brief_file _; do
-      [[ $reg_p == "$tmux_pane" ]] && break
-      brief_file=""
-    done <"$reg" 2>/dev/null
+  # agy and Copilot wait for their hook: other sessions' events are left to the next.
+  local others=$(( began + KEPT_OTHERS_US ))
+  [[ -z $engine || $engine == claude ]] || others=0
+  drain_kept "$stamp" "$session" "$(( began + KEPT_OWN_US ))" "$others"
+  if (( own_left )) && { [[ -n $kept_file ]] || keep_event; }; then
+    : # no time for all its older ones: it waits behind them
+  elif [[ -z $kept_file || -e $kept_file ]]; then # one whose file is gone was applied by a hook that held the lock
+    local told=${#AFTER[@]}
+    apply_event
+    [[ -z $kept_file ]] || settle "$kept_file" "$told"
   fi
-  ((${#brief_file} > 4096)) && brief_file="" # no path (PATH_MAX), and the trims below are slow on a long word
-  brief_file=${brief_file#[\`\"\']}
-  [[ $brief_file == ~* ]] && brief_file="${HOME:-}${brief_file#\~}"
-  # A path at a sentence's end or in quotes: a few characters at most, as the fleet's lock is held.
-  local _trim
-  for _trim in 1 2 3 4; do
-    [[ $brief_file == *[.,\;:\`\"\'\)] && ! -e $brief_file ]] || break
-    brief_file=${brief_file%?}
-  done
-  if [[ -n $brief_file && -f $brief_file ]]; then
-    # Its first line, never more: a title is short, and the fleet's lock is held.
-    { IFS= read -r -n 1000 brief_title <"$brief_file"; } 2>/dev/null
-    [[ $brief_title =~ ^---[[:space:]]*$ ]] && brief_title="" # front matter
-    brief_title=${brief_title#"${brief_title%%[!#]*}"}
-    brief_title=${brief_title# }
-    brief_title=${brief_title#Task: }
-    brief_title=${brief_title#"${brief_title%%[![:space:]]*}"}
-    brief_title=${brief_title%"${brief_title##*[![:space:]]}"}
+  if [[ $event == SessionStart ]]; then
+    mark_gone "$KLEPSYDRA_DIR" "$now" "$session"
+    prune_hourly "$PRUNE_STAMP" prune_fleet "$KLEPSYDRA_DIR" "$now"
   fi
-  # The old file and the transcript's lines hold what was said: they go in through file descriptors, since any user
-  # may read a command line.
-  new=$(printf '%s' "$input" | jq -c --rawfile old /dev/fd/3 --argjson now "$now" --argjson chars "$PROMPT_CHARS" --argjson whole "$MESSAGE_CHARS" --argjson bg_max "$BACKGROUND_MAX" --argjson stopped_ttl "$STOPPED_TTL" --argjson places_max "$HELPER_PLACES_MAX" --argjson shipped "$([[ -n $ships ]] && echo true || echo false)" \
-    --arg repo "$where_repo" --arg worktree "$where_worktree" --arg branch "$where_branch" --arg brief_title "$brief_title" --arg brief_here "$brief_here" \
-    --arg git "$where_git" --argjson where_gone "$where_gone" --arg by "$by" --arg dir "$where_dir" --arg gh "$where_remote" \
-    --arg tmux_socket "$tmux_socket" --arg tmux_pane "$tmux_pane" --arg boot "$host_boot" --arg distro "$host_distro" \
-    --arg face "$face" --arg pid "$found_pid" --arg start "$found_start" --rawfile remote /dev/fd/4 --arg cleared "$cleared" --argjson account "$account" --arg live "$live" \
-    --arg fleet_agent "$agent" --argjson orchestrator "$orchestrator" \
-    --arg call_tokens "$call_tokens" \
-    "$APPLY" 3<<<"$old" 4<<<"$remote" 2>/dev/null) || new=""
-  # A cast newer than this session's file: the theme changed under it. The
-  # file's time is moved past the cast's, so one switch recolours it once.
-  local recolour=0
-  if [[ ${tmux_socket##*/} == klepsydra && -n $tmux_pane && -f $file && -n $CAST && $CAST -nt $file ]]; then recolour=1; fi
-  if [[ -n $new ]]; then
-    write_atomic "$file" "$new"
-    # The wall's Clear hid this card until its session was heard from (clear.rs);
-    # its end is no sign of life.
-    [[ $event != SessionEnd && -e $fleet/$session.cleared ]] && rm -f -- "$fleet/${session:?}.cleared"
-  fi
-  (( recolour )) && touch -c -- "$file" 2>/dev/null
-  history_lines
-  # Only a start, a face just given or a new theme touches the window.
-  local worn_face
-  worn_face=$(file_face "${new:-$old}")
-  if [[ $event == SessionStart || -n $face ]]; then recolour=1; fi
-  [[ $event == SessionStart ]] && mark_gone "$KLEPSYDRA_DIR" "$now" "$session"
-  [[ $event == SessionStart ]] && prune_hourly "$PRUNE_STAMP" prune_fleet "$KLEPSYDRA_DIR" "$now"
-  # tmux can hang for its timeout; no other hook waits on it, so drop the lock first.
   { exec {lock}>&-; } 2>/dev/null
-  fleet_registry_event "$orch_state" "$event" "$session" "$source" "$input" "$cleared_sid"
-  # A permission prompt in a tmux pane gets a watcher for its answer,
-  # started after the lock is let go: a child holding its fd would keep it.
-  if [[ $event == PermissionRequest && -n $tmux_pane && ${KLEPSYDRA_ASK_WATCH:-1} == 1 && ${new:-$old} == *'"state":"needs_you"'* ]]; then
-    setsid -f bash "${BASH_SOURCE[0]}" watch-ask "$session" </dev/null >/dev/null 2>&1
-  fi
-  (( recolour )) && colour_window "$worn_face"
+  after_events
+  kept_lines
   return 0
 }
 
-# `klepsydra-fleet.sh mark-gone`: mark any non-ended session whose engine
-# process is no longer alive (a closed or respawned pane for an engine with no
-# SessionEnd hook). Runs under the fleet lock on every resume pass.
+# `klepsydra-fleet.sh mark-gone`: put the kept events on their cards, then mark
+# any non-ended session whose engine process is no longer alive (a closed or
+# respawned pane for an engine with no SessionEnd hook). Runs under the fleet
+# lock on every resume pass.
 mark_gone_cmd() {
-  local now=${KLEPSYDRA_NOW:-} lock
+  local now stamp began lock kept_file="" skew=0 own_left=0 f name
+  local -a AFTER=() LATE=() BAD=()
   [[ -n ${KLEPSYDRA_DIR:-} && -n $LOCK ]] || return 0
-  [[ $now =~ ^[0-9]+$ ]] || printf -v now '%(%s)T' -1
+  hook_clock
   host_facts
   { exec {lock}>>"$LOCK"; } 2>/dev/null || { lock_trace "cannot open $LOCK"; return 0; }
-  flock -w 5 "$lock" || { exec {lock}>&-; return 0; }
+  if ! flock -w "$LOCK_WAIT_S" "$lock"; then
+    { exec {lock}>&-; } 2>/dev/null
+    flog WARN "the fleet lock stayed busy; the next pass looks for ended sessions" event=fleet.hook.mark_gone_skipped waited_s:="$LOCK_WAIT_S"
+    return 0
+  fi
+  clock_us
+  drain_kept "" "" 0 "$(( REPLY + KEPT_OWN_US ))"
+  # What a hook that ended while it wrote left: no event, and nobody's any more.
+  for f in "${KEPT:-/nonexistent}"/.[0-9]*; do
+    name=${f##*/.}
+    [[ $name =~ $KEPT_RE && -f $f && ! -L $f ]] && (( 10#$stamp - 10#${BASH_REMATCH[1]} > 60000000 )) && rm -f -- "${f:?}"
+  done
   mark_gone "$KLEPSYDRA_DIR" "$now" ""
   { exec {lock}>&-; } 2>/dev/null
+  after_events
+  kept_lines
   return 0
 }
 

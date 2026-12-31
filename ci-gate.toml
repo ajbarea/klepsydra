@@ -367,6 +367,14 @@ paths = ["**"]
 run = "python3 -I fleet/test_prune_shots.py"
 
 [[check]]
+id = "kept-events"
+class = "tests"
+ci = ["ci.yml/tools/Kept event tests"]
+paths = ["**"]
+run = "python3 -I hooks/test_kept.py --mutate"
+fast = "python3 -I hooks/test_kept.py"  # CI also breaks each part of the hook in turn
+
+[[check]]
 id = "pr-wait"
 class = "tests"
 ci = ["ci.yml/tools/Pull request wait tests"]
