@@ -10076,20 +10076,20 @@ check "#292 review / #533 / #661 / #444: install passes WSL_DISTRO_NAME into the
 
 echo "the running server reads the installed conf (#292 review)"
 cs="kl-conf-$$" cdir="$work/confdir"; mkdir -p "$cdir"
-cp "$here/../hooks/klepsydra-tmux.conf" "$here/../hooks/klepsydra-pane-died.sh" "$cdir/"
+cp "$here/../hooks/klepsydra-tmux.conf" "$here/../hooks/klepsydra-pane-died.sh" "$here/../hooks/klepsydra-pane-opened.sh" "$cdir/"
 tmux -L "$cs" -f /dev/null new-session -d -s fleet "sleep 600"
 tmux -L "$cs" set -g remain-on-exit failed
 dp=$(tmux -L "$cs" new-window -d -P -F '#{pane_id}' -t fleet: "sh -c 'exit 3'")
 pane_ended "$dp" "$cs"
-check "a doctor run before: the server has no pane-died hook: a warning" \
-  "$(FLEET_SOCK=$cs bash "$here/doctor.sh" 2>/dev/null | grep -c '^warn *pane-died hook: not set')" "1"
+check "a doctor run before: the server has no pane-died hook, nor those that note its panes (#1264): two warnings" \
+  "$(FLEET_SOCK=$cs FLEET_HOOK_DIR=$cdir bash "$here/doctor.sh" 2>/dev/null | grep -cE '^warn *(pane-died hook|pane-opened hooks): not set')" "2"
 FLEET_SOCK=$cs KLEPSYDRA_DEAD_DIR="$work/dead290" bash "$here/tmux-conf.sh" "$cdir" 2>/dev/null; rc=$?
 check "tmux-conf.sh: the running server takes the hook, and a pane already dead there is started again" \
   "$rc $(tmux -L "$cs" show-hooks -g pane-died | grep -c 'klepsydra-pane-died.sh') $(tmux -L "$cs" display -p -t "$dp" '#{pane_dead}') $(tmux -L "$cs" show -pqv -t "$dp" @klepsydra_dead | cut -d' ' -f2-)" \
   "0 1 0 its process exited with status 3"
-check "and the doctor sees the hook" "$(FLEET_SOCK=$cs FLEET_HOOK_DIR=$cdir bash "$here/doctor.sh" 2>/dev/null | grep -c '^ok *pane-died hook')" "1"
+check "and the doctor sees the hooks" "$(FLEET_SOCK=$cs FLEET_HOOK_DIR=$cdir bash "$here/doctor.sh" 2>/dev/null | grep -cE '^ok *(pane-died hook|pane-opened hooks)')" "2"
 check "#292 review 2: the hook set but its script missing: a warning" \
-  "$(FLEET_SOCK=$cs FLEET_HOOK_DIR=$work/nohooks bash "$here/doctor.sh" 2>/dev/null | grep -c '^warn *pane-died hook: set, but .*klepsydra-pane-died.sh is missing')" "1"
+  "$(FLEET_SOCK=$cs FLEET_HOOK_DIR=$work/nohooks bash "$here/doctor.sh" 2>/dev/null | grep -cE '^warn *(pane-died hook: set, but .*klepsydra-pane-died.sh is missing|pane-opened hooks: .*script is missing)')" "2"
 printf '[wsl2]\nmemory=8GB\n' >"$work/wslconfig"
 check "#292 review 2: a .wslconfig that lets WSL shut down when idle: a warning naming the setting" \
   "$(FLEET_SOCK=$cs FLEET_WSLCONFIG=$work/wslconfig bash "$here/doctor.sh" 2>/dev/null | grep -c '^warn *WSL stays up: add instanceIdleTimeout=-1 under \[general\]')" "1"

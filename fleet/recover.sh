@@ -125,7 +125,8 @@ if (( ! dry )); then
   srv_start=$(fleet_server_start)
   { read -r was_pid was_start was_boot was_epoch <"$FLEET_STATE/tmux-server"; } 2>/dev/null
   if [[ -n ${was_start:-} && $was_boot == "$(cat "${FLEET_BOOT_ID:-/proc/sys/kernel/random/boot_id}" 2>/dev/null)" && $(proc_start "$was_pid") != "$was_start" ]]; then
-    server_ended "$was_pid" "$was_start" "$was_boot" "${was_epoch:-0}"
+    server_crash "$was_pid" "${was_epoch:-0}" "$was_boot"
+    server_ended "$was_pid" "$was_start" "$was_boot" "${was_epoch:-0}" "$CRASH_HOW"
   fi
 fi
 
@@ -228,7 +229,7 @@ while IFS=$'\t' read -r -u 3 p name brief sid _; do
   (( was_paused )) && why="was set aside with fleet pause and is now back" facts=""
   [[ -n $cap_said$marked ]] || {
     fresh_preamble "$why" &&
-      { [[ -z $facts ]] || printf '\n\n%s' "$facts"; } &&
+      { [[ -z $facts ]] || printf '\n\n%s If your own work started or ended tmux servers, look at that before you start it again.' "$facts"; } &&
       printf '\n\nWhere it was, its last replies:\n%s\n' "${replies:-> (no transcript found)}" &&
       { [[ -z $impl ]] || printf '\nIts newest IMPL.md: %s\n' "$impl"; } &&
       printf '\n' && cat "$brief"
@@ -326,7 +327,7 @@ elif (( orch_too )); then
         heph_note "is you, in a new session" "$osid" "$HEPH" '`fleet recover` found no orchestrator to bring back and relaunched the agents in panes.tsv.' fresh >"$txt" || cut=1
       else
         session_stop "$osid" "$srv_start"
-        heph_note "$STOP_WHY" "$osid" "$HEPH" '`fleet recover` has relaunched the agents in panes.tsv.'"${STOP_FACTS:+ $STOP_FACTS}" >"$txt" || cut=1
+        heph_note "$STOP_WHY" "$osid" "$HEPH" '`fleet recover` has relaunched the agents in panes.tsv.'"${STOP_FACTS:+ $STOP_FACTS Find out what ended it before the same work starts again.}" >"$txt" || cut=1
       fi
       if [[ -n $cut ]]; then
         flog ERROR "recovery not launched: the note could not be written whole" event=fleet.recover.brief_not_written name=orchestrator brief="$txt"

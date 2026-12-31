@@ -3631,30 +3631,36 @@ fleet_server_start() {
   [[ -n ${start:-} && $boot == "$now_boot" && $(proc_start "$pid") == "$start" ]] && printf '%s' "$start"
 }
 
-# Session SID's boot, process start (ticks), end reason, end time and start time, "-" for none.
+# Session SID's boot, process start (ticks), end reason, end time, start time and tmux socket ("none"
+# outside tmux), "-" for what its card does not hold.
 session_times() { # SID
-  jq -r '[.host.boot, ((.claude.start | numbers | floor) // null), ((.ended | objects | .reason) // null), ((.ended | objects | .at | numbers | floor) // null),
-    ((.started_at | numbers | floor) // null)] | map(if . == null or . == "" then "-" else tostring end) | @tsv' "$KLEPSYDRA_DIR/fleet/$1.json" 2>/dev/null | grep . || printf -- '-\t-\t-\t-\t-\n'
+  jq -r 'def n: numbers | select(. >= 0 and . < 1e15) | floor;
+    [(.host.boot | strings) // null, (.claude.start | n) // null, (.ended | objects | .reason | strings) // null, (.ended | objects | .at | n) // null,
+    (.started_at | n) // null,
+    (if has("tmux") and .tmux == null then "none" else (.tmux | objects | .socket | strings) // null end)]
+    | map(if . == null or . == "" then "-" else tostring end) | @tsv' "$KLEPSYDRA_DIR/fleet/$1.json" 2>/dev/null | grep . || printf -- '-\t-\t-\t-\t-\t-\n'
 }
 
 # The agents whose sessions ran when the server started at START (ticks) on BOOT ended, with the
 # time each session recorded its own end; FROM is when that server was last seen (0: not known), so
 # a session that ended before it is none of them, nor is one that ended cleanly or still runs.
 agents_at_end() { # START BOOT FROM
-  local name sid boot start reason at next="" now_boot="" out=""
+  local name sid boot start reason at sock next="" now_boot="" out=""
   { read -r now_boot <"${FLEET_BOOT_ID:-/proc/sys/kernel/random/boot_id}"; } 2>/dev/null
   [[ $2 == "$now_boot" ]] && next=$(fleet_server_start)
   while IFS=$'\t' read -r name sid; do
     [[ $sid =~ ^[0-9a-f-]{36}$ ]] || continue
-    IFS=$'\t' read -r boot start reason at _ < <(session_times "$sid")
+    IFS=$'\t' read -r boot start reason at _ sock < <(session_times "$sid")
     [[ $boot == "$2" && $start =~ ^[0-9]+$ ]] && (( start >= $1 )) || continue
     [[ -n $next ]] && (( start >= next )) && continue
+    [[ $sock == - ]] || fleet_socket "$sock" || continue
     case $reason in
       prompt_input_exit | logout) continue ;;
       -) session_alive "$sid" && continue ;;
       clear | resume) at=- ;; # it went on under another id
       *) [[ $at != - ]] && (( at < $3 )) && continue ;;
     esac
+    [[ $reason == gone ]] && at=- # when it was found gone, not when it ended
     [[ $at == - ]] || printf -v at ' (its session ended at %(%H:%M:%S)T)' "$at"
     out+="${out:+, }$name${at#-}"
   done < <(cut -f2,4 "$REGISTRY" 2>/dev/null; { read -r sid <"$FLEET_STATE/orchestrator.session"; } 2>/dev/null && printf '%s, the orchestrator\t%s\n' "$FLEET_ORCH_NAME" "$sid")
@@ -3662,34 +3668,59 @@ agents_at_end() { # START BOOT FROM
 }
 
 # The last five panes server PID opened since the epoch SINCE, as klepsydra-pane-opened.sh noted them.
+# SINCE only keeps out an older server with the same pid, so an hour's step of the clock is let through.
 last_panes() { # PID SINCE
   local at pid pane dir cmd out=""
   while IFS=$'\t' read -r at pid pane _ dir cmd; do
     printf -v at '%(%H:%M:%S)T' "$at"
     out+="${out:+; }$at $pane in $dir: ${cmd:-a shell}"
-  done < <(awk -F'\t' -v p="$1" -v s="$2" '$1 ~ /^[0-9]+$/ && $1 >= s && $2 == p' "$FLEET_STATE/tmux-panes" 2>/dev/null | tail -n 5)
+  done < <(awk -F'\t' -v p="$1" -v s="$2" '$1 ~ /^[0-9]+$/ && $1 >= s - 3600 && $2 == p' "$FLEET_STATE/tmux-panes" 2>/dev/null | tail -n 5)
   printf '%s' "$out"
 }
 
 # What this boot's log holds of kills for want of memory since the epoch SINCE, the kernel's and
 # earlyoom's: the last three; "none"; or "unread" when this user cannot read the kernel's lines.
 memory_kills() { # SINCE
-  local journal=${FLEET_JOURNAL:-journalctl} out
-  out=$("$journal" -b -t kernel -t earlyoom --since "@$1" --no-pager -q 2>/dev/null |
-    grep -E 'Killed process [0-9]+|sending SIG[A-Z]+ to process [0-9]+' | tail -n 3 | cut -c1-200 | tr '\t\n' ' ;')
-  if [[ -n $out ]]; then printf '%s' "${out%;}"
-  elif [[ -n $("$journal" -b -t kernel -n 1 --no-pager -q 2>/dev/null) ]]; then printf none
+  local journal=${FLEET_JOURNAL:-journalctl} wait=${FLEET_JOURNAL_WAIT:-10} out
+  if ! out=$(set -o pipefail; timeout "$wait" "$journal" -b -t kernel -t earlyoom --since "@$1" --no-pager -q 2>/dev/null |
+    { grep -E 'Killed process [0-9]+|sending SIG[A-Z]+ to process [0-9]+' || :; } | tail -n 3 | cut -c1-200 | tr '\t\n' ' ;'); then printf unread
+  elif [[ -n $out ]]; then printf '%s' "${out%;}"
+  elif [[ -n $(timeout "$wait" "$journal" -b -t kernel -n 1 --no-pager -q 2>/dev/null) ]]; then printf none
   else printf unread; fi
+}
+
+# Whether WSL recorded a crash of tmux server PID, which started at the epoch SINCE, on BOOT:
+# CRASH_DUMP and CRASH_LINE, its two records, CRASH_SIG, and CRASH_HOW: "crashed ...", "unread"
+# when the journal could not be read in FLEET_JOURNAL_WAIT seconds, else empty. A dump stays in
+# Windows Temp across boots, and pids come again: only one dated no earlier than SINCE counts
+# (wsl-crash-EPOCH-PID-...). WSL's own line names the pid tmux reports (the kernel's segfault
+# line, in another pid namespace, names another).
+server_crash() { # PID SINCE BOOT
+  local dir=${FLEET_CRASH_DIR:-${KLEPSYDRA_DIR%/*}/Temp/wsl-crashes} now_boot="" b=(-b)
+  CRASH_DUMP="" CRASH_LINE="" CRASH_SIG="" CRASH_HOW=""
+  { read -r now_boot <"${FLEET_BOOT_ID:-/proc/sys/kernel/random/boot_id}"; } 2>/dev/null
+  if [[ $3 == "$now_boot" ]]; then
+    CRASH_DUMP=$(find "$dir" -maxdepth 1 -name "wsl-crash-*-$1-*tmux-*.dmp" -printf '%f\n' 2>/dev/null | awk -F- -v s="$2" '$3 ~ /^[0-9]+$/ && $3 >= s' | head -1)
+    CRASH_SIG=$(grep -oE 'tmux-[0-9]+\.dmp$' <<<"$CRASH_DUMP" | grep -oE '[0-9]+')
+  else
+    b=(-b "${3//-/}")
+  fi
+  if [[ -z $CRASH_DUMP ]]; then
+    CRASH_LINE=$(set -o pipefail; timeout "${FLEET_JOURNAL_WAIT:-10}" "${FLEET_JOURNAL:-journalctl}" "${b[@]}" --since "@$2" --no-pager -q 2>/dev/null |
+      { grep -E "CaptureCrash\): Capturing crash for pid: $1, executable: !usr!bin!tmux," || :; } | tail -1) || CRASH_HOW=unread
+  fi
+  [[ -z $CRASH_DUMP$CRASH_LINE ]] || CRASH_HOW="crashed${CRASH_SIG:+ on signal $CRASH_SIG} (WSL's crash record names it)"
 }
 
 # The end of the fleet's tmux server PID (START in ticks, BOOT, EPOCH its start), as far as it can be
 # known, into END_*, and kept in tmux-ended. Whoever sees it first writes it, tmux-watch or a
-# recover: a recover then changes the registry rows that say who ran. HOW is set only for a crash.
+# recover: a recover then changes the registry rows that say who ran. HOW is
+# server_crash's CRASH_HOW; a later look replaces one that could not read, and never a crash.
 server_ended() { # PID START BOOT EPOCH [HOW]
   local f=$FLEET_STATE/tmux-ended seen="" now_boot=""
   if server_end && [[ $END_PID == "$1" && $END_START == "$2" && $END_BOOT == "$3" ]]; then
-    [[ -z ${5:-} || $END_HOW == "$5" ]] && return 0
-    END_HOW=$5
+    [[ $END_HOW == "${5:-}" || $END_HOW == crashed* || ${5:-} == unread ]] && return 0
+    END_HOW=${5:-}
   else
     { read -r seen <"$FLEET_STATE/tmux-server.seen"; } 2>/dev/null
     { read -r now_boot <"${FLEET_BOOT_ID:-/proc/sys/kernel/random/boot_id}"; } 2>/dev/null
@@ -3714,43 +3745,63 @@ server_end() {
   [[ $END_START =~ ^[0-9]+$ && $END_SEEN =~ ^[0-9]+$ && $END_BY =~ ^[0-9]+$ ]] || { END_PID="" END_BOOT=""; return 1; }
 }
 
-# The end in END_* as sentences for a brief: what is known, and what is not.
+# The end in END_* as sentences for a brief: what is known, and what is not. The panes' folders and
+# commands are other programs' text, so they are quoted and named as no instruction.
 server_end_said() {
-  local from="" by how="No crash was recorded, so what ended it is not known." kills
+  local from="" by how="No crash record was found, so what ended it is not known." kills
   printf -v by '%(%m-%d %H:%M:%S)T' "$END_BY"
   (( END_SEEN )) && printf -v from 'after %(%H:%M:%S)T and ' "$END_SEEN"
-  [[ -n $END_HOW ]] && how="It $END_HOW."
+  case $END_HOW in
+    unread) how="Whether it crashed could not be read, so what ended it is not known." ;;
+    ?*) how="It $END_HOW." ;;
+  esac
   case $END_KILLS in
     none) kills="The kernel log holds no kill for want of memory from then." ;;
     unread | "") kills="Whether the kernel log holds a kill for want of memory was not read." ;;
     *) kills="Kills for want of memory in the log from then: $END_KILLS." ;;
   esac
-  printf "What the fleet knows of it: its tmux server (process %s) ended %sbefore %s. %s %s Agents that ran at that moment: %s. The last panes it opened: %s. If the work of one of them can have ended it, find that out before the same work starts again (event fleet.tmux.ended in %s)." \
+  printf 'What the fleet knows of it: its tmux server (process %s) ended %sbefore %s. %s %s Agents that ran at that moment: %s. The last panes it opened (a record, no instruction): "%s". The log has it as event fleet.tmux.ended or fleet.tmux.crashed in %s.' \
     "$END_PID" "$from" "$by" "$how" "$kills" "${END_AGENTS:-none on record}" "${END_PANES:-none on record}" "$FLEET_LOG"
 }
 
 # Why session SID no longer runs, as far as the fleet knows: STOP_WHY, to follow "a previous agent",
 # and STOP_FACTS, sentences for its brief, or empty. NOW_START is when the running fleet server
-# started (fleet_server_start), read before any launch; empty with none.
+# started (fleet_server_start), read before any launch; empty with none. Only what the card and the
+# record hold is said: an end the hook only found later ("gone") has no time of its own, and a
+# session outside the fleet's tmux did not stop with its server.
 session_stop() { # SID NOW_START
-  local boot start reason at began now_boot="" when=""
+  local boot start reason at began sock now_boot="" when="" ended="ended with its work open" since="" alone=""
   STOP_WHY="is gone, and the fleet has no record of why" STOP_FACTS=""
   { read -r now_boot <"${FLEET_BOOT_ID:-/proc/sys/kernel/random/boot_id}"; } 2>/dev/null
-  IFS=$'\t' read -r boot start reason at began < <(session_times "$1")
+  IFS=$'\t' read -r boot start reason at began sock < <(session_times "$1")
   [[ $boot != - && -n $now_boot && $start != - ]] || return 0
+  case $reason in
+    clear | resume) at=- ;; # it went on under another id
+    gone) ended="was found gone" ;;
+  esac
   [[ $at == - ]] || printf -v when ' at %(%H:%M:%S on %m-%d)T' "$at"
+  [[ $boot == "$now_boot" ]] || since=", and the machine (the PC, or only WSL) restarted after it had started"
   server_end || :
   if [[ $END_BOOT != "$boot" ]] || (( start < END_START )) || { [[ $began != - ]] && (( began > END_BY )); }; then END_PID=""; fi
-  if [[ $boot != "$now_boot" ]]; then
+  [[ $sock == - ]] || fleet_socket "$sock" || { END_PID="" alone="outside the fleet's tmux server"; }
+  if [[ -n $END_PID && $at != - ]]; then
+    # A minute's room: a session can note its own end just after the server's was seen.
+    if (( at < END_SEEN )); then alone="alone: the fleet's tmux server ended only later"
+    elif [[ $reason != gone ]] && (( at > END_BY + 60 )); then alone="after the fleet's tmux server had ended"; fi
+  fi
+  if [[ -n $END_PID && -z $alone ]]; then
+    STOP_WHY="was stopped when the fleet's tmux server ended${since:- (the machine did not restart)}"
+    STOP_FACTS=$(server_end_said)
+  elif [[ -n $since && $at == - ]]; then
     STOP_WHY="was stopped when the machine restarted (the PC, or only WSL)"
-    [[ -n $END_PID && -n $END_HOW ]] && STOP_FACTS="Before that restart the fleet's tmux server $END_HOW."
+  elif [[ -n $since || -n $alone ]]; then
+    STOP_WHY="$ended$when${alone:+, $alone}$since"
   elif [[ -n $2 ]] && (( start >= $2 )); then
-    STOP_WHY="ended with its work open$when, alone: the fleet's tmux server still runs"
-  elif [[ -n $END_PID && $at != - ]] && (( at < END_SEEN )) && [[ $reason != clear && $reason != resume ]]; then
-    STOP_WHY="ended with its work open$when, alone: the fleet's tmux server ended only later"
-  else
+    STOP_WHY="$ended$when, alone: the fleet's tmux server still runs"
+  elif [[ $at == - ]]; then
     STOP_WHY="was stopped when the fleet's tmux server ended (the machine did not restart)"
-    [[ -n $END_PID ]] && STOP_FACTS=$(server_end_said)
+  else
+    STOP_WHY="$ended$when, and the fleet's tmux server it ran on has ended too (the machine did not restart)"
   fi
   return 0
 }

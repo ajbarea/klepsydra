@@ -9,8 +9,8 @@
 # interop socket and checked first. A recover that cannot reach Windows or leaves
 # an agent NOT STARTED is tried again each minute, FLEET_RECOVER_TRIES times. A
 # server that ended with no crash record (kill-server, its last pane closed, or a
-# kill that leaves no core, such as the OOM killer's) is left to AJ or Heph: a
-# person may have ended it. It is logged with what is known of the end
+# kill that leaves no core, such as the OOM killer's) is not recovered here: a
+# person may have ended it (fleet keepalive does, when no orchestrator runs). It is logged with what is known of the end
 # (server_ended, lib.sh): the minute, who ran, the last panes it opened, and
 # whether the log holds a kill for want of memory. A new boot with no crash for
 # that server in the previous boot's journal is left to fleet keepalive, which runs `fleet recover` when an engine has room.
@@ -21,9 +21,7 @@ here=$(dirname "$(readlink -f "$0")")
 . "$here/lib.sh"
 STATE_F=$FLEET_STATE/tmux-server
 RECOVER=${FLEET_RECOVER:-$here/recover.sh}
-# WSL writes crash dumps beside klepsydra's data folder, in Local\Temp\wsl-crashes.
-CRASH_DIR=${FLEET_CRASH_DIR:-${KLEPSYDRA_DIR%/*}/Temp/wsl-crashes}
-JOURNAL=${FLEET_JOURNAL:-journalctl}
+FLEET_JOURNAL_WAIT=${FLEET_JOURNAL_WAIT:-60} # nothing waits for this look, and a crash missed is a fleet left down
 PENDING=$FLEET_STATE/tmux-recover.pending # "PID TRIES": a recover not yet done
 TRIES=${FLEET_RECOVER_TRIES:-5}
 boot=$(cat "${FLEET_BOOT_ID:-/proc/sys/kernel/random/boot_id}" 2>/dev/null)
@@ -91,14 +89,16 @@ record() {
 }
 
 was=$(cat "$STATE_F" 2>/dev/null)
-if [[ $was == "$now_line" ]]; then
-  [[ -z $was ]] || printf '%s\n' "$seen_now" >"$STATE_F.seen"
+[[ -n $was$now_line ]] || exit 0
+if [[ -z $was ]]; then record; exit 0; fi
+read -r was_pid was_start was_boot was_epoch <<<"$was"
+# The same server, whatever its EPOCH says now: that moves with each step of the clock. A record
+# from before EPOCH was kept is kept again, with it.
+if [[ "$was_pid $was_start $was_boot" == "${now_line% *}" ]]; then
+  if [[ -n $was_epoch ]]; then printf '%s\n' "$seen_now" >"$STATE_F.seen"; else record; fi
   exit 0
 fi
-if [[ -z $was ]]; then record; exit 0; fi
-# The same server in a record from before EPOCH was kept: kept again, with it.
-if [[ -n $now_line && $was == "${now_line% *}" ]]; then record; exit 0; fi
-read -r was_pid was_start was_boot was_epoch <<<"$was"
+
 # A crash takes the fleet's tab with it, and with nothing else holding it WSL
 # shuts down within seconds (instanceIdleTimeout, 15 s by default): the crash
 # is then found on the next boot, in the previous boot's journal, and recovered
@@ -107,9 +107,10 @@ read -r was_pid was_start was_boot was_epoch <<<"$was"
 if [[ $was_boot != "$boot" ]]; then
   # Only a line dated after that server started (a record from before EPOCH
   # was kept has no bound): an earlier tmux in that boot may have had its pid.
-  prev=$($JOURNAL -b "${was_boot//-/}" ${was_epoch:+--since "@$was_epoch"} --no-pager -q 2>/dev/null | grep -E "CaptureCrash\): Capturing crash for pid: $was_pid, executable: !usr!bin!tmux," | tail -1)
+  server_crash "$was_pid" "${was_epoch:-0}" "$was_boot"
+  prev=$CRASH_LINE
   # Noted before record, which says when the next server was last seen.
-  [[ -z $prev ]] || server_ended "$was_pid" "$was_start" "$was_boot" "${was_epoch:-0}" "crashed (WSL's crash record names it)"
+  [[ -z $prev ]] || server_ended "$was_pid" "$was_start" "$was_boot" "${was_epoch:-0}" "$CRASH_HOW"
   record
   if [[ -n $prev ]]; then
     flog ERROR "the fleet's tmux server crashed before the last shutdown; running fleet recover" event=fleet.tmux.crashed pid="$was_pid" boot="$was_boot" journal="$prev"
@@ -123,26 +124,18 @@ fi
 # The recorded server still runs (it did not answer this once): nothing yet.
 if [[ -n $was_start && $(proc_start "$was_pid") == "$was_start" ]]; then exit 0; fi
 
-# A dump stays in Windows Temp across boots, and pids come again: only one
-# dated no earlier than this server's start counts (wsl-crash-EPOCH-PID-...).
 since=$(( ${btime:-0} + ${was_start:-0} / hz ))
-dump=$(find "$CRASH_DIR" -maxdepth 1 -name "wsl-crash-*-$was_pid-*tmux-*.dmp" -printf '%f\n' 2>/dev/null | awk -F- -v s="$since" '$3 ~ /^[0-9]+$/ && $3 >= s' | head -1)
-# WSL's own line names the pid tmux reports (the kernel's segfault line, in
-# another pid namespace, names another); -b keeps it to this boot.
-kernel=$($JOURNAL -b --since "@$since" --no-pager -q 2>/dev/null | grep -E "CaptureCrash\): Capturing crash for pid: $was_pid, executable: !usr!bin!tmux," | tail -1)
-sig=$(grep -oE 'tmux-[0-9]+\.dmp$' <<<"$dump" | grep -oE '[0-9]+')
-how=""
-[[ -z $dump && -z $kernel ]] || how="crashed${sig:+ on signal $sig} (WSL's crash record names it)"
+server_crash "$was_pid" "$since" "$was_boot"
 # Noted before record, which says when the next server was last seen.
-server_ended "$was_pid" "$was_start" "$was_boot" "${was_epoch:-$since}" "$how"
+server_ended "$was_pid" "$was_start" "$was_boot" "${was_epoch:-$since}" "$CRASH_HOW"
 record
 seen_at=unknown
 (( END_SEEN )) && printf -v seen_at '%(%F %T)T' "$END_SEEN"
 known=(last_seen="$seen_at" agents="${END_AGENTS:-none on record}" last_panes="${END_PANES:-none on record}" memory_kills="$END_KILLS")
-if [[ -z $how ]]; then
-  flog WARN "the fleet's tmux server ended with no crash record; not recovering, as a person may have ended it" event=fleet.tmux.ended pid="$was_pid" new_pid="${now_line%% *}" crash_dir="$CRASH_DIR" "${known[@]}"
+if [[ -z $CRASH_DUMP$CRASH_LINE ]]; then
+  flog WARN "the fleet's tmux server ended with no crash record; not recovering, as a person may have ended it" event=fleet.tmux.ended pid="$was_pid" new_pid="${now_line%% *}" crash_log="${CRASH_HOW:-none}" "${known[@]}"
   exit 0
 fi
-flog ERROR "the fleet's tmux server crashed; running fleet recover" event=fleet.tmux.crashed pid="$was_pid" new_pid="${now_line%% *}" signal="${sig:-unknown}" dump="${dump:-none}" journal="${kernel:-none}" "${known[@]}"
+flog ERROR "the fleet's tmux server crashed; running fleet recover" event=fleet.tmux.crashed pid="$was_pid" new_pid="${now_line%% *}" signal="${CRASH_SIG:-unknown}" dump="${CRASH_DUMP:-none}" journal="${CRASH_LINE:-none}" "${known[@]}"
 rm -f -- "$PENDING"
 run_recover "$was_pid" || exit 1

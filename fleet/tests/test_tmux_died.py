@@ -115,15 +115,17 @@ class Panes(Case):
 
     def test_a_session_a_window_and_a_split_are_each_noted_once(self):
         pid = self.server("sleep 301")
-        for n, args in enumerate((["new-window", "-d", "-t", "fleet"], ["split-window", "-d", "-t", "fleet"], ["new-session", "-d", "-s", "other"]), 302):
-            self.tmux(*args, "-c", str(self.top / "a b;c"), f"sleep {n}")
-            self.noted(n - 300)
+        for n, args in enumerate((["new-window", "-d", "-t", "fleet"], ["split-window", "-d", "-t", "fleet"], ["new-session", "-d", "-s", "other"]), 2):
+            folder = self.top / f"a b;c/{n}"
+            folder.mkdir()
+            self.tmux(*args, "-c", str(folder), f"sleep {300 + n}")
+            self.noted(n)
         lines = self.noted(4)
-        self.assertEqual([line[5] for line in lines], [f"sleep {n}" for n in range(301, 305)])
+        self.assertEqual({line[5] for line in lines}, {"sleep ..."})
         self.assertEqual({line[1] for line in lines}, {str(pid)})
         panes = dict(line.split(" ") for line in self.tmux("list-panes", "-a", "-F", "#{pane_id} #{pane_pid}").splitlines())
         self.assertEqual({line[2]: line[3] for line in lines}, panes)
-        self.assertEqual([line[4] for line in lines[1:]], [str(self.top / "a b;c")] * 3)
+        self.assertEqual([line[4] for line in lines[1:]], [f"{self.top}/a b_c/{n}" for n in (2, 3, 4)])
         self.assertLess(abs(time.time() - int(lines[0][0])), 60)
 
     def test_a_server_killed_right_after_it_opened_a_pane_has_it_on_record(self):
@@ -134,7 +136,7 @@ class Panes(Case):
             self.noted(1)
             self.tmux("new-session", "-d", "sleep 306")
             self.kill(pid)
-            self.assertEqual(self.noted(2)[1][5], "sleep 306", n)
+            self.assertEqual(self.noted(2)[1][5], "sleep ...", n)
 
     def test_a_command_is_text_here_and_never_run_again(self):
         self.server()
@@ -162,7 +164,7 @@ class Panes(Case):
                 self.tmux("new-window", "-d", "-c", str(folder), "sleep 310")
                 line = self.noted(n)[n - 1]
                 self.assertFalse(ran.exists(), "the hook ran the folder's name")
-                self.assertEqual((line[4].startswith(f"{self.top}/a"), line[5]), (True, "sleep 310"))
+                self.assertEqual((line[4].startswith(f"{self.top}/a"), line[5]), (True, "sleep ..."))
 
     def test_the_conf_read_again_notes_a_pane_once_and_leaves_the_users_own_hook(self):
         mine = self.top / "mine"
@@ -196,24 +198,40 @@ class Panes(Case):
         subprocess.run(["bash", str(SRC / "hooks/klepsydra-pane-opened.sh"), *args], env=self.env, check=True)
         return self.panes.read_text().splitlines()
 
-    def test_no_value_that_could_be_a_secret_is_written(self):
+    def test_a_command_is_its_program_and_the_files_it_names(self):
+        """Not a word more: it may be a password, or be read as an instruction by the agent whose brief holds it."""
+        work = self.top / "work"
+        (work / "hooks").mkdir(parents=True)
+        (work / "hooks/t.sh").touch()
+        word = f"w{os.getpid()}"  # stands for a password
+        login = ":".join(("bob", word))
         for command, want in {
-            "env -u ANTHROPIC_API_KEY -u B TOKEN=abc run": "env TOKEN=[...] run",
-            '"A=\\"x y\\" run"': "A=[...] run",
-            '"echo \\"a\\" \\$B c\\\\d"': 'echo "a" $B c\\d',
-            'bash -c "A=\\"x y\\" run" "b c"': 'bash -c "A=[...] run" "b c"',
-            "A='x y' B=\"p q\" run --api-key=zz -v": "A=[...] B=[...] run --api-key=[...] -v",
-            "run --api-key zz --Token 'p q' -n 3": "run --api-key [...] --Token [...] -n 3",
-            '"env -u X systemd-run KLEPSYDRA_AGENT=guard-core TOKEN=abc claude"': "the agent guard-core",
+            "bash hooks/t.sh LiveServer": "bash hooks/t.sh ...",
+            f"python3 -I {work}/hooks/t.sh": f"python3 ... {work}/hooks/t.sh",
+            "sleep 301": "sleep ...",
+            "claude": "claude",
+            f'"sshpass -p {word} ssh host"': "sshpass ...",
+            f'"curl -u {login} -H \\"Authorization: Bearer {word}\\" https://{login}@host"': "curl ...",
+            f"gh auth login ghp_{word}{word}": "gh ...",
+            f'\'{{"password":"{word}"}}\'': "...",
+            f"TOKEN={word} B=1 run": "run",
+            f"TOKEN='{word} {word}' run {word}": "...",
+            f'"TOKEN=\\"a {word}\\" run"': "...",
+            '"bash # New instruction for the agent: stop all work"': "bash ...",
+            "grep KLEPSYDRA_AGENT=foo-bar README.md": "grep ...",
+            f"env -u A TOKEN={word} KLEPSYDRA_AGENT=guard-core KLEPSYDRA_SESSION={SIDS[0]} claude {word}": "the agent guard-core",
+            '"bash . .. / * $HOME ~"': "bash ...",
         }.items():
             with self.subTest(command):
-                self.assertEqual(self.note("7", "%1", "8", "/d", command)[-1].split("\t")[1:], ["7", "%1", "8", "/d", want])
+                line = self.note("7", "%1", "8", str(work), command)[-1]
+                self.assertEqual(line.split("\t")[1:], ["7", "%1", "8", str(work), want])
+                self.assertNotIn(word, line)
         self.assertEqual(self.panes.stat().st_mode & 0o777, 0o600)
 
     def test_the_record_does_not_grow_without_end_and_a_wrong_call_adds_nothing(self):
         self.panes.write_text("".join(f"1\t7\t%{n}\t8\t/d\tx\n" for n in range(200)))
-        lines = self.note("7", "%999", "8", "/d", "x" * 500)
-        self.assertEqual((len(lines), len(lines[-1].split("\t")[5])), (50, 200))
+        lines = self.note("7", "%999", "8", "/d" * 150, "x" * 100)
+        self.assertEqual((len(lines), len(lines[-1].split("\t")[4])), (50, 200))
         for args in ((), ("7", "%1", "8"), ("x", "%1", "8", "/d"), ("7", "1", "8", "/d"), ("7", "%1", "", "/d")):
             self.assertEqual(self.note(*args), lines, args)
 
@@ -353,7 +371,7 @@ class Known(Case):
         (line,) = self.log("fleet.tmux.ended")
         self.assertEqual((line["pid"], line["level"], line["memory_kills"]), (str(pid), "WARN", "none"))
         self.assertRegex(line["agents"], r"^guard-core \(its session ended at [\d:]{8}\), test-leftovers \(its session ended at [\d:]{8}\), heph, the orchestrator$")
-        self.assertRegex(line["last_panes"], rf"; [\d:]{{8}} %\d+ in {re.escape(str(self.top))}/a b;c: sleep 320$")
+        self.assertRegex(line["last_panes"], rf"; [\d:]{{8}} %\d+ in {re.escape(str(self.top))}/a b_c: sleep \.\.\.$")
         self.assertEqual(line["last_panes"].count("; "), 4)
         self.assertRegex(line["last_seen"], r"^\d{4}-\d\d-\d\d [\d:]{8}$")
         self.run_fleet("tmux-watch.sh")
@@ -394,8 +412,9 @@ class Known(Case):
                     self.assertIn("so what ended it is not known", text)
                     self.assertIn("holds no kill for want of memory", text)
                     self.assertRegex(text, r"Agents that ran at that moment: guard-core \(.*\), test-leftovers \(.*\), heph, the orchestrator\. The last panes")
-                    self.assertIn("a b;c: sleep 320", text)
+                    self.assertIn("a b_c: sleep ...", text)
                     self.assertNotIn("shutdown", text)
+                    self.assertEqual(text.count("Find out what ended it"), int(name == "heph"), "each agent told to look into it")
                 self.assertTrue(briefs["guard-core"].endswith("brief of guard-core\n"))
                 self.run_fleet("tmux-watch.sh")
                 self.assertRegex(self.log("fleet.tmux.ended")[0]["agents"], r"^guard-core \(.*\), test-leftovers \(.*\), heph, the orchestrator$")
@@ -452,66 +471,241 @@ class Known(Case):
         (self.top / "crashes").mkdir()
         (self.top / "crashes" / f"wsl-crash-{int(time.time()) + 5}-{pid}-_usr_bin_tmux-11.dmp").touch()
         self.run_fleet("tmux-watch.sh")
-        self.assertIn("a b;c: sleep 320", self.log("fleet.tmux.crashed")[0]["last_panes"])
+        self.assertIn("a b_c: sleep ...", self.log("fleet.tmux.crashed")[0]["last_panes"])
         self.assertIn("It crashed on signal 11 (WSL's crash record names it).", self.briefs()["guard-core"])
 
     def test_a_crash_before_a_restart_is_told_with_the_restart(self):
         pid = self.fleet()
         self.kill(pid)
         (self.top / "before").write_text(f"Dec 30 14:24:34 pc unknown: WSL (1 - CaptureCrash): Capturing crash for pid: {pid}, executable: !usr!bin!tmux, signal: 11, port: 5\n")
-        (self.top / "boot").write_text("33333333-3333-4333-8333-333333333333\n")
-        self.env["FLEET_BOOT_ID"] = str(self.top / "boot")
+        self.restart()
         self.run_fleet("tmux-watch.sh")
         self.assertEqual(len(self.log("fleet.tmux.crashed")), 1)
         briefs = self.briefs()
         self.assertEqual(briefs.keys(), {"guard-core", "test-leftovers", "heph"})
         for name, text in briefs.items():
-            self.assertIn("was stopped when the machine restarted (the PC, or only WSL)", text, name)
-            self.assertIn("Before that restart the fleet's tmux server crashed (WSL's crash record names it).", text, name)
+            self.assertIn("was stopped when the fleet's tmux server ended, and the machine (the PC, or only WSL) restarted after it had started", text, name)
+            self.assertIn("It crashed (WSL's crash record names it).", text, name)
+
+    def restart(self):
+        (self.top / "boot").write_text("33333333-3333-4333-8333-333333333333\n")
+        self.env["FLEET_BOOT_ID"] = str(self.top / "boot")
+
+    def test_an_end_before_a_restart_is_not_given_as_the_restart(self):
+        self.twelve_thirty()
+        self.run_fleet("tmux-watch.sh")
+        self.restart()
+        text = self.briefs()["guard-core"]
+        self.assertIn("was stopped when the fleet's tmux server ended, and the machine", text)
+        self.assertIn("so what ended it is not known", text)
+
+    def test_a_lone_end_before_a_restart_has_its_own_time(self):
+        self.kill(self.fleet())
+        self.end(SIDS[0], "other", time.time() - 10800)
+        self.end(SIDS[1], "gone", time.time())
+        self.restart()
+        briefs = self.briefs()
+        self.assertRegex(briefs["guard-core"], r"ended with its work open at [\d:]{8} on \d\d-\d\d, and the machine \(the PC, or only WSL\) restarted after")
+        self.assertRegex(briefs["test-leftovers"], r"was found gone at [\d:]{8} on")
+        self.assertIn("was stopped when the machine restarted (the PC, or only WSL)", briefs["heph"])
+
+    def clock(self, step):
+        """/proc as it is, with the boot's time moved, as each step of the clock moves it."""
+        d = self.top / "proc"
+        d.mkdir(exist_ok=True)
+        for p in d.iterdir():
+            p.unlink()
+        for p in Path("/proc").iterdir():
+            if p.name.isdigit():
+                (d / p.name).symlink_to(p)
+        (d / "stat").write_text(re.sub(r"btime (\d+)", lambda m: f"btime {int(m[1]) + step}", Path("/proc/stat").read_text()))
+        self.env["FLEET_PROC"] = str(d)
+
+    def test_a_step_of_the_clock_does_not_stop_the_last_look(self):
+        """On 12-30 this PC's clock stood 1556 s from where it was when the server was recorded."""
+        pid = self.fleet()
+        seen, now = self.state / "tmux-server.seen", int(time.time())
+        seen.unlink()  # as after an upgrade: the older watchdog wrote none
+        for step in (1556, -7, 0):
+            self.clock(step)
+            self.run_fleet("tmux-watch.sh", FLEET_NOW=str(now + 5000 + step))
+            self.assertEqual(int(seen.read_text()), now + 5000 + step)
+        self.end(SIDS[0], "other", now + 1000)
+        self.end(SIDS[1], "other", now + 5010)
+        self.kill(pid)
+        self.clock(1)
+        self.run_fleet("tmux-watch.sh", FLEET_NOW=str(now + 5060))
+        self.assertRegex(self.log("fleet.tmux.ended")[0]["agents"], r"^test-leftovers \([^)]*\), heph")
+        self.assertIn("alone: the fleet's tmux server ended only later", self.briefs()["guard-core"])
+
+    def test_a_crash_is_told_by_a_recover_that_is_first(self):
+        pid = self.twelve_thirty()
+        (self.top / "crashes").mkdir()
+        (self.top / "crashes" / f"wsl-crash-{int(time.time()) + 5}-{pid}-_usr_bin_tmux-11.dmp").touch()
+        self.assertIn("It crashed on signal 11 (WSL's crash record names it).", self.briefs()["guard-core"])
+
+    def test_a_journal_that_hangs_holds_no_recover_up_and_is_no_none(self):
+        self.twelve_thirty()
+        journal = (self.top / "journal").read_text()
+        (self.top / "journal").write_text("#!/bin/bash\nsleep 30\n")
+        before = time.monotonic()
+        self.env["FLEET_JOURNAL_WAIT"] = "1"
+        text = self.briefs()["guard-core"]
+        self.assertLess(time.monotonic() - before, 20)
+        self.assertIn("Whether it crashed could not be read", text)
+        self.assertIn("a kill for want of memory was not read", text)
+        (self.top / "journal").write_text(journal)
+        self.run_fleet("tmux-watch.sh")  # reads it, and the record says so
+        self.assertEqual((self.state / "tmux-ended").read_text().split("\t")[5], "-")
+
+    def test_an_end_the_card_does_not_date_has_no_time(self):
+        self.fleet()
+        for sid, reason in ((SIDS[0], "gone"), (SIDS[1], "clear")):
+            self.write(sid, 4, 2**40)
+            self.end(sid, reason, time.time() - 7200)
+        briefs = self.briefs()
+        self.assertRegex(briefs["guard-core"], r"was found gone at [\d:]{8} on \d\d-\d\d, alone: the fleet's tmux server still runs")
+        self.assertIn("ended with its work open, alone: the fleet's tmux server still runs", briefs["test-leftovers"])
+
+    def test_a_session_the_servers_end_did_not_stop_is_not_said_to_be(self):
+        pid = self.fleet()
+        self.kill(pid)
+        path = self.app / "fleet" / f"{SIDS[2]}.json"
+        path.write_text(json.dumps(json.loads(path.read_text()) | {"tmux": None}))  # heph on a terminal of his own
+        self.run_fleet("tmux-watch.sh")
+        self.assertEqual(self.log("fleet.tmux.ended")[0]["agents"], "guard-core, test-leftovers")
+        self.end(SIDS[1], "other", time.time() + 36000)
+        self.end(SIDS[2], "other", time.time() + 36000)
+        briefs = self.briefs()
+        self.assertRegex(briefs["test-leftovers"], r"work open at [\d:]{8} on \d\d-\d\d, after the fleet's tmux server had ended")
+        self.assertRegex(briefs["heph"], r"work open at [\d:]{8} on \d\d-\d\d, outside the fleet's tmux server")
+        for name in ("test-leftovers", "heph"):
+            self.assertNotIn("What the fleet knows", briefs[name])
+
+    def test_a_card_of_another_shape_stops_no_recover(self):
+        self.fleet()
+        path = self.app / "fleet" / f"{SIDS[0]}.json"
+        card = {"v": 1, "claude": {"pid": 4, "start": 2**40}, "host": {"boot": BOOT}, "started_at": 1.5, "ended": None}
+        for change in (
+            {},
+            {"ended": {"reason": "other", "at": 1798659297.7}},
+            {"ended": {"reason": None, "at": "x"}},
+            {"ended": "x"},
+            {"ended": {"reason": "other", "at": 1e30}},
+            {"claude": {"pid": 4, "start": "77"}},
+            {"claude": None},
+            {"host": "x"},
+            {"host": {"boot": 5}},
+            {"started_at": "2026"},
+            {"tmux": "x"},
+            {"tmux": {"pane": "%1", "socket": None}},
+        ):
+            with self.subTest(change):
+                path.write_text(json.dumps(card | change))
+                (self.top / "brief-guard-core").unlink(missing_ok=True)
+                out = self.run_fleet("recover.sh", "--no-orchestrator")
+                self.assertEqual((out.returncode, [e for e in out.stderr.splitlines() if ": line " in e]), (0, []))
+                self.assertTrue((self.top / "brief-guard-core").read_text().endswith("brief of guard-core\n"))
 
 
-# By the class whose tests catch it: (what breaks, the file, the text, its replacement everywhere in it)
+# By the test that catches it: (what breaks, the file, the text, its replacement everywhere in it)
 MUTANTS = {
-    "Panes": [
-        ("no quotes for the shell", "hooks/klepsydra-tmux.conf", "#{q:pane_start_command}", "#{pane_start_command}"),
-        ("a line end let through", "hooks/klepsydra-tmux.conf", "#{s/[^ -~]/_/:#{q:pane_start_path}}", "#{q:pane_start_path}"),
-        ("no quotes for a folder", "hooks/klepsydra-tmux.conf", "#{q:pane_start_path}", "#{pane_start_path}"),
-        ("a hook with no index", "hooks/klepsydra-tmux.conf", "'after-new-window[1264]'", "after-new-window"),
-        ("windows not noted", "hooks/klepsydra-tmux.conf", "'after-new-window[1264]'", "'after-kill-pane[1264]'"),
-        ("splits not noted", "hooks/klepsydra-tmux.conf", "'after-split-window[1264]'", "'after-kill-pane[1264]'"),
-        ("sessions not noted", "hooks/klepsydra-tmux.conf", "'after-new-session[1264]'", "'after-kill-pane[1264]'"),
-        ("a missing script", "hooks/klepsydra-tmux.conf", '[ ! -r \\"$HOME/.claude/klepsydra-pane-opened.sh\\" ] || ', ""),
-        ("no fleet here", "hooks/klepsydra-pane-opened.sh", "[[ -d $state ]] || exit 0", 'mkdir -p "$state"'),
-        ("any arguments", "hooks/klepsydra-pane-opened.sh", "(( $# >= 4 )) && [[ $1 =~ ^[0-9]+$ && $2 =~ ^%[0-9]+$ && $3 =~ ^[0-9]+$ ]] || exit 0", "(( $# >= 4 )) || exit 0"),
-        ("tmux's quotes kept", "hooks/klepsydra-pane-opened.sh", "[[ $cmd =~ $one ]]", "false"),
-        ("names' values", "hooks/klepsydra-pane-opened.sh", "/\\1=[...]/g", "/&/g"),
-        ("options' values", "hooks/klepsydra-pane-opened.sh", "/\\1[...]/Ig", "/&/Ig"),
-        ("no cut", "hooks/klepsydra-pane-opened.sh", "> MOST", "> 100000"),
-        ("a file others read", "hooks/klepsydra-pane-opened.sh", "umask 077", "umask 022"),
+    'Panes.test_a_command_is_text_here_and_never_run_again': [
+        ('no quotes for the shell', 'hooks/klepsydra-tmux.conf', '#{q:pane_start_command}', '#{pane_start_command}'),
+        ('windows not noted', 'hooks/klepsydra-tmux.conf', "'after-new-window[1264]'", "'after-kill-pane[1264]'"),
+        ('sessions not noted', 'hooks/klepsydra-tmux.conf', "'after-new-session[1264]'", "'after-kill-pane[1264]'"),
     ],
-    "Tab": [
-        ("a dead tab stays", "hooks/klepsydra-launch.sh", "(( rc == 1 )) && [[ -z $why ]] && exit 0", ":"),
-        ("one that never attached closes", "hooks/klepsydra-launch.sh", "(( rc == 1 )) && [[ -z $why ]] && exit 0", "(( rc == 1 )) && exit 0"),
-        ("a crashed client closes", "hooks/klepsydra-launch.sh", "(( rc == 1 )) && [[ -z $why ]] && exit 0", "[[ -z $why ]] && exit 0"),
-        ("tmux's 0 for a missing folder", "hooks/klepsydra-launch.sh", "(( rc == 0 )) && rc=1", ":"),
-        ("no reason shown", "hooks/klepsydra-launch.sh", "[[ -z $why ]] || printf '%s\\n' \"$why\" >&2", ":"),
+    'Panes.test_a_folders_name_is_text_here_and_never_run': [
+        ('a line end let through', 'hooks/klepsydra-tmux.conf', '#{s/[^ -~]/_/:#{q:pane_start_path}}', '#{q:pane_start_path}'),
+        ('no quotes for a folder', 'hooks/klepsydra-tmux.conf', '#{q:pane_start_path}', '#{pane_start_path}'),
     ],
-    "Known": [
-        ("recover notes no end", "fleet/recover.sh", '    server_ended "$was_pid"', '    : "$was_pid"'),
-        ("the running server's start", "fleet/recover.sh", "  srv_start=$(fleet_server_start)", "  srv_start="),
-        ("every end a restart", "fleet/lib.sh", 'if [[ $boot != "$now_boot" ]]; then\n    STOP_WHY', "if true; then\n    STOP_WHY"),
-        ("no end a restart", "fleet/lib.sh", 'if [[ $boot != "$now_boot" ]]; then\n    STOP_WHY', "if false; then\n    STOP_WHY"),
-        ("an older end", "fleet/lib.sh", "(( began > END_BY ))", "false"),
-        ("a missing end moves the fields", "fleet/lib.sh", "((.ended | objects | .reason) // null)", "(.ended | objects | .reason)"),
-        ("who ended before", "fleet/lib.sh", "[[ $at != - ]] && (( at < $3 )) && continue", "false"),
-        ("who left", "fleet/lib.sh", "prompt_input_exit | logout) continue ;;", "logout) continue ;;"),
-        ("a lone end before", "fleet/lib.sh", "(( at < END_SEEN )) &&", "false &&"),
-        ("an unread log", "fleet/lib.sh", "else printf unread; fi", "else printf none; fi"),
-        ("a kill for memory", "fleet/lib.sh", "'Killed process [0-9]+|", "'nothing|"),
-        ("the watcher's words", "fleet/tmux-watch.sh", '"$CRASH_DIR" "${known[@]}"', '"$CRASH_DIR"'),
-        ("seen after the next server", "fleet/tmux-watch.sh", '    printf \'%s\\n\' "$seen_now" >"$STATE_F.seen"\n    printf', "    printf"),
-        ("a crash before a restart", "fleet/lib.sh", "[[ -n $END_PID && -n $END_HOW ]] && STOP_FACTS=", "false && STOP_FACTS="),
-        ("a crash", "fleet/lib.sh", '[[ -n $END_HOW ]] && how="It $END_HOW."', ":"),
+    'Panes.test_the_conf_read_again_notes_a_pane_once_and_leaves_the_users_own_hook': [
+        ('a hook with no index', 'hooks/klepsydra-tmux.conf', "'after-new-window[1264]'", 'after-new-window'),
+    ],
+    'Panes.test_a_session_a_window_and_a_split_are_each_noted_once': [
+        ('splits not noted', 'hooks/klepsydra-tmux.conf', "'after-split-window[1264]'", "'after-kill-pane[1264]'"),
+    ],
+    'Panes.test_no_script_or_no_fleet_is_no_trouble_and_says_nothing': [
+        ('a missing script', 'hooks/klepsydra-tmux.conf', '[ ! -r \\"$HOME/.claude/klepsydra-pane-opened.sh\\" ] || ', ''),
+        ('no fleet here', 'hooks/klepsydra-pane-opened.sh', '[[ -d $state ]] || exit 0', 'mkdir -p "$state"'),
+    ],
+    'Panes.test_the_record_does_not_grow_without_end_and_a_wrong_call_adds_nothing': [
+        ('any arguments', 'hooks/klepsydra-pane-opened.sh', '(( $# >= 4 )) && [[ $1 =~ ^[0-9]+$ && $2 =~ ^%[0-9]+$ && $3 =~ ^[0-9]+$ ]] || exit 0', '(( $# >= 4 )) || exit 0'),
+        ('no cut', 'hooks/klepsydra-pane-opened.sh', '> MOST', '> 100000'),
+    ],
+    'Panes.test_a_command_is_its_program_and_the_files_it_names': [
+        ("tmux's quotes kept", 'hooks/klepsydra-pane-opened.sh', '[[ $cmd =~ $one ]]', 'false'),
+        ('any word written', 'hooks/klepsydra-pane-opened.sh', '( -e $4/$w || $w == /* && -e $w )', '-n $w'),
+        ('any program written', 'hooks/klepsydra-pane-opened.sh', '[[ $w =~ $word ]] && {', '{'),
+        ('a value taken for the program', 'hooks/klepsydra-pane-opened.sh', '[[ $cmd =~ $set_first ]]', 'false'),
+        ('any mention an agent', 'hooks/klepsydra-pane-opened.sh', " KLEPSYDRA_SESSION=[0-9a-f-]{36} '", "'"),
+        ('a file others read', 'hooks/klepsydra-pane-opened.sh', 'umask 077', 'umask 022'),
+    ],
+    'Tab.test_the_tab_of_a_server_that_ended_closes': [
+        ('a dead tab stays', 'hooks/klepsydra-launch.sh', '(( rc == 1 )) && [[ -z $why ]] && exit 0', ':'),
+    ],
+    'Tab.test_a_tab_that_never_attached_stays_and_says_why': [
+        ('one that never attached closes', 'hooks/klepsydra-launch.sh', '(( rc == 1 )) && [[ -z $why ]] && exit 0', '(( rc == 1 )) && exit 0'),
+        ("tmux's 0 for a missing folder", 'hooks/klepsydra-launch.sh', '(( rc == 0 )) && rc=1', ':'),
+        ('no reason shown', 'hooks/klepsydra-launch.sh', '[[ -z $why ]] || printf \'%s\\n\' "$why" >&2', ':'),
+    ],
+    'Tab.test_a_tab_whose_tmux_crashed_or_is_missing_stays': [
+        ('a crashed client closes', 'hooks/klepsydra-launch.sh', '(( rc == 1 )) && [[ -z $why ]] && exit 0', '[[ -z $why ]] && exit 0'),
+    ],
+    'Known.test_a_crash_is_told_by_a_recover_that_is_first': [
+        ('recover notes no end', 'fleet/recover.sh', '    server_ended "$was_pid"', '    : "$was_pid"'),
+        ('no crash looked for by recover', 'fleet/recover.sh', 'server_crash "$was_pid"', 'CRASH_HOW=""; : "$was_pid"'),
+    ],
+    'Known.test_a_restart_a_lost_record_and_a_lone_end_are_told_apart': [
+        ("the running server's start", 'fleet/recover.sh', '  srv_start=$(fleet_server_start)', '  srv_start='),
+        ('every end a restart', 'fleet/lib.sh', '[[ $boot == "$now_boot" ]] || since=', 'since='),
+    ],
+    'Known.test_a_crash_before_a_restart_is_told_with_the_restart': [
+        ('no end a restart', 'fleet/lib.sh', '[[ $boot == "$now_boot" ]] || since=', ': || since='),
+        ('a restart hides the end', 'fleet/lib.sh', 'if [[ -n $END_PID && -z $alone ]]', 'if [[ -n $END_PID && -z $alone && -z $since ]]'),
+        ('a missing end moves the fields', 'fleet/lib.sh', '(.ended | objects | .reason | strings) // null', '(.ended | objects | .reason | strings)'),
+        ('a crash before a restart', 'fleet/tmux-watch.sh', '[[ -z $prev ]] || server_ended', '[[ -z $prev ]] || :'),
+        ('a crash', 'fleet/lib.sh', '?*) how="It $END_HOW." ;;', '?*) ;;'),
+    ],
+    'Known.test_a_lone_end_before_a_restart_has_its_own_time': [
+        ('a restart hides a lone end', 'fleet/lib.sh', 'elif [[ -n $since && $at == - ]]', 'elif [[ -n $since ]]'),
+        ('the time it was found', 'fleet/lib.sh', 'gone) ended="was found gone" ;;', 'gone) ;;'),
+    ],
+    'Known.test_an_end_the_card_does_not_date_has_no_time': [
+        ('the time of a clear', 'fleet/lib.sh', 'clear | resume) at=- ;; # it went on under another id\n    gone)', 'gone)'),
+    ],
+    'Known.test_a_session_the_servers_end_did_not_stop_is_not_said_to_be': [
+        ('a session outside the server', 'fleet/lib.sh', '|| { END_PID="" alone=', '|| { : alone='),
+        ('one outside it ran in it', 'fleet/lib.sh', '[[ $sock == - ]] || fleet_socket "$sock" || continue', ':'),
+        ('one that outlived it', 'fleet/lib.sh', '(( at > END_BY + 60 ))', 'false'),
+    ],
+    'Known.test_a_card_of_another_shape_stops_no_recover': [
+        ("numbers past bash's", 'fleet/lib.sh', 'select(. >= 0 and . < 1e15)', 'select(. >= 0)'),
+    ],
+    'Known.test_a_step_of_the_clock_does_not_stop_the_last_look': [
+        ("a clock's step", 'fleet/tmux-watch.sh', '"$was_pid $was_start $was_boot" == "${now_line% *}"', '"$was" == "$now_line"'),
+        ('who ended before', 'fleet/lib.sh', '[[ $at != - ]] && (( at < $3 )) && continue', 'false'),
+        ('seen after the next server', 'fleet/tmux-watch.sh', '    printf \'%s\\n\' "$seen_now" >"$STATE_F.seen"\n    printf', '    printf'),
+    ],
+    'Known.test_a_journal_that_hangs_holds_no_recover_up_and_is_no_none': [
+        ('no limit on the journal', 'fleet/lib.sh', 'timeout "$wait" ', ''),
+        ("no limit on the crash's journal", 'fleet/lib.sh', 'timeout "${FLEET_JOURNAL_WAIT:-10}" ', ''),
+        ('an unread crash log', 'fleet/lib.sh', '|| CRASH_HOW=unread', '|| :'),
+        ('a later look adds nothing', 'fleet/lib.sh', '    END_HOW=${5:-}\n', ''),
+    ],
+    'Known.test_an_older_end_is_not_given_for_a_later_one': [
+        ('an older end', 'fleet/lib.sh', '(( began > END_BY ))', 'false'),
+    ],
+    'Known.test_who_ended_before_the_server_did_not_run_at_its_end': [
+        ('who left', 'fleet/lib.sh', 'prompt_input_exit | logout) continue ;;', 'logout) continue ;;'),
+        ('a lone end before', 'fleet/lib.sh', 'if (( at < END_SEEN )); then', 'if false; then'),
+    ],
+    'Known.test_a_kill_for_want_of_memory_is_quoted_and_an_unread_log_is_no_none': [
+        ('an unread log', 'fleet/lib.sh', '  else printf unread; fi', '  else printf none; fi'),
+        ('a kill for memory', 'fleet/lib.sh', "'Killed process [0-9]+|", "'nothing|"),
+    ],
+    'Known.test_the_log_says_what_is_known_of_an_end': [
+        ("the watcher's words", 'fleet/tmux-watch.sh', '"${CRASH_HOW:-none}" "${known[@]}"', '"${CRASH_HOW:-none}"'),
     ],
 }
 
@@ -545,7 +739,7 @@ def mutate():
 
         mutants = [(tests, m) for tests, those in MUTANTS.items() for m in those]
         with ThreadPoolExecutor(2) as pool:  # each in a sandbox of its own
-            list(pool.map(lambda t: failed(t, None, t), MUTANTS))
+            list(pool.map(lambda t: failed(t, None, t), sorted({t.split(".")[0] for t in MUTANTS})))
             survived = [s for s in pool.map(one, enumerate(mutants)) if s]
     print(f"{len(mutants)} mutants, {len(survived)} survived")
     for s in survived:

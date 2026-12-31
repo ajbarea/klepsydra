@@ -2,27 +2,37 @@
 # klepsydra-pane-opened.sh SERVER PANE PID DIR [COMMAND]: tmux's hook for each pane the
 # fleet's server opens (klepsydra-tmux.conf). One line in tmux-panes, in the fleet's state
 # folder, so that when the server ends its last panes are known (#1264): when (epoch), the
-# server's pid, the pane, its process, its folder and its command, tab-separated. An agent's
-# long command is written as "the agent NAME". In any other, a value given to a name (A=...)
-# or to an option named like a secret is left out. Says nothing: tmux would show it in a pane.
+# server's pid, the pane, its process, its folder and its command, tab-separated. The line is
+# read into the log and other agents' briefs, so a command is never copied: written are the
+# program's name and each word that names a file which is there, "..." for all else (a word may be
+# a password, or read as an instruction). An agent that fleet/launch.sh started is "the agent
+# NAME". Says nothing: tmux would show it in a pane.
 set -u
-now=$EPOCHSECONDS
+LC_ALL=C now=$EPOCHSECONDS
 state=${FLEET_STATE:-$HOME/.local/state/fleet-orchestrator}
 [[ -d $state ]] || exit 0 # no fleet here
 (( $# >= 4 )) && [[ $1 =~ ^[0-9]+$ && $2 =~ ^%[0-9]+$ && $3 =~ ^[0-9]+$ ]] || exit 0
 KEEP=50 MOST=200 # past MOST lines the file is cut to its last KEEP
-dir=${4//[[:cntrl:]]/ } cmd=${*:5}
+dir=${4//[^A-Za-z0-9._\/@+~ -]/_} cmd=${*:5}
 cmd=${cmd//[[:cntrl:]]/ }
-# tmux gives a command that was one string in quotes, with \ before ", \ and $.
-one='^"(([^"\]|\\.)*)"$'
-[[ $cmd =~ $one ]] && cmd=$(sed -E 's/\\(["$\])/\1/g' <<<"${BASH_REMATCH[1]}")
-if [[ $cmd =~ (^|[^A-Za-z0-9_])KLEPSYDRA_AGENT=([A-Za-z0-9._-]+) ]]; then
+one='^"(([^"\]|\\.)*)"$' # tmux gives a command that was one string in quotes
+[[ $cmd =~ $one ]] && cmd=${BASH_REMATCH[1]}
+agent='(^| )KLEPSYDRA_AGENT=([A-Za-z0-9._-]+) KLEPSYDRA_SESSION=[0-9a-f-]{36} '
+if [[ $cmd =~ $agent ]]; then
   cmd="the agent ${BASH_REMATCH[2]}"
 elif [[ -n $cmd ]]; then
-  cmd=$(LC_ALL=C sed -E \
-    -e 's/ -u [A-Za-z_][A-Za-z0-9_]*//g' \
-    -e 's/([A-Za-z_][A-Za-z0-9_-]*)=(\\"[^"]*"|"[^"]*"|'\''[^'\'']*'\''|[^[:space:]"'\''\\]|\\.)+/\1=[...]/g' \
-    -e 's/(--?[A-Za-z0-9_-]*(key|token|secret|passw|auth|cred)[A-Za-z0-9_-]* )("[^"]*"|'\''[^'\'']*'\''|[^[:space:]]+)/\1[...]/Ig' <<<"$cmd")
+  # A=value before the program goes. One in quotes has no plain end: its program is "..." too.
+  set_first='^ *[A-Za-z_][A-Za-z0-9_]*=[^ "'\''\]* +(.*)$' word='^[A-Za-z0-9._/~+-]{1,120}$'
+  while [[ $cmd =~ $set_first ]]; do cmd=${BASH_REMATCH[1]}; done
+  read -ra words <<<"${cmd:0:4000}"
+  cmd=""
+  for w in "${words[@]:0:40}"; do
+    if [[ $w =~ $word ]] && { [[ -z $cmd ]] || [[ $w == *[A-Za-z0-9]* && $w != -* && ( -e $4/$w || $w == /* && -e $w ) ]]; }; then
+      cmd+="${cmd:+ }$w"
+    elif [[ $cmd != *... ]]; then
+      cmd+="${cmd:+ }..."
+    fi
+  done
 fi
 umask 077
 f=$state/tmux-panes
