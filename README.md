@@ -1122,6 +1122,17 @@ another user's, writable by others, a read-only or full disk), the launcher says
 why, the fleet hook records no session and writes the reason to
 `lock-refused` in the overlay's data folder, and `fleet doctor` names it.
 
+A hook that finds the lock busy writes its event to `kept` in that folder, then
+waits 5 seconds. If the lock is still busy the hook ends, and the next hook of
+any session, or the resume service's next pass, puts the event on its card with
+the time it happened. An event that a newer one has overtaken never changes the
+state, whether it waited for the lock or its hook was slow; only a request to
+you that nothing has answered since still shows. A kept event holds
+no more of a prompt or a reply than the card can, and nothing a tool was given or
+gave back. The fleet log says which event waited (`fleet.hook.kept`), when it was
+applied (`fleet.hook.applied_late`), and if one could not be kept
+(`fleet.hook.lost`).
+
 Each kourai character's own colour marks its session twice: its window in
 the tmux status bar and a 4 px left marker on its card's **Open terminal**
 button, so the gold marker leads to the gold window. The fleet hook sets the
@@ -2000,6 +2011,7 @@ make test-guard                          # the fleet guard: its case table, diff
 make test-heavy-lock                     # a stopped suite keeps no lock; heavy.sh waits, refuses and limits
 make test-slice                          # memory slices: sizes, OOM ranks, and a live OOM in a capped slice (skips with no user manager)
 make shellcheck                          # CI's shell lint, with -x
+python3 -I hooks/test_kept.py            # an event that finds the fleet lock busy: kept, then on its card; --mutate breaks each part
 make test-engine                         # agy and Copilot hook events mapped onto the fleet hook
 bash hooks/test_wrapup.sh                # wrap-up Stop hook and its reporter
 bash hooks/test_browser.sh               # Playwright MCP browser closer, against a fake /proc

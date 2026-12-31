@@ -514,6 +514,7 @@ const NOT_SCANNED = {
   "src/fleet/fonts/": "the nameplate's bundled typeface and its licence, data",
   "src/fleet/themes/": "character themes, each a voice to name and face table, data",
   "src-tauri/fleet/Cargo.toml": "scanned as a manifest",
+  "hooks/test_kept.py": "the kept events' cases; a test, never installed",
   "hooks/klepsydra-wrapup.md": "the wrap-up skill's instructions, prose installed as a skill",
   "hooks/klepsydra-agy-locked.json": "agy's lock policy, data the launcher and fleet delegate pass to --settings",
   "hooks/klepsydra-agy.json": "agy's settings, data the launcher passes to --settings",

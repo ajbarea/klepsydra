@@ -288,6 +288,36 @@ jobs:
           make shellcheck FLEET_HEAVY_HELD=1
           free -m
 
+  # In three parts, each about a third of the 8 minutes the whole takes; the gate wants all three.
+  kept:
+    name: Kept event tests (${{ matrix.part }} of 3)
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    needs: shards
+    if: ${{ needs.shards.outputs.docs != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.sh).
+    # The steps before the checkout have no box yet, and name bash.
+    defaults:
+      run:
+        shell: bash fleet/tests/box.sh {0}
+    steps:
+      - name: Set Git's default branch name
+        shell: bash
+        run: git config --global init.defaultBranch main
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Leave out the documents
+        run: bash scripts/ci-gate-docs.sh --hide
+      - name: Kept event tests
+        # The cases, then each part of the hook broken in turn: a case must then fail.
+        run: python3 -I hooks/test_kept.py --mutate --part=${{ matrix.part }}/3
+
   # The launcher and the lane suites: launch and delegate start tmux servers.
   lanes:
     name: Launcher and lane tests
@@ -637,7 +667,7 @@ jobs:
   # always(), not !cancelled(): a skipped job reports success, even as a required check.
   gate:
     name: Gauge logic + statusLine hook
-    needs: [test, tools, forks, lint, lanes, pool, guard, fleet, shards, fleet-shard, idle-loops, root-helpers]
+    needs: [test, tools, kept, forks, lint, lanes, pool, guard, fleet, shards, fleet-shard, idle-loops, root-helpers]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -646,6 +676,7 @@ jobs:
         env:
           SUITES: ${{ needs.test.result }}
           TOOLS: ${{ needs.tools.result }}
+          KEPT: ${{ needs.kept.result }}
           FORKS: ${{ needs.forks.result }}
           LINT: ${{ needs.lint.result }}
           LANES: ${{ needs.lanes.result }}
@@ -665,8 +696,8 @@ jobs:
           want_fleet=success; [[ $IS_PR == true && $FULL != true ]] && want_fleet=skipped
           # One that changes only documents skips the jobs that never see them.
           want_code=success; [[ $DOCS == true ]] && want_code=skipped
-          if [[ $SUITES != success || $TOOLS != "$want_code" || $FORKS != "$want_code" || $LINT != "$want_code" || $LANES != "$want_code" || $POOL != "$want_code" || $GUARD != success || $FLEET != "$want_fleet" || $PICK != success || $SHARDS != success || $IDLE != success || $ROOT != success ]]; then
-            echo "::error::other suites: $SUITES; helpers: $TOOLS; fork budgets and keepalive: $FORKS; shell lint: $LINT; lanes: $LANES; allowances and pool: $POOL; fleet guard: $GUARD; whole fleet suite: $FLEET (want $want_fleet); helpers to pool want $want_code; shard pick: $PICK; fleet shards: $SHARDS; idle loops: $IDLE; root helpers: $ROOT"
+          if [[ $SUITES != success || $TOOLS != "$want_code" || $KEPT != "$want_code" || $FORKS != "$want_code" || $LINT != "$want_code" || $LANES != "$want_code" || $POOL != "$want_code" || $GUARD != success || $FLEET != "$want_fleet" || $PICK != success || $SHARDS != success || $IDLE != success || $ROOT != success ]]; then
+            echo "::error::other suites: $SUITES; helpers: $TOOLS; kept events: $KEPT; fork budgets and keepalive: $FORKS; shell lint: $LINT; lanes: $LANES; allowances and pool: $POOL; fleet guard: $GUARD; whole fleet suite: $FLEET (want $want_fleet); helpers to pool want $want_code; shard pick: $PICK; fleet shards: $SHARDS; idle loops: $IDLE; root helpers: $ROOT"
             exit 1
           fi
 
