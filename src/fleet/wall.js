@@ -844,8 +844,9 @@ function paint(el, c) {
   setOff(menuButton, ender.pending(c.id)); // one pending end per card
 }
 
-// A card's play button for keryx's latest spoken reply: shown only with a
-// clip, on the desktop and the phone alike; Stop while it plays.
+// A card's play button for keryx's clip of the reply it shows, on the desktop
+// and the phone alike: three dots, and off, while keryx makes the clip; Stop
+// while one plays, though the card's words have moved on; else gone.
 const replayer = createReplayer({
   audio: document.getElementById("reply-audio"),
   app: inTauri,
@@ -858,14 +859,23 @@ const replayer = createReplayer({
   },
 });
 
+/** What a card's play button is now: one rule for the card and the session's view. */
+function playState(c) {
+  const playing = replayer.playing(c.id);
+  const coming = !playing && c.clipComing;
+  return { playing, coming, hidden: !playing && !coming && c.clip === null, label: playing ? c.stopLabel : coming ? c.comingLabel : c.playLabel };
+}
+
 function paintPlay(el, c) {
   const play = el.querySelector(".play");
-  const playing = replayer.playing(c.id);
-  play.hidden = c.clip === null;
-  play.classList.toggle("playing", playing);
-  play.setAttribute("aria-label", playing ? c.stopLabel : c.playLabel);
-  setTip(play, playing ? c.stopLabel : c.playLabel);
-  el.querySelector(".reply-line").hidden = c.clip === null && !c.reply;
+  const now = playState(c);
+  play.hidden = now.hidden;
+  play.classList.toggle("playing", now.playing);
+  play.classList.toggle("coming", now.coming);
+  setOff(play, now.coming);
+  play.setAttribute("aria-label", now.label);
+  setTip(play, now.label);
+  el.querySelector(".reply-line").hidden = now.hidden && !c.reply;
 }
 
 // The receipt, the partial mark and the guardrail chip share one line, hidden when all are empty.
@@ -1391,9 +1401,11 @@ function fillPortrait(c) {
     remote.setAttribute("aria-label", c.remoteLabel);
   } else remote.removeAttribute("href");
   const play = portrait.querySelector(".view-play");
-  play.hidden = c.clip === null;
-  setText(play, replayer.playing(c.id) ? "Stop" : "Play reply");
-  play.setAttribute("aria-label", replayer.playing(c.id) ? c.stopLabel : c.playLabel);
+  const now = playState(c);
+  play.hidden = now.hidden;
+  setText(play, now.playing ? "Stop" : now.coming ? "Voice on its way" : "Play reply");
+  setOff(play, now.coming);
+  play.setAttribute("aria-label", now.label);
   const img = portrait.querySelector("img.full");
   const full = c.loop?.full ?? null;
   img.hidden = Boolean(full);
@@ -1424,9 +1436,15 @@ function fillPortrait(c) {
   else portrait.style.removeProperty("--accent-ink");
   setText(portrait.querySelector(".voice"), c.voiceTitle);
 }
-/** Play or stop session `id`'s latest spoken reply; `note` says why one did not play. */
+/** Play or stop the reply session `id`'s card shows; `note` says why one did not play. */
 function playReply(id, note) {
-  replayer.toggle(id, cardOf.get(id)?.clip).then((why) => {
+  const c = cardOf.get(id);
+  if (!c || playState(c).hidden) return;
+  if (playState(c).coming) {
+    say(note, `${c.comingLabel}.`); // a finger gets no tooltip
+    return;
+  }
+  replayer.toggle(id, c.clip).then((why) => {
     if (!why) return;
     say(note, why);
     log.warn(`a reply clip did not play: ${why}`, undefined, { session_id: id });

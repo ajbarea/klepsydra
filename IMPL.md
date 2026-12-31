@@ -1,5 +1,11 @@
 # IMPL: klepsydra main
 
+## Branch fix/clip-fits-card-1283 (#1283, closes #1084): a card plays only the reply it shows
+- **Slice**: `reply.rs` tells which clip fits the reply in a session's record (`Clip::fits`), the wall offers it only beside that reply's words. keryx's half is ajbarea/keryx#180 (`docs/reply-clips.md` there is the contract); a keryx that writes no mark goes by times: a clip older than the reply is not its clip.
+- **Decided**: the mark is made once, where a session's file is parsed, from `whole` (or a short `text`); a reply that may have lost its end has none and goes by times. A clip being made shows as `reply_coming` for a minute at most, by the mark file's own time (this PC's clock, not keryx's). The replies folder is watched, so the button is ready at once and not at the next 5 s read. A press names the clip's time, so a newer clip that landed meanwhile is refused, not played. A clip that plays goes on to its end when the card's words change: the page keeps Stop, and the phone server keeps the last clip it sent, since Safari asks for it in ranges. The words of `said` (mid-turn) are never spoken, so no button beside them.
+- **Verify**: `cargo test -p klepsydra-fleet reply`, `node --test src/fleet-replay.test.js`, wall cases `reply_buttons reply_on_its_way`.
+- **Next**: review until a round is clean; then #1284 (a play button beside each reply in the chat), which needs ajbarea/keryx#174.
+
 ## Branch fix/lost-event-1275 (#1275, #116): an event that finds the fleet lock busy is kept, not lost
 - **Slice**: `hooks/klepsydra-fleet.sh`. `main` is split in three: what is read before the lock, `apply_event` under it, `after_events` once it is let go. An event that finds the lock busy writes main's variables to `$LOCK_DIR/kept/<stamp>-<session>-<pid>` before it waits; who next holds the lock applies older kept events first, through the same `apply_event`. The resume pass (`mark-gone`) applies all.
 - **Registry**: a start or end that a newer one has overtaken is not told to `registry-event.sh` (a late end would record a running agent as finished).

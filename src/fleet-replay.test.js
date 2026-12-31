@@ -74,7 +74,7 @@ test("in the app a press reads the clip through reply_clip and plays it as a WAV
   const asked = [];
   const { r, audio, urls, changes } = setup({ invoke: async (cmd, args) => (asked.push([cmd, args]), wav()) });
   assert.equal(await r.toggle(A, 5), null);
-  assert.deepEqual(asked, [["reply_clip", { id: A }]]);
+  assert.deepEqual(asked, [["reply_clip", { id: A, at: 5 }]]);
   assert.equal(urls[0].type, "audio/wav");
   assert.deepEqual(audio.played, ["blob:1"]);
   assert.ok(r.playing(A) && !r.playing(B));
@@ -148,15 +148,43 @@ test("a card that leaves the wall stops its clip", async () => {
   assert.ok(!r.playing(A));
 });
 
+const base = { session_id: A, status: "done", status_at: 1, updated_at: 1, reply: { text: "Done.", at: 5 } };
+const cast = { characters: {} };
+const offers = (more) => {
+  const c = card({ ...base, ...more }, cast, 2000);
+  return [c.clip, c.clipComing];
+};
+
 test("a card offers its clip only when keryx kept one", () => {
-  const base = { session_id: A, status: "done", status_at: 1, updated_at: 1 };
-  const cast = { characters: {} };
-  assert.equal(card(base, cast, 2000).clip, null);
-  assert.equal(card({ ...base, reply_at: 1792520221 }, cast, 2000).clip, 1792520221);
-  for (const bad of ["1792520221", 1.5, null, -Infinity]) assert.equal(card({ ...base, reply_at: bad }, cast, 2000).clip, null, String(bad));
+  assert.deepEqual(offers({}), [null, false]);
+  assert.deepEqual(offers({ reply_at: 1792520221 }), [1792520221, false]);
+  for (const bad of ["1792520221", 1.5, null, -Infinity]) assert.deepEqual(offers({ reply_at: bad }), [null, false], String(bad));
   const c = card({ ...base, reply_at: 9 }, cast, 2000);
   assert.match(c.playLabel, /^Play .+'s last reply$/);
   assert.match(c.stopLabel, /^Stop .+'s reply$/);
+  assert.match(c.comingLabel, /^.+'s voice is on its way$/);
+});
+
+test("the button goes with the words the card shows: a reply's, never what is said on the way", () => {
+  const said = (at) => ({ text: "Now the tests.", at });
+  assert.deepEqual(offers({ reply_at: 9, said: said(4) }), [9, false], "the reply is the newer word");
+  assert.deepEqual(offers({ reply_at: 9, said: said(5) }), [9, false], "a tie shows the reply");
+  assert.equal(card({ ...base, reply_at: 9, said: said(5) }, cast, 2000).message, "Done.");
+  assert.deepEqual(offers({ reply_at: 9, said: said(6) }), [null, false], "the card has moved on");
+  assert.deepEqual(offers({ reply_coming: true, said: said(6) }), [null, false]);
+  assert.deepEqual(offers({ reply_at: 9, reply: null, said: said(6) }), [null, false], "no reply shown");
+  assert.deepEqual(offers({ reply_coming: true }), [null, true]);
+  assert.deepEqual(offers({ reply_coming: "yes" }), [null, false]);
+  assert.deepEqual(offers({ reply_coming: true, reply_at: 9 }), [9, false], "one that is there is played");
+});
+
+test("a clip plays to its end when its card moves on, and a press still stops it", async () => {
+  const { r, audio } = setup();
+  await r.toggle(A, 5);
+  r.keep(new Set([A])); // repainted with new words and no clip of them yet
+  assert.ok(r.playing(A) && !audio.paused);
+  assert.equal(await r.toggle(A, null), null);
+  assert.ok(!r.playing(A) && audio.paused);
 });
 
 test("a clip that fails before it plays keeps its note; one that fails while playing frees the button", async () => {

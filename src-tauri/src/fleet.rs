@@ -486,12 +486,16 @@ pub fn clear_session(app: AppHandle, id: String) -> Result<(), String> {
     hide_session(&dir.join("fleet"), &id)
 }
 
-/// keryx's latest spoken reply for session `id`, as WAV bytes for the card
-/// to play. Off the main thread: the read can take a moment on a slow disk.
+/// keryx's clip of the reply session `id`'s card shows, as WAV bytes for the
+/// card to play; `at` is its `reply_at`. Off the main thread: the read can take a moment on a slow disk.
 #[tauri::command]
-pub async fn reply_clip(app: AppHandle, id: String) -> Result<tauri::ipc::Response, String> {
+pub async fn reply_clip(
+    app: AppHandle,
+    id: String,
+    at: i64,
+) -> Result<tauri::ipc::Response, String> {
     let dir = crate::klepsydra_dir(&app).ok_or("klepsydra has no data folder.")?;
-    klepsydra_fleet::reply::read(&dir, &id)
+    klepsydra_fleet::reply::read(&dir, &id, at)
         .map(tauri::ipc::Response::new)
         .ok_or_else(|| "No reply to play.".into())
 }

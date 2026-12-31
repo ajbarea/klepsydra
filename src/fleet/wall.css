@@ -1098,8 +1098,12 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 .reply-line .reply { flex: 1; min-width: 0; }
 .play { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border-radius: 50%; }
 .play svg { width: 12px; height: 12px; fill: currentColor; }
-.play .sq, .play.playing .tri { display: none; }
-.play.playing .sq { display: inline; }
+.play :is(.sq, .dots), .play:is(.playing, .coming) .tri { display: none; }
+.play.playing .sq, .play.coming .dots { display: inline; }
+.play.coming .dots circle { animation: dot-breathe 1.4s ease-in-out 3; }
+.play.coming .dots circle:nth-child(2) { animation-delay: 0.2s; }
+.play.coming .dots circle:nth-child(3) { animation-delay: 0.4s; }
+@keyframes dot-breathe { 0%, 70%, 100% { opacity: 0.35; } 35% { opacity: 1; } }
 .play.playing { border-color: var(--text); }
 /* Compact: no taller than one line of the reply, so the fit holds. */
 [data-density="compact"] .play { width: 18px; height: 18px; }

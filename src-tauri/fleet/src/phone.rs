@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -63,8 +63,8 @@ pub const LIMITS: Limits = Limits {
 /// The app's bundled frontend: the bytes at a path such as `fleet/wall.js`.
 pub type Assets = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
 
-/// keryx's latest reply clip for a session id (`reply::read`).
-pub type Clips = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
+/// keryx's reply clip for a session id, of the time its card shows (`reply::read`).
+pub type Clips = Arc<dyn Fn(&str, i64) -> Option<Vec<u8>> + Send + Sync>;
 /// The whole of a session's latest message, by session id, when its card cuts it.
 pub type Messages = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
@@ -97,7 +97,7 @@ pub fn exact_assets<K: AsRef<str>>(
 /// (shown, never acted on: the phone has no wrap-up buttons). The rest (its
 /// tmux pane, Claude process, distro, full launch folder) serve the
 /// desktop's actions alone.
-const SESSION_FIELDS: [&str; 30] = [
+const SESSION_FIELDS: [&str; 31] = [
     "session_id",
     "name",
     "task",
@@ -122,6 +122,7 @@ const SESSION_FIELDS: [&str; 30] = [
     "account",
     "started_at",
     "reply_at",
+    "reply_coming",
     "wrapup",
     "turn_at",
     "asked_after_turn",
@@ -452,11 +453,42 @@ async fn feed(
     }
 }
 
+/// A clip as it was sent: whose, of what time, and its bytes.
+type Sent = (String, i64, Bytes);
+
+impl Shared {
+    /// The clip a request for session `id` gets: the one its card offers, or
+    /// with `at=` in `query` only the clip of that time. Safari fetches a clip
+    /// in several ranges, so the one last sent stays to be had while its card
+    /// does: a newer reply neither cuts it off nor splices into it.
+    fn clip(&self, id: &str, query: Option<&str>) -> Option<Bytes> {
+        let json = self.snapshots.borrow().clone()?;
+        let offered = card(&json, id)?.get("reply_at").and_then(Value::as_i64);
+        let asked = query.and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("at=")));
+        let at = match asked {
+            Some(at) => at.parse().ok()?,
+            None => offered?,
+        };
+        let mut sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, _, bytes)) = sent.as_ref().filter(|s| s.0 == id && s.1 == at) {
+            return Some(bytes.clone());
+        }
+        if offered != Some(at) {
+            return None;
+        }
+        let bytes = Bytes::from((self.clips)(id, at)?);
+        *sent = Some((id.to_owned(), at, bytes.clone()));
+        Some(bytes)
+    }
+}
+
 /// What every connection shares.
 struct Shared {
     bound: SocketAddr,
     assets: Assets,
     clips: Clips,
+    /// The clip last sent, so one that plays reaches its end.
+    sent: std::sync::Mutex<Option<Sent>>,
     messages: Messages,
     snapshots: watch::Receiver<Option<Bytes>>,
     /// The fleet's day as JSON, once the app has read it.
@@ -660,7 +692,7 @@ fn handle(req: &Request<Incoming>, s: &Shared) -> Reply {
         Route::WhatsNew => latest(&s.whatsnew, only_head),
         // Only for a card the phone shows, and only its latest message: more of what the card says.
         Route::Message(id) => match s.snapshots.borrow().clone() {
-            Some(json) if shows(&json, &id) => match (s.messages)(&id) {
+            Some(json) if card(&json, &id).is_some() => match (s.messages)(&id) {
                 Some(text) => answer(
                     StatusCode::OK,
                     Some("text/plain; charset=utf-8"),
@@ -673,18 +705,15 @@ fn handle(req: &Request<Incoming>, s: &Shared) -> Reply {
             _ => refuse(StatusCode::NOT_FOUND),
         },
         // Only a card the phone shows with a clip: what its wall would offer.
-        Route::Clip(id) => match s.snapshots.borrow().clone() {
-            Some(json) if offers_clip(&json, &id, req.uri().query()) => match (s.clips)(&id) {
-                Some(bytes) => ranged(
-                    Bytes::from(bytes),
-                    Some("audio/wav"),
-                    "no-store",
-                    header(RANGE).filter(|_| !only_head),
-                    only_head,
-                ),
-                None => refuse(StatusCode::NOT_FOUND),
-            },
-            _ => refuse(StatusCode::NOT_FOUND),
+        Route::Clip(id) => match s.clip(&id, req.uri().query()) {
+            Some(bytes) => ranged(
+                bytes,
+                Some("audio/wav"),
+                "no-store",
+                header(RANGE).filter(|_| !only_head),
+                only_head,
+            ),
+            None => refuse(StatusCode::NOT_FOUND),
         },
         Route::Events => {
             if only_head {
@@ -792,36 +821,14 @@ fn ranged(
     r
 }
 
-/// Whether the phone's snapshot `json` shows session `id`.
-fn shows(json: &[u8], id: &str) -> bool {
-    serde_json::from_slice::<Value>(json).is_ok_and(|v| {
-        v.get("sessions")
-            .and_then(Value::as_array)
-            .is_some_and(|all| {
-                all.iter()
-                    .any(|s| s.get("session_id").and_then(Value::as_str) == Some(id))
-            })
-    })
-}
-
-/// Whether the phone's snapshot `json` shows session `id` with a reply clip.
-/// With `at=` in `query`, only that clip: Safari fetches a clip in several
-/// ranges, and a newer reply must not splice into the one already playing.
-fn offers_clip(json: &[u8], id: &str, query: Option<&str>) -> bool {
-    let Ok(v) = serde_json::from_slice::<Value>(json) else {
-        return false;
-    };
-    let asked = query.and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("at=")));
-    v.get("sessions")
-        .and_then(Value::as_array)
-        .is_some_and(|all| {
-            all.iter().any(|s| {
-                s.get("session_id").and_then(Value::as_str) == Some(id)
-                    && s.get("reply_at")
-                        .and_then(Value::as_i64)
-                        .is_some_and(|at| asked.is_none_or(|a| a.parse::<i64>().ok() == Some(at)))
-            })
-        })
+/// Session `id`'s card in the phone's snapshot `json`.
+fn card(json: &[u8], id: &str) -> Option<Value> {
+    let mut v = serde_json::from_slice::<Value>(json).ok()?;
+    v.get_mut("sessions")?
+        .as_array_mut()?
+        .iter_mut()
+        .find(|s| s.get("session_id").and_then(Value::as_str) == Some(id))
+        .map(Value::take)
 }
 
 /// The running server. Dropping it, or `stop`, closes the port and every
@@ -876,6 +883,7 @@ impl Server {
             bound,
             assets,
             clips,
+            sent: Default::default(),
             messages,
             snapshots: watcher,
             day: day.clone(),
@@ -1322,7 +1330,7 @@ mod tests {
                 "remote_url": "https://claude.ai/code/session_01ABC",
                 "account": {"id": "a1", "label": "RIT-CS-DQL"}, "started_at": 1,
                 "wrapup": {"state": "blocked", "reason": "a review is running", "at": 5, "settled_at": 6},
-                "turn_at": 4, "asked_after_turn": true, "reply_at": 8, "browser": true,
+                "turn_at": 4, "asked_after_turn": true, "reply_at": 8, "reply_coming": true, "browser": true,
                 "orchestrator": true, "engine": "claude"
             }, {"session_id": "s2", "launch_dir": "C:\\Users\\aj\\proj", "status": "done"}, "junk"],
             "speaking": {"session_id": "s1", "envelope": [0.5], "started_at": 1.0, "ends_at": 2.0},
@@ -1467,7 +1475,8 @@ mod tests {
             seen.lock().unwrap().push(p.to_string());
             exact(p)
         });
-        let clips: Clips = Arc::new(|id: &str| (id == CLIP_ID).then(|| CLIP.to_vec()));
+        let clips: Clips =
+            Arc::new(|id: &str, at| (id == CLIP_ID && at >= 5).then(|| CLIP.to_vec()));
         let messages: Messages = Arc::new(|id: &str| (id == CLIP_ID).then(|| MESSAGE.into()));
         let server = Server::spawn_with(
             SocketAddrV4::new(ip, 0),
@@ -1528,7 +1537,7 @@ mod tests {
         let again = Server::spawn(
             taken,
             Arc::new(tauri_get),
-            Arc::new(|_| None),
+            Arc::new(|_, _| None),
             Arc::new(|_| None),
             None,
         );
@@ -1809,6 +1818,35 @@ mod tests {
             404,
             "its card has left the wall"
         );
+    }
+
+    #[test]
+    fn a_clip_that_plays_is_sent_to_its_end_when_its_card_moves_on() {
+        let p = serve(QUICK);
+        let addr = p.server.addr();
+        let show = |reply: Value| {
+            let mut s = json!({"session_id": CLIP_ID, "status": "done", "status_at": 1});
+            s["reply_at"] = reply;
+            p.server.publish(&json!({ "sessions": [s] }));
+        };
+        let at = |at: i64| {
+            let path = format!("/audio/{CLIP_ID}?at={at}");
+            get(addr, "GET", &path, "Range: bytes=2-\r\n").0
+        };
+        show(json!(5));
+        assert_eq!(at(5), 206);
+        for (shown, why) in [
+            (json!(null), "new words, with no clip yet"),
+            (json!(9), "a newer clip"),
+        ] {
+            show(shown);
+            assert_eq!(at(5), 206, "{why}");
+        }
+        assert_eq!(at(7), 404, "one never offered");
+        assert_eq!(at(9), 206, "the newer one, now that it is asked for");
+        assert_eq!(at(5), 404, "one clip is kept, the last sent");
+        p.server.publish(&json!({"sessions": []}));
+        assert_eq!(at(9), 404, "its card has left the wall");
     }
 
     #[test]

@@ -136,10 +136,16 @@ pub struct View {
     /// (`one_orchestrator_a_face`). Left out when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub orchestrator: bool,
-    /// When keryx last kept this session's spoken reply (`reply::written`),
-    /// so the card can play it; left out of the JSON without one.
+    /// When keryx kept the clip of `reply` (`reply::Fit`), so the card can play
+    /// it; left out of the JSON without one, a clip of another reply included.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_at: Option<i64>,
+    /// keryx is making that clip; left out of the JSON when it is not.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reply_coming: bool,
+    /// keryx's mark of `reply`, to tell its clip by.
+    #[serde(skip)]
+    pub reply_mark: Option<String>,
     /// It holds the shared Playwright MCP browser open; left out of
     /// the JSON when it does not.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -367,6 +373,8 @@ pub fn view(entry: &Entry, now: i64) -> Option<View> {
         model: f.model.clone(),
         orchestrator: f.orchestrator,
         reply_at: None,
+        reply_coming: false,
+        reply_mark: f.reply_mark.clone(),
         browser: f.browser && f.ended.is_none(),
         marks: Marks {
             state_at: f.state_at,
@@ -450,6 +458,7 @@ mod tests {
             prompt: None,
             said: None,
             reply: None,
+            reply_mark: None,
             error: None,
             ended: None,
             written_at: Some(state_at),

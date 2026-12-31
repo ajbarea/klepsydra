@@ -1902,6 +1902,7 @@ dependencies = [
  "notify",
  "serde",
  "serde_json",
+ "sha2",
  "socket2",
  "tokio",
  "windows-sys 0.101.0",

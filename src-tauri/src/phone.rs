@@ -117,7 +117,8 @@ fn start_or_stop(app: &AppHandle, on: bool) -> Result<(), String> {
     });
     let dir = crate::klepsydra_dir(app);
     let of_message = dir.clone();
-    let clips: Clips = Arc::new(move |id: &str| klepsydra_fleet::reply::read(dir.as_deref()?, id));
+    let clips: Clips =
+        Arc::new(move |id: &str, at| klepsydra_fleet::reply::read(dir.as_deref()?, id, at));
     let messages: Messages =
         Arc::new(move |id: &str| klepsydra_fleet::reply::message(of_message.as_deref()?, id));
     let dirs = crate::usage_dirs(app);

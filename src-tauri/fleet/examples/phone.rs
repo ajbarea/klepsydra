@@ -82,8 +82,8 @@ fn main() {
     });
     let dir = std::env::var_os("KLEPSYDRA_DIR").map(PathBuf::from);
     let clips: Clips = match dir.clone() {
-        Some(dir) => Arc::new(move |id: &str| klepsydra_fleet::reply::read(&dir, id)),
-        None => Arc::new(|_| None),
+        Some(dir) => Arc::new(move |id: &str, at| klepsydra_fleet::reply::read(&dir, id, at)),
+        None => Arc::new(|_, _| None),
     };
     let messages: Messages = match dir.clone() {
         Some(dir) => Arc::new(move |id: &str| klepsydra_fleet::reply::message(&dir, id)),

@@ -1351,8 +1351,8 @@ def main() -> int:
 
                 # A card's reply button plays keryx's clip from the server, on the phone.
                 plays = page.evaluate("[...document.querySelectorAll('.card .play')].filter((b) => b.checkVisibility()).length")
-                with_clip = sum("reply_at" in s for s in fleet["sessions"])
-                run.check(plays == with_clip, "a play button on each card keryx kept a reply for", [plays, with_clip])
+                with_clip = sum("reply_at" in s and (s.get("said") or {"at": 0})["at"] <= s["reply"]["at"] for s in fleet["sessions"])
+                run.check(plays == with_clip, "a play button on each card that shows a reply keryx kept", [plays, with_clip])
                 got = page.evaluate("""async (id) => {
                   const a = await fetch(`/audio/${id}`);
                   const demo = await fetch('/audio/demo-1-am_michael');
