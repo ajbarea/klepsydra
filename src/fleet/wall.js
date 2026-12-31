@@ -550,9 +550,9 @@ function followDay() {
 }
 if (!inTauri && served) setInterval(() => clock.shown && readDay(), 30_000);
 
-// The still pool in the Timeline's corner, and the box of small games behind it.
+// The still pool of the Timeline, and the box of small games behind it.
 const pool = createStillPool({
-  corner: document.getElementById("wc-stage"),
+  place: (el) => document.getElementById("wc-stage")[document.documentElement.classList.contains("served") ? "after" : "append"](el),
   dialog: document.getElementById("box"),
   box: () => ({
     served,

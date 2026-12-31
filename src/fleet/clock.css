@@ -152,6 +152,8 @@ body[data-view="day"] :is(#wall, #done-strip, #empty, .limits, #queue-file) { di
 }
 #water-clock .still-pool:is(:hover, :focus-visible)::before { box-shadow: 0 0 0 1.5px var(--text), 0 0 0 4px var(--wall-bg), 0 0 0 5px color-mix(in oklab, var(--text-dim) 55%, var(--wall-bg)); }
 #water-clock .still-pool:focus-visible { outline-offset: -2px; }
+/* On the phone the hours' row is 24 px between two finger targets: the pool has a row of its own under the streams, below the faces. */
+.served #water-clock .still-pool { position: relative; display: block; width: 56px; height: 44px; }
 
 /* A row's face, and its name on the row's own strip: never on the water, and haloed in the wall's colour where a grid
    line, a flood or a flag passes behind it. */

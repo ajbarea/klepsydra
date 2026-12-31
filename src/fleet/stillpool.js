@@ -1,12 +1,13 @@
-// The way into the hidden box (#1000): a small still pool in the corner of the Timeline, where the hours meet the names.
+// The way into the hidden box (#1000): a small still pool in the corner of the Timeline, where the hours meet the names;
+// on the phone, where that corner is too low for a finger, at the foot of the streams.
 // It does not move and costs the wall nothing; the game behind it is loaded when it is first opened.
 import { setTip } from "./tips.js";
 
 /**
- * Put the pool into `corner`. `box()` is what the box needs from the wall (games/pour.js createBox), `failed(err)` hears
+ * `place(pool)` puts the pool where it belongs. `box()` is what the box needs from the wall (games/pour.js createBox), `failed(err)` hears
  * that it did not load. Returns `asks(list)` for who waits on the person now, and `shown`.
  */
-export function createStillPool({ corner, dialog, box, failed }) {
+export function createStillPool({ place, dialog, box, failed }) {
   const pool = document.createElement("button"); // raw-ok: a pool to look into, not a control of the wall
   pool.type = "button";
   pool.className = "still-pool";
@@ -14,7 +15,7 @@ export function createStillPool({ corner, dialog, box, failed }) {
   pool.setAttribute("aria-label", "A still pool");
   pool.setAttribute("aria-haspopup", "dialog");
   setTip(pool, "A still pool");
-  corner.append(pool);
+  place(pool);
   let made = null; // the box, once it is loaded
   let waiting = [];
   const load = async () => {
