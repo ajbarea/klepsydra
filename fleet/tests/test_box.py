@@ -228,6 +228,22 @@ class Ends(Case):
         self.box('rm -rf "${TEST_BOX:?}"; setsid sleep 306 & echo $! >"$OUT/pid"; kill -9 $PPID; sleep 5')
         self.assertFalse(alive(self.pid("pid")))
 
+    def test_the_callers_own_jobs_go_on(self):
+        """A shell leaves its jobs to what it becomes. The job's own child comes to the box when the job ends."""
+        for how, ours in (("exit 125", 0), ("kill -TERM $$", 0), ("kill -9 $PPID; sleep 5", 1), ('rm "$TEST_BOX/.test-box"; kill -9 $PPID; sleep 5', 1)):
+            with self.subTest(how):
+                run = f"""setsid sleep 307 & echo $! >"$OUT/ours"; sleep 0.6; {how}""" if ours else f"sleep 0.6; {how}"
+                body = f"""sleep 308 & echo $! >"$OUT/job"; (sh -c 'echo $$ >"$OUT/child"; exec sleep 309' & sleep 0.3) &
+                    until [ -s "$OUT/child" ]; do sleep 0.02; done; exec "{sys.executable}" -I "{SRC}" bash -c '{run}'"""
+                quiet = subprocess.DEVNULL
+                subprocess.run(["bash", "-c", body], env=self.env, stdin=quiet, stdout=quiet, stderr=quiet, timeout=60, check=False)
+                for name in ("job", "child"):
+                    self.assertTrue(alive(self.pid(name)), f"the caller's {name} was ended")
+                    os.kill(self.pid(name), signal.SIGKILL)  # this test's own, in this suite's sandbox
+                    (self.top / name).unlink()
+                if ours:
+                    self.assertFalse(alive(self.pid("ours")), "the run's own process was left")
+
     def test_a_closed_stderr_sends_no_word_of_the_box_to_stdout(self):
         # Not through env: a Rust one, as Ubuntu 26.04 has, opens a closed stderr on /dev/null.
         r = self.box(f'exec 2>&-; unset TEST_BOX; "{sys.executable}" -I "{SRC}" --check bash -c \'echo mine; touch "$TMPDIR/planted"\'')
@@ -729,6 +745,7 @@ MUTANTS = {
         ("a killed box", "prctl(PR_SET_PDEATHSIG, signal.SIGTERM)", "pass"),
         ("a killed cleaner", "    if silent or (os.path.lexists(box.path) and box.why_not() is None):", "    if False:"),
         ("a killed cleaner that says nothing", "if silent or (os.path.lexists(box.path) and box.why_not() is None):", "if os.path.lexists(box.path) and box.why_not() is None:"),
+        ("the caller's own jobs", "    box.shared = shared\n", ""),
         ("a killed cleaner whose folder is gone", "if silent or (os.path.lexists(box.path) and box.why_not() is None):", "if os.path.lexists(box.path):"),
         ("its own session", "    os.setsid()  #", "    pass  #"),
         ("deaf processes", "        h.send(signal.SIGKILL)", "        pass"),

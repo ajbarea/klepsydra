@@ -92,8 +92,8 @@ def raw(pid: int, name: str) -> list[bytes]:
         return []
 
 
-def below(root: int) -> set[int]:
-    """The live descendants of ROOT."""
+def below(*roots: int) -> set[int]:
+    """The live descendants of ROOTS."""
     children: dict[int, list[int]] = {}
     dead = set()
     for pid in pids():
@@ -101,7 +101,7 @@ def below(root: int) -> set[int]:
             children.setdefault(int(fields[1]), []).append(pid)
             if fields[0] in "ZX":
                 dead.add(pid)
-    found, todo = set(), [root]
+    found, todo = set(), list(roots)
     while todo:
         for pid in children.get(todo.pop(), ()):
             if pid not in found:
@@ -284,6 +284,7 @@ class Box:
         os.mkdir(self.sockets, 0o700)
         made = os.lstat(self.path)
         self.id = (made.st_dev, made.st_ino)
+        self.shared = False  # may processes that are not the run's be below this one?
 
     def why_not(self) -> str | None:
         """Why the folder may not be removed; None when it is the one this process made."""
@@ -336,12 +337,10 @@ class Box:
 
     def members(self) -> set[int]:
         """The live processes of this run, this one and its parent aside."""
-        named = os.fsencode(f"{VAR}={self.path}")  # a path need not be UTF-8
-        found = below(os.getpid())
-        for pid in pids():
-            if pid not in found and named in raw(pid, "environ") and (fields := stat_of(pid)) and fields[0] not in "ZX":
-                found.add(pid)
-        return found - {os.getpid(), os.getppid()}
+        name = os.fsencode(f"{VAR}={self.path}")  # a path need not be UTF-8
+        named = {pid for pid in pids() if name in raw(pid, "environ") and (fields := stat_of(pid)) and fields[0] not in "ZX"}
+        roots = named if self.shared else named | {os.getpid()}
+        return (named | below(*roots)) - {os.getpid(), os.getppid()}
 
     def end_members(self, settle: float) -> list[str]:
         """End what the run left running; a line for each that was still there after SETTLE seconds."""
@@ -477,6 +476,9 @@ def run(command: list[str], check: bool = False, alone: bool = False, sigpipe: i
     # Should the inner process be killed, its processes come to this one.
     prctl(PR_SET_CHILD_SUBREAPER, 1)
     me = os.getpid()
+    # A shell that starts a job and then becomes this program leaves it that job. Then what is below this
+    # process need not be the run's, and only the box's name tells.
+    shared = bool(below(me))
     inner = os.fork()
     if inner == 0:
         try:
@@ -491,6 +493,7 @@ def run(command: list[str], check: bool = False, alone: bool = False, sigpipe: i
             break
         if got in STOPS and got not in ignored:
             os.kill(inner, got)
+    box.shared = shared
     # The inner one may have been killed, or have failed (125), before it ended the run's processes or
     # said a word. COMMAND's own signal or 125 looks the same: then this only looks once more.
     silent = os.WIFSIGNALED(status) or os.waitstatus_to_exitcode(status) == 125
