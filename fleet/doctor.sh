@@ -1002,7 +1002,7 @@ while IFS=$'\t' read -r at rname rpane rresult _; do
   [[ $at =~ ^[0-9]+$ ]] || continue
   if [[ $rresult == pending ]] && (( now - at <= 300 )); then
     : # its send is still running
-  elif [[ $rresult != sent && $rresult != queued && $rresult != delivered && $rresult != acked ]]; then
+  elif [[ $rresult != sent && $rresult != queued && $rresult != kept && $rresult != delivered && $rresult != acked ]]; then
     undelivered+="$rname ($rresult), " lost+="$rname$SEP"
   elif (( now - at > ${FLEET_UNREAD_S:-1800} )) && grep -qx -- "$rpane" <<<"$panes_now"; then
     unread+="$rname ($rpane, $(( (now - at) / 60 )) min), " closes+="${closes:+$SEP}$rname"

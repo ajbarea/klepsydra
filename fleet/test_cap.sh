@@ -65,7 +65,7 @@ M = [
     ("back: asked into no slot", "&& ! back_held \"$pref_id\" && (( pref_slot )); then", "&& ! back_held \"$pref_id\"; then", "resume-at-reset.sh"),
     ("back: a stopped worker refused for a slot never carries on", "back_held \"$pref_id\" || (( !pref_slot )); }", "back_held \"$pref_id\"; }", "resume-at-reset.sh"),
     ("res: pruned outside the lock", "  cap_reservations prune >/dev/null\n", "", "cap.sh"),
-    ("resume: auto-continue left armed short of FRESH_AFTER_S", '    t send-keys -t "$p" Escape\n    if (( at - NOW >= FRESH_AFTER_S )); then', '    if (( at - NOW >= FRESH_AFTER_S )); then\n    t send-keys -t "$p" Escape', "resume-at-reset.sh"),
+    ("resume: auto-continue left armed short of FRESH_AFTER_S", '    pane_locked "$p" t send-keys -t "$p" Escape || return\n    if (( at - NOW >= FRESH_AFTER_S )); then', '    if (( at - NOW >= FRESH_AFTER_S )); then\n    t send-keys -t "$p" Escape', "resume-at-reset.sh"),
     ("rows: a nested claude -p counts", "    [[ $p == %* ]] || continue\n", "", "cap.sh"),
     ("check: an unreadable session folder counts nobody", "  if { [[ -e $fd ]] || [[ -s $REGISTRY ]]; } && ! [[ -d $fd && -r", "  if false && ! [[ -d $fd && -r", "cap.sh"),
     ("rows: a worker whose file is gone uncounted", '        [[ ! -e $f && $sid =~ $UUID_RE && $(pane_claude "$p") == "$sid" ]] || continue', "        continue", "cap.sh"),
@@ -652,7 +652,7 @@ check "and no script but launch.sh and headless (claude -p) starts a claude" "$s
 # Every place a fleet script types into a pane, by function (the helpers that
 # type, raw send-keys of literal text or Enter, a paste): each one is a
 # helper's own body, behind the cap (cap_take, cap_wake, cap_spawn), gated off
-# parked panes (-z due and limit), aimed at no worker (the orchestrator, agy
+# parked panes (-z due and limit), the Escape that ends auto-continue, aimed at no worker (the orchestrator, agy
 # or Copilot), an /exit or a usage string, or the limit menu's Enter.
 # retire_into's pane_locked holds the lock for a kill, which types nothing;
 # close.sh's close_claude_pane runs close_now (/exit), and close_session_file
@@ -668,7 +668,7 @@ typers=$(for f in "$here"/*.sh; do b=${f##*/}; [[ $b == test_* ]] && continue
   awk -v b="$b" '/^[A-Za-z_][A-Za-z0-9_]*\(\) *\{/ { fn = $1; sub(/\(\).*/, "", fn); next } /^\}/ { fn = ""; next } /^[[:space:]]*#/ { next }
     /(^|[^A-Za-z_])(pane_locked|inbox_deliver|resume_typed|type_enter|type_exactly|remote_control|deliver|submit|pane_paste) |send-keys( -t [^ ]+)? -l|send-keys .*(Enter|C-m)|paste-buffer/ { print b ":" (fn == "" ? "main" : fn) }' "$f"; done | sort | uniq -c | awk '{ print $2 "=" $1 }' | paste -sd' ')
 check "every pane typer is a known one (see the comment above)" "$typers" \
-  "attack_live.sh:main=1 close.sh:close_claude_pane=1 close.sh:close_now=2 close.sh:close_session_file=1 close.sh:exit_step=1 delegate.sh:cmd_interactive=1 delegate.sh:cmd_msg=1 delegate.sh:deliver=2 fresh-now.sh:main=3 inbox.sh:main=4 lib.sh:deliver_brief=2 lib.sh:deliver_now=2 lib.sh:inbox_deliver=1 lib.sh:orch_crons_import=1 lib.sh:pane_paste=1 lib.sh:remote_control_now=3 lib.sh:retire=1 lib.sh:retire_into=1 lib.sh:retire_step=1 lib.sh:type_exactly=1 resume-at-reset.sh:ask_back=1 resume-at-reset.sh:carry_on=1 resume-at-reset.sh:done_move=1 resume-at-reset.sh:one=7 resume-at-reset.sh:resume_typed=2 resume-at-reset.sh:rotate_give_up=1 resume-at-reset.sh:rotate_orch=1 resume-at-reset.sh:submit=1 send.sh:main=1"
+  "attack_live.sh:main=1 close.sh:close_claude_pane=1 close.sh:close_now=2 close.sh:close_session_file=1 close.sh:exit_step=1 delegate.sh:cmd_interactive=1 delegate.sh:cmd_msg=1 delegate.sh:deliver=2 fresh-now.sh:in_place=3 inbox.sh:main=4 lib.sh:deliver_brief=2 lib.sh:deliver_now=2 lib.sh:inbox_deliver=1 lib.sh:orch_crons_import=1 lib.sh:pane_paste=1 lib.sh:remote_control_now=3 lib.sh:retire=1 lib.sh:retire_into=1 lib.sh:retire_step=1 lib.sh:type_exactly=1 resume-at-reset.sh:ask_back=1 resume-at-reset.sh:carry_on=1 resume-at-reset.sh:done_move=1 resume-at-reset.sh:one=8 resume-at-reset.sh:resume_typed=2 resume-at-reset.sh:rotate_give_up=1 resume-at-reset.sh:rotate_orch=1 resume-at-reset.sh:submit=1 send.sh:main=1"
 check "keepalive's restarts are fleet recover's" "$(grep -c 'RECOVER=' "$here/keepalive.sh") $(grep -c 'LAUNCH' "$here/keepalive.sh")" "1 0"
 
 # Not inside a mutant's run: there the mutated text is gone by design, and

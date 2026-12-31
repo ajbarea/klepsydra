@@ -16,14 +16,17 @@ if [[ ${1:-} == --mutate ]]; then
 import os, shutil, subprocess, sys, tempfile
 here = sys.argv[1]
 M = [
-    ("writers", "typer: takes no part in the move lock", '      flock -s -n "$FLEET_MOVE_FD" || exit 75\n', "", "lib.sh"),
-    ("writers", "typer: the mover's own typing refused", '    if [[ ${FLEET_MOVE_HELD:-} != "$p" ]]; then\n      { exec', '    if true; then\n      { exec', "lib.sh"),
+    ("writers", "typer: takes no part in the move lock", '      move_share "$p" 0 || exit 75\n', "      :\n", "lib.sh"),
+    ("writers", "typer: the mover's own typing refused", '    if [[ ${FLEET_MOVE_HELD:-} != "$p" && (', '    if [[ ! -v NOBODY && (', "lib.sh"),
     ("writers", "typer: when it typed is not noted", '    [[ ${FLEET_MOVE_HELD:-} == "$p" ]] || : >"$FLEET_STATE/locks/move-${p#%}"\n', "", "lib.sh"),
-    ("handover", "mover: holds nothing", '  if ! flock -w "${FLEET_MOVE_LOCK_S:-100}" "$lk"; then', "  if false; then", "lib.sh"),
-    ("handover", "mover: shares the lock", '  if ! flock -w "${FLEET_MOVE_LOCK_S:-100}" "$lk"; then', '  if ! flock -s -w "${FLEET_MOVE_LOCK_S:-100}" "$lk"; then', "lib.sh"),
+    ("handover", "mover: holds nothing", '  if ! flock -w 10 "$gate" || ! flock -w "${FLEET_MOVE_LOCK_S:-100}" "$lk"; then', "  if false; then", "lib.sh"),
+    ("storm", "mover: no gate, so typers one after another keep it out", '  if ! flock -w 10 "$gate" || ! flock', "  if ! flock", "lib.sh"),
+    ("writers", "typer: past the gate with nothing held", 'flock -s -w "$(( left > 0 ? left : 0 ))" "$MOVE_FD" || rc=75', ":", "lib.sh"),
+    ("storm", "typer: a send that takes part is stopped at the gate again", ' && ( -z ${TAKEN_FD:-} || ${TAKEN_PANE:-} != "$p" ) ]]; then', " ]]; then", "lib.sh"),
+    ("handover", "mover: shares the lock", '! flock -w "${FLEET_MOVE_LOCK_S:-100}" "$lk"; then', '! flock -s -w "${FLEET_MOVE_LOCK_S:-100}" "$lk"; then', "lib.sh"),
     ("writers", "mover: no wait for a prompt typed a moment ago", '    (( age < 0 || age >= FLEET_MOVE_SETTLE_S )) || sleep', "    true || sleep", "lib.sh"),
-    ("worker", "mover: what it starts keeps the lock", '  "$@" {lk}>&-\n', '  "$@"\n', "lib.sh"),
-    ("failed", "send: a pane still launching is taken", '    if ! launching "$TAKEN_PANE" && flock -s', '    if flock -s', "lib.sh"),
+    ("worker", "mover: what it starts keeps the lock", '  "$@" {lk}>&- {gate}>&-\n', '  "$@"\n', "lib.sh"),
+    ("failed", "send: a pane still launching is taken", 'TAKEN_FD=$MOVE_FD && ! launching "$TAKEN_PANE" &&', 'TAKEN_FD=$MOVE_FD &&', "lib.sh"),
     ("handover", "send: not looked up again after the wait", ' && [[ $(pane_of "$1") == "$TAKEN_PANE" ]]; then', "; then", "lib.sh"),
     ("moved", "moved: another server's lines count", "'$1 == s && $2 == p { p = $3 }", "'$2 == p { p = $3 }", "lib.sh"),
     ("handover", "moved: the orchestrator's move not recorded", '  pane_moved "$p" "$new"\n  [[ -n $nsid ]]', '  [[ -n $nsid ]]', "resume-at-reset.sh"),
@@ -52,6 +55,7 @@ M = [
     ("user", "kept: not delivered by the resume service", "  FLEET_SEND_WAIT=5 kept_flush\n", "", "resume-at-reset.sh"),
     ("files", "kept: a later one overtakes", '      [[ -z ${stuck[$target]:-} ]] || continue\n', "", "lib.sh"),
     ("handover", "done: a kept report counted as lost", "$got == queued || $got == kept ]]; then", "$got == queued ]]; then", "done.sh"),
+    ("handover", "doctor: a kept report counted as undelivered", ' && $rresult != kept', "", "doctor.sh"),
     ("worker", "relaunch: the undecided successor open to senders", "FLEET_KEEP_MARK=1 MOVE_NEW=$mark fresh", "MOVE_NEW=$mark fresh", "relaunch-fresh.sh"),
 ]
 bad = [(n, f) for _, n, a, _, f in M if open(os.path.join(here, f), encoding="utf-8").read().count(a) != 1]
@@ -97,7 +101,7 @@ sys.exit(1 if survived else 0)
 PY
 fi
 
-PARTS=(handover failed user kept files worker writers clear tick moved)
+PARTS=(storm handover failed user kept files worker writers clear tick moved)
 ONE=${1:-}
 if [[ -z $ONE ]]; then
   # Each part has a folder and a tmux server of its own, and mostly waits, so they run side by side.
@@ -224,6 +228,7 @@ sleep 0.5
 brief=\$(cat "$work/brief-state" 2>/dev/null || echo started)
 jq -cn --arg s $S2 --arg p "\$new" '{v: 1, session_id: \$s, ended: null, tmux: {pane: \$p, socket: "/tmp/tmux-1/$FLEET_SOCK"}, claude: {pid: 40002, start: "7772"}, host: {boot: "boot-1"}, state: "done"}' >"$KLEPSYDRA_DIR/fleet/$S2.json"
 awk -F'\t' -v OFS='\t' -v o="\${FLEET_REPLACES:-none}" -v n="\$new" '\$1 == o { \$1 = n; \$4 = "$S2" } { print }' "$REGISTRY" >"$work/reg" && cp "$work/reg" "$REGISTRY"
+echo "\${FLEET_KEEP_MARK:-0}" >"$work/keep-mark"
 [[ \${FLEET_KEEP_MARK:-0} == 1 ]] || rm -f -- "$FLEET_STATE/launching/\$new"
 echo "pane=\$new session=$S2 account=\$FLEET_ACCOUNT avail=1MiB brief=\$brief"
 EOF
@@ -262,6 +267,39 @@ worker() { # an idle worker w1; its pane in $w
 }
 relaunch() { RELAUNCH_WAIT_S=2 bash "$here/relaunch-fresh.sh" "$w" w1 "$work/brief.src" "hint" >"$work/rel.out" 2>&1; }
 
+part_storm() {
+echo "a real move (launch.sh, the resume service) with senders that write all through it"
+reset; orch '{"above":["⏺ Done. done 11:50 AM"],"rc":"on","exit_on_exit":true,"on_submit":"none"}'
+printf '%s' '{"above":["Claude Code"],"rc":"on","on_submit":"reply"}' >"$work/new.json"; : >"$work/new.log"
+cat >"$work/launcher" <<EOF
+#!/usr/bin/env bash
+sleep 2 # Claude Code takes a while to start
+tmux -L "\$KLEPSYDRA_TMUX_SOCKET" new-window -d -t fleet: -c "\$3" "\$KLEPSYDRA_CLAUDE"
+EOF
+rm -f -- "$work/stop"
+writer() { # NAME TARGET WAIT: numbered messages one after another until told to stop
+  local i=0 got
+  while [[ ! -e $work/stop ]]; do
+    i=$((i + 1)); got=$(FLEET_MOVE_WAIT_S=$3 timeout 90 bash "$here/send.sh" "$2" "storm $1-$i." 2>/dev/null)
+    printf '%s-%s %s\n' "$1" "$i" "$got" >>"$work/storm"
+  done
+}
+: >"$work/storm"
+writer number "$o" 60 & writer name orchestrator 60 & writer hasty "$o" 1 & writer hastier orchestrator 1 &
+sleep 2
+LAUNCH="$here/launch.sh" FLEET_LAUNCHER="$work/launcher" FLEET_CLAUDE="python3 -I $fake $work/new.json $work/new.log" pass_once
+sleep 3; : >"$work/stop"; wait
+until_ok 20 test "$(kept_n)" = 0 || pass_once
+cut -d' ' -f1 "$work/storm" | sort >"$work/told"
+sed -n 's/^SUBMIT storm \(.*\)\.$/\1/p' "$work/orch.log" "$work/new.log" | sort >"$work/came"
+check "the move goes through" "$([[ $(leads) != "$o" ]] && echo moved) $(alive_pane "$o") $(logged fleet.orchestrator.move.failed)" "moved 0 0"
+check "every message was taken: sent, queued or kept" "$(cut -d' ' -f2- "$work/storm" | grep -cvxE 'sent|queued|kept')" "0"
+check "each one arrived, and once (lost, then twice)" "$(comm -23 "$work/told" <(uniq "$work/came") | paste -sd,) $(uniq -d "$work/came" | paste -sd,)" " "
+check "messages came before the move, during it and after it" \
+  "$(( $(subs orch storm) > 0 )) $(( $(grep -c ' kept$' "$work/storm") > 0 )) $(( $(subs new storm) > 3 ))" "1 1 1"
+echo "  $(wc -l <"$work/told") messages: $(subs orch storm) to the old session, $(subs new storm) to the new, $(grep -c ' kept$' "$work/storm") of them kept a while"
+}
+
 part_handover() {
 echo "the orchestrator's handover and a report sent while it runs"
 reset; orch
@@ -290,6 +328,20 @@ pass_once; n=$(cat "$work/new.pane")
 over s1 >/dev/null
 check "a worker's fleet done during the handover: moved, and the new session has the report, once" \
   "$(leads) new=$(subs new 'work finished') old=$(subs orch 'work finished')" "$n new=1 old=0"
+
+reset; orch; rm -f -- "$FLEET_QUEUE_MD"
+echo "%77	w9	$work/brief.src	$S1-x	$work	$work/cfg-a" >"$REGISTRY"
+during <<EOF
+bg s1 env FLEET_MOVE_WAIT_S=1 bash "$here/done.sh" w9 "finished and kept"
+sleep 1.5
+EOF
+pass_once; over s1 >/dev/null; until_ok 20 test "$(kept_n)" = 0
+check "...and one that outwaits the limit is the fleet's to deliver: not written down as lost" \
+  "$(subs new 'finished and kept') $(cut -f4 "$FLEET_STATE/done-reports.tsv") $(grep -c 'finished and kept' "$FLEET_QUEUE_MD" 2>/dev/null)" "1 kept "
+doctor=$(bash "$here/doctor.sh" 2>/dev/null)
+check "...nor does the doctor call it so, or name a message that waits" "$(grep -c "no finished agent's report waits" <<<"$doctor") $(grep -c 'no message waits for a pane' <<<"$doctor")" "1 1"
+mkdir -p "$FLEET_STATE/outbox"; : >"$FLEET_STATE/outbox/1.msg"; touch -d '-20 min' "$FLEET_STATE/outbox/1.msg"
+check "...while one kept for 20 min is named" "$(bash "$here/doctor.sh" 2>/dev/null | grep -c '1 waited over 10 min for a pane that takes them')" "1"
 }
 
 part_failed() {
@@ -331,11 +383,13 @@ part_kept() {
 echo "the wait runs out, or the sender is stopped"
 reset; orch
 during <<EOF
-bg s1 env FLEET_MOVE_WAIT_S=1 bash "$here/send.sh" "$o" "kept one"
+bg s1 env FLEET_MOVE_WAIT_S=2 bash "$here/send.sh" "$o" "kept one"
+f=\$(echo "$FLEET_STATE"/outbox/*.msg); { flock -n "\$f" true && echo free || echo held; head -n 1 "\$f" | cut -f1; } | paste -sd' ' >"$work/s1.file"
 bg s2 env FLEET_MOVE_WAIT_S=1 bash "$here/send.sh" "$o" "kept two"
 sleep 2; cp "$work/s1.out" "$work/s1.early"
 EOF
 pass_once; n=$(cat "$work/new.pane")
+check "a message that waits is written down, for the orchestrator by name, and its sender holds the file" "$(cat "$work/s1.file")" "held orchestrator"
 check "the sender is told kept, in time, and may go" "$(cat "$work/s1.early") $(over s1) $(over s2)" "kept kept 0 kept 0"
 until_ok 20 test "$(kept_n)" = 0
 check "...the reports go to the new session as the handover ends, once each, in order" \
@@ -370,10 +424,17 @@ keepfile 1 orchestrator "half pasted"; : >"$FLEET_STATE/outbox/1.msg.pasted"
 pass_once
 check "one whose sender was stopped in its paste is not sent twice: set aside, with an ERROR" \
   "$(subs orch 'half pasted') $(kept_n) $(find "$FLEET_STATE/outbox/unsure" -name '*.msg' | wc -l) $(logged fleet.send.unsure)" "0 0 1 1"
-keepfile 2 orchestrator "still being sent"
+state orch '{"above":["⏺ Done."],"rc":"on","enter_ignore":99}'
+keepfile 7 orchestrator "stopped in its paste"
+setsid bash "$here/send.sh" --kept "$FLEET_STATE/outbox/7.msg" >/dev/null 2>&1 & pid=$!
+until_ok 15 grep -q '^PASTE' "$work/orch.log"; kill -KILL -- "-$pid"; wait "$pid" 2>/dev/null
+state orch '{"above":["⏺ Done."],"rc":"on","clear":true}'; pass_once
+check "...as is one stopped so just now" "$(subs orch 'stopped in its paste') $(kept_n) $(logged fleet.send.unsure)" "0 0 2"
+keepfile 2 orchestrator "still being sent"; keepfile 2b orchestrator "sent after it"
 ( exec 9<"$FLEET_STATE/outbox/2.msg"; flock 9; pass_once )
-check "one whose sender is still at it is left to that sender" "$(subs orch 'still being sent') $(kept_n)" "0 1"
-rm -f -- "$FLEET_STATE/outbox/2.msg"
+check "one whose sender is still at it is left to that sender" "$(subs orch 'still being sent') $(kept_n)" "0 2"
+check "...and a later one to the same session does not overtake it" "$(subs orch 'sent after it')" "0"
+rm -f -- "$FLEET_STATE/outbox/2.msg" "$FLEET_STATE/outbox/2b.msg"
 keepfile 3 %99999 "for one who left" "" gone1; pass_once; pass_once
 check "one whose pane has gone goes to the orchestrator, saying for whom it was" "$(subs orch 'kept for gone1, whose pane has gone. for one who left') $(kept_n)" "1 0"
 w=$(pane w1 "$IDLE"); up "$w"
@@ -403,6 +464,7 @@ check "...and reaches its new session, once" "$(over s1) new=$(subs new 'word to
 check "...as does one to the new number, which waits for the same" "$(over s2 | sed 's/queued/sent/') $(subs new 'new number already')" "sent 0 1"
 state new "$IDLE"
 check "a message to the number it had finds it" "$(fsend "$w" "a second word") $(subs new 'second word')" "sent 1"
+check "its new pane is marked until the move is decided, and not after" "$(cat "$work/keep-mark") $(find "$FLEET_STATE/launching" -type f | wc -l)" "1 0"
 check "what the move started does not keep the lock" "$(pane_moving "$w" && echo held || echo free) $(pane_moving "$n" && echo held || echo free)" "free free"
 
 reset; worker; echo NOT-DELIVERED >"$work/brief-state"
@@ -425,22 +487,27 @@ echo "who else writes into a pane"
 reset; worker; printf 'x' >"$work/msg"
 hold_pane() { # PANE COMMAND...: run COMMAND while another process holds PANE as a mover does
   local fd rc
-  mkdir -p "$FLEET_STATE/locks"; exec {fd}>>"$FLEET_STATE/locks/move-${1#%}"; flock "$fd"
-  "${@:2}" {fd}>&-; rc=$?
-  exec {fd}>&-
+  local gate
+  mkdir -p "$FLEET_STATE/locks"; exec {gate}>>"$FLEET_STATE/locks/gate-${1#%}" {fd}>>"$FLEET_STATE/locks/move-${1#%}"
+  flock "$gate"; flock "$fd"; "${@:2}" {fd}>&- {gate}>&-; rc=$?
+  exec {fd}>&- {gate}>&-
   return "$rc"
 }
 check "no fleet typer gets into a pane that a move holds" "$(hold_pane "$w" inbox_deliver "$w" "$work/msg" any) $(subs w1 x)" "not-pasted 0"
+check "...nor into one whose lock alone is held" "$( ( exec 8>>"$FLEET_STATE/locks/move-${w#%}"; flock 8; pane_locked "$w" echo typed ); echo $?)" "75"
 check "...but the mover itself" "$(pane_hold "$w" pane_locked "$w" echo typed)" "typed"
-state w1 '{"above":["x"],"menu":"limit","rc":"on"}'
+: >"$FLEET_LOG"; state w1 '{"above":["x"]}'
 hold_pane "$w" pass_once
-check "the resume service leaves such a pane alone, its limit menu too" "$(grep -c 'KEY\|MENU\|SUBMIT\|LIMIT' "$work/w1.log")" "0"
+check "the resume service does not even try such a pane" "$(jq -r --arg p "$w" 'select(.pane == $p) | .event' "$FLEET_LOG" | paste -sd,)" ""
+: >"$work/w1.log"; state w1 '{"above":["x"],"menu":"limit","rc":"on"}'
+hold_pane "$w" pass_once
+( exec 8>>"$FLEET_STATE/locks/send-${w#%}"; flock 8; FLEET_SEND_WAIT=1 pass_once )
+check "its limit menu gets no Enter then, nor while another typer is at the pane" "$(grep -c 'KEY\|MENU\|SUBMIT\|LIMIT' "$work/w1.log")" "0"
 state w1 "$IDLE"
-hold_send() { ( flock 8; sleep 2 ) 8>>"$FLEET_STATE/locks/send-${w#%}"; }
 
 reset; worker
-( FLEET_SEND_WAIT=20 fsend "$w" "just before it" >"$work/s1.out" ) & sp=$!
-wait "$sp"; before=$(date +%s%N)
+mkdir -p "$FLEET_STATE/locks"; touch -d '-1 hour' "$FLEET_STATE/locks/move-${w#%}"
+fsend "$w" "just before it" >/dev/null; before=$(date +%s%N)
 FLEET_MOVE_SETTLE_S=3 pane_hold "$w" true
 check "a mover waits until what was just typed must show" "$(( ($(date +%s%N) - before) / 1000000 >= 1000 ))" "1"
 reset; worker
@@ -464,8 +531,8 @@ reset; worker
 state w1 '{"above":["⏺ Done."],"rc":"on","rc_delay":1,"submit_delay":1,"on_submit":"none"}'
 bash "$here/fresh-now.sh" "$w" >"$work/fn.out" 2>&1 & fp=$!
 until_ok 20 grep -q "^SUBMIT /clear" "$work/w1.log"; got=$(FLEET_MOVE_WAIT_S=60 fsend "$w" "between clear and brief"); wait "$fp"
-order=$(grep -oE '^SUBMIT (/clear|between|You|Fresh)' "$work/w1.log" | cut -d' ' -f2 | uniq | paste -sd,)
-check "a message meanwhile waits for the brief: never between /clear and it" "$got $(sed 's/You\|Fresh/brief/' <<<"$order")" "sent /clear,brief,between"
+order=$(grep -oE '^SUBMIT (/clear|between|You|Fresh)' "$work/w1.log" | cut -d' ' -f2 | sed -E 's/^(You|Fresh)$/brief/' | uniq | paste -sd,)
+check "a message meanwhile waits for the brief: never between /clear and it" "$got $order" "sent /clear,brief,between"
 }
 
 part_tick() {

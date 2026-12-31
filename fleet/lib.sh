@@ -908,9 +908,9 @@ pane_locked() { # PANE COMMAND [ARG...]
   if [[ ${FLEET_PANE_HELD:-} == "$p" ]]; then "$@"; return; fi
   mkdir -p -- "$FLEET_STATE/locks" 2>/dev/null
   (
-    if [[ ${FLEET_MOVE_HELD:-} != "$p" ]]; then
-      { exec {FLEET_MOVE_FD}>>"$FLEET_STATE/locks/move-${p#%}"; } 2>/dev/null || exit 75
-      flock -s -n "$FLEET_MOVE_FD" || exit 75
+    # Not the mover, nor a send that takes part already (pane_take).
+    if [[ ${FLEET_MOVE_HELD:-} != "$p" && ( -z ${TAKEN_FD:-} || ${TAKEN_PANE:-} != "$p" ) ]]; then
+      move_share "$p" 0 || exit 75
     fi
     { exec 9>"$FLEET_STATE/locks/send-${p#%}"; } 2>/dev/null || exit 75
     flock -w "${FLEET_SEND_WAIT:-45}" 9 || exit 75
@@ -927,8 +927,11 @@ pane_locked() { # PANE COMMAND [ARG...]
 # anything the fleet types meanwhile would undo it. locks/move-N, N the pane's
 # number, keeps the two apart: a mover holds it alone from before it judges the
 # pane until the records name the successor (pane_hold), and every typer shares it
-# for as long as it types (pane_locked). What the user types or sends by phone takes no
-# lock: it changes the pane, and the mover gives up, as it should.
+# for as long as it types (pane_locked). flock promises no turn, so with one typer
+# after another the mover's might never come: gate-N, which he holds first and each
+# typer passes on its way in, lets those in finish and stops the next. What the user
+# types or sends by phone takes no lock: it changes the pane, and the mover gives up,
+# as it should.
 # Order, for whoever takes more than one: fleet schedule's tick lock, a pane's move
 # lock, its typing lock (.fresh.lock goes on either side of the move lock: who takes
 # it alone, the cut-over, takes no other). The kernel lets a lock go with the last
@@ -939,17 +942,37 @@ pane_locked() { # PANE COMMAND [ARG...]
 FLEET_MOVE_SETTLE_S=${FLEET_MOVE_SETTLE_S:-3}
 [[ $FLEET_MOVE_SETTLE_S =~ ^[0-9]{1,2}$ ]] || FLEET_MOVE_SETTLE_S=3
 
+# Share PANE's move lock, on MOVE_FD until that closes; 75 when not had in SECONDS.
+MOVE_FD=""
+move_share() { # PANE SECONDS
+  local gate end=$((SECONDS + $2)) left rc=0
+  { exec {gate}>>"$FLEET_STATE/locks/gate-${1#%}"; } 2>/dev/null || return 75
+  if { exec {MOVE_FD}>>"$FLEET_STATE/locks/move-${1#%}"; } 2>/dev/null; then
+    if flock -s -w "$2" "$gate"; then
+      left=$((end - SECONDS))
+      flock -s -w "$(( left > 0 ? left : 0 ))" "$MOVE_FD" || rc=75
+    else
+      rc=75
+    fi
+    (( rc == 0 )) || exec {MOVE_FD}>&-
+  else
+    rc=75
+  fi
+  exec {gate}>&-
+  return "$rc"
+}
 # Run COMMAND as the mover of PANE; 75, running nothing, when a typer or another
 # mover kept the lock FLEET_MOVE_LOCK_S s (a send at its slowest: 45 s for the
 # typing lock, 5 for the paste, 30 for three Enters).
 pane_hold() { # PANE COMMAND [ARG...]
-  local f=$FLEET_STATE/locks/move-${1#%} FLEET_MOVE_HELD=$1 lk rc typed=0 age
+  local f=$FLEET_STATE/locks/move-${1#%} FLEET_MOVE_HELD=$1 lk gate rc typed=0 age
   shift
   mkdir -p -- "$FLEET_STATE/locks" 2>/dev/null
   [[ ! -e $f ]] || typed=1
-  { exec {lk}>>"$f"; } 2>/dev/null || return 75
-  if ! flock -w "${FLEET_MOVE_LOCK_S:-100}" "$lk"; then
-    exec {lk}>&-
+  { exec {gate}>>"${f%/*}/gate-${f##*-}"; } 2>/dev/null || return 75
+  { exec {lk}>>"$f"; } 2>/dev/null || { exec {gate}>&-; return 75; }
+  if ! flock -w 10 "$gate" || ! flock -w "${FLEET_MOVE_LOCK_S:-100}" "$lk"; then
+    exec {lk}>&- {gate}>&-
     return 75
   fi
   # A prompt typed a moment ago may not show yet, on the screen or in the session's
@@ -959,13 +982,13 @@ pane_hold() { # PANE COMMAND [ARG...]
     (( age < 0 || age >= FLEET_MOVE_SETTLE_S )) || sleep "$(( FLEET_MOVE_SETTLE_S - age ))"
   fi
   # Closed for what it runs: a tmux server or a session started in a move must not keep it.
-  "$@" {lk}>&-
+  "$@" {lk}>&- {gate}>&-
   rc=$?
-  exec {lk}>&-
+  exec {lk}>&- {gate}>&-
   return "$rc"
 }
-pane_moving() { # PANE: a mover holds it
-  local f=$FLEET_STATE/locks/move-${1#%}
+pane_moving() { # PANE: a mover holds it, or is about to
+  local f=$FLEET_STATE/locks/gate-${1#%}
   [[ -e $f ]] || return 1
   ! ( { exec 9>>"$f"; } 2>/dev/null && flock -s -n 9 )
 }
@@ -1020,16 +1043,19 @@ pane_take() { # TARGET SECONDS
   while :; do
     TAKEN_PANE=$(pane_of "$1") TAKEN_FD=""
     [[ $TAKEN_PANE =~ ^%[0-9]+$ ]] || return 1
-    { exec {TAKEN_FD}>>"$FLEET_STATE/locks/move-${TAKEN_PANE#%}"; } 2>/dev/null || return 75
     left=$((end - SECONDS))
-    if ! launching "$TAKEN_PANE" && flock -s -w "$(( left > 0 ? left : 0 ))" "$TAKEN_FD" &&
-      ! launching "$TAKEN_PANE" && [[ $(pane_of "$1") == "$TAKEN_PANE" ]]; then
+    if ! move_share "$TAKEN_PANE" "$(( left > 0 ? left : 0 ))"; then
+      :
+    elif TAKEN_FD=$MOVE_FD && ! launching "$TAKEN_PANE" && [[ $(pane_of "$1") == "$TAKEN_PANE" ]]; then
       # tmux 3.4 answers for a gone pane with an empty field and exit 0: the id decides.
       [[ $(t display-message -p -t "$TAKEN_PANE" '#{pane_id}' 2>/dev/null) == "$TAKEN_PANE" ]] && return 0
       exec {TAKEN_FD}>&-
+      TAKEN_FD=""
       return 1
+    else
+      exec {TAKEN_FD}>&-
+      TAKEN_FD=""
     fi
-    exec {TAKEN_FD}>&-
     (( SECONDS < end )) || return 75
     sleep 0.5
   done
