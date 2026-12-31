@@ -12,7 +12,7 @@
 - **r3** (a third): 0 Blocking, 3 Should-fix (a third Escape in a row shut the box, as Chromium lets a page refuse only two; the way back vanished with a hint or a failed board; a screen reader heard nothing of a new board), 3 Nits; all fixed. `standing()` alone now says what the strip holds.
 - **r4** (a fourth, on r3's fixes): 0 Blocking, 3 Should-fix (a board was given up before the new one was there; a way back that failed left no buttons; "Solved" came over a board still loading), 3 Nits; all fixed (case `late_boards`).
 - **r5** (a fifth, on r4's fixes, the last by the cap): 0 Blocking, 1 Should-fix ("From here it cannot be solved" went when the box was opened again), 3 Nits; all fixed. A sixth reader of that commit (9ef6d140): no regression, 1 Should-fix (the check of the tab to open next passed without its fix) and 3 Nits; the check now reads what is kept after the box was shut, a failed tab is no longer the one a reload opens, and two Nits are on #1000.
-- **On the phone** the pool stands at the foot of the streams, 56 by 44 px: in the corner the hours' row is 24 px between the Day button and the gate's, so a finger's target there would take taps from one of them (CI, wall 4/8 and phone).
+- **On the phone** the pool stands last on the page, 56 by 44 px, after the first visit's line and Details (CI, wall 1/8: between the empty day's words and that line it made a gap of 44 px): in the corner the hours' row is 24 px between the Day button and the gate's, so a finger's target there would take taps from one of them (CI, wall 4/8 and phone).
 - **Next**: merge; then Escape (`feat/escape-1000`, its engine is drafted in `src-tauri/fleet/src/escape.rs`).
 
 ## Branch fix/asks-drawn-wait (#1096): a check reads the streams once they are drawn

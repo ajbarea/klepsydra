@@ -552,7 +552,7 @@ if (!inTauri && served) setInterval(() => clock.shown && readDay(), 30_000);
 
 // The still pool of the Timeline, and the box of small games behind it.
 const pool = createStillPool({
-  place: (el) => document.getElementById("wc-stage")[document.documentElement.classList.contains("served") ? "after" : "append"](el),
+  place: (el) => (document.documentElement.classList.contains("served") ? clockRoot : document.getElementById("wc-stage")).append(el),
   dialog: document.getElementById("box"),
   box: () => ({
     served,

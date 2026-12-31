@@ -1823,7 +1823,7 @@ until then the drawer says how many wait for the next app build or
 
 ### The still pool
 
-The small pool in the corner of the Timeline (on the phone, at the foot of the streams)
+The small pool in the corner of the Timeline (on the phone, at the foot of the page)
 opens a box of quiet games, for a break while the agents work. The first is **Pour**: tap a jar, then the jar to pour into,
 until each holds one liquid. Undo and restart are free, and there is no clock.
 Every board can be solved; when yours no longer can, a hint

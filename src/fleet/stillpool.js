@@ -1,5 +1,5 @@
 // The way into the hidden box (#1000): a small still pool in the corner of the Timeline, where the hours meet the names;
-// on the phone, where that corner is too low for a finger, at the foot of the streams.
+// on the phone, where that corner is too low for a finger, last on the page.
 // It does not move and costs the wall nothing; the game behind it is loaded when it is first opened.
 import { setTip } from "./tips.js";
 
