@@ -4,9 +4,9 @@
 
 COMMAND gets TMPDIR, a new empty folder, and no way to the tmux server of the caller: TMUX and
 TMUX_PANE are gone, and TMUX_TMPDIR is in the box. However the run ends (passed, failed, TERM, Ctrl-C, or one of
-this program's two processes killed), the processes COMMAND left are ended, then the folder is removed.
-Only KILL of both at once leaves them, and no later run looks for them: a box removes no folder but its
-own. The exit status is COMMAND's own. Inside a box COMMAND just runs, and the outer box cleans up; with
+this program's three processes killed), the processes COMMAND left are ended, then the folder is removed.
+Only KILL of the inner two at once leaves them, and no later run looks for them: a box removes no folder
+but its own. The exit status is COMMAND's own. Inside a box COMMAND just runs, and the outer box cleans up; with
 --check or --alone it gets a box of its own there too, so that no check is skipped in silence.
 
   --check  a passed run that left a file or a process is a failure (exit 1), and each is named
@@ -24,8 +24,11 @@ reaper (PR_SET_CHILD_SUBREAPER). What is removed: the folder this process made, 
 (`Box.remove`). Folders of other runs are never looked for. The one thing of an earlier run a box
 ends is a tmux server named fleet-test-PID whose suite PID is gone (`end_lost_servers`).
 
-Two processes do this. The outer one is the one the caller knows, and passes signals on. The inner
-one, in a session of its own, runs COMMAND and cleans up, also when the outer one is killed.
+Three processes do this. The outer one is the one the caller knows, and only passes signals on. The
+inner one runs COMMAND and cleans up, also when another is killed. The keeper between them cleans up
+when the inner one is killed. The outer one must not: a shell that starts a job and then becomes this
+program leaves it that job, so what is below it need not be the run's. The other two begin with no
+child, so all that ever comes below them is.
 """
 
 from __future__ import annotations
@@ -92,8 +95,8 @@ def raw(pid: int, name: str) -> list[bytes]:
         return []
 
 
-def below(*roots: int) -> set[int]:
-    """The live descendants of ROOTS."""
+def below(root: int) -> set[int]:
+    """The live descendants of ROOT."""
     children: dict[int, list[int]] = {}
     dead = set()
     for pid in pids():
@@ -101,7 +104,7 @@ def below(*roots: int) -> set[int]:
             children.setdefault(int(fields[1]), []).append(pid)
             if fields[0] in "ZX":
                 dead.add(pid)
-    found, todo = set(), list(roots)
+    found, todo = set(), [root]
     while todo:
         for pid in children.get(todo.pop(), ()):
             if pid not in found:
@@ -284,7 +287,6 @@ class Box:
         os.mkdir(self.sockets, 0o700)
         made = os.lstat(self.path)
         self.id = (made.st_dev, made.st_ino)
-        self.shared = False  # may processes that are not the run's be below this one?
 
     def why_not(self) -> str | None:
         """Why the folder may not be removed; None when it is the one this process made."""
@@ -337,10 +339,12 @@ class Box:
 
     def members(self) -> set[int]:
         """The live processes of this run, this one and its parent aside."""
-        name = os.fsencode(f"{VAR}={self.path}")  # a path need not be UTF-8
-        named = {pid for pid in pids() if name in raw(pid, "environ") and (fields := stat_of(pid)) and fields[0] not in "ZX"}
-        roots = named if self.shared else named | {os.getpid()}
-        return (named | below(*roots)) - {os.getpid(), os.getppid()}
+        named = os.fsencode(f"{VAR}={self.path}")  # a path need not be UTF-8
+        found = below(os.getpid())
+        for pid in pids():
+            if pid not in found and named in raw(pid, "environ") and (fields := stat_of(pid)) and fields[0] not in "ZX":
+                found.add(pid)
+        return found - {os.getpid(), os.getppid()}
 
     def end_members(self, settle: float) -> list[str]:
         """End what the run left running; a line for each that was still there after SETTLE seconds."""
@@ -421,17 +425,67 @@ def begin(command: list[str], box: Box, mask, sigpipe: int, ignored: set[int]) -
         os._exit(127)
 
 
-def supervise(command: list[str], box: Box, check: bool, before: dict, mask, sigpipe: int, ignored: set[int], outer: int) -> int:
-    """The inner process: run COMMAND, clean up after it; its wait status, or a failed check's (exit 1)."""
+def child(work) -> int:
+    """A process that does WORK and ends as the wait status WORK returns, or with 125 when it fails."""
+    pid = os.fork()
+    if pid:
+        return pid
+    try:
+        leave(work())
+    except BaseException:
+        traceback.print_exc()
+    finally:
+        os._exit(125)
+
+
+def adopt(parent: int) -> bool:
+    """Make this new process one that cleans; whether PARENT is gone already."""
     os.setsid()  # out of reach of a signal to the caller's group, which would end the cleaning
     prctl(PR_SET_CHILD_SUBREAPER, 1)
     prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
-    stopped = os.getppid() != outer
-    pid = begin(command, box, mask, sigpipe, ignored)
-    for fd in listed("/proc/self/fd"):  # a caller's lock is COMMAND's to hold, never the cleaner's
+    return os.getppid() != parent
+
+
+def let_go() -> None:
+    """A caller's lock is COMMAND's to hold, never a cleaner's."""
+    for fd in listed("/proc/self/fd"):
         if int(fd) > 2:
             with contextlib.suppress(OSError):
                 os.close(int(fd))
+
+
+def relay(pid: int, ignored: set[int]) -> int:
+    """Pass each stop on to PID until it ends; its wait status."""
+    while True:
+        got = signal.sigwait({signal.SIGCHLD, *STOPS})
+        if (status := reap().get(pid)) is not None:
+            return status
+        if got in STOPS and got not in ignored:
+            os.kill(pid, got)
+
+
+def keep(box: Box, outer: int, supervised) -> int:
+    """The keeper: SUPERVISED in a child, and what that child left undone; its wait status."""
+    stopped = adopt(outer)
+    me = os.getpid()
+    inner = child(lambda: supervised(me))
+    let_go()
+    if stopped:
+        os.kill(me, signal.SIGTERM)
+    status = relay(inner, set())
+    # The inner one may have been killed, or have failed (125), before it ended the run's processes or
+    # said a word. COMMAND's own signal or 125 looks the same: then this only looks once more.
+    silent = os.WIFSIGNALED(status) or os.waitstatus_to_exitcode(status) == 125
+    if silent or (os.path.lexists(box.path) and box.why_not() is None):
+        box.close(0)
+    return status
+
+
+def supervise(command: list[str], box: Box, check: bool, before: dict, mask, sigpipe: int, ignored: set[int], keeper: int) -> int:
+    """The inner process: run COMMAND, clean up after it; its wait status, or a failed check's (exit 1)."""
+    stopped = adopt(keeper)
+    pid = begin(command, box, mask, sigpipe, ignored)
+    let_go()
     status, until = None, None
     if stopped:
         os.kill(os.getpid(), signal.SIGTERM)
@@ -468,38 +522,13 @@ def run(command: list[str], check: bool = False, alone: bool = False, sigpipe: i
     """Run COMMAND in a box; its wait status."""
     ignored = {s for s in STOPS if signal.getsignal(s) == signal.SIG_IGN}  # nohup, a script's & job
     signal.signal(signal.SIGCHLD, signal.SIG_DFL)
-    waits = {signal.SIGCHLD, *STOPS}
-    mask = signal.pthread_sigmask(signal.SIG_BLOCK, waits)
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGCHLD, *STOPS})
     end_lost_servers()
     before = {f: listed(f) for f in {*map(os.path.realpath, SHARED), os.path.realpath(tempfile.gettempdir())}} if alone else {}
     box = Box()
-    # Should the inner process be killed, its processes come to this one.
-    prctl(PR_SET_CHILD_SUBREAPER, 1)
     me = os.getpid()
-    # A shell that starts a job and then becomes this program leaves it that job. Then what is below this
-    # process need not be the run's, and only the box's name tells.
-    shared = bool(below(me))
-    inner = os.fork()
-    if inner == 0:
-        try:
-            leave(supervise(command, box, check or alone, before, mask, sigpipe, ignored, me))
-        except BaseException:
-            traceback.print_exc()
-        finally:  # the outer one then cleans up
-            os._exit(125)
-    while True:
-        got = signal.sigwait(waits)
-        if (status := reap().get(inner)) is not None:
-            break
-        if got in STOPS and got not in ignored:
-            os.kill(inner, got)
-    box.shared = shared
-    # The inner one may have been killed, or have failed (125), before it ended the run's processes or
-    # said a word. COMMAND's own signal or 125 looks the same: then this only looks once more.
-    silent = os.WIFSIGNALED(status) or os.waitstatus_to_exitcode(status) == 125
-    if silent or (os.path.lexists(box.path) and box.why_not() is None):
-        box.close(0)
-    return status
+    keeper = child(lambda: keep(box, me, lambda parent: supervise(command, box, check or alone, before, mask, sigpipe, ignored, parent)))
+    return relay(keeper, ignored)
 
 
 def leave(status: int) -> None:

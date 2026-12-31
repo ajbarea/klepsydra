@@ -151,8 +151,8 @@ class Ends(Case):
         self.only_theirs()
 
     def test_a_killed_box_still_cleans_up(self):
-        """The two processes watch each other: KILL of either leaves nothing. timeout -k and the kernel do that."""
-        for which in ("outer", "inner"):
+        """The three processes watch each other: KILL of any leaves nothing. timeout -k and the kernel do that."""
+        for which in ("outer", "keeper", "inner"):
             with self.subTest(which):
                 p = self.start(self.LEAVES + 'echo $PPID >"$OUT/inner"; echo $$ >"$OUT/run"; touch "$OUT/up"; sleep 300', start_new_session=True)
                 if which == "outer":
@@ -160,8 +160,10 @@ class Ends(Case):
                 else:
                     inner = box.Handle(self.pid("inner"))
                     self.addCleanup(inner.close)
-                    self.assertEqual(box.stat_of(inner.pid)[1], str(p.pid), "not this box's inner process")
-                    inner.send(signal.SIGKILL)
+                    keeper = box.Handle(int(box.stat_of(inner.pid)[1]))
+                    self.addCleanup(keeper.close)
+                    self.assertEqual(box.stat_of(keeper.pid)[1], str(p.pid), "not this box's processes")
+                    (keeper if which == "keeper" else inner).send(signal.SIGKILL)
                 p.wait(20)
                 self.assertTrue(wait_for(lambda: len(list(self.tmp.iterdir())) == 1), list(self.tmp.iterdir()))
                 self.assertFalse(alive(self.pid("pid")) or alive(self.pid("run")))
@@ -741,11 +743,11 @@ MUTANTS = {
         ("a check in a box", "if current() is not None and not (check or alone):", "if current() is not None:"),
         ("a path that is not UTF-8", 'os.fsencode(f"{VAR}={self.path}")', 'f"{VAR}={self.path}".encode()'),
         ("a closed stderr", "    if sys.stderr is None:", "    if False:"),
-        ("orphans", "    prctl(PR_SET_CHILD_SUBREAPER, 1)\n    prctl(PR_SET_PDEATHSIG", "    prctl(PR_SET_PDEATHSIG"),
+        ("orphans", "    prctl(PR_SET_CHILD_SUBREAPER, 1)", "    pass"),
         ("a killed box", "prctl(PR_SET_PDEATHSIG, signal.SIGTERM)", "pass"),
         ("a killed cleaner", "    if silent or (os.path.lexists(box.path) and box.why_not() is None):", "    if False:"),
         ("a killed cleaner that says nothing", "if silent or (os.path.lexists(box.path) and box.why_not() is None):", "if os.path.lexists(box.path) and box.why_not() is None:"),
-        ("the caller's own jobs", "    box.shared = shared\n", ""),
+        ("the caller's own jobs", "    return relay(keeper, ignored)", "    return (relay(keeper, ignored), box.close(0))[0]"),
         ("a killed cleaner whose folder is gone", "if silent or (os.path.lexists(box.path) and box.why_not() is None):", "if os.path.lexists(box.path):"),
         ("its own session", "    os.setsid()  #", "    pass  #"),
         ("deaf processes", "        h.send(signal.SIGKILL)", "        pass"),
