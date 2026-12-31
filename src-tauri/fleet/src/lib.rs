@@ -26,6 +26,7 @@ pub mod opacity;
 pub mod otel;
 pub mod palette;
 pub mod phone;
+pub mod pour;
 pub mod prefs;
 pub mod queue;
 pub mod receiver;
