@@ -12,7 +12,7 @@ import { setTip } from "../tips.js";
 import { pourAnswer, pourBoard } from "./engine.js";
 import { TABS, counted, dayNumber, readBox, writeBox } from "./keep.js";
 import { LIQUIDS, symbolOf } from "./liquids.js";
-import { Round, done, pours, stuck } from "./rules.js";
+import { Round, done, pours, solved, stuck } from "./rules.js";
 import { createScene } from "./scene.js";
 import { createSound } from "./sound.js";
 
@@ -20,6 +20,7 @@ const LABELS = { small: "Small", middle: "Middle", large: "Large", day: "Today" 
 const LESSONS = 3;
 /** The board has its moment before the word: ms from the last pour's end. */
 const WORD_MS = 2600;
+const SLOW_MS = 700; // a board that takes longer is said to be on its way
 
 const el = (tag, cls, ...kids) => {
   const e = document.createElement(tag);
@@ -44,6 +45,7 @@ const count = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
  */
 export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = () => {} }) {
   const state = readBox();
+  state.lessons = Math.min(Math.max(Math.trunc(state.lessons), 0), LESSONS);
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   const still = () => reduce.matches || !state.motion;
   const sound = createSound();
@@ -85,7 +87,8 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   const play = el("div", "box-play", guests, stage, canvas, foot);
   dialog.tabIndex = -1;
   dialog.setAttribute("aria-labelledby", "box-title");
-  dialog.replaceChildren(el("header", "box-head", title, tabs, asked, el("div", "box-acts", undo, restart, hint, more, shut), menu), play, pause, live);
+  const head = el("header", "box-head", title, tabs, asked, el("div", "box-acts", undo, restart, hint, more, shut), menu);
+  dialog.replaceChildren(head, play, pause, live);
 
   const scene = createScene(canvas, { still, marks: () => state.symbols, light: () => document.documentElement.dataset.scheme === "light" });
   let round = null;
@@ -93,13 +96,16 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   let jars = []; // the button over each jar
   let loading = false; // another board is on its way: the one on screen takes no more
   let hinted = null; // the jars a hint was last given for: asked again, it is the same hint
+  let aim = -1; // the jar that hint points at
   let left = null; // a board left half played for a new one, until a pour on that one
   let owed = null; // what is said once the pours are over: "solved" or "stuck"
   let word = 0; // the timer until it is said
   let asking = 0; // the newest board or hint asked for: an older answer is dropped
   let waiting = []; // who waits on the person now
   const known = new Set(); // the asks that were there before, or that have paused the game once
+  let stopped = null; // the id of who the pause names
   let raf = 0;
+  const pressed = new Map(); // by finger, the jar it went down on and is not up from
 
   const now = () => (loading ? null : round);
 
@@ -128,10 +134,16 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       Object.assign(jars[i].style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
     });
     scene.show(round, best());
+    if (hinted) scene.ring(aim);
     kick();
   }
   new ResizeObserver(size).observe(stage);
-  reduce.addEventListener("change", kick);
+  const moves = () => {
+    dialog.toggleAttribute("data-still", still());
+    kick();
+  };
+  moves();
+  reduce.addEventListener("change", moves);
   new MutationObserver(() => {
     scene.repaint();
     kick();
@@ -188,7 +200,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       b.setAttribute("aria-label", nameOf(i));
       b.setAttribute("aria-pressed", String(round.picked === i));
     });
-    setOff(undo, !round.past.length);
+    setOff(undo, !round.undoable);
     setOff(restart, !round.pours);
     setOff(hint, round.solved);
   }
@@ -287,13 +299,12 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       const b = button("box-jar", "");
       // At the press, not at its end: the jar moves under the finger. The click that follows is the same tap; a key or a screen reader sends only the click.
       b.addEventListener("pointerdown", (e) => {
-        if (e.button !== 0 || !e.isPrimary) return;
-        b.dataset.down = "1";
+        if (e.button !== 0) return; // any finger: with two thumbs the second lands before the first is up
+        pressed.set(e.pointerId, b);
         now()?.tap(i);
       });
       b.addEventListener("click", (e) => {
-        if (b.dataset.down && e.detail) delete b.dataset.down;
-        else now()?.tap(i);
+        if (!e.detail || ![...pressed.values()].includes(b)) now()?.tap(i);
       });
       return b;
     });
@@ -315,6 +326,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     const mine = ++asking;
     loading = true;
     pick.check(tab); // at once, so that the last of two quick taps is the one that counts
+    const slow = setTimeout(() => mine === asking && tell(line("The board is on its way.")), SLOW_MS);
     try {
       const made = await pourBoard(size, number);
       if (mine === asking) lay({ ...made, tab, size, number, mine: saved?.mine ?? null }, saved);
@@ -323,6 +335,8 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       loading = false;
       if (board) pick.check(board.tab);
       tell(line(`No board came: ${err?.message ?? err}`), button("box-go", "Try again", () => deal(tab, size, number, saved)));
+    } finally {
+      clearTimeout(slow);
     }
   }
   /** A tab's board: the one left there, else a new one. */
@@ -333,16 +347,19 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       const number = dayNumber();
       return deal(tab, "middle", number, left?.number === number ? left : null);
     }
-    if (left && Number.isInteger(left.number)) return deal(tab, tab, left.number, left);
+    if (left && Number.isInteger(left.number) && left.number >= 0 && left.number < (tab === "lesson" ? LESSONS : 2 ** 32)) return deal(tab, tab, left.number, left);
     return tab === "lesson" ? deal(tab, tab, Math.min(state.lessons, LESSONS - 1)) : fresh(tab);
   }
   const fresh = (tab) => deal(tab, tab, crypto.getRandomValues(new Uint32Array(1))[0]);
-  /** The next board: the lessons in their order, then another of the same size. */
-  function next(size = null) {
+  /** The next board: the lessons in their order, then another of the same size; `anew` for one never seen. */
+  function next(size = null, anew = false) {
     const tab = size ?? (board.tab === "lesson" ? "small" : board.tab);
     if (!size && board.tab === "lesson" && board.number + 1 < LESSONS) return deal("lesson", "lesson", board.number + 1);
+    const there = state.boards[tab];
+    const half = there?.pours > 0 && Array.isArray(there.jars) && !solved(there.jars);
+    if (half && tab !== board.tab && !anew) return turnTo(tab); // one half played there is the next one
     state.tab = tab;
-    left = tab === board.tab && round.pours && !round.solved ? { tab, ...state.boards[tab] } : null;
+    left = half ? { tab, ...there } : null;
     return fresh(tab);
   }
   const pick = radioGroup(tabs, (tab) => turnTo(tab), (b, o) => {
@@ -370,6 +387,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       const what = `Pour the ${LIQUIDS[from[a].at(-1)].name}`;
       if (hinted !== from) round.hints += 1;
       hinted = from;
+      aim = b;
       round.pick(a);
       scene.ring(b);
       tell(line(`${what} where the arrow points.`));
@@ -427,7 +445,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     pick(chosen, close) {
       const { act } = chosen.dataset;
       if (!(act in CHECKS)) close(true); // a switch leaves the menu open, for the next one
-      if (act === "new") next(board.tab === "lesson" ? "small" : board.tab);
+      if (act === "new") next(board.tab === "lesson" ? "small" : board.tab, true);
       else if (act === "lessons") deal("lesson", "lesson", 0);
       else if (act === "keys") openKeys();
       else {
@@ -438,7 +456,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
           sound.clay();
         }
         save();
-        kick();
+        moves();
       }
     },
   });
@@ -479,6 +497,8 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   });
   // Escape puts the picked jar down first; then it shuts the box, which keeps the board.
   dialog.addEventListener("pointerdown", (e) => drop.has(e.target) || drop.close(false), true);
+  // The click comes right after its finger is up, or not at all.
+  for (const kind of ["pointerup", "pointercancel"]) addEventListener(kind, (e) => pressed.size && setTimeout(() => pressed.delete(e.pointerId), 60), true);
   dialog.addEventListener("cancel", (e) => {
     if (e.target !== dialog || !menu.hidden || !pause.hidden || !(round?.picked >= 0)) return;
     e.preventDefault();
@@ -500,11 +520,14 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   function resume() {
     if (pause.hidden) return;
     pause.hidden = true;
-    play.inert = false;
+    stopped = null;
+    head.inert = play.inert = false;
     if (focusLost()) (jars[0] ?? shut).focus({ preventScroll: true });
     kick();
   }
   function stop(who) {
+    drop.close(false);
+    stopped = who.id;
     const img = el("img");
     img.alt = "";
     if (who.face) showFace(img, who.face, who.face2x ?? who.face, 96);
@@ -514,7 +537,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     pause.replaceChildren(el("div", "box-card", img, el("p", "box-who", words), ...(who.ask ? [el("p", "box-what", who.ask)] : []),
       el("p", "box-kept", "Your board is kept."), el("div", "box-row", button("box-go", `Go to ${who.name}`, () => leave(who.id)), button("box-act", "Keep playing", resume))));
     pause.hidden = false;
-    play.inert = true;
+    head.inert = play.inert = true;
     pause.focus({ preventScroll: true });
   }
 
@@ -532,7 +555,9 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
         label();
       } else turnTo(state.tab ?? (state.lessons < LESSONS ? "lesson" : "small"));
       dialog.focus({ preventScroll: true }); // the first jar has it once a board is there
-      if (round) jars[0].focus({ preventScroll: true });
+      if (!round) return;
+      jars[0].focus({ preventScroll: true });
+      if (!loading) standing(); // what was still to be said when it was shut
     },
     /** Who waits on the person now. A new one pauses the game; the board stays. */
     asks(list) {
@@ -545,7 +570,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       asked.textContent = `${list.length} need${list.length === 1 ? "s" : ""} you`;
       if (!dialog.open) return;
       if (came) stop(came);
-      else if (!list.length) resume();
+      else if (stopped !== null && !ids.has(stopped)) resume(); // answered elsewhere; who waited before has been seen
     },
   };
 }

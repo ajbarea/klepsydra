@@ -3,7 +3,7 @@
 import { inTauri } from "../feed.js";
 
 async function get(path) {
-  const res = await fetch(path);
+  const res = await fetch(path, { signal: AbortSignal.timeout(10_000) });
   if (!res.ok) throw new Error(`${path}: ${res.status}`);
   return res.json();
 }

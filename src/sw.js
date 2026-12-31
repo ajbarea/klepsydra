@@ -1,12 +1,13 @@
 // The phone wall's service worker: keeps the app shell (the page and its
 // files) so the Home Screen app opens without the network. The fleet itself,
 // /fleet.json, /events, its day, the reply clips under /audio/ and the
-// messages under /message/, is never cached or answered from here: a stale wall must never pass for a live one. A request
+// messages under /message/, is never cached or answered from here: a stale wall must never pass for a live one.
+// Nor are the game's boards and hints under /pour/, of which there is no end. A request
 // for a range (a video asks its file in parts) goes to the network untouched:
 // the cache keeps whole responses only.
 const SHELL = "klepsydra-shell-v2";
 const LIVE = new Set(["/fleet.json", "/events", "/day.json"]);
-const OWN = /^\/(audio|message)\//;
+const OWN = /^\/(audio|message|pour)\//;
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(SHELL).then((c) => c.add("/")).then(() => self.skipWaiting()));

@@ -166,7 +166,7 @@ def fast_hands(t):
     t.check(sorted(waits)[len(waits) * 9 // 10] < 100, "something moves within 100 ms of a tap", [round(max(waits)), len(waits)])
     at = page.get_by_text("Next board").bounding_box()
     page.get_by_text("Score", exact=True).click()
-    t.check(f"{len(pours)} pours, the fewest there can be." in state(page)["foot"], "the score", state(page)["foot"])
+    t.check(f"{len(pours)} pours, the fewest there can be, so the wreaths are gold." in state(page)["foot"], "the score", state(page)["foot"])
     t.check(page.get_by_text("Next board").bounding_box() == at, "nothing moves for it")
     page.wait_for_timeout(5000)
     before = page.evaluate("window.__frames")
@@ -267,12 +267,21 @@ def someone_asks(t):
     s = state(page)
     t.check("needs you" in s["pause"] and "Which of the two?" in s["pause"] and "Your board is kept." in s["pause"], "and says who, and what", s["pause"])
     page.keyboard.press("2")
+    for _ in range(4):  # round the card's buttons, and to nothing of the bar under it
+        page.keyboard.press("Tab")
+        t.check(page.evaluate("!document.activeElement.closest('.box-head, .box-play')"), "Tab stays with the card", state(page)["focus"])
     t.check(state(page)["jars"] == s["jars"], "no key reaches the board under it")
     page.get_by_text("Keep playing").click()
     s = state(page)
     t.check(s["pause"] is None and s["asked"] == "2 need you" and s["picked"] == 0, "the game goes on as it was", s["asked"])
     page.wait_for_timeout(1500)
     t.check(state(page)["pause"] is None, "the same ask does not stop it twice")
+    page.get_by_role("button", name="Menu").click()
+    t.fleet(3)
+    wait_until(page, "document.querySelector('.box-pause').checkVisibility()", 10)
+    t.check(not page.locator("#box-menu").is_visible(), "an open menu goes away under the card")
+    t.fleet(2)
+    t.check(wait_until(page, "!document.querySelector('.box-pause').checkVisibility()", 10), "answered elsewhere, it goes on by itself, though others still wait")
     t.fleet(3)
     wait_until(page, "document.querySelector('.box-pause').checkVisibility()", 10)
     page.locator(".box-pause .box-go").click()
@@ -318,6 +327,8 @@ def no_motion(t):
         solve(page, way(page, "small", 12))
         t.check(wait_until(page, "document.querySelector('.box-word')", 3), f"{name}: solved at once")
         t.check(state(page)["served"] == 4, f"{name}: all four have theirs")
+        going = page.evaluate("document.getElementById('box').getAnimations({ subtree: true }).filter((a) => a instanceof CSSAnimation && a.effect.getComputedTiming().duration > 50).map((a) => a.animationName)")
+        t.check(going == [], f"{name}: no guest hops and no word rises", going)
         page.wait_for_timeout(100)
         before = page.evaluate("window.__frames")
         page.wait_for_timeout(500)
@@ -411,6 +422,118 @@ def quick_changes(t):
     t.done(page, "lost with a pour left")
 
 
+def nearly(page, size, number):
+    """What is kept of a board that one pour solves: the last unit of the last liquid stands in a jar of its own."""
+    jars = page.evaluate("([z, n]) => fetch(`/pour/${z}/${n}`).then((r) => r.json()).then((b) => b.jars)", [size, number])
+    kinds = sorted({u for j in jars for u in j})
+    done = [[k] * 4 for k in kinds[:-1]] + [[kinds[-1]] * 3, [kinds[-1]]]
+    return {"number": number, "jars": done + [[]] * (len(jars) - len(done)), "pours": 20, "hints": 0, "past": []}, len(kinds) - 1
+
+
+def nothing_lost(t):
+    """What a reviewer broke: a board half played is never lost unasked, a solved one says so when the box opens again, and two thumbs both count."""
+    half = {"lessons": 3, "tab": "day", "boards": {"small": {"number": 12}}}
+    page = t.play(box=half)
+    today = state(page)["kept"]["boards"]["day"]["number"]
+    kept, last = nearly(page, "middle", today)
+    a, b = way(page, "small", 12)[0]
+    page.get_by_role("radio", name="Small").click()
+    page.wait_for_timeout(400)
+    solve(page, [(a, b)])
+    mine = state(page)["jars"]
+    page.evaluate("(day) => { const k = JSON.parse(localStorage['klepsydra.box']); k.boards.day = day; k.tab = 'day'; sessionStorage.next = JSON.stringify(k); }", kept)
+    page.context.add_init_script("if (sessionStorage.next) { localStorage['klepsydra.box'] = sessionStorage.next; sessionStorage.removeItem('next'); }")
+    page.reload()
+    wait_until(page, "document.querySelectorAll('.card').length > 0", 15)
+    page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
+    page.locator(".still-pool").click()
+    wait_until(page, "document.querySelectorAll('.box-jar').length > 0", 10)
+    solve(page, [(last + 1, last)])
+    page.wait_for_timeout(150)
+    page.keyboard.press("Escape")
+    page.locator(".still-pool").click()
+    page.wait_for_timeout(300)
+    t.check(state(page)["foot"].startswith("Solved Close Another board Score"), "solved and shut at once, it says so when it opens again", state(page)["foot"])
+    page.get_by_text("Another board").click()
+    page.wait_for_timeout(600)
+    s = state(page)
+    t.check(s["tab"] == "Small" and s["jars"] == mine, "another board is the one half played", s["foot"])
+    page.get_by_role("button", name="Menu").click()
+    page.get_by_role("menuitem", name="Play the first three boards").click()
+    page.wait_for_timeout(400)
+    page.get_by_role("button", name="Menu").click()
+    page.get_by_role("menuitem", name="New board").click()
+    page.wait_for_timeout(600)
+    t.check(state(page)["foot"] == "A new board. Back to the one before", "a new one from the lessons can be taken back too", state(page)["foot"])
+    page.get_by_text("Back to the one before").click()
+    page.wait_for_timeout(600)
+    t.check(state(page)["jars"] == mine, "to the pour")
+    t.done(page, "nothing lost")
+
+    page = t.play(390, 844, box=SMALL, has_touch=True, is_mobile=True)
+    at = [page.locator(".box-jar").nth(i).bounding_box() for i in (a, b)]
+    spots = [{"x": r["x"] + r["width"] / 2, "y": r["y"] + r["height"] / 2, "id": i} for i, r in enumerate(at)]
+    touch = page.context.new_cdp_session(page)
+    for kind, points in (("touchStart", spots[:1]), ("touchStart", spots), ("touchEnd", spots[1:]), ("touchEnd", [])):
+        touch.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+        page.wait_for_timeout(40)
+    page.wait_for_timeout(300)
+    s = state(page)
+    t.check(s["kept"]["boards"]["small"]["pours"] == 1 and s["picked"] == -1, "the second thumb down before the first is up pours", [s["kept"]["boards"]["small"]["pours"], s["picked"]])
+    t.done(page, "two thumbs")
+
+
+def bad_days(t):
+    """Storage that is denied or old, and a PC that is slow or silent, stop no game."""
+    page = t.play(box={"lessons": -1, "tab": "small", "boards": {"small": {"number": -4}}})
+    t.check(len(state(page)["jars"]) == 6, "a number no board has opens a new one", state(page)["foot"])
+    t.done(page, "old numbers")
+    ctx = t.browser.new_context(viewport={"width": 1280, "height": 800})
+    ctx.add_init_script("Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('denied', 'SecurityError'); } })")
+    page = ctx.new_page()
+    page.goto(f"http://{t.addr}/")
+    wait_until(page, "document.querySelectorAll('.card').length > 0", 15)
+    page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
+    page.locator(".still-pool").click()
+    t.check(wait_until(page, "document.querySelectorAll('.box-jar').length === 2", 10), "with storage denied the box opens at its first board")
+    ctx.close()
+    page = t.play(box=SMALL)
+    page.route("**/pour/large/*", lambda r: (page.wait_for_timeout(1500), r.continue_()))
+    page.get_by_role("radio", name="Large").click()
+    t.check(wait_until(page, "document.querySelector('.box-foot').innerText === 'The board is on its way.'", 5), "a slow board is said to be on its way", state(page)["foot"])
+    t.check(wait_until(page, "document.querySelectorAll('.box-jar').length === 10", 10) and state(page)["foot"] == "", "and then it is there", state(page)["foot"])
+    page.unroute("**/pour/large/*")
+    page.route("**/pour/middle/*", lambda r: r.abort())
+    page.get_by_role("radio", name="Middle").click()
+    page.wait_for_timeout(500)
+    s = state(page)
+    t.check(s["foot"].startswith("No board came") and s["foot"].endswith("Try again") and s["tab"] == "Large" and len(s["jars"]) == 10, "one that does not come leaves the last one there", [s["foot"], s["tab"]])
+    page.unroute("**/pour/middle/*")
+    page.get_by_text("Try again").click()
+    page.wait_for_timeout(600)
+    t.check(len(state(page)["jars"]) == 8 and state(page)["foot"] == "", "and can be asked again", state(page)["foot"])
+    page.wrong = [w for w in page.wrong if "ERR_FAILED" not in w]  # the request this test stopped
+    t.done(page, "bad days")
+
+
+# The words on screen under 4.5:1, by WCAG 2's formula; colors through a canvas, which reads every notation.
+FAINT = """() => {
+  const g = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+  const over = (colors) => { g.clearRect(0, 0, 1, 1); for (const c of colors) { g.fillStyle = c; g.fillRect(0, 0, 1, 1); } return [...g.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+  const light = (rgb) => rgb.map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const box = document.getElementById('box'), faint = [];
+  for (const e of box.querySelectorAll('.box-title, .box-tab, .box-act, .box-go, .box-name, .box-say, .box-acts button')) {
+    if (!e.checkVisibility() || !e.textContent || e.getAttribute('aria-disabled') === 'true') continue;
+    const grounds = [];
+    for (let up = e; up && up !== box.parentElement; up = up.parentElement) grounds.unshift(getComputedStyle(up).backgroundColor);
+    const [a, b] = [light(over([...grounds, getComputedStyle(e).color])), light(over(grounds))];
+    const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    if (ratio < 4.5) faint.push([e.textContent, ratio.toFixed(2)]);
+  }
+  return faint;
+}"""
+
+
 def in_the_app(t):
     """In the app the boards come by command, "?" lists the keys of Pour alone, and a wall's key does nothing behind it."""
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(wall_suite.Quiet, directory=str(phone.ROOT)))
@@ -437,13 +560,15 @@ def in_the_app(t):
         page.keyboard.press("h")
         wait_until(page, "document.querySelector('.box-foot').innerText", 5)
         t.check(page.evaluate("window.__calls.find(([c]) => c === 'pour_answer')")[1] == {"jars": "0011-1100-"}, "a hint asks with the jars as they stand")
+        faint = page.evaluate(FAINT)
+        t.check(faint == [], f"{scheme}: every word of the box is 4.5:1 or more on its ground", faint)
         if SHOT:
             page.screenshot(path=f"{SHOT}-{scheme}.png")
         page.close()
     server.shutdown()
 
 
-CASES = [first_time, fast_hands, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, in_the_app]
+CASES = [first_time, fast_hands, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, bad_days, in_the_app]
 
 
 def main() -> int:

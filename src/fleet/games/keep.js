@@ -10,10 +10,10 @@ export const TABS = ["small", "middle", "large", "day"];
 const plain = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
 /** The saved state, whole: whatever is missing or of another kind has its first value. */
-export function readBox(storage = globalThis.localStorage) {
+export function readBox(storage) {
   let was = {};
   try {
-    was = JSON.parse(storage.getItem(NAME)) ?? {};
+    was = JSON.parse((storage ?? globalThis.localStorage).getItem(NAME)) ?? {}; // to name the storage throws where it is denied
   } catch {
     // Blocked, empty or broken: the box begins anew.
   }
@@ -21,9 +21,9 @@ export function readBox(storage = globalThis.localStorage) {
   const good = (k, first) => plain(was) && Object.hasOwn(was, k) && kind(was[k]) === kind(first) && plain(was[k]) === plain(first) && (k !== "tab" || TABS.includes(was[k]));
   return Object.fromEntries(Object.entries(FIRST).map(([k, first]) => [k, good(k, first) ? was[k] : structuredClone(first)]));
 }
-export function writeBox(state, storage = globalThis.localStorage) {
+export function writeBox(state, storage) {
   try {
-    storage.setItem(NAME, JSON.stringify(state));
+    (storage ?? globalThis.localStorage).setItem(NAME, JSON.stringify(state));
   } catch {
     // Blocked or full: this visit still has it.
   }

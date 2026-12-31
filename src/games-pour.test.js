@@ -86,6 +86,27 @@ test("a hint that is followed tap by tap is made, though its jar is lifted alrea
   assert.equal(round.picked, -1, "and so does Escape");
 });
 
+test("undo takes back a hint that was not followed, and then the last pour", () => {
+  const { round } = played("0011-1100-");
+  assert.equal(round.undoable, false);
+  round.pick(0);
+  assert.equal(round.undoable, true, "on a fresh board too");
+  round.undo();
+  assert.deepEqual([round.picked, round.undoable], [-1, false]);
+  round.tap(0); round.tap(2); round.pick(1); round.undo();
+  assert.deepEqual([round.picked, round.pours], [-1, 1], "the pour stays");
+  round.undo();
+  assert.equal(round.pours, 0);
+});
+
+test("the steps kept have an end, and the last of them are the ones kept", () => {
+  const { round } = played("0-1-");
+  for (let i = 0; i < 700; i += 1) { round.tap(i % 2 ? 2 : 0); round.tap(i % 2 ? 0 : 2); }
+  assert.equal(round.pours, 700);
+  assert.equal(round.past.length, 500);
+  assert.equal(round.past.at(-1).pours, 699);
+});
+
 test("a solved board takes no tap, and undo opens it again", () => {
   const { round, told } = played("00-00");
   round.tap(0); round.tap(1);
@@ -102,7 +123,7 @@ test("a kept round goes on; one that is not this board's begins anew", () => {
   round.tap(0); round.tap(2);
   const kept = JSON.parse(JSON.stringify(round.state));
   assert.deepEqual(played("0011-1100-", kept).round.state, round.state);
-  for (const bad of [{}, { ...kept, jars: jars("0022-2200-") }, { ...kept, jars: jars("0011-1100") }, { ...kept, jars: jars("00111-100-") }, { ...kept, past: 3 }, { ...kept, past: [null] }, { ...kept, past: [{ jars: kept.jars }] }]) {
+  for (const bad of [{}, { ...kept, jars: jars("0022-2200-") }, { ...kept, jars: jars("0011-1100") }, { ...kept, jars: jars("00111-100-") }, { ...kept, jars: jars("0011-110-").with(2, ["0"]) }, { ...kept, past: 3 }, { ...kept, past: [null] }, { ...kept, past: [{ jars: kept.jars }] }]) {
     assert.deepEqual(played("0011-1100-", bad).round.pours, 0, JSON.stringify(bad).slice(0, 80));
   }
 });
@@ -111,6 +132,8 @@ test("a board with next to nothing left to try says so, and no other", () => {
   assert.equal(stuck(jars("0001-1110")), true, "no pour at all");
   assert.equal(pours(jars("0001-1110")), false);
   assert.deepEqual([stuck(jars("2000-122-1102-1")), pours(jars("2000-122-1102-1"))], [true, true], "lost, with a pour left");
+  // Both are lost: from the one 12 boards can still be reached, from the other 13, and there the player finds out alone or asks.
+  assert.deepEqual([stuck(jars("0110-0222-2110-")), stuck(jars("1202-1001-1022-"))], [true, false]);
   assert.equal(stuck(jars("0011-1100-")), false, "solvable");
   assert.equal(stuck(jars("00-00")), false);
   assert.equal(stuck(jars("0000-1111-")), false, "solved");
@@ -160,6 +183,15 @@ test("what the box keeps is read with care", () => {
   for (const bad of ["", "{", "null", "3", "[]", '{"lessons":"2","boards":[],"tally":null,"sound":1,"tab":4}']) assert.deepEqual(readBox(store(bad)), first, bad);
   assert.deepEqual(readBox({ getItem() { throw new Error("blocked"); } }), first);
   assert.equal(readBox(store('{"lessons":2,"tab":"large","other":1}')).tab, "large");
+  const real = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, get() { throw new Error("denied"); } });
+  try {
+    assert.deepEqual(readBox(), first, "where even its name is denied");
+    writeBox(first);
+  } finally {
+    if (real) Object.defineProperty(globalThis, "localStorage", real);
+    else delete globalThis.localStorage;
+  }
   assert.equal(readBox(store('{"tab":"huge"}')).tab, null, "a tab that is none");
   writeBox(first, store(null)); // a full store stops no game
 });

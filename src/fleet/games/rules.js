@@ -54,7 +54,7 @@ export function stuck(jars) {
 }
 
 /** Whether `v` holds the liquids of the board `start`, wherever they stand: what is kept on the device is not trusted. */
-const sameLiquids = (v, start) => Array.isArray(v) && v.length === start.length && v.every((j) => Array.isArray(j) && j.length <= CAP)
+const sameLiquids = (v, start) => Array.isArray(v) && v.length === start.length && v.every((j) => Array.isArray(j) && j.length <= CAP && j.every(Number.isInteger))
   && String(v.flat().sort()) === String(start.flat().sort());
 /** The most steps back that are kept. */
 const KEPT = 500;
@@ -117,8 +117,15 @@ export class Round {
     this.#step(poured(this.jars, from, to), this.pours + 1);
     this.tell({ kind: "pour", from, to, c, n, full: done(this.jars[to]), solved: this.solved });
   }
-  /** Take the last step back; a picked jar is put down with it. */
+  get undoable() {
+    return this.offered >= 0 || this.past.length > 0;
+  }
+  /** Take the last step back, and a picked jar down with it. A hint not yet followed is such a step. */
   undo() {
+    if (this.offered >= 0) {
+      this.down();
+      return;
+    }
     const last = this.past.at(-1);
     if (!last) return;
     this.past = this.past.slice(0, -1);

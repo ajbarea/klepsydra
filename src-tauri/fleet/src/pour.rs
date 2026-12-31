@@ -355,9 +355,10 @@ pub fn asked(size: &str, number: u32) -> Option<Board> {
     Some(board(size, number))
 }
 
-/// Boards a hint may look at: more than any it was seen to need (the largest
-/// took 36 ms), and a bound on what an address can ask the phone server for:
-/// the worst of 1,500 made-up ones held it for 0.2 s.
+/// Boards a hint may look at: more than any it was seen to need (the longest
+/// took 36 ms). It bounds what an address can ask the phone server for, as
+/// does the rule that the jars hold a real board's liquids: made-up jars that
+/// no board has kept the server busy six times as long.
 const HINT_LIMIT: usize = 60_000;
 
 /// The page's question what to pour, `jars` as "0011-1100-", bottom first: a
@@ -373,6 +374,10 @@ pub fn hint(jars: &str) -> Result<Option<Vec<(usize, usize)>>, String> {
         .take(MOST + 1)
         .map(|j| j.chars().take(CAP + 1).map(unit).collect())
         .collect::<Result<_, _>>()?;
+    let of = |liquid| jars.iter().flatten().filter(|&&u| u == liquid).count();
+    if (0..Size::Large.liquids() as u8).any(|liquid| !matches!(of(liquid), 0 | CAP)) {
+        return Err("no board has these liquids".into());
+    }
     match answer(&jars, HINT_LIMIT)? {
         Answer::Way(way) => Ok(Some(way)),
         Answer::None => Ok(None),
