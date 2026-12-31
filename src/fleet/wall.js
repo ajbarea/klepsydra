@@ -1378,6 +1378,7 @@ function showPortrait(id) {
   setText(portrait.querySelector(".view-acts .note"), ""); // the last session's
   fillPortrait(c);
   portrait.querySelector(".view-text").scrollTop = 0;
+  replayer.shut(); // the last session's, whose close may be told of only now
   chat.open(c);
   const from = reducedMotion() ? null : card?.getBoundingClientRect();
   const first = from && growFrom(from, portrait.getBoundingClientRect());
@@ -1460,7 +1461,7 @@ function fillPortrait(c) {
   else portrait.style.removeProperty("--accent-ink");
   setText(portrait.querySelector(".voice"), c.voiceTitle);
 }
-/** Play or stop the reply session `id`'s card shows, or the `kept` one of its conversation; `note` says why one did not play. */
+/** Play or stop the reply session `id`'s card shows, or the `kept` one of its conversation; `note` says why one did not play, and so does the promise. */
 function playReply(id, note, kept = null) {
   const c = cardOf.get(id);
   if (!kept && (!c || playState(c).hidden)) return;
@@ -1468,10 +1469,11 @@ function playReply(id, note, kept = null) {
     say(note, `${c.comingLabel}.`); // a finger gets no tooltip
     return;
   }
-  replayer.toggle(id, c?.clip, kept).then((why) => {
-    if (!why) return;
+  return replayer.toggle(id, c?.clip, kept).then((why) => {
+    if (!why) return null;
     say(note, why);
     log.warn(`a reply clip did not play: ${why}`, undefined, { session_id: id });
+    return why;
   });
 }
 

@@ -1269,6 +1269,8 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
    height, so the view opens on it as it does without them. chatview.js keeps the place: the browser must not as well. */
 #portrait[data-chat] .view-text { overflow-anchor: none; padding-top: 0; scroll-padding-top: var(--head-h, 0px); }
 #portrait[data-chat] .view-head { position: sticky; z-index: 1; top: 0; padding: var(--space-9) 0 var(--space-5); background: var(--card-bg); }
+#portrait[data-chat] .view-head::before { content: ""; position: absolute; inset: 0 100% 0 auto; width: var(--space-5); background: var(--card-bg); } /* over the line beside a reply that plays */
+#portrait[data-chat] .view-text:focus-visible .view-head::before { top: 3px; }
 #portrait[data-chat] .view-head ~ * { margin-top: 0; padding-top: var(--space-3); }
 #portrait[data-chat] .view-now { display: flex; flex-direction: column; min-height: var(--now-h, 0); padding-top: 0; } /* a column keeps its first margin inside */
 #portrait[data-chat] .view-now > .view-ask { margin-top: var(--space-7); } /* the gap between two entries, as over the message: it goes up without moving */
@@ -1288,6 +1290,9 @@ a.branch[href]:hover, a.branch[href]:focus-visible { color: var(--text); }
 #portrait .chat-acts .play:not(.playing) { border-color: transparent; background: none; color: var(--text-dim); }
 #portrait .chat-agent:hover .play:not(.playing), #portrait .chat-acts .play:is(:hover, :focus-visible) { border-color: var(--button-line); color: var(--text); }
 #portrait .chat-agent[data-playing]::before { content: ""; position: absolute; inset: 0 auto 0 calc(-1 * var(--space-5)); width: 3px; border-radius: 2px; background: var(--text); } /* the one being heard */
+@media (forced-colors: active) {
+  #portrait .chat-agent[data-playing]::before { background: CanvasText; }
+}
 #portrait .view-newest { position: absolute; z-index: 2; right: var(--space-9); bottom: calc(100% + var(--space-4)); } /* over the text, at its foot */
 #portrait .view-newest[hidden] { display: none; }
 #portrait .caption { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-3) var(--space-8); }

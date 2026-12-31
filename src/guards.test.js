@@ -349,7 +349,8 @@ test("only Ping and a card's reply button make a sound", () => {
   assert.match(wall, /const play = e\.target\.closest\("\.play"\);\n\s*if \(play\) \{\n[^}]*playReply\(/);
   assert.match(wall, /if \(c && e\.target\.closest\("\.view-play"\)\) playReply\(/, "and the session view's own button");
   assert.match(wall, /press: \(id, kept\) => playReply\(/, "and one beside a reply in its conversation");
-  assert.deepEqual(read("src/fleet/chatview.js").match(/.*sound\.press\(.*/g)?.map((l) => l.trim()), ['if (button.classList.contains("play")) sound.press(id, { mark: item.mark, key: keyOf(item) });'], "from a press too");
+  assert.deepEqual(read("src/fleet/chatview.js").match(/.*sound\.press\(.*/g)?.map((l) => l.trim()), ["const why = await sound.press(id, { mark: item.mark, key: keyOf(item) });"], "from a press too");
+  assert.match(read("src/fleet/chatview.js"), /list\.addEventListener\("click", async \(e\) => \{(?:(?!\n  \}\);)[^])*sound\.press\(/, "a click in the conversation");
   assert.equal(wall.match(/\bplayReply\(/g).length, 4, "the function and its three presses");
   for (const f of RUST.filter((f) => f !== PING)) assert.deepEqual(makesNativeSound(read(f)), [], f);
   // The one audio feature Ping needs, and no audio crate.

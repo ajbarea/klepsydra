@@ -7674,6 +7674,16 @@ def reply_buttons(wall):
         "a press reads that session's clip and calls play() on its WAV, Stop while it plays, Play once it ends",
         [before, during, sent, src, blob],
     )
+    # The smallest cards show the button only while it is Stop: the focus on it goes to the portrait as it leaves.
+    page.evaluate("document.getElementById('wall').dataset.fit = 'brief'")
+    page.evaluate(f"""() => {{ const b = document.querySelector('.card[data-key="{key}"] .play'); b.click(); }}""")
+    page.wait_for_selector(f'.card[data-key="{key}"] .play.playing')
+    button.focus()
+    page.evaluate("document.getElementById('reply-audio').dispatchEvent(new Event('ended'))")
+    page.wait_for_function(f"""!document.querySelector('.card[data-key="{key}"] .play.playing')""")
+    held = page.evaluate("document.activeElement.className")
+    wall.check("look" in held.split(), "a Stop that leaves a small card hands its focus to the portrait", held)
+    page.evaluate("delete document.getElementById('wall').dataset.fit")
     page.evaluate("window.__clip = null")
     button.click()
     page.wait_for_function(f"document.querySelector('.card[data-key=\"{key}\"] .note').textContent.startsWith('Could not play')")
@@ -7817,12 +7827,39 @@ def kept_replies_in_the_chat(wall):
     page.locator(".view-play").click()
     page.wait_for_function("document.querySelector('.view-play').classList.contains('playing') || document.querySelector('.view-play').textContent.startsWith('Stop')")
     wall.check(not any(p[2] or p[3] for p in page.evaluate(plays)), "the current reply's button stops it: one plays at a time", page.evaluate(plays))
+    # From here on the sound has no end, so only a stop ends it.
+    page.evaluate("document.getElementById('reply-audio').loop = true")
     button.click()
-    page.wait_for_function("document.querySelector('.view-chat .play.playing')")
+    sounds = "document.querySelector('.view-chat .play.playing') && document.getElementById('reply-audio').currentTime > 0"
+    page.wait_for_function(sounds)
+    page.evaluate("document.querySelector('.view-text').scrollTop += 60")
+    drawn(page)
+    covered = page.evaluate("""() => {
+      const [head, text] = ['.view-head', '.view-text'].map((q) => document.querySelector(q).getBoundingClientRect());
+      const cover = getComputedStyle(document.querySelector('.view-head'), '::before');
+      const line = getComputedStyle(document.querySelector('.chat-agent[data-playing]'), '::before');
+      return [parseFloat(cover.width) >= -parseFloat(line.left), parseFloat(cover.height) >= head.height - 4, cover.backgroundColor === getComputedStyle(document.querySelector('.told')).backgroundColor || cover.backgroundColor];
+    }""")
+    wall.check(covered[:2] == [True, True], "the line beside the reply that plays goes under the pinned head with its words", covered)
     page.keyboard.press("Escape")
-    page.wait_for_function("!document.getElementById('reply-audio').getAttribute('src')")  # the browser tells of the close a moment after it
-    left = page.evaluate("[document.getElementById('portrait').open, document.getElementById('reply-audio').getAttribute('src')]")
-    wall.check(left == [False, None], "shutting the conversation stops the reply its button played", left)
+    page.wait_for_timeout(400)  # the browser tells of the close a moment after it
+    quiet = "[document.getElementById('reply-audio').paused, document.getElementById('reply-audio').getAttribute('src')]"
+    left = [page.evaluate("document.getElementById('portrait').open"), *page.evaluate(quiet)]
+    wall.check(left == [False, True, None], "shutting the conversation stops the reply its button played", left)
+
+    # Shut and another opened before the browser tells of the close: the first one's reply has no Stop button any more.
+    open_card = "(k) => [...document.querySelectorAll('#wall > .card')].find((c) => c.dataset.key === k).querySelector('.task').click()"
+    page.evaluate(open_card, key)
+    page.wait_for_function("document.querySelectorAll('.view-chat .play:not([hidden])').length >= 2")
+    page.evaluate("[...document.querySelectorAll('.view-chat .play:not([hidden])')].at(-1).click()")
+    page.wait_for_function(sounds)
+    page.evaluate("(k) => { document.getElementById('portrait').close(); (%s)(k); }" % open_card, snap["sessions"][2]["session_id"])
+    page.wait_for_timeout(400)
+    left = [page.evaluate("document.getElementById('portrait').open"), *page.evaluate(quiet)]
+    wall.check(left == [True, True, None], "so does going straight on to another session's", left)
+    page.keyboard.press("Escape")
+    page.wait_for_function("!document.getElementById('portrait').open")
+    page.wait_for_timeout(100)
 
     # Two replies with the same words: the one pressed shows Stop. One that is gone says so.
     page.evaluate("(k) => [...document.querySelectorAll('#wall > .card')].find((c) => c.dataset.key === k).querySelector('.task').click()", key)
@@ -7851,9 +7888,27 @@ def kept_replies_in_the_chat(wall):
     page.wait_for_function("(n) => window.__asked > n && !document.querySelector('.view-chat .play:not([hidden])')", arg=asked)
     kept = page.evaluate("document.activeElement.className")
     wall.check(kept == "view-text", "asked again with each new message; a button that goes leaves the focus on the text", kept)
+
+    # The clip of a reply already up in the conversation lands: it is asked for again, though no message came.
+    page.evaluate("window.__marks = window.__talk.filter((s) => s.kind === 'agent').slice(-3, -2).map((s) => s.mark)")
+    card["reply_at"] = now + 9
+    page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
+    page.wait_for_function("document.querySelector('.view-chat .play:not([hidden])')")
+    wall.check(True, "a reply whose clip lands later gets its button with no new message", None)
+
+    # The card goes while one of its kept replies plays: it can still be stopped, and says when it has.
+    page.evaluate("[...document.querySelectorAll('.view-chat .play:not([hidden])')].at(-1).click()")
+    page.wait_for_function(sounds)
+    page.evaluate("document.querySelector('.view-play').focus()")
+    on = page.evaluate("document.activeElement.className")
     page.evaluate("(snap) => window.__channel.onmessage({ ...snap, sessions: snap.sessions.slice(2) })", snap)
     drawn(page)
-    wall.check(page.evaluate("document.getElementById('portrait').contains(document.activeElement)"), "and so does the view once its card has gone", page.evaluate("document.activeElement.className"))
+    held = page.evaluate("[document.activeElement.className, document.querySelectorAll('.view-chat .play.playing').length, document.getElementById('reply-audio').paused]")
+    wall.check("view-play" in on and held == ["view-text", 1, False], "a card that goes leaves its conversation's reply playing, and the focus in the view", [on, held])
+    page.evaluate("document.querySelector('.view-chat .play.playing').click()")
+    drawn(page)
+    left = page.evaluate("[document.querySelectorAll('.view-chat .play.playing').length, document.getElementById('reply-audio').paused]")
+    wall.check(left == [0, True], "and its button still stops it, and says so", left)
     page.close()
 
 

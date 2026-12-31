@@ -808,7 +808,7 @@ in the terminal, one click away. The app reads the session's own transcript when
 to the phone. Claude Code and Antigravity sessions have it; for one whose engine names no transcript, such as Copilot, the view is as before.
 
 A play button stands beside each reply there that keryx spoke and still keeps (#1284): it plays that reply on this PC, press it again
-to stop, and shutting the view stops it too. Replies said more than once each have their own. keryx keeps them newer than 0.15.0, up to
+to stop, and shutting the view stops it too. Replies said more than once each have their own. A keryx newer than 0.15.0 keeps them, up to
 500 MB of the newest (keryx's `reply_history_mb`), so an old conversation may have none. The phone has no
 conversation view, so it plays only a card's latest reply.
 

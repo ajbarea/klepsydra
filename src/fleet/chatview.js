@@ -12,6 +12,9 @@ const AHEAD = 1.5;
 /** How far under the pinned head the current message opens. */
 const GAP = 8;
 
+/** How long after a reply's clip its kept copy may still be on its way (keryx encodes it, about 45 ms for each second), in ms. */
+const KEPT_LATE = 5000;
+
 const UNSEEN = { last: -1, words: [], at: -Infinity };
 
 function previewOf(el) {
@@ -33,7 +36,8 @@ function previewOf(el) {
  * `view` is the dialog; `read(id, { before, after })` asks the app for a piece (null: the session has no file to
  * read, and the view stays as it was); `copy(text)` puts it on the clipboard; `failed(err)` logs.
  * `sound` plays the replies that were spoken (#1284): `kept(id)` gives the marks of those keryx kept, `button()` a play button,
- * `playing(id, key)` whether message `key` plays, `paint(button, { playing, hidden, words })` shows it, `press(id, { mark, key })` plays or stops it.
+ * `playing(id, key)` whether message `key` plays, `paint(button, { playing, hidden, words })` shows it, `press(id, { mark, key })` plays or
+ * stops it and says why it could not.
  */
 export function createChat({ view, read, sound = null, copy = (text) => navigator.clipboard.writeText(text), failed = () => {} }) {
   const $ = (q) => view.querySelector(q);
@@ -56,6 +60,9 @@ export function createChat({ view, read, sound = null, copy = (text) => navigato
   let inert = null; // whether the history list is currently inert to Tab
   let drew = false; // whether entries in the list changed since inert tab stops were last synced
   let kept = new Set(); // the marks of its replies that can be heard again
+  let [asked, told] = [0, 0]; // the last question for them, and the last one answered
+  let later = null; // the timer that asks once more
+  const plays = new WeakMap(); // by a drawn answer: its play button, the first words, and what the button was last painted as
 
   const on = () => talk !== EMPTY;
   /** Whether the words are there to be read: the character can stand alone, with a question that waits. */
@@ -160,7 +167,11 @@ export function createChat({ view, read, sound = null, copy = (text) => navigato
     }
     const acts = Object.assign(document.createElement("div"), { className: "chat-acts" });
     acts.append(Object.assign(document.createElement("button"), { type: "button", className: "chat-copy", textContent: "Copy" })); // raw-ok: one part for every button is #1125's
-    if (sound) acts.append(sound.button());
+    if (sound) {
+      const play = sound.button();
+      plays.set(el, { play, words: "", painted: null });
+      acts.append(play);
+    }
     el.append(acts);
     return el;
   }
@@ -172,29 +183,39 @@ export function createChat({ view, read, sound = null, copy = (text) => navigato
   function paintPlays() {
     if (!sound) return;
     for (const el of list.children) {
-      const play = el.querySelector(".play");
-      if (!play) continue;
+      const its = plays.get(el);
+      if (!its) continue;
       const item = entries.get(el.dataset.key);
       const playing = sound.playing(id, keyOf(item));
       const hidden = !playing && !kept.has(item.mark);
-      if (hidden && play.hidden) continue;
-      sound.paint(play, { playing, hidden, words: previewOf(el.querySelector(".chat-words")) });
+      const now = hidden ? "" : `${playing} ${its.words}`;
+      if (its.painted === now) continue;
+      its.painted = now;
+      sound.paint(its.play, { playing, hidden, words: its.words });
       el.toggleAttribute("data-playing", playing);
     }
   }
 
-  /** Ask which of its replies were kept: when the view opens, and once for each new message. */
+  /** Ask which of its replies were kept. */
   async function askKept() {
-    if (!sound) return;
-    const mine = opening;
+    const mine = ++asked;
     try {
       const marks = await sound.kept(id);
-      if (opening !== mine) return;
+      if (mine < told) return; // a later question has its answer, or the view shut
+      told = mine;
       kept = new Set(marks);
       paintPlays();
     } catch (err) {
       failed(err);
     }
+  }
+
+  /** Ask now, and once more when a reply just voiced is kept too: as the view opens, for each new message, and for each new clip. */
+  function askSoon() {
+    if (!sound) return;
+    askKept();
+    clearTimeout(later);
+    later = setTimeout(askKept, KEPT_LATE);
   }
 
   /** The current message fills the view's height, so that it opens at the top with the older ones out of sight above. */
@@ -233,6 +254,7 @@ export function createChat({ view, read, sound = null, copy = (text) => navigato
         if (!renderMarkdown(line, src, { copy: copyNote, comments: true })) return;
         const preview = previewOf(line) || src.trim().slice(0, 60);
         el.querySelector(".chat-copy")?.setAttribute("aria-label", `Copy the answer: ${preview}`);
+        if (plays.has(el)) plays.get(el).words = preview;
         return;
       }
       const words = item.kind === "tools" ? quiet(item.count) : item.text;
@@ -314,7 +336,7 @@ export function createChat({ view, read, sound = null, copy = (text) => navigato
         return to && { ...place, el: to };
       });
       unread = false;
-      if (what !== "older") askKept();
+      if (what !== "older") askSoon();
       again ||= page.more;
       got = true;
     } catch (err) {
@@ -358,8 +380,12 @@ export function createChat({ view, read, sound = null, copy = (text) => navigato
     const button = e.target.closest(".chat-acts button");
     if (!button) return;
     const item = entries.get(button.closest("article").dataset.key);
-    if (button.classList.contains("play")) sound.press(id, { mark: item.mark, key: keyOf(item) });
-    else await copyNote(item.text);
+    if (!button.classList.contains("play")) {
+      await copyNote(item.text);
+      return;
+    }
+    const why = await sound.press(id, { mark: item.mark, key: keyOf(item) });
+    if (why && on()) askKept(); // it may be gone
   });
   const sized = new ResizeObserver(() => {
     if ((on() || due) && shape() !== laid) settle();
@@ -368,6 +394,8 @@ export function createChat({ view, read, sound = null, copy = (text) => navigato
 
   function begin(c) {
     opening++;
+    told = ++asked; // what was asked before this is not answered here
+    clearTimeout(later);
     [id, card, talk, asking, again, prepended, carried, place] = [c?.id ?? null, c, EMPTY, null, false, 0, [], null];
     [seen, unread, due, inert, drew, kept] = [UNSEEN, false, false, true, false, new Set()];
     list.setAttribute("data-chat-inert", "");
@@ -395,6 +423,7 @@ export function createChat({ view, read, sound = null, copy = (text) => navigato
       const was = card;
       // A prompt sent while a turn runs takes its last words off the card, which shows an older answer then: what one has read stays.
       if (c.id === id && on() && was.message && c.messageAt < was.messageAt) c = { ...c, message: was.message, messageAt: was.messageAt, messageCut: was.messageCut };
+      if (c.id === id && on() && c.clipAt !== was.clipAt) askSoon();
       const newer = c.id === id && (c.message !== was.message || c.messageAt !== was.messageAt || c.prompt !== was.prompt);
       if (c.id !== id || !on()) {
         card = c;
