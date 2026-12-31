@@ -14,8 +14,9 @@
 - **r2, reader** (fresh Opus, whole change at 77cc3a8c): 1 Should-fix (exit 1 made tmux-watch recover again each minute, and an orchestrator who runs with no session file got a second copy each time: recover now asks `orch_runs`, the orchestrator's half of #670) and 1 Minor about moves.
 - **r3** (4b863a5d): the fresh Opus reader found it clean, with 4 Minor; `/code-review medium` found 3 Should-fix. Fixed: `orch_runs` no longer takes a worker's pane for his after its `/clear` (the start command names the agent); the look under the tick lock asks his pane too; a quiet pass that cannot tell keeps the trouble span.
 - **Decided, moves**: no code of their own. `heph_move_body` starts the successor before it closes the old pane, so a pass in between reads "unclear", which changes no line. The lock checks added in r1 and r2 guarded a state no move makes, and are gone.
+- **r4** (4f843aec): clean, on a read of the whole (fresh Opus); it traced every way his pane is replaced and found none that reads "gone" while he is up. `/code-review medium` and the reader both found one line to fix in `orch_runs` (the session on record wins over the name the pane was launched with), fixed with two cases.
 - **Older faults**: #1305.
-- **Next**: r4 (fresh Opus) reads the fixes and the whole; once clean, `make pre-push`, push, the pull request (`Closes #1276`; labels `bug` and `engine:opus`, assignee ajbarea), and the head the clean round read to the orchestrator. Only tested, never seen live. Never merge.
+- **Next**: a short check of that line, then `make pre-push`, push, the pull request (`Closes #1276`; labels `bug` and `engine:opus`, assignee ajbarea), and the head the clean round read to the orchestrator. Only tested, never seen live. Never merge.
 
 ## Branch feat/pour-engine-1000 (#1000, game 1, PR 1 of 2): Pour's boards and solver
 - **Slice**: `src-tauri/fleet/src/pour.rs`, no window code. `lesson(n)` (three tiny first boards), `board(size, number)`, `answer(jars, limit)` (the hint, or that no way is left), and the length of a shortest answer.

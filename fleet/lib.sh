@@ -1608,7 +1608,9 @@ pane_runs_own() { # PANE OWN
 # and runs him (pane_runs_own). A record naming a registered or finished agent is
 # no orchestrator's (fleet recover voids it too). Nor is a pane where the claude that
 # launch.sh started for a worker still runs: its row may name a later session (a /clear),
-# but the pane's start command keeps the agent's name and the session it began with.
+# but the pane's start command keeps the agent's name and the session it began with. The
+# session on record wins over that name: one launched as a worker may have taken over.
+# A worker's pane started again with a bare `claude --resume` names no agent and still counts.
 RUN_SID=""
 orch_runs() {
   local pane se at own begun fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
@@ -1620,7 +1622,7 @@ orch_runs() {
   own=$(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)
   [[ -n $own ]] && grep -qxF -- "$own" < <(cut -f4 "$REGISTRY" "$fin" 2>/dev/null) && own=""
   pane_runs_own "$pane" "$own" || return 1
-  [[ -n $RUN_SID ]] || return 0
+  [[ -n $RUN_SID && $RUN_SID != "$own" ]] || return 0
   begun=$(t display-message -p -t "$pane" '#{pane_start_command}' 2>/dev/null)
   [[ $begun != *"KLEPSYDRA_AGENT="*"KLEPSYDRA_SESSION=$RUN_SID "* || $begun == *"KLEPSYDRA_AGENT=$FLEET_ORCH_NAME "* ]]
 }

@@ -8154,6 +8154,10 @@ check "#1276: no hook has written his file yet: his pane's command line says he 
 OUT=$(LAUNCH="$work/launch-und.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" bash "$here/recover.sh" 2>/dev/null); RC=$?
 check "#1276: the next recover sees him by his pane, starts no second one, exit 0" "$(head -1 <<<"$OUT")|$RC|$(wc -l <"$work/rec.log")" \
   "running: orchestrator (${unp% *}, with no session file)|0|0"
+printf '%s\n' aaaaaaaa-0000-4000-8000-0000000000fc >"$FLEET_STATE/orchestrator.session"
+OUT=$(LAUNCH="$work/launch-und.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" bash "$here/recover.sh" 2>/dev/null)
+check "#1276: the same once his /clear gave him a later session: his pane was started for the orchestrator" "$(head -1 <<<"$OUT")|$(wc -l <"$work/rec.log")" \
+  "running: orchestrator (${unp% *}, with no session file)|0"
 # The watchdog tries again each minute after an exit 1: that must not start one more each time.
 und heph ""; echo "NOT-DELIVERED bare" >"$work/und.heph"; : >"$work/rec.log"; printf '4242 1\n' >"$FLEET_STATE/tmux-recover.pending"
 undw=""
@@ -8206,7 +8210,13 @@ sfile "$SOW" 4242 777 "$NOWBOOT" "${unp% *}"; printf '%s\tw\t%s\t%s\t/w\t%s\n' "
 printf '%s\n' "${unp% *}" >"$FLEET_STATE/orchestrator.pane"; printf '%s\n' "$SOH" >"$FLEET_STATE/orchestrator.session"
 OUT=$(LAUNCH="$work/launch-und.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" bash "$here/recover.sh" 2>/dev/null)
 check "#1276: a worker's pane is not taken for his after its /clear: he is launched" "$(tr '\n' '|' <<<"$OUT")" "running: w (${unp% *})|recovered: orchestrator -> %960|"
-t kill-pane -t "${unp% *}" 2>/dev/null; rm -rf -- "${undp:?}"; rm -f "$KLEPSYDRA_DIR/fleet/$SOW.json"
+# Launched as a worker, he took over since (fleet handoff --resume): the record names the session that runs there.
+rm -f "$KLEPSYDRA_DIR/fleet/$SOW.json" "$KLEPSYDRA_DIR/fleet/$SNU.json"; : >"$REGISTRY"; : >"$work/rec.log"
+printf '%s\n' "${unp% *}" >"$FLEET_STATE/orchestrator.pane"; printf '%s\n' "$SNX" >"$FLEET_STATE/orchestrator.session"
+OUT=$(LAUNCH="$work/launch-und.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" bash "$here/recover.sh" 2>/dev/null)
+check "#1276: an orchestrator launched under a worker's name is still him by his record: no second one" \
+  "$(head -1 <<<"$OUT")|$(wc -l <"$work/rec.log")" "running: orchestrator (${unp% *}, with no session file)|0"
+t kill-pane -t "${unp% *}" 2>/dev/null; rm -rf -- "${undp:?}"
 und heph "some-new-word gone"
 check "#1276: a word launch.sh does not say today is not read as recovered" "$RC|$EV" "1|ERROR brief_not_delivered gone=yes"
 und heph ""
