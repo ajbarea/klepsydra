@@ -13,6 +13,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 if [[ ${1:-} == --mutate ]]; then
   exec python3 -I -u - "$here" <<'PY'
+import re
 import os, shutil, subprocess, sys, tempfile
 here = sys.argv[1]
 M = [
@@ -23,7 +24,7 @@ M = [
     ("storm", "mover: no gate, so typers one after another keep it out", '  if ! flock -w 10 "$gate" || ! flock', "  if ! flock", "lib.sh"),
     ("writers", "typer: past the gate with nothing held", 'flock -s -w "$(( left > 0 ? left : 0 ))" "$MOVE_FD" || rc=75', ":", "lib.sh"),
     ("storm", "typer: a send that takes part is stopped at the gate again", ' && ( -z ${TAKEN_FD:-} || ${TAKEN_PANE:-} != "$p" ) ]]; then', " ]]; then", "lib.sh"),
-    ("handover", "mover: shares the lock", '! flock -w "${FLEET_MOVE_LOCK_S:-100}" "$lk"; then', '! flock -s -w "${FLEET_MOVE_LOCK_S:-100}" "$lk"; then', "lib.sh"),
+    ("writers", "mover: shares the lock", '! flock -w "${FLEET_MOVE_LOCK_S:-100}" "$lk"; then', '! flock -s -w "${FLEET_MOVE_LOCK_S:-100}" "$lk"; then', "lib.sh"),
     ("writers", "mover: no wait for a prompt typed a moment ago", '    (( age < 0 || age >= FLEET_MOVE_SETTLE_S )) || sleep', "    true || sleep", "lib.sh"),
     ("worker", "mover: what it starts keeps the lock", '  "$@" {lk}>&- {gate}>&-\n', '  "$@"\n', "lib.sh"),
     ("failed", "send: a pane still launching is taken", 'TAKEN_FD=$MOVE_FD && ! launching "$TAKEN_PANE" &&', 'TAKEN_FD=$MOVE_FD &&', "lib.sh"),
@@ -84,7 +85,9 @@ def run(m):
 
 only = os.environ.get("HANDOVER_MUTANTS")
 if only:
-    M = [m for m in M if only in m[1]]
+    M = [m for m in M if re.search(only, m[1])]
+    if not M:
+        sys.exit(f"HANDOVER_MUTANTS={only!r} names no mutant: nothing was run")
 from concurrent.futures import ThreadPoolExecutor
 killed = survived = 0
 with ThreadPoolExecutor(max_workers=int(os.environ.get("HANDOVER_MUTATE_JOBS", "5"))) as pool:
@@ -329,7 +332,7 @@ over s1 >/dev/null
 check "a worker's fleet done during the handover: moved, and the new session has the report, once" \
   "$(leads) new=$(subs new 'work finished') old=$(subs orch 'work finished')" "$n new=1 old=0"
 
-reset; orch; rm -f -- "$FLEET_QUEUE_MD"
+reset; orch; printf '## Running now\n\n## Next\n' >"$FLEET_QUEUE_MD"
 echo "%77	w9	$work/brief.src	$S1-x	$work	$work/cfg-a" >"$REGISTRY"
 during <<EOF
 bg s1 env FLEET_MOVE_WAIT_S=1 bash "$here/done.sh" w9 "finished and kept"
@@ -337,7 +340,7 @@ sleep 1.5
 EOF
 pass_once; over s1 >/dev/null; until_ok 20 test "$(kept_n)" = 0
 check "...and one that outwaits the limit is the fleet's to deliver: not written down as lost" \
-  "$(subs new 'finished and kept') $(cut -f4 "$FLEET_STATE/done-reports.tsv") $(grep -c 'finished and kept' "$FLEET_QUEUE_MD" 2>/dev/null)" "1 kept "
+  "$(subs new 'finished and kept') $(cut -f4 "$FLEET_STATE/done-reports.tsv") $(grep -c 'finished and kept' "$FLEET_QUEUE_MD")" "1 kept 0"
 doctor=$(bash "$here/doctor.sh" 2>/dev/null)
 check "...nor does the doctor call it so, or name a message that waits" "$(grep -c "no finished agent's report waits" <<<"$doctor") $(grep -c 'no message waits for a pane' <<<"$doctor")" "1 1"
 mkdir -p "$FLEET_STATE/outbox"; : >"$FLEET_STATE/outbox/1.msg"; touch -d '-20 min' "$FLEET_STATE/outbox/1.msg"
