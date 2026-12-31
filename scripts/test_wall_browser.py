@@ -10724,12 +10724,10 @@ def water_clock_orchestrator_handovers(wall):
         got[name] = page.evaluate("window.__clockOrch")
         # Faces load, the overlay redraws with them, and a zoom redraws it again.
         page.wait_for_timeout(600)
-        page.click('.ranges button[data-range="recent"]')
-        page.wait_for_timeout(SETTLE_MS)
+        pick_range(page, "recent")
         # A save never restored would clip every later frame as surely: the overlay ends each draw at depth 0.
         bad[name] = page.evaluate("[window.__badRestores, document.getElementById('wc-ov').getContext('2d').__depth ?? 0]")
-        page.click('.ranges button[data-range="day"]')
-        page.wait_for_timeout(SETTLE_MS)
+        pick_range(page, "day")
         still[name] = page.evaluate("document.getElementById('wc-still').hidden ? '' : document.getElementById('wc-still').textContent")
         page.close()
     wall.check(all(v == [0, 0] for v in bad.values()), "every canvas save and restore pair up, with two handovers drawn and a zoom", bad)
@@ -11039,6 +11037,15 @@ def pick_density(page, value):
     rows_rest(page)
 
 
+def pick_range(page, which):
+    """Choose what the bar's hours show, "recent" or "day", and wait until the streams are drawn so. The click asks for a frame, and frames
+    asked for later run later (HTML, "run the animation frame callbacks"), so what the canvas wrote can be read at once, however slow the
+    machine: a fixed 350 ms ran out before that frame on CI (#1096)."""
+    page.click(f"#day-ctl [data-range={which}]")
+    laid(page)
+    rows_rest(page)
+
+
 def water_clock_line_under_mouse(wall):
     """#973: the time line stands under the mouse, and names its hour, wherever the names column ends."""
     for width, height in ((1920, 1080), (1280, 900), (954, 1000), (390, 844)):
@@ -11269,23 +11276,19 @@ def compact_lines(wall):
         if width > 1000:
             page.evaluate("""() => { window.__wrote = []; const p = CanvasRenderingContext2D.prototype, f = p.fillText; p.fillText = function (t, ...a) { window.__wrote.push(t); return f.call(this, t, ...a); }; }""")
             # Two hours: every live stream fills the view, so its words go over its water; Day brings them back.
-            page.click("#day-ctl [data-range=recent]")
-            page.wait_for_timeout(SETTLE_MS)
+            pick_range(page, "recent")
             near = page.evaluate(LINES)
             wall.check([x["strip"] for x in near["streams"]] == [16] * 4 + [0] * 4 and [x["h"] for x in near["streams"]] == [x["h"] for x in g["streams"]] and all(x["task"] and x["says"] and x["inside"] for x in near["streams"]),
                        "the last two hours: the words of a stream that fills them stand over its water, no row changes height", [[x["name"], x["strip"], x["says"]] for x in near["streams"]])
             struck = page.evaluate(STRUCK, [[x["key"], *x["x"]] for x in near["streams"][4:]])
             wall.check(all(abs(under - beside) < .1 and under > .1 for under, beside in struck), "and a finished one's dry bed runs on whole where its words would stand", struck)
-            page.click("#day-ctl [data-range=day]")
-            page.wait_for_timeout(SETTLE_MS)
+            pick_range(page, "day")
             again = page.evaluate(LINES)
             wall.check([[x["strip"], x["x"]] for x in again["streams"]] == [[x["strip"], x["x"]] for x in g["streams"]], "and Day has them where they were", [x["x"] for x in again["streams"]])
             wrote = page.evaluate("[...new Set(window.__wrote)]")
             pick_density(page, "comfortable")
-            page.click("#day-ctl [data-range=recent]")
-            page.wait_for_timeout(SETTLE_MS)
-            page.click("#day-ctl [data-range=day]")
-            page.wait_for_timeout(SETTLE_MS)
+            pick_range(page, "recent")
+            pick_range(page, "day")
             wide = page.evaluate("[...new Set(window.__wrote)]")
             on_water = lambda ws: sorted(w for w in ws if w == "make" or w.startswith("asked you"))  # noqa: E731
             wall.check(on_water(wrote) == [] and on_water(wide) == ["asked you, 11 m", "asked you, 8 m", "make"], "a row with no strip writes no ask and no tool's name on its water; Comfortable does", [on_water(wrote), on_water(wide)])
@@ -11402,10 +11405,8 @@ def compact_ends(wall):
     page.evaluate("""() => { window.__wrote = []; const p = CanvasRenderingContext2D.prototype, f = p.fillText; p.fillText = function (t, ...a) { window.__wrote.push(t); return f.call(this, t, ...a); }; }""")
     pick_density(page, "compact")
     page.evaluate("window.__wrote.length = 0")
-    page.click("#day-ctl [data-range=recent]")
-    page.wait_for_timeout(SETTLE_MS)
-    page.click("#day-ctl [data-range=day]")
-    page.wait_for_timeout(SETTLE_MS)
+    pick_range(page, "recent")
+    pick_range(page, "day")
     asks = page.evaluate("[...new Set(window.__wrote)].filter((t) => /^asked you/.test(t))")
     says = [x["says"] for x in page.evaluate(LINES)["streams"]]
     wall.check(asks == ["asked you, 20 m"] and "Asking you 45 m" in says, "an ask still open is said once, on the row's line; one before it has its tag", [asks, says])
@@ -11582,9 +11583,7 @@ def live_rows(wall):
     look = "() => window.__clockLayout.rows.filter((r) => r.key).map((r) => Math.round(r.h))"
     day, near = page.evaluate(look), None
     for which in ("recent", "day"):
-        page.click(f"#day-ctl [data-range={which}]")
-        page.wait_for_timeout(SETTLE_MS)
-        rows_rest(page)
+        pick_range(page, which)
         near = near or page.evaluate(WATER_GAPS)
     wall.check(max(x["gap"] for x in near["rows"]) <= 18 and max(abs(a - b) for a, b in zip(page.evaluate(look), day, strict=True)) <= 5 < max(abs(x["h"] - h) for x, h in zip(near["rows"], day[1:])), "two hours has its rows as high as the water it shows, and Day has them as they were", [near["rows"], day, page.evaluate(look)])
     page.close()
@@ -15568,6 +15567,7 @@ def palette_light(wall):
 
     def edges(page):
         page.wait_for_timeout(SETTLE_MS)
+        laid(page)  # the water is drawn in a frame of its own, later than that on a slow machine (#1096)
         return page.evaluate(RIVER_EDGES, base64.b64encode(page.screenshot()).decode())
 
     for worn in ("paper", "brown:light", "rose:light", "plum:light", "iris:light", "ocean:light", "forest:light", "hue:100:light"):

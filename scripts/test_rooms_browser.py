@@ -1622,6 +1622,7 @@ def streams_words(run, browser, port, needs):
                 if drawer:
                     page.click("#needs-pill")
                     page.wait_for_timeout(150)
+                    page.evaluate("window.__painted()")  # the hours beside it are drawn in a frame, later than that on a slow machine (#1096)
                 a = page.evaluate(AXIS)
                 edges = sorted([[b["left"], b["right"]] for b in a["boxes"]] + ([a["now"]] if a["now"] else []))
                 run.check(all(x[1] <= y[0] for x, y in zip(edges, edges[1:])) and edges[0][0] >= 0 and edges[-1][1] <= a["plot"], f"{tag}, drawer {drawer}: no word overlaps another or the ends", edges)

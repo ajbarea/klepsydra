@@ -1,5 +1,11 @@
 # IMPL: klepsydra main
 
+## Branch fix/asks-drawn-wait (#1096): a check reads the streams once they are drawn
+- **Slice**: `pick_range` in `scripts/test_wall_browser.py`: a click on Recent or Day, then three frames and the rows at rest. Two more reads of the canvas (the rivers' screenshots, the hours beside the drawer in the rooms suite) wait for a frame too.
+- **Cause, reproduced**: the page is right and its frame comes late. With each frame 900 ms late, the old wait (350 ms) read no word in 5 of 8 tries and the new one read it in 3 of 3. A slowed processor alone (up to 25 times) does not show it: a busy page answers the test only after it has drawn.
+- **Decided**: wait for the frame, not for the words. The click asks for its frame first, and callbacks run in the order they were asked for ([HTML](https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#run-the-animation-frame-callbacks)), so a missing word fails at once and a word too many is seen. Broken pages prove it: no tag gives `[]`, the open ask tagged too gives both.
+- **Verify**: wall cases `compact_ends compact_lines live_rows water_clock_orchestrator_handovers palette_light`, rooms `--only words`.
+
 ## Branch feat/pour-engine-1000 (#1000, game 1, PR 1 of 2): Pour's boards and solver
 - **Slice**: `src-tauri/fleet/src/pour.rs`, no window code. `lesson(n)` (three tiny first boards), `board(size, number)`, `answer(jars, limit)` (the hint, or that no way is left), and three measures of difficulty on each board.
 - **Decided**: dealt at random, then solved; one with no answer is dealt again. Never poured backwards: many pours cannot be reversed ([Ito et al.](https://arxiv.org/abs/2202.09495)). The search is A* where the least still needed is the runs beyond one a liquid; a pour ends one run at most, so two stacks do for a queue and the answer is a shortest one. SplitMix64 is written out, since [rand's own book](https://rust-random.github.io/book/crate-reprod.html) says `StdRng` may change its numbers, and a number has to open the same board in every version. A fresh board has two equal tops, so a first step can be found.
