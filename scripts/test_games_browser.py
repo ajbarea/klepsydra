@@ -256,6 +256,16 @@ def lost_board(t):
     t.check(back != lost and way(page, jars=back) is not None, "and leads back to a board that can be")
     page.get_by_role("button", name="Undo").click()
     t.check(state(page)["kept"]["boards"]["large"]["jars"] == lost, "undo takes the way back")
+    page.get_by_role("button", name="Hint").click()
+    wait_until(page, "document.querySelector('.box-foot').innerText.includes('cannot be solved')", 5)
+    page.route("**/pour/answer/*", lambda r: r.abort())
+    page.get_by_text("Back to where it can").click()
+    t.check(wait_until(page, "document.querySelector('.box-foot').innerText.includes('did not come')", 5), "a way back that does not come says so", state(page)["foot"])
+    page.unroute("**/pour/answer/*")
+    page.get_by_text("Try again").click()
+    page.wait_for_timeout(600)
+    t.check(state(page)["kept"]["boards"]["large"]["jars"] == back, "and can be asked again", state(page)["foot"])
+    page.wrong = [w for w in page.wrong if "ERR_FAILED" not in w]  # the request this test stopped
     t.done(page, "lost board")
 
 
@@ -535,6 +545,11 @@ def nothing_lost(t):
         page.mouse.up()
     page.wait_for_timeout(150)
     t.check(state(page)["picked"] == -1, "a double click picks a jar up and puts it down", state(page)["picked"])
+    tap(page, a)
+    for _ in range(3):  # held down: a press and its repeats
+        page.keyboard.down("Escape")
+    page.keyboard.up("Escape")
+    t.check(state(page)["open"] and state(page)["picked"] == -1, "Escape held down is one press", state(page)["picked"])
     solve(page, way(page, "small", 12))
     wait_until(page, "document.querySelector('.box-word')", 20)
     for _ in range(4):
@@ -558,6 +573,78 @@ def nothing_lost(t):
     s = state(page)
     t.check(s["kept"]["boards"]["small"]["pours"] == 1 and s["picked"] == -1, "the second thumb down before the first is up pours", [s["kept"]["boards"]["small"]["pours"], s["picked"]])
     t.done(page, "two thumbs")
+
+
+def late_boards(t):
+    """A board on screen gives way only once the new one is there, so one that is late or never comes loses nothing."""
+    page = t.play(box=SMALL)
+    pour = way(page, "small", 12)[0]
+    foot = "document.querySelector('.box-foot').innerText"
+    kept = lambda: state(page)["kept"]["boards"]["small"]  # noqa: E731
+
+    def new():
+        page.get_by_role("button", name="Menu").click()
+        page.get_by_role("menuitem", name="New board").click()
+
+    def button(name):
+        page.locator(".box-foot").get_by_role("button", name=name).click()
+
+    def undo():
+        page.get_by_role("button", name="Undo").click()
+
+    solve(page, [pour])
+    first = kept()["jars"]
+    page.route("**/pour/small/*", lambda r: r.abort())
+    new()
+    wait_until(page, f"{foot}.startsWith('No board came')", 5)
+    button("Keep this one")
+    undo()
+    t.check(state(page)["foot"] == "", "a new board that never came leaves no way back to the one on screen", state(page)["foot"])
+    solve(page, [pour])
+    page.unroute("**/pour/small/*")
+    held = []
+    page.route("**/pour/small/*", lambda r: r.continue_() if r.request.url.endswith("/12") else held.append(r))
+    new()
+    for name in ("Middle", "Small"):
+        page.get_by_role("radio", name=name).click()
+        page.wait_for_timeout(500)
+    s = state(page)
+    t.check(kept()["jars"] == first and s["kept"]["left"] == {}, "nor does one that another tab overtook", [s["foot"], s["kept"]["left"]])
+    page.unroute("**/pour/small/*")
+    new()
+    page.wait_for_timeout(500)
+    solve(page, way(page, jars=kept()["jars"])[:1])
+    page.route("**/pour/small/*", lambda r: r.continue_() if r.request.url.endswith("/12") else r.abort())
+    new()
+    wait_until(page, f"{foot}.startsWith('No board came')", 5)
+    button("Keep this one")
+    undo()
+    button("Back to the one before")
+    page.wait_for_timeout(500)
+    t.check(kept()["jars"] == first, "the one half played before it is still the one to go back to", state(page)["foot"])
+
+    late = []
+    page.route("**/pour/middle/*", late.append)
+    solve(page, way(page, jars=first))
+    page.get_by_role("radio", name="Middle").click()
+    page.wait_for_timeout(5000)  # past the end's own moment
+    t.check(state(page)["foot"] == "The board is on its way.", "the old board's end is not said over a new one's name", state(page)["foot"])
+    late.pop().abort()
+    wait_until(page, f"{foot}.startsWith('No board came')", 5)
+    button("Try again")
+    button("Keep this one")
+    page.wait_for_timeout(200)
+    late.pop().continue_()
+    page.wait_for_timeout(500)
+    s = state(page)
+    t.check(s["tab"] == "Small" and len(s["jars"]) == 6 and s["foot"].startswith("Solved Next board"), "one kept stays, though the other comes after all", [s["tab"], s["foot"]])
+    for _ in range(2):
+        page.keyboard.press("Escape")
+        page.locator(".still-pool").click()
+        page.wait_for_timeout(200)
+        t.check(state(page)["focus"] == "Next board", "a solved board opened again has the focus on what comes next", state(page)["focus"])
+    page.wrong = [w for w in page.wrong if "ERR_FAILED" not in w]  # the requests this test stopped
+    t.done(page, "late boards")
 
 
 def bad_days(t):
@@ -657,7 +744,7 @@ def in_the_app(t):
     server.shutdown()
 
 
-CASES = [first_time, fast_hands, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, bad_days, in_the_app]
+CASES = [first_time, fast_hands, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app]
 
 
 def main() -> int:

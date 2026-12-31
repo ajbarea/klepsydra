@@ -307,8 +307,9 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       if (words) say(before ? `${words} The way back to the one before is under it.` : words);
     }
   }
-  /** Lay `made` (the engine's board) out and play it on from `saved`. */
-  function lay(made, saved) {
+  /** Lay `made` (the engine's board) out and play it on from `saved`. `behind` is the half-played one it takes the place of. */
+  function lay(made, saved, behind) {
+    if (behind) state.left[made.tab] = behind;
     board = made;
     loading = false;
     hinted = null;
@@ -340,20 +341,29 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     save();
     kick();
   }
-  /** Open board `number` of `size` under `tab`. */
-  async function deal(tab, size, number, saved = null) {
+  /** Stay on the board on screen: whatever was asked for comes too late. */
+  function stay() {
+    asking += 1;
+    loading = false;
+    pick.check(board.tab);
+    standing();
+  }
+  /** Open board `number` of `size` under `tab`. The one on screen gives way only once it is here. */
+  async function deal(tab, size, number, saved = null, behind = null) {
     const mine = ++asking;
     loading = true;
+    clearTimeout(due); // nor is the end of the old one said over the new one's name
+    owed = null;
     pick.check(tab); // at once, so that the last of two quick taps is the one that counts
     const slow = setTimeout(() => mine === asking && word("The board is on its way."), SLOW_MS);
     try {
       const made = await pourBoard(size, number);
-      if (mine === asking) lay({ ...made, tab, size, number, mine: saved?.mine ?? null }, saved);
+      if (mine === asking) lay({ ...made, tab, size, number, mine: saved?.mine ?? null }, saved, behind);
     } catch (err) {
       if (mine !== asking) return;
       loading = false;
       if (board) pick.check(board.tab);
-      word(`No board came: ${err?.message ?? err}`, button("box-go", "Try again", () => deal(tab, size, number, saved)), ...(board ? [button("box-act", "Keep this one", () => standing())] : []));
+      word(`No board came: ${err?.message ?? err}`, button("box-go", "Try again", () => deal(tab, size, number, saved, behind)), ...(board ? [button("box-act", "Keep this one", stay)] : []));
       passing = true;
     } finally {
       clearTimeout(slow);
@@ -372,7 +382,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     if (there(tab, kept)) return deal(tab, tab, kept.number, kept);
     return tab === "lesson" ? deal(tab, tab, Math.min(state.lessons, LESSONS - 1)) : fresh(tab);
   }
-  const fresh = (tab) => deal(tab, tab, crypto.getRandomValues(new Uint32Array(1))[0]);
+  const fresh = (tab, behind) => deal(tab, tab, crypto.getRandomValues(new Uint32Array(1))[0], null, behind);
   /** The next board: the lessons in their order, then another of the same size; `anew` for one never seen. */
   function next(size = null, anew = false) {
     const tab = size ?? (board.tab === "lesson" ? "small" : board.tab);
@@ -381,8 +391,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     const half = kept?.past?.length > 0 && Array.isArray(kept.jars) && !solved(kept.jars); // one restarted counts: undo brings its pours back
     if (half && tab !== board.tab && !anew) return turnTo(tab); // one half played there is the next one
     state.tab = tab;
-    if (half) state.left[tab] = kept; // one never poured on takes no other's place
-    return fresh(tab);
+    return fresh(tab, half ? kept : null); // one never poured on takes no other's place
   }
   const pick = radioGroup(tabs, (tab) => turnTo(tab), (b, o) => {
     b.className = "box-tab";
@@ -438,7 +447,9 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
         }
       }
     } catch (err) {
-      if (mine === asking) word(`The way back did not come: ${err?.message ?? err}`);
+      if (mine !== asking) return;
+      word(`The way back did not come: ${err?.message ?? err}`, button("box-go", "Try again", goBack), button("box-act", "Undo", () => round.undo()));
+      passing = true;
     }
   }
 
@@ -500,7 +511,8 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   dialog.addEventListener("keydown", (e) => {
     if (e.defaultPrevented || !menu.hidden || !pause.hidden || !round) return;
     if (e.key === "Escape") { // at the key: a browser lets a page refuse only so many `cancel`s in a row
-      escape(e);
+      if (e.repeat) e.preventDefault(); // held down, it is one press
+      else escape(e);
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
@@ -599,7 +611,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       dialog.focus({ preventScroll: true }); // the first jar has it once a board is there
       if (!round) return;
       jars[0].focus({ preventScroll: true });
-      if (!loading && (owed || !foot.childElementCount)) standing(); // what was still to be said when it was shut
+      if (!loading && !hinted) standing(); // a hint stands as it was
     },
     /** Who waits on the person now. A new one pauses the game; the board stays. */
     asks(list) {
