@@ -9990,8 +9990,8 @@ check "#292 review 3: a record from before the epoch was kept, of the same serve
   "$(awk '{ print NF }' "$FLEET_STATE/tmux-server") $(grep -c "watching the fleet's tmux server" "$FLEET_LOG") $(grep -c 'crashed' "$FLEET_LOG")" "4 1 0"
 W
 check "#290: an unchanged server is logged once" "$(grep -c "watching the fleet's tmux server" "$FLEET_LOG")" "1"
-# A recorded server 7001 (start 555) that has since gone.
-gone_server() { echo "7001 555 $(cat "$tw/boot") 1793700005" >"$FLEET_STATE/tmux-server"; rm -f -- "$tw/proc/7001/stat" "$tw/recover.calls" "$tw/kernel" "$tw"/crashes/*; }
+# A recorded server 7001 (start 555) that has since gone, last seen just after it started.
+gone_server() { echo "7001 555 $(cat "$tw/boot") 1793700005" >"$FLEET_STATE/tmux-server"; echo 1793700065 >"$FLEET_STATE/tmux-server.seen"; rm -f -- "$tw/proc/7001/stat" "$tw/recover.calls" "$tw/kernel" "$tw"/crashes/*; }
 gone_server
 WSOCK=gone-$$ WPROC="$tw/proc" W
 check "#290: gone with no crash record: logged, never recovered" \

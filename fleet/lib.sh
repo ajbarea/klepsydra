@@ -3679,11 +3679,11 @@ last_panes() { # PID SINCE
 }
 
 # What this boot's log holds of kills for want of memory since the epoch SINCE, the kernel's and
-# earlyoom's: the last three; "none"; or "unread" when this user cannot read the kernel's lines.
+# earlyoom's (without the command line a newer one adds): the last three; "none"; or "unread" when this user cannot read the kernel's lines.
 memory_kills() { # SINCE
   local journal=${FLEET_JOURNAL:-journalctl} wait=${FLEET_JOURNAL_WAIT:-10} out
   if ! out=$(set -o pipefail; timeout "$wait" "$journal" -b -t kernel -t earlyoom --since "@$1" --no-pager -q 2>/dev/null |
-    { grep -E 'Killed process [0-9]+|sending SIG[A-Z]+ to process [0-9]+' || :; } | tail -n 3 | cut -c1-200 | tr '\t\n' ' ;'); then printf unread
+    { grep -E 'Killed process [0-9]+|sending SIG[A-Z]+ to process [0-9]+' || :; } | tail -n 3 | sed 's/,* *cmdline .*//' | cut -c1-200 | tr '\t\n' ' ;'); then printf unread
   elif [[ -n $out ]]; then printf '%s' "${out%;}"
   elif [[ -n $(timeout "$wait" "$journal" -b -t kernel -n 1 --no-pager -q 2>/dev/null) ]]; then printf none
   else printf unread; fi
@@ -3788,7 +3788,11 @@ session_stop() { # SID NOW_START
   [[ $boot != - && -n $now_boot && $start != - ]] || return 0
   case $reason in
     clear | resume) at=- ;; # it went on under another id
-    gone) ended="was found gone" ;;
+    gone)
+      ended="was found gone"
+      # Found by a session of this boot, often the first one a recover starts: that says nothing of when.
+      [[ $boot != "$now_boot" && $at != - ]] && (( at >= $(awk '$1 == "btime" { b = $2 } END { print b + 0 }' "${FLEET_PROC:-/proc}/stat" 2>/dev/null || echo 0) )) && at=-
+      ;;
   esac
   [[ $at == - ]] || printf -v when ' at %(%H:%M:%S on %m-%d)T' "$at"
   [[ $boot == "$now_boot" ]] || since=", and the machine (the PC, or only WSL) restarted after it had started"

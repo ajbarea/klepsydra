@@ -34,6 +34,7 @@ elif [[ -n $cmd ]]; then
       cmd+="${cmd:+ }..."
     fi
   done
+  cmd=${cmd:-...}
 fi
 umask 077
 f=$state/tmux-panes
