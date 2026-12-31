@@ -375,7 +375,7 @@ jobs:
           fi
           env -u BASH_ENV SLICE_LIVE_REPEAT="$repeat" make test-slice FLEET_HEAVY_HELD=1
 
-  # The whole fleet engine suite in one run (38 min on 11-19): on main, nightly, by hand and
+  # The whole fleet engine suite in one run (65 min on 12-31): on main, nightly, by hand and
   # on a pull request labelled ci:full, where one group's leftovers can break a later one.
   # Any other pull request runs it as parallel shards only (fleet-shard below, #547).
   fleet:
@@ -383,7 +383,7 @@ jobs:
     needs: shards
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.shards.outputs.full == 'true') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 100
     # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.sh).
     # The steps before the checkout have no box yet, and name bash.
     defaults:
