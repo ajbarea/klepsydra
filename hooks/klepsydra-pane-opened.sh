@@ -21,12 +21,13 @@ agent='(^| )KLEPSYDRA_AGENT=([A-Za-z0-9._-]+) KLEPSYDRA_SESSION=[0-9a-f-]{36} '
 if [[ $cmd =~ $agent ]]; then
   cmd="the agent ${BASH_REMATCH[2]}"
 elif [[ -n $cmd ]]; then
-  # A=value before the program goes. One in quotes has no plain end: its program is "..." too.
-  set_first='^ *[A-Za-z_][A-Za-z0-9_]*=[^ "'\''\]* +(.*)$' word='^[A-Za-z0-9._/~+-]{1,120}$'
-  while [[ $cmd =~ $set_first ]]; do cmd=${BASH_REMATCH[1]}; done
+  # A=value before the program is left out. Any but a plain value (quotes, $(...)) may hold a
+  # space, so what follows it is not known to be the program: "..." from there.
+  set_first='^[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9._/:,@%+=~-]*$' word='^[A-Za-z0-9._/~+-]{1,120}$'
   read -ra words <<<"${cmd:0:4000}"
   cmd=""
   for w in "${words[@]:0:40}"; do
+    [[ -z $cmd && $w =~ $set_first ]] && continue
     if [[ $w =~ $word ]] && { [[ -z $cmd ]] || [[ $w == *[A-Za-z0-9]* && $w != -* && ( -e $4/$w || $w == /* && -e $w ) ]]; }; then
       cmd+="${cmd:+ }$w"
     elif [[ $cmd != *... ]]; then

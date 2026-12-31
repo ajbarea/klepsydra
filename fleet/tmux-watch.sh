@@ -21,7 +21,7 @@ here=$(dirname "$(readlink -f "$0")")
 . "$here/lib.sh"
 STATE_F=$FLEET_STATE/tmux-server
 RECOVER=${FLEET_RECOVER:-$here/recover.sh}
-FLEET_JOURNAL_WAIT=${FLEET_JOURNAL_WAIT:-60} # nothing waits for this look, and a crash missed is a fleet left down
+FLEET_CRASH_WAIT=${FLEET_CRASH_WAIT:-0} # no limit: a crash is looked for once, and one missed leaves the fleet down
 PENDING=$FLEET_STATE/tmux-recover.pending # "PID TRIES": a recover not yet done
 TRIES=${FLEET_RECOVER_TRIES:-5}
 boot=$(cat "${FLEET_BOOT_ID:-/proc/sys/kernel/random/boot_id}" 2>/dev/null)
@@ -118,7 +118,7 @@ if [[ $was_boot != "$boot" ]]; then
     run_recover "$was_pid" || exit 1
     exit 0
   fi
-  flog INFO "the fleet's tmux server was from an earlier boot and no crash ended it; fleet keepalive recovers the agents at its next pass" event=fleet.tmux.earlier_boot pid="$was_pid"
+  flog INFO "the fleet's tmux server was from an earlier boot and no crash of it is on record; fleet keepalive recovers the agents at its next pass" event=fleet.tmux.earlier_boot pid="$was_pid" crash_log="${CRASH_HOW:-none}"
   exit 0
 fi
 # The recorded server still runs (it did not answer this once): nothing yet.

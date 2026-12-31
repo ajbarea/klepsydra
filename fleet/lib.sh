@@ -3691,12 +3691,14 @@ memory_kills() { # SINCE
 
 # Whether WSL recorded a crash of tmux server PID, which started at the epoch SINCE, on BOOT:
 # CRASH_DUMP and CRASH_LINE, its two records, CRASH_SIG, and CRASH_HOW: "crashed ...", "unread"
-# when the journal could not be read in FLEET_JOURNAL_WAIT seconds, else empty. A dump stays in
-# Windows Temp across boots, and pids come again: only one dated no earlier than SINCE counts
-# (wsl-crash-EPOCH-PID-...). WSL's own line names the pid tmux reports (the kernel's segfault
-# line, in another pid namespace, names another).
+# when the journal could not be read, or not in FLEET_CRASH_WAIT seconds (0: no limit), else empty.
+# A dump stays in Windows Temp across boots, and pids come again: only one dated no earlier than
+# SINCE counts (wsl-crash-EPOCH-PID-...). WSL's own line names the pid tmux reports (the kernel's
+# segfault line, in another pid namespace, names another). A server crashed after it last answered,
+# so the journal is read from an hour before that (room for a step of the clock): days of it can
+# take a minute. Call it before the next server is recorded, which moves that time.
 server_crash() { # PID SINCE BOOT
-  local dir=${FLEET_CRASH_DIR:-${KLEPSYDRA_DIR%/*}/Temp/wsl-crashes} now_boot="" b=(-b)
+  local dir=${FLEET_CRASH_DIR:-${KLEPSYDRA_DIR%/*}/Temp/wsl-crashes} now_boot="" b=(-b) from=$2 seen=""
   CRASH_DUMP="" CRASH_LINE="" CRASH_SIG="" CRASH_HOW=""
   { read -r now_boot <"${FLEET_BOOT_ID:-/proc/sys/kernel/random/boot_id}"; } 2>/dev/null
   if [[ $3 == "$now_boot" ]]; then
@@ -3706,7 +3708,9 @@ server_crash() { # PID SINCE BOOT
     b=(-b "${3//-/}")
   fi
   if [[ -z $CRASH_DUMP ]]; then
-    CRASH_LINE=$(set -o pipefail; timeout "${FLEET_JOURNAL_WAIT:-10}" "${FLEET_JOURNAL:-journalctl}" "${b[@]}" --since "@$2" --no-pager -q 2>/dev/null |
+    { read -r seen <"$FLEET_STATE/tmux-server.seen"; } 2>/dev/null
+    [[ $seen =~ ^[0-9]{1,12}$ ]] && (( seen - 3600 > from )) && from=$((seen - 3600))
+    CRASH_LINE=$(set -o pipefail; timeout "${FLEET_CRASH_WAIT:-10}" "${FLEET_JOURNAL:-journalctl}" "${b[@]}" --since "@$from" --no-pager -q 2>/dev/null |
       { grep -E "CaptureCrash\): Capturing crash for pid: $1, executable: !usr!bin!tmux," || :; } | tail -1) || CRASH_HOW=unread
   fi
   [[ -z $CRASH_DUMP$CRASH_LINE ]] || CRASH_HOW="crashed${CRASH_SIG:+ on signal $CRASH_SIG} (WSL's crash record names it)"
@@ -3715,9 +3719,10 @@ server_crash() { # PID SINCE BOOT
 # The end of the fleet's tmux server PID (START in ticks, BOOT, EPOCH its start), as far as it can be
 # known, into END_*, and kept in tmux-ended. Whoever sees it first writes it, tmux-watch or a
 # recover: a recover then changes the registry rows that say who ran. HOW is
-# server_crash's CRASH_HOW; a later look replaces one that could not read, and never a crash.
+# server_crash's CRASH_HOW; a later look replaces one that could not read, and never a crash, also
+# one that the other of the two wrote while this one was still reading.
 server_ended() { # PID START BOOT EPOCH [HOW]
-  local f=$FLEET_STATE/tmux-ended seen="" now_boot=""
+  local f=$FLEET_STATE/tmux-ended seen="" now_boot="" lock="" was
   if server_end && [[ $END_PID == "$1" && $END_START == "$2" && $END_BOOT == "$3" ]]; then
     [[ $END_HOW == "${5:-}" || $END_HOW == crashed* || ${5:-} == unread ]] && return 0
     END_HOW=${5:-}
@@ -3732,7 +3737,14 @@ server_ended() { # PID START BOOT EPOCH [HOW]
       END_KILLS=$(memory_kills "$seen")
     fi
   fi
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$END_PID" "$END_START" "$END_BOOT" "$END_SEEN" "$END_BY" "${END_HOW:--}" "${END_AGENTS:--}" "${END_PANES:--}" "${END_KILLS:--}" >"$f.$$" && mv -f -- "$f.$$" "$f"
+  { exec {lock}>>"$f.lock" && flock -w 5 "$lock"; } 2>/dev/null
+  was=$(cut -f1-3,6 "$f" 2>/dev/null)
+  if [[ $END_HOW != crashed* && $was == "$1"$'\t'"$2"$'\t'"$3"$'\t'crashed* ]]; then
+    server_end
+  else
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$END_PID" "$END_START" "$END_BOOT" "$END_SEEN" "$END_BY" "${END_HOW:--}" "${END_AGENTS:--}" "${END_PANES:--}" "${END_KILLS:--}" >"$f.$$" && mv -f -- "$f.$$" "$f"
+  fi
+  [[ -z $lock ]] || exec {lock}>&-
 }
 
 # The last end on record, into END_*; fails, all empty, with none.
@@ -3783,6 +3795,8 @@ session_stop() { # SID NOW_START
   [[ $boot == "$now_boot" ]] || since=", and the machine (the PC, or only WSL) restarted after it had started"
   server_end || :
   if [[ $END_BOOT != "$boot" ]] || (( start < END_START )) || { [[ $began != - ]] && (( began > END_BY )); }; then END_PID=""; fi
+  # It ran on the server that runs now, which started before the older one's end was seen.
+  [[ $boot == "$now_boot" && -n $2 ]] && (( start >= $2 )) && END_PID=""
   [[ $sock == - ]] || fleet_socket "$sock" || { END_PID="" alone="outside the fleet's tmux server"; }
   if [[ -n $END_PID && $at != - ]]; then
     # A minute's room: a session can note its own end just after the server's was seen.

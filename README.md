@@ -1081,8 +1081,8 @@ session. When a pane's process ends with an error, its `pane-died` hook
 Enter closes it, since tmux 3.4 crashes on a focus event to a dead pane (#290);
 `fleet install` has a running server read the conf, so it takes the hook at
 once. Another hook (`klepsydra-pane-opened.sh`) notes each pane the server opens in the
-fleet's `tmux-panes`: its folder, its program and the files that names, and no other word, since one
-may be a password. When the server ends, the log names the last ones. The `fleet-tmux-watch.timer` runs `fleet recover` (which also starts a
+fleet's `tmux-panes`: its folder, the name of its program and any file its command names. No other word
+is kept, since one may be a password. When the server ends, the log names the last ones. The `fleet-tmux-watch.timer` runs `fleet recover` (which also starts a
 fresh Heph when none is on record) when the fleet's server dies with a crash record (WSL's crash dump or journal line), also on the next
 boot when WSL shut down after the crash (the watchdog is a systemd timer, not
 the overlay). At a boot, `fleet recover` first waits up to `FLEET_RUNTIME_WAIT` seconds (180)
