@@ -160,10 +160,11 @@ case $cmd in
           qfile=${FLEET_QUEUE_MD:-$FLEET_BRIEFING/queue.md}
           msg="$name finished (see $qfile)"
         fi
-        got=$(bash "$here/send.sh" "$orch" - <<<"$msg" 2>/dev/null) || true
+        got=$(FLEET_SEND_REPORT=$at$'\t'$name bash "$here/send.sh" orchestrator - <<<"$msg" 2>/dev/null) || true
         got=${got##*$'\n'}
         if [[ $got == sent || $got == queued || $got == kept ]]; then
-          if with_registry dr_deliver_row "$at" "$name" "$res" "$rep" "$got"; then
+          # A send that had to wait has marked the row kept by now.
+          if with_registry dr_deliver_row "$at" "$name" "$res" "$rep" "$got" || with_registry dr_deliver_row "$at" "$name" kept "$rep" "$got"; then
             flog INFO "inbox: delivered report" event=fleet.inbox.delivered name="$name" result="$got"
             echo "delivered: $name ($got)"
           else

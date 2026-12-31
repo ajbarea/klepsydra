@@ -917,7 +917,7 @@ pane_locked() { # PANE COMMAND [ARG...]
     FLEET_PANE_HELD=$p "$@"
     rc=$?
     # When the fleet last typed here, for pane_hold.
-    [[ ${FLEET_MOVE_HELD:-} == "$p" ]] || : >"$FLEET_STATE/locks/move-${p#%}"
+    [[ ${FLEET_MOVE_HELD:-} == "$p" ]] || echo >"$FLEET_STATE/locks/move-${p#%}"
     exit "$rc"
   )
 }
@@ -965,10 +965,9 @@ move_share() { # PANE SECONDS
 # mover kept the lock FLEET_MOVE_LOCK_S s (a send at its slowest: 45 s for the
 # typing lock, 5 for the paste, 30 for three Enters).
 pane_hold() { # PANE COMMAND [ARG...]
-  local f=$FLEET_STATE/locks/move-${1#%} FLEET_MOVE_HELD=$1 lk gate rc typed=0 age
+  local f=$FLEET_STATE/locks/move-${1#%} FLEET_MOVE_HELD=$1 lk gate rc age
   shift
   mkdir -p -- "$FLEET_STATE/locks" 2>/dev/null
-  [[ ! -e $f ]] || typed=1
   { exec {gate}>>"${f%/*}/gate-${f##*-}"; } 2>/dev/null || return 75
   { exec {lk}>>"$f"; } 2>/dev/null || { exec {gate}>&-; return 75; }
   if ! flock -w 10 "$gate" || ! flock -w "${FLEET_MOVE_LOCK_S:-100}" "$lk"; then
@@ -976,8 +975,8 @@ pane_hold() { # PANE COMMAND [ARG...]
     return 75
   fi
   # A prompt typed a moment ago may not show yet, on the screen or in the session's
-  # file (its hook writes that): the mover would judge the pane idle.
-  if (( typed )); then
+  # file (its hook writes that): the mover would judge the pane idle. A typer leaves a line in it.
+  if [[ -s $f ]]; then
     age=$(( $(date +%s) - $(stat -c %Y -- "$f" 2>/dev/null || echo 0) ))
     (( age < 0 || age >= FLEET_MOVE_SETTLE_S )) || sleep "$(( FLEET_MOVE_SETTLE_S - age ))"
   fi
@@ -995,14 +994,17 @@ pane_moving() { # PANE: a mover holds it, or is about to
 # launch.sh is starting the session in PANE, or the move that started it is not
 # decided yet (a marker under 15 min old).
 launching() { # PANE
-  [[ -n $(find "$FLEET_STATE/launching/$1" -maxdepth 0 -mmin -15 2>/dev/null) ]]
+  [[ -e $FLEET_STATE/launching/$1 && -n $(find "$FLEET_STATE/launching/$1" -maxdepth 0 -mmin -15 2>/dev/null) ]]
 }
 
 # Where a pane's session went: moved.tsv, "SERVER OLD NEW TIME" a line, oldest
 # first, this tmux server's alone (another server hands the same ids out again).
 # A successor that a failed move ended points back at the pane that stayed.
 MOVED_F=$FLEET_STATE/moved.tsv
-fleet_server() { t display-message -p '#{pid}.#{start_time}' 2>/dev/null | grep -xE '[0-9]+\.[0-9]+'; }
+fleet_server() {
+  local s
+  s=$(t display-message -p '#{pid}.#{start_time}' 2>/dev/null) && [[ $s =~ ^[0-9]+\.[0-9]+$ ]] && printf '%s\n' "$s"
+}
 pane_moved() { # OLD NEW
   local srv
   [[ $1 =~ ^%[0-9]+$ && $2 =~ ^%[0-9]+$ && $1 != "$2" ]] || return 0
@@ -1025,9 +1027,10 @@ orch_rec_here() {
 }
 # The pane TARGET means now: the orchestrator's by name, else the pane itself or
 # where its session went since. One pass: each line is later than those before it.
+# Nobody, when his record is older than this tmux server: its number may be a worker's now.
 pane_of() { # TARGET
   local srv
-  if orch_target "$1"; then orchestrator; return; fi
+  if orch_target "$1"; then ! orch_rec_here || orchestrator; return; fi
   if [[ ! -s $MOVED_F ]] || ! srv=$(fleet_server); then printf '%s\n' "$1"; return; fi
   awk -F'\t' -v s="$srv" -v p="$1" '$1 == s && $2 == p { p = $3 } END { print p }' "$MOVED_F"
 }
@@ -1035,11 +1038,12 @@ orch_target() { [[ ${1,,} == orchestrator ]] || orch_name "$1"; } # TARGET
 # Take part in the pane TARGET means: its move lock shared, on TAKEN_FD, and the pane
 # in TAKEN_PANE, both sure until TAKEN_FD closes. Waits up to SECONDS for a move, or
 # for the launch of a session there, and looks again who TARGET is after each wait.
-# 1: no such pane; 75: still moving.
+# 1: no such pane; 73: the locks cannot be written; 75: still moving.
 TAKEN_PANE="" TAKEN_FD=""
 pane_take() { # TARGET SECONDS
   local end=$((SECONDS + $2)) left
   mkdir -p -- "$FLEET_STATE/locks" 2>/dev/null
+  [[ -w $FLEET_STATE/locks ]] || return 73
   while :; do
     TAKEN_PANE=$(pane_of "$1") TAKEN_FD=""
     [[ $TAKEN_PANE =~ ^%[0-9]+$ ]] || return 1
@@ -1075,6 +1079,8 @@ kept_flush() {
   compgen -G "$OUTBOX/*.msg" >/dev/null || return 0
   (
     flock -n 9 || exit 0
+    # What a sender stopped while it wrote left behind, and what was set aside long ago.
+    find "$OUTBOX" -type f \( -name '.new-*' -mtime +0 -o -path '*/unsure/*' -mtime +30 \) -delete 2>/dev/null
     for f in "$OUTBOX"/*.msg; do
       { IFS=$'\t' read -r target _ <"$f"; } 2>/dev/null || continue
       [[ -z ${stuck[$target]:-} ]] || continue

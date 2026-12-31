@@ -199,7 +199,7 @@ deliver_locked() {
       LAST_HELD=none
       return 1
     fi
-    got=$(bash "$here/send.sh" "$orch" - <<<"$line" 2>/dev/null) || true
+    got=$(bash "$here/send.sh" orchestrator - <<<"$line" 2>/dev/null) || true
     got=${got##*$'\n'}
     case $got in
       sent | queued | kept) # kept: the fleet delivers it itself

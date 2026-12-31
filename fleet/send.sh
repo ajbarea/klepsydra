@@ -47,6 +47,14 @@ while (( $# )); do
     *) break ;;
   esac
 done
+# Its paste began and nobody saw it arrive: it may be in the pane, so it is never sent
+# a second time. OUTBOX/unsure keeps it, and the doctor names it.
+set_aside() { # WHY
+  mkdir -p -- "$OUTBOX/unsure"
+  mv -f -- "$kept" "$OUTBOX/unsure/" && rm -f -- "${kept:?}.pasted"
+  flog ERROR "a message may or may not have arrived, and is not sent again: $1" event=fleet.send.unsure target="$target" name="${who:-}" file="$OUTBOX/unsure/${kept##*/}" chars="${#text}"
+  kept=""
+}
 if [[ -n $kept ]]; then
   # Its sender may still be at it (then it holds the file), or have delivered it by now.
   { exec {keptfd}<"$kept"; } 2>/dev/null || exit 0
@@ -56,18 +64,20 @@ if [[ -n $kept ]]; then
   [[ $task == 1 ]] || task=0
   text=$(tail -n +2 -- "$kept")
   again=1
-  # Its sender died with the paste begun: it may be in the pane, so never a second time.
   if [[ -e $kept.pasted ]]; then
-    mkdir -p -- "$OUTBOX/unsure"
-    mv -f -- "$kept" "$OUTBOX/unsure/" && rm -f -- "${kept:?}.pasted"
-    flog ERROR "a message's sender was stopped while it pasted: it may or may not have arrived, and is not sent again" event=fleet.send.unsure target="$target" name="$who" file="$OUTBOX/unsure/${kept##*/}" chars="${#text}"
+    set_aside "its sender was stopped while it pasted"
     exit 0
   fi
   now_server=$(fleet_server) || exit 1 # no tmux server: later
-  # Pane ids start over with the server: the agent's name says who was meant.
+  # Pane ids start over with the server: the agent's name says who was meant. Its row
+  # holds a number of the old server too until the agent is brought back: later, then.
   if [[ $target == %* && $server != "$now_server" ]]; then
-    target=$(N=$who awk -F'\t' 'BEGIN { n = ENVIRON["N"] } n != "" && $2 "" == n "" { print $1; exit }' "$REGISTRY" 2>/dev/null)
-    target=${target:-gone}
+    IFS=$'\t' read -r target sid < <(N=$who awk -F'\t' 'BEGIN { n = ENVIRON["N"] } n != "" && $2 "" == n "" { print $1 "\t" $4; exit }' "$REGISTRY" 2>/dev/null)
+    if [[ $target != %* ]]; then
+      target=gone
+    elif ! pane_runs "$target" "$sid" || ! on_this_server "$sid"; then
+      exit 1
+    fi
   fi
   set -- "$target" "$text"
 elif (( $# == 1 )); then
@@ -98,13 +108,16 @@ fi
 keep() {
   local tmp to=$target
   mkdir -p -- "$OUTBOX"
-  [[ $TAKEN_PANE != "$(orchestrator)" ]] || to=orchestrator
+  [[ -n $TAKEN_PANE && $TAKEN_PANE != "$(pane_of orchestrator)" ]] || to=orchestrator
   tmp=$(umask 077 && mktemp "$OUTBOX/.new-XXXXXX") || return 1
   { exec {keptfd}<"$tmp"; } 2>/dev/null && flock -n "$keptfd" &&
     printf '%s\t%s\t%s\t%s\n%s' "$to" "$task" "$(fleet_server)" "$(reg_field "$TAKEN_PANE" 2)" "$text" >"$tmp" &&
     kept=$OUTBOX/$(date +%s%N)-$$.msg && mv -- "$tmp" "$kept" && {
     # The fleet's to deliver from here: a caller that stops this send must not repeat it.
     [[ -z ${FLEET_SEND_MARK:-} ]] || : 2>/dev/null >"$FLEET_SEND_MARK" || :
+    # A finished agent's report: its row says so too, or fleet inbox would offer it again.
+    [[ -z ${FLEET_SEND_REPORT:-} ]] || with_registry dr_set "${FLEET_SEND_REPORT%%$'\t'*}" "${FLEET_SEND_REPORT#*$'\t'}" kept ||
+      flog ERROR "a kept report's row could not be updated: fleet inbox may offer it a second time" event=fleet.send.report_not_recorded target="$target"
     return 0
   }
   kept=""
@@ -137,7 +150,12 @@ if (( take == 1 && again )) && ! orch_target "$target"; then
   flog WARN "a kept message's pane has gone; it goes to the orchestrator" event=fleet.send.redirected name="$for_whom" chars="${#text}"
   exit 0
 elif (( take )); then
-  [[ -z $kept ]] || stays_kept "$( (( take == 75 )) && echo moving || echo "no pane")"
+  [[ -z $kept ]] || stays_kept "$(case $take in 75) echo moving ;; 73) echo "no locks" ;; *) echo "no pane" ;; esac)"
+  if (( take == 73 )); then
+    flog ERROR "message not sent: the locks of the panes cannot be written" event=fleet.send.no_locks target="$target" dir="$FLEET_STATE/locks" chars="${#text}"
+    err "$FLEET_STATE/locks cannot be written, so nothing was sent"
+    exit 1
+  fi
   if (( take == 75 )); then
     err "the fleet is moving the session in $target; nothing was sent, try again in a minute"
     exit 1
@@ -260,6 +278,10 @@ printf '%s' "$text" >"$f" || {
 [[ -z $kept ]] || export FLEET_SEND_MARK=$kept.pasted
 got=$(inbox_deliver "$p" "$f" any)
 rm -f -- "${f:?}"
+if [[ $got == not-pasted && -n $kept && -e $kept.pasted ]]; then
+  set_aside "it was pasted and did not show in time"
+  got=held
+fi
 case $got in
   not-pasted | limited) ;; # nothing went in: a kept message stays kept, below
   *) unkeep; kept="" ;; # in the pane, or in its box beside what the user typed

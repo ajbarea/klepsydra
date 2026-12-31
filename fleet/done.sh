@@ -135,7 +135,8 @@ deliver_report() {
     got=sent
     echo "report: not sent; you are the orchestrator"
   elif [[ $orch =~ ^%[0-9]+$ && $orch != "$rpane" ]]; then
-    got=$(bash "$here/send.sh" "$orch" - <<<"$msg" 2>/dev/null) || true
+    # By name: a number on record from before a tmux restart may be a worker's now.
+    got=$(FLEET_SEND_REPORT=$at$'\t'$label bash "$here/send.sh" orchestrator - <<<"$msg" 2>/dev/null) || true
     got=${got##*$'\n'}
     [[ -n $got ]] || got=not-sent
   else

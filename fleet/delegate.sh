@@ -265,7 +265,7 @@ notify() { # ID TEXT: tell the orchestrator (or the pane that asked) through fle
 notify_target() { # EXPLICIT
   if [[ -n $1 ]]; then printf '%s' "$1"; return; fi
   if [[ -n ${TMUX:-} && -n ${TMUX_PANE:-} ]] && fleet_socket "${TMUX%%,*}"; then printf '%s' "$TMUX_PANE"; return; fi
-  orchestrator
+  [[ -z $(orchestrator) ]] || echo orchestrator # whoever that is when it ends
 }
 
 # --- print mode ---
