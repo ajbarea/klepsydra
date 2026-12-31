@@ -97,9 +97,8 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   let loading = false; // another board is on its way: the one on screen takes no more
   let hinted = null; // the jars a hint was last given for: asked again, it is the same hint
   let aim = -1; // the jar that hint points at
-  let left = null; // a board left half played for a new one, until a pour on that one
   let owed = null; // what is said once the pours are over: "solved" or "stuck"
-  let word = 0; // the timer until it is said
+  let due = 0; // the timer until it is said
   let asking = 0; // the newest board or hint asked for: an older answer is dropped
   let waiting = []; // who waits on the person now
   const known = new Set(); // the asks that were there before, or that have paused the game once
@@ -118,7 +117,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     if (!owed || scene.busy()) return;
     const what = owed;
     owed = null;
-    word = setTimeout(() => ending(what), what === "solved" && !still() ? WORD_MS : 0);
+    due = setTimeout(() => ending(what), what === "solved" && !still() ? WORD_MS : 0);
   };
   const kick = () => {
     if (!raf && dialog.open) raf = requestAnimationFrame(loop);
@@ -211,6 +210,11 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     if (held && focusLost()) (foot.querySelector("button") ?? jars[0])?.focus({ preventScroll: true });
   }
   const line = (text) => el("p", "box-say", text);
+  /** `text` in the strip, and to a screen reader, whose focus is elsewhere. */
+  const word = (text, ...buttons) => {
+    tell(line(text), ...buttons);
+    say(text);
+  };
 
   /** Whether this round is solved in the fewest pours, with no hint. */
   const best = () => round.solved && round.pours <= board.length && !round.hints;
@@ -218,7 +222,8 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     const tally = state.tally[board.tab];
     const parts = [round.pours <= board.length ? `${count(round.pours, "pour")}, the fewest there can be${best() ? ", so the wreaths are gold" : ""}.` : `${count(round.pours, "pour")}, and the fewest is ${board.length}.`];
     if (round.hints) parts.push(`With ${count(round.hints, "hint")}.`);
-    if (tally) parts.push(`${board.tab === "day" ? "Daily" : LABELS[board.tab]} boards solved: ${tally.solved}. In the fewest pours with no hint: ${tally.fewest}.`);
+    if (!best()) parts.push("Gold wreaths are for the fewest pours with no hint.");
+    if (tally) parts.push(`${board.tab === "day" ? "Daily" : LABELS[board.tab]} boards solved: ${tally.solved}, with gold: ${tally.fewest}.`);
     return parts.join(" ");
   }
   function ending(what) {
@@ -255,8 +260,9 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     const change = e.kind === "pour" || e.kind === "set";
     if (!e.shown) scene.ring(-1);
     if (change) {
-      clearTimeout(word);
-      owed = left = null;
+      clearTimeout(due);
+      owed = null;
+      delete state.left[board.tab];
     }
     if (change || (hinted && !e.shown)) tell(); // what a pick leaves is said still: that nothing is left to pour, or the way back
     if (!e.shown) hinted = null;
@@ -283,6 +289,8 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   }
   /** Say what a board that was not just poured on has to say. */
   function standing() {
+    clearTimeout(due);
+    owed = null;
     if (round.solved) ending("solved");
     else if (stuck(round.jars)) ending("stuck");
   }
@@ -291,7 +299,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     board = made;
     loading = false;
     hinted = null;
-    clearTimeout(word);
+    clearTimeout(due);
     owed = null;
     round = new Round(made.jars, heard, saved);
     for (const b of jars) b.remove();
@@ -300,11 +308,11 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       // At the press, not at its end: the jar moves under the finger. The click that follows is the same tap; a key or a screen reader sends only the click.
       b.addEventListener("pointerdown", (e) => {
         if (e.button !== 0) return; // any finger: with two thumbs the second lands before the first is up
-        pressed.set(e.pointerId, b);
+        pressed.set(e.pointerId, { b });
         now()?.tap(i);
       });
       b.addEventListener("click", (e) => {
-        if (!e.detail || ![...pressed.values()].includes(b)) now()?.tap(i);
+        if (!e.detail || ![...pressed.values()].some((p) => p.b === b)) now()?.tap(i);
       });
       return b;
     });
@@ -314,8 +322,9 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     size();
     seat();
     label();
-    if (left?.tab === made.tab) tell(line("A new board."), button("box-act", "Back to the one before", () => deal(left.tab, left.tab, left.number, left)));
-    else left = null;
+    const before = state.left[made.tab]; // one left half played for a new one, until a pour on that one
+    if (!there(made.tab, before) || before.number === made.number) delete state.left[made.tab];
+    else tell(line("A new board."), button("box-act", "Back to the one before", () => deal(made.tab, made.tab, before.number, before)));
     standing();
     if (focusLost() || document.activeElement === dialog) jars[0].focus({ preventScroll: true });
     save();
@@ -326,7 +335,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     const mine = ++asking;
     loading = true;
     pick.check(tab); // at once, so that the last of two quick taps is the one that counts
-    const slow = setTimeout(() => mine === asking && tell(line("The board is on its way.")), SLOW_MS);
+    const slow = setTimeout(() => mine === asking && word("The board is on its way."), SLOW_MS);
     try {
       const made = await pourBoard(size, number);
       if (mine === asking) lay({ ...made, tab, size, number, mine: saved?.mine ?? null }, saved);
@@ -334,20 +343,22 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       if (mine !== asking) return;
       loading = false;
       if (board) pick.check(board.tab);
-      tell(line(`No board came: ${err?.message ?? err}`), button("box-go", "Try again", () => deal(tab, size, number, saved)));
+      word(`No board came: ${err?.message ?? err}`, button("box-go", "Try again", () => deal(tab, size, number, saved)));
     } finally {
       clearTimeout(slow);
     }
   }
+  /** Whether `kept` names a board of `tab` that there is: what is kept may be of an older version. */
+  const there = (tab, kept) => Number.isInteger(kept?.number) && kept.number >= 0 && kept.number < (tab === "lesson" ? LESSONS : 2 ** 32);
   /** A tab's board: the one left there, else a new one. */
   function turnTo(tab) {
-    const left = state.boards[tab];
+    const kept = state.boards[tab];
     state.tab = tab;
     if (tab === "day") {
       const number = dayNumber();
-      return deal(tab, "middle", number, left?.number === number ? left : null);
+      return deal(tab, "middle", number, kept?.number === number ? kept : null);
     }
-    if (left && Number.isInteger(left.number) && left.number >= 0 && left.number < (tab === "lesson" ? LESSONS : 2 ** 32)) return deal(tab, tab, left.number, left);
+    if (there(tab, kept)) return deal(tab, tab, kept.number, kept);
     return tab === "lesson" ? deal(tab, tab, Math.min(state.lessons, LESSONS - 1)) : fresh(tab);
   }
   const fresh = (tab) => deal(tab, tab, crypto.getRandomValues(new Uint32Array(1))[0]);
@@ -355,11 +366,11 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   function next(size = null, anew = false) {
     const tab = size ?? (board.tab === "lesson" ? "small" : board.tab);
     if (!size && board.tab === "lesson" && board.number + 1 < LESSONS) return deal("lesson", "lesson", board.number + 1);
-    const there = state.boards[tab];
-    const half = there?.pours > 0 && Array.isArray(there.jars) && !solved(there.jars);
+    const kept = state.boards[tab];
+    const half = kept?.pours > 0 && Array.isArray(kept.jars) && !solved(kept.jars);
     if (half && tab !== board.tab && !anew) return turnTo(tab); // one half played there is the next one
     state.tab = tab;
-    left = half ? { tab, ...there } : null;
+    if (half) state.left[tab] = kept; // one with no pour on it takes no other's place
     return fresh(tab);
   }
   const pick = radioGroup(tabs, (tab) => turnTo(tab), (b, o) => {
@@ -395,7 +406,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       kick();
       save();
     } catch (err) {
-      if (same()) tell(line(`No hint came: ${err?.message ?? err}`));
+      if (same()) word(`No hint came: ${err?.message ?? err}`);
     }
   }
   /** Back to the newest board of this round that can be solved, as one step that undo takes back. */
@@ -413,7 +424,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
         }
       }
     } catch (err) {
-      if (mine === asking) tell(line(`The way back did not come: ${err?.message ?? err}`));
+      if (mine === asking) word(`The way back did not come: ${err?.message ?? err}`);
     }
   }
 
@@ -495,18 +506,25 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     e.preventDefault();
     e.stopPropagation();
   });
-  // Escape puts the picked jar down first; then it shuts the box, which keeps the board.
+  // Escape folds the score or puts the picked jar down first; then it shuts the box, which keeps the board.
   dialog.addEventListener("pointerdown", (e) => drop.has(e.target) || drop.close(false), true);
   // The click comes right after its finger is up, or not at all.
-  for (const kind of ["pointerup", "pointercancel"]) addEventListener(kind, (e) => pressed.size && setTimeout(() => pressed.delete(e.pointerId), 60), true);
+  for (const kind of ["pointerup", "pointercancel"]) addEventListener(kind, (e) => {
+    const press = pressed.get(e.pointerId);
+    if (press) setTimeout(() => pressed.get(e.pointerId) === press && pressed.delete(e.pointerId), 60); // a mouse's next press has the same id
+  }, true);
   dialog.addEventListener("cancel", (e) => {
-    if (e.target !== dialog || !menu.hidden || !pause.hidden || !(round?.picked >= 0)) return;
+    if (e.target !== dialog || !menu.hidden || !pause.hidden) return;
+    const open = foot.querySelector("[aria-controls='box-score'][aria-expanded='true']");
+    if (!open && !(round?.picked >= 0)) return;
     e.preventDefault();
-    round.down();
+    if (open) open.click();
+    else round.down();
   });
   dialog.addEventListener("close", (e) => {
     if (e.target !== dialog) return;
-    clearTimeout(word);
+    lift(); // who waits has been seen; opened again, the board is there and the count says how many
+    clearTimeout(due);
     sound.rest();
     save();
     onShown(false);
@@ -517,11 +535,14 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     dialog.close();
     if (id) showAsk(id);
   }
-  function resume() {
-    if (pause.hidden) return;
+  const lift = () => {
     pause.hidden = true;
     stopped = null;
     head.inert = play.inert = false;
+  };
+  function resume() {
+    if (pause.hidden) return;
+    lift();
     if (focusLost()) (jars[0] ?? shut).focus({ preventScroll: true });
     kick();
   }

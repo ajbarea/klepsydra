@@ -717,17 +717,17 @@ fn handle(req: &Request<Incoming>, s: &Shared) -> Reply {
             None => refuse(StatusCode::SERVICE_UNAVAILABLE),
         },
         Route::Day => latest(&s.day, only_head),
-        // The hidden box's boards and hints: worked out from the address alone.
-        Route::PourBoard(size, number) => match crate::pour::asked(size, number) {
-            Some(board) => worked_out(&board, only_head),
-            None => refuse(StatusCode::NOT_FOUND),
-        },
-        // The one route that works for its answer: not for another site's page, which could ask without end.
-        Route::PourAnswer(_)
+        // The hidden box's boards and hints: worked out from the address alone. They are the two routes that work for their
+        // answers, so not for another site's page, which could ask without end.
+        Route::PourBoard(..) | Route::PourAnswer(_)
             if header(HeaderName::from_static("sec-fetch-site")) == Some("cross-site") =>
         {
             refuse(StatusCode::FORBIDDEN)
         }
+        Route::PourBoard(size, number) => match crate::pour::asked(size, number) {
+            Some(board) => worked_out(&board, only_head),
+            None => refuse(StatusCode::NOT_FOUND),
+        },
         Route::PourAnswer(jars) => match crate::pour::hint(&jars) {
             Ok(way) => worked_out(&way, only_head),
             Err(_) => refuse(StatusCode::NOT_FOUND),
@@ -1769,7 +1769,9 @@ mod tests {
         assert_eq!(read("/pour/answer/0001-1110"), (200, Some(Value::Null)));
         assert_eq!(read("/pour/answer/001-110").0, 404, "no board's liquids");
         let other = "Sec-Fetch-Site: cross-site\r\n";
-        assert_eq!(get(addr, "GET", "/pour/answer/0011-1100-", other).0, 403);
+        for path in ["/pour/answer/0011-1100-", "/pour/large/175"] {
+            assert_eq!(get(addr, "GET", path, other).0, 403, "{path}");
+        }
         assert_eq!(read("/pour/lesson/3").0, 404, "past the last lesson");
         assert_eq!(read("/pour/answer/00000").0, 404, "no jar holds five");
         assert_eq!(read("/pour/answer/%30").0, 404);

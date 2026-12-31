@@ -105,6 +105,11 @@ def state(page):
     return page.evaluate(STATE)
 
 
+def told(page, words):
+    """Whether a screen reader hears `words`: the live region of the box holds them."""
+    return wait_until(page, f"[...document.querySelectorAll('#box [aria-live], #box [role=status]')].some((e) => e.textContent.includes({json.dumps(words)}))", 5)
+
+
 def tap(page, i):
     """A real press in the middle of jar `i`'s place, whatever is drawn over it."""
     r = page.locator(".box-jar").nth(i).bounding_box()
@@ -287,8 +292,20 @@ def someone_asks(t):
     page.locator(".box-pause .box-go").click()
     page.wait_for_timeout(500)
     t.check(not state(page)["open"] and "card" in page.evaluate("document.activeElement.closest('.card')?.className ?? ''"), "Go to shows that agent's card", page.evaluate("document.activeElement.className"))
+    page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
+    page.locator(".still-pool").click()
+    page.wait_for_timeout(400)
+    s = state(page)
+    t.check(s["pause"] is None and s["asked"] == "3 need you" and page.evaluate("!document.querySelector('.box-head').inert"), "opened again, one who still waits is only counted", [s["pause"], s["asked"]])
+    page.keyboard.press("Escape")  # the picked jar goes down
+    page.keyboard.press("Escape")
     t.fleet(0)
     phone.served_when(t.addr, "/fleet.json", lambda f: not [s for s in f["sessions"] if s["status"] == "needs_you"])
+    page.wait_for_timeout(500)
+    page.locator(".still-pool").click()
+    page.wait_for_timeout(400)
+    s = state(page)
+    t.check(s["pause"] is None and page.evaluate("!document.querySelector('.box-head').inert"), "and one answered while it was shut leaves no card", s["pause"])
     t.done(page, "someone asks")
 
 
@@ -329,6 +346,8 @@ def no_motion(t):
         t.check(state(page)["served"] == 4, f"{name}: all four have theirs")
         going = page.evaluate("document.getElementById('box').getAnimations({ subtree: true }).filter((a) => a instanceof CSSAnimation && a.effect.getComputedTiming().duration > 50).map((a) => a.animationName)")
         t.check(going == [], f"{name}: no guest hops and no word rises", going)
+        fades = page.evaluate("getComputedStyle(document.querySelector('.box-guest img')).transitionDuration")
+        t.check(fades == "0s", f"{name}: no guest fades", fades)
         page.wait_for_timeout(100)
         before = page.evaluate("window.__frames")
         page.wait_for_timeout(500)
@@ -465,10 +484,37 @@ def nothing_lost(t):
     page.get_by_role("menuitem", name="New board").click()
     page.wait_for_timeout(600)
     t.check(state(page)["foot"] == "A new board. Back to the one before", "a new one from the lessons can be taken back too", state(page)["foot"])
+    page.get_by_role("button", name="Menu").click()
+    page.get_by_role("menuitem", name="New board").click()
+    page.wait_for_timeout(600)
+    for name in ("Middle", "Small"):
+        page.get_by_role("radio", name=name).click()
+        page.wait_for_timeout(600)
+    t.check(state(page)["foot"] == "A new board. Back to the one before", "nor do a second new one and a look at another size lose it", state(page)["foot"])
     page.get_by_text("Back to the one before").click()
     page.wait_for_timeout(600)
-    t.check(state(page)["jars"] == mine, "to the pour")
+    s = state(page)
+    t.check(s["jars"] == mine and s["foot"] == "", "it comes back to the pour, and the way back goes", s["foot"])
     t.done(page, "nothing lost")
+
+    page = t.play(box=SMALL)
+    r = page.locator(".box-jar").nth(a).bounding_box()
+    page.mouse.move(r["x"] + r["width"] / 2, r["y"] + r["height"] / 2)
+    for held in (0, 90):  # the second press is still down when the first one's click is long over
+        page.mouse.down()
+        page.wait_for_timeout(held)
+        page.mouse.up()
+    page.wait_for_timeout(150)
+    t.check(state(page)["picked"] == -1, "a double click picks a jar up and puts it down", state(page)["picked"])
+    solve(page, way(page, "small", 12))
+    wait_until(page, "document.querySelector('.box-word')", 20)
+    page.get_by_text("Score", exact=True).click()
+    page.keyboard.press("Escape")
+    s = state(page)
+    t.check(s["open"] and "pours" not in s["foot"], "Escape folds the score first", s["foot"])
+    page.keyboard.press("Escape")
+    t.check(not state(page)["open"], "then it shuts the box")
+    t.done(page, "one mouse")
 
     page = t.play(390, 844, box=SMALL, has_touch=True, is_mobile=True)
     at = [page.locator(".box-jar").nth(i).bounding_box() for i in (a, b)]
@@ -488,6 +534,9 @@ def bad_days(t):
     page = t.play(box={"lessons": -1, "tab": "small", "boards": {"small": {"number": -4}}})
     t.check(len(state(page)["jars"]) == 6, "a number no board has opens a new one", state(page)["foot"])
     t.done(page, "old numbers")
+    page = t.play(box={"lessons": -1})
+    t.check(len(state(page)["jars"]) == 2, "nor does a count of lessons there cannot be", state(page)["foot"])
+    t.done(page, "old lessons")
     ctx = t.browser.new_context(viewport={"width": 1280, "height": 800})
     ctx.add_init_script("Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('denied', 'SecurityError'); } })")
     page = ctx.new_page()
@@ -501,6 +550,7 @@ def bad_days(t):
     page.route("**/pour/large/*", lambda r: (page.wait_for_timeout(1500), r.continue_()))
     page.get_by_role("radio", name="Large").click()
     t.check(wait_until(page, "document.querySelector('.box-foot').innerText === 'The board is on its way.'", 5), "a slow board is said to be on its way", state(page)["foot"])
+    t.check(told(page, "The board is on its way."), "to a screen reader too")
     t.check(wait_until(page, "document.querySelectorAll('.box-jar').length === 10", 10) and state(page)["foot"] == "", "and then it is there", state(page)["foot"])
     page.unroute("**/pour/large/*")
     page.route("**/pour/middle/*", lambda r: r.abort())
@@ -508,10 +558,18 @@ def bad_days(t):
     page.wait_for_timeout(500)
     s = state(page)
     t.check(s["foot"].startswith("No board came") and s["foot"].endswith("Try again") and s["tab"] == "Large" and len(s["jars"]) == 10, "one that does not come leaves the last one there", [s["foot"], s["tab"]])
+    t.check(told(page, "No board came"), "and a screen reader hears it")
     page.unroute("**/pour/middle/*")
     page.get_by_text("Try again").click()
     page.wait_for_timeout(600)
     t.check(len(state(page)["jars"]) == 8 and state(page)["foot"] == "", "and can be asked again", state(page)["foot"])
+    page.evaluate("(() => { const of = AbortSignal.timeout; AbortSignal.timeout = (ms) => of.call(AbortSignal, ms / 20); })()")  # half a second for ten
+    held = []
+    page.route("**/pour/small/*", held.append)
+    page.get_by_role("radio", name="Small").click()
+    t.check(wait_until(page, "document.querySelector('.box-foot').innerText.startsWith('No board came')", 5), "a PC that never answers is given up on", state(page)["foot"])
+    for r in held:
+        r.abort()
     page.wrong = [w for w in page.wrong if "ERR_FAILED" not in w]  # the request this test stopped
     t.done(page, "bad days")
 

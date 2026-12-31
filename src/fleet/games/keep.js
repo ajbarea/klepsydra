@@ -2,7 +2,7 @@
 // storage, never on the PC's disk by the app. Read with care: a board from an older version is dropped, not trusted.
 
 const NAME = "klepsydra.box";
-const FIRST = { lessons: 0, tab: null, boards: {}, tally: {}, sound: false, motion: true, symbols: true };
+const FIRST = { lessons: 0, tab: null, boards: {}, left: {}, tally: {}, sound: false, motion: true, symbols: true };
 
 /** The boards one can turn to: three sizes and the day's. */
 export const TABS = ["small", "middle", "large", "day"];

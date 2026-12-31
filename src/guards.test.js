@@ -336,7 +336,7 @@ test("only Ping, a card's reply button and the hidden box make a sound", () => {
   const sounds = box.slice(box.indexOf("  return {\n    set on("), box.indexOf("    rest() {")).split(/^ {4}(?=\w+\([^)]*\) \{)/m).slice(1);
   assert.deepEqual(sounds.map((f) => f.slice(0, f.indexOf("("))), ["clay", "water", "full", "solved"]);
   for (const f of sounds) assert.match(f, /^\w+\([^)]*\) \{\n\s*if \(!?ready\(\)\)/, "each asks first");
-  assert.match(read("src/fleet/games/keep.js"), /const FIRST = \{[^}]*\}[^}]*\{\}, sound: false,/, "off until it is switched on");
+  assert.match(read("src/fleet/games/keep.js"), /^const FIRST = \{.*, sound: false,/m, "off until it is switched on");
   // A card's idle loop plays a video it made muted, and nothing else in its module sounds.
   const idle = read(IDLE);
   assert.equal(idle.match(/\.play\(/g).length, 1, "one play call, the loop's");

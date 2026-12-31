@@ -68,6 +68,7 @@
 #box-score:not(.is-on) { visibility: hidden; }
 /* Motion off in the box's own menu; the system's setting is the wall's own rule. */
 .box[data-still] :is(.box-guest, .box-word) { animation: none; }
+.box[data-still] .box-guest img { transition: none; }
 @keyframes box-rise { from { opacity: 0; transform: translateY(8px); } }
 
 /* Someone waits on the person: the board stays, in the dark behind the card. */
