@@ -8144,7 +8144,7 @@ check "#1276: his brief not delivered, but he runs: not recovered, exit 1, his r
 : >"$work/rec.log"
 OUT=$(LAUNCH="$work/launch-und.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" bash "$here/recover.sh" 2>/dev/null); RC=$?
 check "#1276: the next recover finds him running, starts no second one, exit 0" "$(head -1 <<<"$OUT")|$RC|$(wc -l <"$work/rec.log")" "running: orchestrator (%960)|0|0"
-unp=$(t new-window -d -P -F '#{pane_id} #{pane_pid}' -t fleet: 'sleep 600'); printf '%s\n' "${unp% *}" >"$work/und.pane"
+unp=$(t new-window -d -P -F '#{pane_id} #{pane_pid}' -t fleet: "exec env KLEPSYDRA_SESSION=$SNU sleep 600"); printf '%s\n' "${unp% *}" >"$work/und.pane"
 undp=$FLEET_PROC/${unp#* }; mkdir -p "$undp"
 printf '%s\0' claude --session-id "$SNU" >"$undp/cmdline"
 und heph "NOT-DELIVERED bare"
@@ -8155,12 +8155,29 @@ und heph "NOT-DELIVERED bare"
 check "#1276: a pane that runs another session is not him" "$RC|$EV" "1|ERROR brief_not_delivered gone=yes"
 check "#1276: a pane that runs something else is left open" "$(t display -p -t "${unp% *}" '#{pane_id}' 2>/dev/null)" "${unp% *}"
 printf '%s\0' systemd-run --user --scope claude --session-id "$SNU" >"$undp/cmdline"
+SNX=aaaaaaaa-0000-4000-8000-0000000000fb; sfile "$SNX" 4242 777 "$NOWBOOT" "${unp% *}"
+und w "NOT-DELIVERED bare"
+check "#1276: a pane where a session that still runs has its file is left open" "$RC|$EV|$(t list-panes -a -F '#{pane_id}' | grep -cx -- "${unp% *}")" "1|ERROR brief_not_delivered gone=yes|1"
+rm -f "$KLEPSYDRA_DIR/fleet/$SNX.json"
 und heph "NOT-DELIVERED bare"
-check "#1276: a pane still starting its claude is no proof that he is gone: his records follow it, so no second one starts" \
-  "$OUT|$RC|$EV|$AT" "not recovered: orchestrator (${unp% *} runs, but his brief has started no turn)|1|ERROR brief_not_delivered gone=no|${unp% *} $SNU"
+check "#1276: a pane still starting its claude is closed, so no second one comes up later, and his records stay on the session that worked" \
+  "$OUT|$RC|$EV|$AT|$(t list-panes -a -F '#{pane_id}' | grep -cx -- "${unp% *}")|$(jq -r 'select(.event == "fleet.recover.brief_not_delivered") | .dead' "$FLEET_LOG")" \
+  "recovered: orchestrator -> NOT STARTED (his brief was not delivered, and his session is gone)|1|ERROR brief_not_delivered gone=yes|%0 $SOH|0|its pane had not started its claude yet, and was closed"
 t kill-pane -t "${unp% *}" 2>/dev/null; rm -rf -- "${undp:?}"
+# The fleet's server ended during the launch, and a new one gave the same pane id to something else.
+unp=$(t new-window -d -P -F '#{pane_id}' -t fleet: 'exec sleep 600'); printf '%s\n' "$unp" >"$work/und.pane"
+und heph "NOT-DELIVERED bare"
+check "#1276: a pane this launch did not open is not his, and is left open" \
+  "$RC|$EV|$AT|$(t list-panes -a -F '#{pane_id}' | grep -cx -- "$unp")" "1|ERROR brief_not_delivered gone=yes|%0 $SOH|1"
+# The same pane as the pane-died hook leaves one: its command shows the saved screen, and its mark says how it ended.
+t set -p -t "$unp" @klepsydra_dead "1 its process exited with status 1"; und heph "NOT-DELIVERED bare"
+undk=$(t list-panes -a -F '#{pane_id}' | grep -cx -- "$unp")
+t set -p -t "$unp" @klepsydra_dead "$(t display -p -t "$unp" '#{pane_pid}') its process exited with status 1"; und heph "NOT-DELIVERED bare"
+check "#1276: a crashed pane shown on its saved screen is closed; an old mark on a pane started again is not one" \
+  "$undk|$RC|$EV|$(t list-panes -a -F '#{pane_id}' | grep -cx -- "$unp")" "1|1|ERROR brief_not_delivered gone=yes|0"
+t kill-pane -t "$unp" 2>/dev/null
 # A claude that crashed at its start: tmux keeps its pane on the crash, and no record names it once the old one is back.
-undd=$(t new-window -d -P -F '#{pane_id}' -t fleet: 'sleep 600'); t set -p -t "$undd" remain-on-exit on; t send-keys -t "$undd" C-c
+undd=$(t new-window -d -P -F '#{pane_id}' -t fleet: "exec env KLEPSYDRA_SESSION=$SNU sleep 600"); t set -p -t "$undd" remain-on-exit on; t send-keys -t "$undd" C-c
 for _ in $(seq 50); do [[ $(t display -p -t "$undd" '#{pane_dead}' 2>/dev/null) == 1 ]] && break; sleep 0.1; done
 undl=$(t display -p -t "$undd" '#{pane_dead}'); printf '%s\n' "$undd" >"$work/und.pane"
 und heph "NOT-DELIVERED bare"

@@ -507,6 +507,7 @@ orch_unsay() { [[ -z ${S[orch_told]:-} ]] || orch_line "" || :; }
 # be gone (unclear, unread, a move under way), the wait runs from when he was last
 # seen alive: one such reading says nothing of him.
 MOVING=""
+move_seen() { flock -n "$FLEET_STATE/.schedule-tick.lock" true 2>/dev/null || MOVING=1; } # a move, or a fleet schedule send
 orch_escalate() { # WHY [now]: "now" skips the 2 x WAIT_S wait
   local from; from=$(num orch_bad_since)
   [[ ${S[orch_told]:-} != @(down|1) ]] || return 0
@@ -578,6 +579,8 @@ if (( $(num quiet_until) > now )); then
   fi
   save "quiet: all usage spent until $(when "$(num quiet_until)")"; exit 0
 fi
+# Looked for before he is read too: a move that ends during this pass leaves a reading of the pane it closed.
+[[ ${S[orch_told]:-} != back ]] || move_seen
 orch_state
 # No orchestrator on record: this machine runs no fleet, so there is nothing to
 # keep alive and no engine of its to report.
@@ -607,7 +610,7 @@ if [[ $ORCH == dead ]]; then
     save "orchestrator gone: no engine has room, so no recover"; exit 0
   fi
   WATCH=1 # every branch below watches him down
-  flock -n "$FLEET_STATE/.schedule-tick.lock" true 2>/dev/null || MOVING=1 # a move, or a fleet schedule send
+  move_seen
   if [[ -s $PENDING && -n $(find "$PENDING" -mmin -120 2>/dev/null) ]] ||
     [[ $($SYSTEMCTL --user is-active fleet-tmux-watch.service 2>/dev/null) == @(active|activating) ]]; then
     flog INFO "orchestrator gone; tmux-watch's recover is pending, so it is left to that" event=fleet.keepalive.recover_held pane="$OPANE"

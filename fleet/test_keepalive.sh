@@ -97,7 +97,8 @@ M = [
     ("trouble: the line kept once he is back", '  orch_unsay\n  S[orch_bad_since]', "  S[orch_bad_since]"),
     ("#1276: down stays said within the hour after a recover", '    orch_unsay\n    return 0', "    return 0"),
     ("#1276: alive with no turn, the line stays", "        S[orch_seen]=$now\n        orch_unsay\n", ""),
-    ("#1276: a move seen only by the recover branch", '  flock -n "$FLEET_STATE/.schedule-tick.lock" true 2>/dev/null || MOVING=1', "  :"),
+    ("#1276: a move seen only by the recover branch", '  move_seen\n  if [[ -s $PENDING', "  if [[ -s $PENDING"),
+    ("#1276: a move that ended during the pass not seen", "[[ ${S[orch_told]:-} != back ]] || move_seen\n", ""),
     ("#1276: a move that ended still counts", '    MOVING="" # the lock is ours', "    : # the lock is ours"),
     ("#1276: no look at him after a recover", "    orch_state\n    orch_unfiled\n", ""),
     ("#1276: a recover he is back from says nothing", "      orch_back again\n", ""),
@@ -976,6 +977,16 @@ moving_soon() { # the same inside the half hour after a recover, when no recover
   ka $((T0 + 2400)) >/dev/null
   check "back, then his pane gone during a move 10 min after the recover: the line still says back" "$(line | cut -d: -f1)" "🟡 **Fleet orchestrator went down twice, now back**"
 }
+moving_ends() { # the move ends between the look at him and the look at its lock
+  back_at_30; gone; rm -f "$FLEET_STATE/orchestrator.session"; mkfifo "$FLEET_STATE/orchestrator.session"
+  # The pass opens that file first thing when it reads him, which is what lets the lock go.
+  ( exec 8>>"$FLEET_STATE/.schedule-tick.lock"; flock 8; : >"$work/lock-held"
+    exec 7>"$FLEET_STATE/orchestrator.session"; rm -f "$FLEET_STATE/orchestrator.session"; flock -u 8 ) &
+  wait_file "$work/lock-held"
+  ka $((T0 + 2400)) >/dev/null
+  check "back, then his pane gone in a move that ends during the pass: the line still says back" \
+    "$(has "$(state last_result)" "still gone") $(line | cut -d: -f1)" "yes 🟡 **Fleet orchestrator went down twice, now back**"
+}
 lock_let_go() { # a send holds the lock as the pass starts, then lets it go: his second death is still told at once
   back_ready; ka $T0 >/dev/null
   ( exec 8>>"$FLEET_STATE/.schedule-tick.lock"; flock 8; : >"$work/lock-held"; sleep 4 ) &
@@ -997,7 +1008,7 @@ unfiled_back() { # he runs after the recover, but no hook has written his file y
   check "back after a recover with no session file yet: recovered, not gone again" "$(recovered) $(state last_result | cut -c1-22)" "1 orchestrator recovered"
 }
 apart ends_apart; apart twice; apart unclear_after; apart moving_after; apart no_room_after; apart flips; apart flips_soon; apart for_good; apart clears down; apart clears 1
-apart turnless_line down; apart turnless_line 1; apart turnless_line back; apart moving_soon; apart lock_let_go; apart old_down; apart turnless; apart worker_lost; apart unfiled_back
+apart turnless_line down; apart turnless_line 1; apart turnless_line back; apart moving_soon; apart moving_ends; apart lock_let_go; apart old_down; apart turnless; apart worker_lost; apart unfiled_back
 together
 
 echo "who the orchestrator is"

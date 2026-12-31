@@ -10,6 +10,7 @@
 - **#1264** is not settled by this: its third item (a faster second try) is still open; the 30 minutes between keepalive's recovers are unchanged.
 - **Verify**: `make test-keepalive`, `make test-fleet FLEET_SHARD=misc`, `KEEPALIVE_MUTATE_ONLY='#1276|trouble|recover: never|clock: up' bash fleet/test_keepalive.sh --mutate`.
 - **r1** (fresh Opus, 68c52283): 1 Should-fix (he runs with no turn yet: a "down" line stayed one pass more) and 3 Minor (a move seen only by the recover branch; the header left out the usage limit; a pane still starting its claude was taken for gone), all fixed. Two older faults it found on main go to an issue.
+- **r2, code review, medium** (48aef021..a1cdcf99): 3 Should-fix, all fixed. A pane still starting its claude was followed, which could lose the old transcript, and any live pane with the same id was taken for his: such a pane is now closed, and only when its start command names the session (`opened_for`; a new tmux server hands ids out again). A move that ends during the pass is now seen too (`move_seen` before he is read).
 - **Tested** on those fixes: keepalive's orchestrator cases 95 passed; fleet shard `misc` 581 passed; 30 keepalive mutants and 20 of recover.sh (main's own version among them). Only tested, never seen live.
 - **Next**: r2 reads the fixes; once a round is clean, `make test-keepalive` whole, `make pre-push`, push, the pull request (`Closes #1276`; labels `bug` and `engine:opus`, assignee ajbarea), and the head the clean round read to the orchestrator. Never merge.
 

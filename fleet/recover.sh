@@ -147,14 +147,18 @@ stagger() { (( launched++ )) && sleep "$STAGGER"; return 0; }
 in_view_pane() { t display-message -p -t "$FLEET_SESSION:" '#{pane_id}' 2>/dev/null; }
 cold=1 first_view=""
 t has-session -t "$FLEET_SESSION" 2>/dev/null && cold=0
-# Whether session SID, just launched in PANE, may still run: its own file says so or, before a hook has written
-# one, the command line of the claude in the pane (a server started since hands the same pane ids out again). With
-# no claude there yet, only a pane that is gone or dead proves the session gone: one still starting comes up later.
+# Whether session SID, just launched in PANE, still runs: by its own file or, before a hook has written
+# one, by the command line of the claude in the pane (a server started since hands the same pane ids out again).
 stands() { # PANE SID
   local runs
-  session_alive "$2" && return 0
-  if runs=$(pane_claude "$1"); then [[ -n $2 && $runs == "$2" ]]; return; fi
-  [[ $(t display-message -p -t "$1" '#{pane_id}' 2>/dev/null) == "$1" ]] && ! pane_dead_why "$1" >/dev/null
+  session_alive "$2" || { [[ -n $2 ]] && runs=$(pane_claude "$1") && [[ $runs == "$2" ]]; }
+}
+# Whether PANE is still the one launch.sh opened for SID: tmux keeps the command a pane was started with, and that
+# one names the session. A crashed pane that the pane-died hook started again shows only its saved screen: it counts.
+opened_for() { # PANE SID
+  local is
+  is=$(t display-message -p -t "$1" '#{pane_id} #{?#{m:#{pane_pid} *,#{@klepsydra_dead}},viewer,-} #{pane_start_command}' 2>/dev/null)
+  [[ -n $2 && ( $is == "$1 viewer "* || $is == "$1 - "*"$2"* ) ]]
 }
 # One launch. Prints "PANE SESSION" once its brief started a turn, or met a usage limit (the resume service
 # goes on with it then); "UNSAID PANE SESSION" when no turn was seen and the session stands, "LOST PANE
@@ -193,12 +197,15 @@ launch() { # NAME TEXTFILE [env...]
         flog ERROR "not recovered: its session runs, but its brief started no turn" event=fleet.recover.brief_not_delivered name="$name" brief="$txt" result="$out" session_gone=no
         printf 'UNSAID '
       else
-        # Its pane may stay open on the crash with no record naming it: closed, once nothing runs in it.
+        # Its pane may stay open on the crash, or still be starting its claude: closed, so that none comes up
+        # later with no record naming it. Never one that runs another session, or that this launch did not open.
         DEAD_WHY=""
-        if pane_dead_why "$pane" >/dev/null && [[ -z $(running_sessions "$pane") ]]; then
+        pane_dead_why "$pane" >/dev/null || :
+        if opened_for "$pane" "$sid" && ! pane_claude "$pane" >/dev/null && [[ -z $(running_sessions "$pane") ]]; then
+          DEAD_WHY=${DEAD_WHY:-its pane had not started its claude yet, and was closed}
           kill_pane_reaped "$pane" || flog WARN "the lost session's pane would not close" event=fleet.recover.pane_not_closed name="$name" pane="$pane"
         fi
-        flog ERROR "not recovered: its brief was not delivered and its session is gone" event=fleet.recover.brief_not_delivered name="$name" brief="$txt" result="$out" session_gone=yes dead="${DEAD_WHY:-its pane is gone or shows no end}"
+        flog ERROR "not recovered: its brief was not delivered and its session is gone" event=fleet.recover.brief_not_delivered name="$name" brief="$txt" result="$out" session_gone=yes dead="${DEAD_WHY:-its pane is gone or runs something else}"
         printf 'LOST '
       fi ;;
   esac
