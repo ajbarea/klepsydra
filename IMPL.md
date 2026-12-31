@@ -1,5 +1,11 @@
 # IMPL: klepsydra main
 
+## Branch refactor/box-frame-1000 (#1000): the box's frame, apart from Pour
+- **Slice**: `src/fleet/games/box.js` is the frame (bar, sizes, menu, strip, pause, what is kept) and `pour.js` what is Pour's, so that Escape (`feat/escape-1000`, next) uses the same frame. A player sees no change but two small faults mended.
+- **Decided**: a game is an object the frame asks (`deal`, `begin`, `place`, `frame`, `standing`, `score` and so on); the frame hands it its parts and `moved`, `won`, `stepped`. The size to open next is written only when its board is laid out, so nothing has to put it back.
+- **Mended** (the last comment of #1000): "Keep this one" on one of the first three boards no longer forgets the size played before; a board a hint gave up on says so again when undo comes back to it.
+- **Verify**: `node --test src/games-pour.test.js`, `scripts/test_games_browser.py` (its old cases unchanged; new checks in `lost_board` and `late_boards`).
+
 ## Branch fix/audit-truth-1276 (#1276): the fleet's log and AJ's line say what happened to the orchestrator
 - **Slice**: `fleet/recover.sh`, `fleet/keepalive.sh`, their tests, two rows of `docs/fleet.md`.
 - **What was wrong** (12-30 log): recover logged "recovered" for `brief=NOT-DELIVERED`; keepalive wrote "stays down" from its count of recovers, in the same second the second one had brought him back, and kept the line for an hour.

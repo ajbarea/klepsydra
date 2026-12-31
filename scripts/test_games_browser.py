@@ -256,6 +256,12 @@ def lost_board(t):
     page.locator(".still-pool").click()
     page.wait_for_timeout(300)
     t.check(state(page)["foot"].startswith("From here it cannot be solved. Back to where it can"), "and it still says so when the box opens again", state(page)["foot"])
+    words = "From here it cannot be solved."
+    careless(page)
+    page.get_by_role("button", name="Hint").click()
+    wait_until(page, f"document.querySelector('.box-foot').innerText.startsWith('{words}')", 5)
+    page.get_by_role("button", name="Undo").first.click()
+    t.check(state(page)["foot"].startswith(words), "undone to a board a hint gave up on before, it says so again", state(page)["foot"])
     t.done(page, "lost with much left to pour")
 
     page = t.play(box=LARGE)
@@ -666,6 +672,19 @@ def late_boards(t):
     t.check(kept_tab == "small", "and the one kept is the one to open next time", kept_tab)
     page.wrong = [w for w in page.wrong if "ERR_FAILED" not in w]  # the requests this test stopped
     t.done(page, "late boards")
+
+    page = t.play(box=LARGE)
+    page.get_by_role("button", name="Menu").click()
+    page.get_by_role("menuitem", name="Play the first three boards").click()
+    wait_until(page, "document.querySelectorAll('.box-jar').length === 2", 5)
+    page.route("**/pour/middle/*", lambda r: r.abort())
+    page.get_by_role("radio", name="Middle").click()
+    wait_until(page, f"{foot}.startsWith('No board came')", 5)
+    button("Keep this one")
+    page.keyboard.press("Escape")  # shut, which saves
+    t.check(not state(page)["open"] and state(page)["kept"]["tab"] == "large", "one of the first three kept leaves the size played before as the one to open", state(page)["kept"]["tab"])
+    page.wrong = [w for w in page.wrong if "ERR_FAILED" not in w]  # the request this test stopped
+    t.done(page, "a first board kept")
 
     page = t.play(box=SMALL)
     page.route("**/pour/middle/*", lambda r: r.abort())

@@ -4,7 +4,7 @@
 import { setTip } from "./tips.js";
 
 /**
- * `place(pool)` puts the pool where it belongs. `box()` is what the box needs from the wall (games/pour.js createBox), `failed(err)` hears
+ * `place(pool)` puts the pool where it belongs. `box()` is what the box needs from the wall (games/box.js createBox), `failed(err)` hears
  * that it did not load. Returns `asks(list)` for who waits on the person now, and `shown`.
  */
 export function createStillPool({ place, dialog, box, failed }) {
@@ -28,7 +28,7 @@ export function createStillPool({ place, dialog, box, failed }) {
         throw err;
       });
     }
-    const { createBox } = await import("./games/pour.js");
+    const { createBox } = await import("./games/box.js");
     made ??= createBox({ dialog, ...box() });
     made.asks(waiting);
   };
