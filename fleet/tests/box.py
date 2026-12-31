@@ -5,9 +5,10 @@
 COMMAND gets TMPDIR, a new empty folder, and no way to the tmux server of the caller: TMUX and
 TMUX_PANE are gone, and TMUX_TMPDIR is in the box. However the run ends (passed, failed, TERM, Ctrl-C, or one of
 this program's three processes killed), the processes COMMAND left are ended, then the folder is removed.
-Only KILL of the inner two at once leaves them (or of the keeper before it has started the inner one),
-and no later run looks for them: a box removes no folder but its own. The exit status is COMMAND's own. Inside a box COMMAND just runs, and the outer box cleans up; with
---check or --alone it gets a box of its own there too, so that no check is skipped in silence.
+Only KILL of the inner two at once leaves them (or of one that has not started the next yet),
+and no later run looks for them: a box removes no folder but its own. The exit status is COMMAND's own.
+Inside a box COMMAND just runs, and the outer box cleans up; with --check or --alone it gets a box of
+its own there too, so that no check is skipped in silence.
 
   --check  a passed run that left a file or a process is a failure (exit 1), and each is named
   --alone  the same, and also for what is new beside the box in /tmp, /var/tmp and /dev/shm. Only

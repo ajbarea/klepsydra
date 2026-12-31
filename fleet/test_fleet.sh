@@ -8482,12 +8482,12 @@ check "#1176 review: a mode set again that fails is no longer applied, and nobod
 sed -i 's/^heph [0-9]* other /heph 1000 other /' "$FLEET_STATE/voices.failed"
 check "#1176 review: and the service sets it later" "$(fv --if-changed; fv --check)" $'voices: heph (changed: speak_only enabled)\napplied heph'
 killed_run() { # MODE: a run killed, with all it started, inside its first change
-  : >"$kcalls"
+  : >"$kcalls"; rm -f "$work/kxstuck/pid" # never the number of an earlier call's
   FLEET_KERYX="$work/kxstuck/bin/keryx" setsid bash "$here/fleet" voices "$1" >/dev/null 2>&1 &
   local pid=$!
   for _ in $(seq 100); do [[ -s $kcalls ]] && break; sleep 0.1; done
   sleep 0.5; kill -9 -- "-$pid"; wait "$pid" 2>/dev/null
-  kill -9 "$(cat "$work/kxstuck/pid")" # timeout gave it a process group of its own
+  [[ ! -s $work/kxstuck/pid ]] || kill -9 "$(cat "$work/kxstuck/pid")" # timeout gave it a process group of its own
 }
 vreset; fv heph >/dev/null; printf '{"enabled": tr' >"$kc"; killed_run heph
 check "#1176 review: a run killed over a broken config leaves nothing applied, and nobody but the orchestrator speaking" \

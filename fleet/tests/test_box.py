@@ -271,7 +271,7 @@ box.adopt = adopt""", "sleep", "311")
 
     def test_a_signal_the_caller_ignores_does_not_stop_the_run(self):
         p = subprocess.Popen(
-            ["bash", "-c", 'trap "" HUP; exec "$@"', "bash", *self.argv("bash", "-c", 'touch "$OUT/up"; sleep 3; touch "$OUT/end"')],
+            ["bash", "-c", 'trap "" HUP; exec "$@"', "bash", *self.argv("bash", "-c", 'touch "$OUT/up"; sleep 4; touch "$OUT/end"')],
             env=self.env,
         )
         self.addCleanup(p.wait)
@@ -847,7 +847,8 @@ def mutate():
 
         def failed(n, text, *tests):
             copy = Path(d) / f"box{n}.py"
-            copy.write_text(text.replace("GRACE = 10.0", "GRACE = 1.0"))
+            # Short, for the mutants that wait it out; a loaded PC needs over 1 s to run a stopped run's trap.
+            copy.write_text(text.replace("GRACE = 10.0", "GRACE = 2.0"))
             r = subprocess.run([sys.executable, "-I", __file__, "-f", *tests], env=os.environ | {"BOX_SRC": str(copy)}, capture_output=True, text=True, timeout=600)
             if r.returncode != 0 and "\nFAILED (" not in r.stderr:
                 raise RuntimeError(f"the tests did not run: {r.stderr[-2000:]}")
