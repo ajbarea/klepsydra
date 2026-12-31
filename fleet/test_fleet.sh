@@ -8150,6 +8150,20 @@ printf '%s\0' claude --session-id "$SNU" >"$undp/cmdline"
 und heph "NOT-DELIVERED bare"
 check "#1276: no hook has written his file yet: his pane's command line says he runs" "$OUT|$RC|$EV" \
   "not recovered: orchestrator (${unp% *} runs, but his brief has started no turn)|1|ERROR brief_not_delivered gone=no"
+: >"$work/rec.log"
+OUT=$(LAUNCH="$work/launch-und.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" bash "$here/recover.sh" 2>/dev/null); RC=$?
+check "#1276: the next recover sees him by his pane, starts no second one, exit 0" "$(head -1 <<<"$OUT")|$RC|$(wc -l <"$work/rec.log")" \
+  "running: orchestrator (${unp% *}, with no session file)|0|0"
+# The watchdog tries again each minute after an exit 1: that must not start one more each time.
+und heph ""; echo "NOT-DELIVERED bare" >"$work/und.heph"; : >"$work/rec.log"; printf '4242 1\n' >"$FLEET_STATE/tmux-recover.pending"
+undw=""
+for _ in 1 2 3; do
+  LAUNCH="$work/launch-und.sh" FLEET_STAGGER_S=0 FLEET_HEPH="$work/HEPH.md" FLEET_JOURNAL=/bin/true FLEET_CRASH_DIR="$work/none" \
+    FLEET_INTEROP_PROBE=true WSL_DISTRO_NAME=Test bash "$here/tmux-watch.sh" >/dev/null 2>&1
+  undw+="$(wc -l <"$work/rec.log")$([[ -e $FLEET_STATE/tmux-recover.pending ]] && echo pending) "
+done
+check "#1276: the tmux watchdog's next tries start no second orchestrator, and it is done once he is seen" "$undw" "1pending 1 1 "
+rm -f "$FLEET_STATE/tmux-recover.pending" "$FLEET_STATE/tmux-server"*
 printf '%s\0' claude --session-id "$SOW" >"$undp/cmdline"
 und heph "NOT-DELIVERED bare"
 check "#1276: a pane that runs another session is not him" "$RC|$EV" "1|ERROR brief_not_delivered gone=yes"

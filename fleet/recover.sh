@@ -367,6 +367,12 @@ elif (( orch_too )) && [[ -n $osid ]] && session_alive "$osid" &&
   # pane): he runs, so a second orchestrator is never started. A session live
   # in the fleet's tmux is another's (a worker's /clear in a reused pane id).
   echo "running: orchestrator (session $osid, outside the fleet's tmux)"
+elif (( orch_too && ! dry )) && orch_runs; then
+  # His session file is not there (no hook has written it yet, or the wall's Clear dropped it), but his pane runs
+  # him: launch.sh refuses a second worker by its pane, never a second orchestrator. A dry run still says what the
+  # files say: keepalive reads it, and asks orch_runs itself.
+  echo "running: orchestrator ($(orchestrator), with no session file)"
+  flog WARN "orchestrator not relaunched: he runs with no session file" event=fleet.recover.orchestrator_unfiled pane="$(orchestrator)" session="$RUN_SID"
 elif (( orch_too )); then
     # No Heph runs, so recover always leaves one: one cut off with work
     # on record is recovered; with no session on record, or one that ended

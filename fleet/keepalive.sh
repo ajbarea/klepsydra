@@ -541,7 +541,14 @@ orch_fine() {
 }
 # He is gone with no engine to bring him back on: nobody is told that as trouble,
 # but a line that says he is back is wrong.
-orch_unback() { [[ ${S[orch_told]:-} != back ]] || orch_unsay; }
+orch_unback() { [[ -n $MOVING || ${S[orch_told]:-} != back ]] || orch_unsay; }
+# The look at him a pass starts with. In a move his old pane closes before his new records are written, so one that
+# holds the lock before he is read, or right after he is read as gone, makes "gone" no proof (MOVING).
+orch_look() {
+  (( ! $(num orch_bad_since) )) || move_seen
+  orch_state
+  [[ $ORCH != dead ]] || move_seen
+}
 # His file gone while he runs (orch_runs): alive all the same.
 orch_unfiled() {
   [[ $ORCH == dead ]] && orch_runs || return 1
@@ -574,14 +581,12 @@ accounts
 if (( $(num quiet_until) > now )); then
   # While a line about him stands he is looked at in a quiet too, so it stays true.
   if [[ -n ${S[orch_told]:-} ]]; then
-    orch_state; orch_unfiled || :
+    orch_look; orch_unfiled || :
     case $ORCH in alive | outside) orch_fine ;; dead) orch_unback ;; esac
   fi
   save "quiet: all usage spent until $(when "$(num quiet_until)")"; exit 0
 fi
-# Looked for before he is read too: a move that ends during this pass leaves a reading of the pane it closed.
-[[ ${S[orch_told]:-} != back ]] || move_seen
-orch_state
+orch_look
 # No orchestrator on record: this machine runs no fleet, so there is nothing to
 # keep alive and no engine of its to report.
 if [[ $ORCH == none ]]; then save "no orchestrator on record"; exit 0; fi
@@ -610,7 +615,6 @@ if [[ $ORCH == dead ]]; then
     save "orchestrator gone: no engine has room, so no recover"; exit 0
   fi
   WATCH=1 # every branch below watches him down
-  move_seen
   if [[ -s $PENDING && -n $(find "$PENDING" -mmin -120 2>/dev/null) ]] ||
     [[ $($SYSTEMCTL --user is-active fleet-tmux-watch.service 2>/dev/null) == @(active|activating) ]]; then
     flog INFO "orchestrator gone; tmux-watch's recover is pending, so it is left to that" event=fleet.keepalive.recover_held pane="$OPANE"
