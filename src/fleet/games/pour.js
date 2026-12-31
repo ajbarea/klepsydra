@@ -20,6 +20,8 @@ const LABELS = { small: "Small", middle: "Middle", large: "Large", day: "Today" 
 const LESSONS = 3;
 /** The board has its moment before the word: ms from the last pour's end. */
 const WORD_MS = 2600;
+/** What a screen reader hears of a step that is no pour. */
+const SET = { undo: "Undone.", restart: "From the start.", back: "Back to where it can be solved." };
 const SLOW_MS = 700; // a board that takes longer is said to be on its way
 
 const el = (tag, cls, ...kids) => {
@@ -97,6 +99,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   let loading = false; // another board is on its way: the one on screen takes no more
   let hinted = null; // the jars a hint was last given for: asked again, it is the same hint
   let aim = -1; // the jar that hint points at
+  let passing = false; // the strip holds a hint or an error, which the next move takes away
   let owed = null; // what is said once the pours are over: "solved" or "stuck"
   let due = 0; // the timer until it is said
   let asking = 0; // the newest board or hint asked for: an older answer is dropped
@@ -205,6 +208,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   }
   /** The strip under the board: `words`, then its buttons. Nothing covers a jar. */
   function tell(words = null, ...buttons) {
+    passing = false;
     const held = foot.contains(document.activeElement);
     foot.replaceChildren(...(words ? [words] : []), ...(buttons.length ? [el("div", "box-row", ...buttons)] : []));
     if (held && focusLost()) (foot.querySelector("button") ?? jars[0])?.focus({ preventScroll: true });
@@ -257,24 +261,23 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   }
   function heard(e) {
     scene.event(e.solved ? { ...e, best: best() } : e);
-    const change = e.kind === "pour" || e.kind === "set";
-    if (!e.shown) scene.ring(-1);
-    if (change) {
-      clearTimeout(due);
-      owed = null;
-      delete state.left[board.tab];
+    if (!e.shown) {
+      scene.ring(-1);
+      hinted = null;
     }
-    if (change || (hinted && !e.shown)) tell(); // what a pick leaves is said still: that nothing is left to pour, or the way back
-    if (!e.shown) hinted = null;
     if (e.kind === "set") {
       scene.show(round, best());
-      standing();
+      standing(SET[e.why]);
     } else if (e.kind === "pour") {
+      clearTimeout(due);
+      owed = null;
+      tell();
       sound.water(e.n);
       if (e.full) sound.full(round.jars.filter(done).length - 1);
       say(`${e.n} ${LIQUIDS[e.c].name} into jar ${e.to + 1}.${e.full ? ` Jar ${e.to + 1} is full.` : ""}`);
       if (e.solved) {
         sound.solved();
+        delete state.left[board.tab];
         const clean = best();
         if (board.tab === "lesson") state.lessons = Math.max(state.lessons, board.number + 1);
         else state.tally = counted(state.tally, board.tab, clean, board.mine);
@@ -283,16 +286,26 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       } else if (stuck(round.jars)) owed = "stuck";
     } else if (e.kind === "no") say(e.from >= 0 ? `It does not fit in jar ${e.at + 1}.` : done(round.jars[e.at]) ? `Jar ${e.at + 1} is full.` : `Jar ${e.at + 1} is empty.`);
     else sound.clay(e.kind === "pick" ? 1 : 0.8);
+    if (passing && !e.shown) standing(); // what else the strip says is true still
     label();
     save();
     kick();
   }
-  /** Say what a board that was not just poured on has to say. */
-  function standing() {
+  /**
+   * Put into the strip what the board on screen has to say, whatever was there: that it is solved or stuck, or, until a
+   * pour, the way back to one left half played for it. `words` are for a screen reader when there is none of these; null is to be quiet.
+   */
+  function standing(words = null) {
     clearTimeout(due);
     owed = null;
+    const before = round.past.length ? null : state.left[board.tab];
     if (round.solved) ending("solved");
     else if (stuck(round.jars)) ending("stuck");
+    else {
+      if (before) tell(line("A new board."), button("box-act", "Back to the one before", () => deal(board.tab, board.tab, before.number, before)));
+      else tell();
+      if (words) say(before ? `${words} The way back to the one before is under it.` : words);
+    }
   }
   /** Lay `made` (the engine's board) out and play it on from `saved`. */
   function lay(made, saved) {
@@ -318,14 +331,11 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     });
     stage.append(...jars);
     pick.check(made.tab);
-    tell();
+    if (!there(made.tab, state.left[made.tab]) || state.left[made.tab].number === made.number) delete state.left[made.tab];
     size();
     seat();
     label();
-    const before = state.left[made.tab]; // one left half played for a new one, until a pour on that one
-    if (!there(made.tab, before) || before.number === made.number) delete state.left[made.tab];
-    else tell(line("A new board."), button("box-act", "Back to the one before", () => deal(made.tab, made.tab, before.number, before)));
-    standing();
+    standing(round.past.length ? "Your board, as you left it." : "A new board.");
     if (focusLost() || document.activeElement === dialog) jars[0].focus({ preventScroll: true });
     save();
     kick();
@@ -343,7 +353,8 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       if (mine !== asking) return;
       loading = false;
       if (board) pick.check(board.tab);
-      word(`No board came: ${err?.message ?? err}`, button("box-go", "Try again", () => deal(tab, size, number, saved)));
+      word(`No board came: ${err?.message ?? err}`, button("box-go", "Try again", () => deal(tab, size, number, saved)), ...(board ? [button("box-act", "Keep this one", () => standing())] : []));
+      passing = true;
     } finally {
       clearTimeout(slow);
     }
@@ -367,10 +378,10 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     const tab = size ?? (board.tab === "lesson" ? "small" : board.tab);
     if (!size && board.tab === "lesson" && board.number + 1 < LESSONS) return deal("lesson", "lesson", board.number + 1);
     const kept = state.boards[tab];
-    const half = kept?.pours > 0 && Array.isArray(kept.jars) && !solved(kept.jars);
+    const half = kept?.past?.length > 0 && Array.isArray(kept.jars) && !solved(kept.jars); // one restarted counts: undo brings its pours back
     if (half && tab !== board.tab && !anew) return turnTo(tab); // one half played there is the next one
     state.tab = tab;
-    if (half) state.left[tab] = kept; // one with no pour on it takes no other's place
+    if (half) state.left[tab] = kept; // one never poured on takes no other's place
     return fresh(tab);
   }
   const pick = radioGroup(tabs, (tab) => turnTo(tab), (b, o) => {
@@ -402,11 +413,14 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       round.pick(a);
       scene.ring(b);
       tell(line(`${what} where the arrow points.`));
+      passing = true;
       say(`${what} from jar ${a + 1} into jar ${b + 1}.`);
       kick();
       save();
     } catch (err) {
-      if (same()) word(`No hint came: ${err?.message ?? err}`);
+      if (!same()) return;
+      word(`No hint came: ${err?.message ?? err}`);
+      passing = true;
     }
   }
   /** Back to the newest board of this round that can be solved, as one step that undo takes back. */
@@ -474,8 +488,21 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   for (const [b, goes] of [[undo, "pour-undo"], [restart, "pour-restart"], [hint, "pour-hint"], [shut, "pour-shut"]]) wearKeys(b, served ? [] : keysTo(goes, "pour"), b.textContent);
   setTip(more, "New board, sound, motion, symbols");
 
+  /** Escape folds the score or puts the picked jar down first; then it shuts the box, which keeps the board. */
+  function escape(e) {
+    if (!menu.hidden || !pause.hidden) return;
+    const open = foot.querySelector("[aria-controls='box-score'][aria-expanded='true']");
+    if (!open && !(round?.picked >= 0)) return;
+    e.preventDefault();
+    if (open) open.click();
+    else round.down();
+  }
   dialog.addEventListener("keydown", (e) => {
     if (e.defaultPrevented || !menu.hidden || !pause.hidden || !round) return;
+    if (e.key === "Escape") { // at the key: a browser lets a page refuse only so many `cancel`s in a row
+      escape(e);
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
       e.preventDefault();
       now()?.undo();
@@ -506,7 +533,6 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     e.preventDefault();
     e.stopPropagation();
   });
-  // Escape folds the score or puts the picked jar down first; then it shuts the box, which keeps the board.
   dialog.addEventListener("pointerdown", (e) => drop.has(e.target) || drop.close(false), true);
   // The click comes right after its finger is up, or not at all.
   for (const kind of ["pointerup", "pointercancel"]) addEventListener(kind, (e) => {
@@ -514,12 +540,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     if (press) setTimeout(() => pressed.get(e.pointerId) === press && pressed.delete(e.pointerId), 60); // a mouse's next press has the same id
   }, true);
   dialog.addEventListener("cancel", (e) => {
-    if (e.target !== dialog || !menu.hidden || !pause.hidden) return;
-    const open = foot.querySelector("[aria-controls='box-score'][aria-expanded='true']");
-    if (!open && !(round?.picked >= 0)) return;
-    e.preventDefault();
-    if (open) open.click();
-    else round.down();
+    if (e.target === dialog) escape(e); // a phone's Back
   });
   dialog.addEventListener("close", (e) => {
     if (e.target !== dialog) return;
@@ -578,7 +599,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       dialog.focus({ preventScroll: true }); // the first jar has it once a board is there
       if (!round) return;
       jars[0].focus({ preventScroll: true });
-      if (!loading) standing(); // what was still to be said when it was shut
+      if (!loading && (owed || !foot.childElementCount)) standing(); // what was still to be said when it was shut
     },
     /** Who waits on the person now. A new one pauses the game; the board stays. */
     asks(list) {

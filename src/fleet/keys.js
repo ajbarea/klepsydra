@@ -57,7 +57,7 @@ export const KEYS = [
   { key: "h", on: ["pour"], by: "pour", act: "hint", goes: "pour-hint", where: "box", does: "Show one good pour" },
   { key: "n", on: ["pour"], by: "pour", act: "next", where: "box", does: "Next board, once this one is solved" },
   { key: "?", on: ["pour"], by: "pour", act: "keys", where: "box", does: "Show or close the keys of Pour" },
-  { key: "Escape", on: ["pour"], by: "pour", act: "shut", goes: "pour-shut", where: "box", does: "Put the jar down, then close; the board stays" },
+  { key: "Escape", on: ["pour"], by: "pour", act: "shut", goes: "pour-shut", where: "box", does: "Fold the score or put the jar down, then close; the board stays" },
 
   { key: "a", on: ["agents", "needs"], by: "rooms", act: "agents", goes: "agents", does: "Show the agents" },
   { key: "t", on: WALL, by: "rooms", act: "day", goes: { agents: "day", needs: "day", day: "agents" }, does: "Show the Timeline, or go back from it" },
