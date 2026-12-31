@@ -3781,7 +3781,7 @@ server_end_said() {
 # record hold is said: an end the hook only found later ("gone") has no time of its own, and a
 # session outside the fleet's tmux did not stop with its server.
 session_stop() { # SID NOW_START
-  local boot start reason at began sock now_boot="" when="" ended="ended with its work open" since="" alone=""
+  local boot start reason at began sock now_boot="" when="" ended="ended with its work open" since="" alone="" booted
   STOP_WHY="is gone, and the fleet has no record of why" STOP_FACTS=""
   { read -r now_boot <"${FLEET_BOOT_ID:-/proc/sys/kernel/random/boot_id}"; } 2>/dev/null
   IFS=$'\t' read -r boot start reason at began sock < <(session_times "$1")
@@ -3791,7 +3791,8 @@ session_stop() { # SID NOW_START
     gone)
       ended="was found gone"
       # Found by a session of this boot, often the first one a recover starts: that says nothing of when.
-      [[ $boot != "$now_boot" && $at != - ]] && (( at >= $(awk '$1 == "btime" { b = $2 } END { print b + 0 }' "${FLEET_PROC:-/proc}/stat" 2>/dev/null || echo 0) )) && at=-
+      booted=$(awk '$1 == "btime" { print $2 }' "${FLEET_PROC:-/proc}/stat" 2>/dev/null)
+      [[ $boot != "$now_boot" && $at != - && $booted =~ ^[0-9]+$ ]] && (( at >= booted )) && at=-
       ;;
   esac
   [[ $at == - ]] || printf -v when ' at %(%H:%M:%S on %m-%d)T' "$at"

@@ -9966,6 +9966,8 @@ CUR=33333333-3333-4333-8333-333333333333 PREV=22222222-2222-4222-8222-2222222222
 CAP="WSL (1291 - CaptureCrash): Capturing crash for pid: 7001, executable: !usr!bin!tmux, signal: 11, port: 50005"
 jl() { printf '%s %s Nov 03 06:02:27 host unknown: %s\n' "${1//-/}" "$2" "$3" >>"$tw/kernel"; } # BOOT EPOCH TEXT
 stat7001() { printf '7001 (tmux: server) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 %s 0 0\n' "$1" >"$tw/proc/7001/stat"; }
+# A server of the boot before, last seen just after it started; called after gone_server.
+prev_server() { echo "7001 555 $PREV 1793600005" >"$FLEET_STATE/tmux-server"; echo 1793600065 >"$FLEET_STATE/tmux-server.seen"; }
 # W: the watchdog against a socket that answers (FLEET_SOCK) or none (WSOCK=gone).
 W() { FLEET_SOCK=${WSOCK:-$FLEET_SOCK} FLEET_PROC=${WPROC:-/proc} FLEET_BOOT_ID="$tw/boot" FLEET_CRASH_DIR="$tw/crashes" \
   FLEET_JOURNAL="$tw/journal" FLEET_RECOVER="${WREC:-$tw/recover}" WSL_DISTRO_NAME=Test FLEET_INTEROP_PROBE=${WPROBE:-true} \
@@ -10029,24 +10031,24 @@ gone_server; : >"$tw/crashes/wsl-crash-1-7001-_usr_bin_tmux-11.dmp"; stat7001 55
 WSOCK=gone-$$ WPROC="$tw/proc" W
 check "#290: the recorded server still runs (it did not answer once): nothing yet" \
   "$(cat "$tw/recover.calls" 2>/dev/null || echo none) $(cut -d' ' -f1 "$FLEET_STATE/tmux-server")" "none 7001"
-gone_server; : >"$tw/crashes/wsl-crash-1-7001-_usr_bin_tmux-11.dmp"; echo "7001 555 $PREV 1793600005" >"$FLEET_STATE/tmux-server"
+gone_server; : >"$tw/crashes/wsl-crash-1-7001-_usr_bin_tmux-11.dmp"; prev_server
 WSOCK=gone-$$ WPROC="$tw/proc" W
 check "#290: a server from an earlier boot is left to fleet keepalive (#661), not recovered here" \
   "$(cat "$tw/recover.calls" 2>/dev/null || echo none) $(grep -c 'from an earlier boot' "$FLEET_LOG")" "none 1"
 # #292 review 2: on 11-03 WSL shut down 17 s after the crash took the fleet's
 # tab, before the watchdog's next minute; the next boot finds the crash in the
 # previous boot's journal and recovers.
-gone_server; echo "7001 555 $PREV 1793600005" >"$FLEET_STATE/tmux-server"; jl "$PREV" 1793603747 "$CAP"
+gone_server; prev_server; jl "$PREV" 1793603747 "$CAP"
 : >"$FLEET_LOG"; WSOCK=gone-$$ WPROC="$tw/proc" W
 check "#292 review 2: a crash before the last shutdown, in the previous boot's journal: fleet recover runs on this boot" \
   "$(cat "$tw/recover.calls" 2>/dev/null || echo none) $(grep -c 'crashed before the last shutdown' "$FLEET_LOG")" "recover 1"
-gone_server; echo "7001 555 $PREV 1793600005" >"$FLEET_STATE/tmux-server"; jl "$CUR" 1793603747 "$CAP"
+gone_server; prev_server; jl "$CUR" 1793603747 "$CAP"
 WSOCK=gone-$$ WPROC="$tw/proc" W
 check "#292 review 3: a record of that pid in this boot's journal, not the previous one's, recovers nothing" "$(cat "$tw/recover.calls" 2>/dev/null || echo none)" "none"
-gone_server; echo "7001 555 $PREV 1793600005" >"$FLEET_STATE/tmux-server"; jl "$PREV" 1793590000 "$CAP"
+gone_server; prev_server; jl "$PREV" 1793590000 "$CAP"
 WSOCK=gone-$$ WPROC="$tw/proc" W
 check "#292 review 3: nor one from that boot dated before the server started (an earlier tmux with its pid)" "$(cat "$tw/recover.calls" 2>/dev/null || echo none)" "none"
-gone_server; echo "7001 555 $PREV 1793600005" >"$FLEET_STATE/tmux-server"; jl "$PREV" 1793603747 "${CAP/pid: 7001/pid: 7002}"
+gone_server; prev_server; jl "$PREV" 1793603747 "${CAP/pid: 7001/pid: 7002}"
 WSOCK=gone-$$ WPROC="$tw/proc" W
 check "#292 review 3: nor a crash of another pid in that boot" "$(cat "$tw/recover.calls" 2>/dev/null || echo none)" "none"
 # #292 review: a recover that cannot reach Windows, or leaves an agent NOT

@@ -607,6 +607,9 @@ class Known(Case):
         briefs = self.briefs()
         self.assertRegex(briefs["guard-core"], r"ended with its work open at [\d:]{8} on \d\d-\d\d, and the machine \(the PC, or only WSL\) restarted after")
         self.assertRegex(briefs["test-leftovers"], r"was found gone at [\d:]{8} on")
+        self.clock(0)
+        (self.top / "proc/stat").unlink()  # when this boot began is not known: no cause is made of it
+        self.assertRegex(self.briefs()["test-leftovers"], r"was found gone at [\d:]{8} on")
         self.assertIn("was stopped when the machine restarted (the PC, or only WSL)", briefs["heph"])
 
     def test_who_a_launched_agent_finds_gone_is_told_of_the_restart_too(self):
@@ -850,7 +853,7 @@ MUTANTS = {
         ("nor after a restart", "fleet/lib.sh", '[[ -n $END_NEXT ]] && (( start >= END_NEXT )) && END_PID=""', ":"),
     ],
     "Known.test_who_a_launched_agent_finds_gone_is_told_of_the_restart_too": [
-        ("the time a recover's own launch noted", "fleet/lib.sh", '[[ $boot != "$now_boot" && $at != - ]] && ((', "false && (("),
+        ("the time a recover's own launch noted", "fleet/lib.sh", "(( at >= booted )) && at=-", ":"),
     ],
 }
 
