@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/techne-at.sh
-pin=f0c08350166a6dc590cb0bba56511be0e3980734  # ajbarea/techne main
+pin=7686e324de0b5c08e0700a159ecda430a0504de9  # ajbarea/techne main
 t=$(mktemp -d)
 trap 'rm -rf -- "${t:?}"' EXIT
 techne_at "$pin" "$t/techne"
