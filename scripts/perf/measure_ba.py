@@ -38,6 +38,7 @@ TIMES = {
     "until",
     "settled_at",
     "turn_at",
+    "reply_at",
 }
 REPS, IDLE_S = 15, 30
 

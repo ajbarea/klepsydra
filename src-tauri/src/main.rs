@@ -1214,6 +1214,8 @@ fn main() {
             fleet::clear_session,
             fleet::ledger_today,
             fleet::reply_clip,
+            fleet::kept_replies,
+            fleet::kept_reply,
             fleet::session_message,
             fleet::session_chat,
             launch::end_session,

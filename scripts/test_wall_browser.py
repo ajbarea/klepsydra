@@ -5603,7 +5603,7 @@ def comfortable_fits(wall):
 
 # ---- Ending a session -------------------------------------------------------
 
-TIMES = {"status_at", "active_at", "updated_at", "quiet_since", "at", "started_at", "ends_at", "until", "settled_at", "turn_at"}
+TIMES = {"status_at", "active_at", "updated_at", "quiet_since", "at", "started_at", "ends_at", "until", "settled_at", "turn_at", "reply_at"}
 
 
 def shifted(value, by):
@@ -7623,6 +7623,10 @@ WAV_JS = """() => {
 }"""
 
 
+# Two seconds of a quiet tone as keryx keeps a reply: Ogg Opus, mono (scripts/fixtures/reply.opus).
+OPUS_JS = "Uint8Array.from(atob('%s'), (c) => c.charCodeAt(0)).buffer" % base64.b64encode((ROOT / "scripts/fixtures/reply.opus").read_bytes()).decode()
+
+
 def offers_clip(s):
     """Whether session `s`'s card can play its words: keryx kept the reply, and the card shows no later narration."""
     return "reply_at" in s and (s.get("said") or {"at": 0})["at"] <= s["reply"]["at"]
@@ -7755,6 +7759,101 @@ def reply_on_its_way(wall):
     drawn(page)
     kept = page.evaluate(at_focus)
     wall.check(kept == ["view-text", "portrait"], "and in the session view, on its text", kept)
+    page.close()
+
+
+def kept_replies_in_the_chat(wall):
+    """#1284: beside each reply keryx kept, in the session's conversation, a play button: it plays that reply's own file, one at a
+    time with the card's clip, and the one that plays is marked. No button where none was kept."""
+    snap = crowd(4)
+    now = int(time.time())
+    card = snap["sessions"][1]
+    key = card["session_id"]
+    card |= {"reply": {"text": "The current answer.", "at": now - 60}, "reply_at": now - 58, "said": None, "prompt": {"text": "The current question", "at": now - 90}}
+    page = app_wall(wall, 1920, 1000, snap, "E")
+    page.evaluate(CHAT, ["The current answer.", "The current question"])
+    # Every third answer was kept; two of them say the same.
+    page.evaluate("""() => {
+      window.__marks = [];
+      window.__talk.forEach((s, i) => { if (s.kind === 'agent') Object.assign(s, { at: 1000 + i, mark: i.toString(16).padStart(32, '0') }); });
+      const agents = window.__talk.filter((s) => s.kind === 'agent');
+      agents.forEach((s, i) => { if (i %% 3 === 2) window.__marks.push(s.mark); });
+      Object.assign(agents[86], { text: agents[89].text, mark: agents[89].mark });
+      window.__asked = 0;
+      window.__answers.kept_replies = async () => { window.__asked++; return window.__marks; };
+      window.__answers.kept_reply = async ({ id, mark }) => { window.__read = [id, mark]; if (window.__gone) throw 'No reply to play.'; return %s; };
+      window.__answers.reply_clip = async () => (%s)();
+    }""" % (OPUS_JS, WAV_JS))
+    page.evaluate("(k) => [...document.querySelectorAll('#wall > .card')].find((c) => c.dataset.key === k).querySelector('.task').click()", key)
+    page.wait_for_function("[...document.querySelectorAll('.view-chat .play')].some((b) => b.checkVisibility())")
+    drawn(page)
+    plays = """() => [...document.querySelectorAll('.view-chat .chat-agent')].map((el) => {
+      const b = el.querySelector('.play');
+      return [el.querySelector('.chat-words').textContent.slice(0, 10).trim(), !b.hidden, b.classList.contains('playing'), el.hasAttribute('data-playing')];
+    })"""
+    got = page.evaluate(plays)
+    marked = page.evaluate("window.__talk.filter((s) => s.kind === 'agent').slice(-7, -1).map((s) => window.__marks.includes(s.mark))")
+    wall.check([p[1] for p in got] == marked and any(marked) and not all(marked) and not any(p[2] for p in got), "a play button beside each reply keryx kept, none beside the others", [got, marked])
+    page.locator(".view-newest").click()
+    drawn(page)
+    shown = page.evaluate("""() => { const v = document.querySelector('.view-text').getBoundingClientRect();
+      return [...document.querySelectorAll('.view-chat .play:not([hidden])')].findLastIndex((b) => { const r = b.getBoundingClientRect(); return r.top > v.top + 60 && r.bottom < v.bottom; }); }""")
+    button = page.locator(".view-chat .play:not([hidden])").nth(shown)
+    tall = page.evaluate("[...document.querySelectorAll('.view-chat .chat-acts')].map((e) => Math.round(e.getBoundingClientRect().height))")
+    wall.check(len(set(tall)) == 1, "a row with a play button is as tall as one without", sorted(set(tall)))
+    before = page.evaluate("document.querySelector('.view-text').scrollTop")
+    label = button.get_attribute("aria-label")
+    button.click()
+    page.wait_for_function("document.querySelector('.view-chat .play.playing') && document.getElementById('reply-audio').currentTime > 0")
+    during = page.evaluate(plays)
+    heard = page.evaluate("[window.__read, document.getElementById('reply-audio').src.slice(0, 5), document.getElementById('reply-audio').error, document.querySelector('.view-text').scrollTop]")
+    wall.check(
+        label.startswith("Play this reply: Answer ") and button.get_attribute("aria-label").startswith("Stop this reply: ")
+        and [p[2:] for p in during].count([True, True]) == 1 and [p[2:] for p in during].count([False, False]) == len(during) - 1
+        and heard[0][0] == key and heard[1:3] == ["blob:", None] and heard[3] == before,
+        "a press plays that reply's Opus file, marks it and moves nothing",
+        [label, during, heard],
+    )
+    page.locator(".view-play").click()
+    page.wait_for_function("document.querySelector('.view-play').classList.contains('playing') || document.querySelector('.view-play').textContent.startsWith('Stop')")
+    wall.check(not any(p[2] or p[3] for p in page.evaluate(plays)), "the current reply's button stops it: one plays at a time", page.evaluate(plays))
+    button.click()
+    page.wait_for_function("document.querySelector('.view-chat .play.playing')")
+    page.keyboard.press("Escape")
+    page.wait_for_function("!document.getElementById('reply-audio').getAttribute('src')")  # the browser tells of the close a moment after it
+    left = page.evaluate("[document.getElementById('portrait').open, document.getElementById('reply-audio').getAttribute('src')]")
+    wall.check(left == [False, None], "shutting the conversation stops the reply its button played", left)
+
+    # Two replies with the same words: the one pressed shows Stop. One that is gone says so.
+    page.evaluate("(k) => [...document.querySelectorAll('#wall > .card')].find((c) => c.dataset.key === k).querySelector('.task').click()", key)
+    page.wait_for_function("document.querySelectorAll('.view-chat .play:not([hidden])').length >= 2")
+    drawn(page)
+    same = page.evaluate("""async () => {
+      const el = [...document.querySelectorAll('.view-chat .chat-agent')].at(-3);
+      const all = [...document.querySelectorAll('.view-chat .play')];
+      el.querySelector('.play').click();
+      await new Promise((r) => setTimeout(r, 200));
+      return [el.querySelector('.play').hidden, all.filter((b) => b.classList.contains('playing')).length, el.querySelector('.play').classList.contains('playing')];
+    }""")
+    wall.check(same == [False, 1, True], "of two replies with the same words, the one pressed shows Stop", same)
+    page.evaluate("() => { window.__gone = true; [...document.querySelectorAll('.view-chat .play:not([hidden])')][0].click(); }")
+    page.wait_for_function("document.querySelector('.view-acts .note').textContent.startsWith('Could not play')")
+    wall.check(not page.locator(".view-chat .play.playing").count(), "a reply that is gone by now says so and plays nothing", page.locator(".view-acts .note").text_content())
+    page.evaluate("() => { window.__gone = false; }")
+
+    # The keyboard's focus on a reply's Stop, and then the reply is no longer kept.
+    page.evaluate("() => { const b = document.querySelector('.view-chat .play:not([hidden])'); b.tabIndex = 0; b.focus(); window.__marks = []; }")
+    asked = page.evaluate("window.__asked")
+    card |= {"reply": {"text": "A newer answer.", "at": now + 5}}
+    del card["reply_at"]
+    page.evaluate("(m) => { window.__talk.push({ kind: 'agent', text: m, at: 9000, mark: 'f'.repeat(32) }); }", "A newer answer.")
+    page.evaluate("(snap) => window.__channel.onmessage(snap)", snap)
+    page.wait_for_function("(n) => window.__asked > n && !document.querySelector('.view-chat .play:not([hidden])')", arg=asked)
+    kept = page.evaluate("document.activeElement.className")
+    wall.check(kept == "view-text", "asked again with each new message; a button that goes leaves the focus on the text", kept)
+    page.evaluate("(snap) => window.__channel.onmessage({ ...snap, sessions: snap.sessions.slice(2) })", snap)
+    drawn(page)
+    wall.check(page.evaluate("document.getElementById('portrait').contains(document.activeElement)"), "and so does the view once its card has gone", page.evaluate("document.activeElement.className"))
     page.close()
 
 
@@ -16200,6 +16299,7 @@ def main() -> int:
             wrapup_after_every_end,
             reply_buttons,
             reply_on_its_way,
+            kept_replies_in_the_chat,
             bulk_end_waits_on_ready,
             wrapup_dialogs_close_on_change,
             native_flag_reaches_the_cards,

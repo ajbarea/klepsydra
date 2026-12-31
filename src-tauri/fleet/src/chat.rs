@@ -27,8 +27,12 @@ const ENOUGH: usize = 30;
 pub enum Said {
     /// What the person typed.
     You { text: String, at: Option<String> },
-    /// What the agent answered.
-    Agent { text: String, at: Option<String> },
+    /// What the agent answered. `mark` names its sound, where keryx spoke it (`reply::kept`).
+    Agent {
+        text: String,
+        at: Option<String>,
+        mark: String,
+    },
     /// Tools the agent ran between two messages.
     Tools { count: usize },
 }
@@ -240,7 +244,8 @@ fn asked(text: String, at: Option<String>) -> Vec<Said> {
 fn answered(text: String, at: Option<String>, runs: usize) -> Vec<Said> {
     let mut said = Vec::new();
     if !text.is_empty() {
-        said.push(Said::Agent { text, at });
+        let mark = crate::reply::mark_of(&text);
+        said.push(Said::Agent { text, at, mark });
     }
     if runs > 0 {
         said.push(Said::Tools { count: runs });
@@ -436,6 +441,7 @@ mod tests {
         Said::Agent {
             text: text.into(),
             at: Some("T".into()),
+            mark: crate::reply::mark_of(text),
         }
     }
     fn file(dir: &Scratch, lines: &[String]) -> PathBuf {

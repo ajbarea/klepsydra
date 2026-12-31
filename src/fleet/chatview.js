@@ -32,8 +32,10 @@ function previewOf(el) {
 /**
  * `view` is the dialog; `read(id, { before, after })` asks the app for a piece (null: the session has no file to
  * read, and the view stays as it was); `copy(text)` puts it on the clipboard; `failed(err)` logs.
+ * `sound` plays the replies that were spoken (#1284): `kept(id)` gives the marks of those keryx kept, `button()` a play button,
+ * `playing(id, key)` whether message `key` plays, `paint(button, { playing, hidden, words })` shows it, `press(id, { mark, key })` plays or stops it.
  */
-export function createChat({ view, read, copy = (text) => navigator.clipboard.writeText(text), failed = () => {} }) {
+export function createChat({ view, read, sound = null, copy = (text) => navigator.clipboard.writeText(text), failed = () => {} }) {
   const $ = (q) => view.querySelector(q);
   const [text, list, now, newest] = [$(".view-text"), $(".view-chat"), $(".view-now"), $(".view-newest")];
   const head = $(".view-head");
@@ -53,6 +55,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
   let laid = ""; // the shape the place was taken in
   let inert = null; // whether the history list is currently inert to Tab
   let drew = false; // whether entries in the list changed since inert tab stops were last synced
+  let kept = new Set(); // the marks of its replies that can be heard again
 
   const on = () => talk !== EMPTY;
   /** Whether the words are there to be read: the character can stand alone, with a question that waits. */
@@ -155,9 +158,43 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
       }
       return el; // its card may hold it cut: it can be copied once the file has it
     }
-    const button = Object.assign(document.createElement("button"), { type: "button", className: "chat-copy", textContent: "Copy" }); // raw-ok: one part for every button is #1125's
-    el.append(button);
+    const acts = Object.assign(document.createElement("div"), { className: "chat-acts" });
+    acts.append(Object.assign(document.createElement("button"), { type: "button", className: "chat-copy", textContent: "Copy" })); // raw-ok: one part for every button is #1125's
+    if (sound) acts.append(sound.button());
+    el.append(acts);
     return el;
+  }
+
+  /** Which message one is, among those of its session: a mark is its words', and an agent says "Done." more than once. */
+  const keyOf = (item) => `${item.mark} ${item.at}`;
+
+  /** A play button beside each reply that can be heard again, and the one that plays shown as such. */
+  function paintPlays() {
+    if (!sound) return;
+    for (const el of list.children) {
+      const play = el.querySelector(".play");
+      if (!play) continue;
+      const item = entries.get(el.dataset.key);
+      const playing = sound.playing(id, keyOf(item));
+      const hidden = !playing && !kept.has(item.mark);
+      if (hidden && play.hidden) continue;
+      sound.paint(play, { playing, hidden, words: previewOf(el.querySelector(".chat-words")) });
+      el.toggleAttribute("data-playing", playing);
+    }
+  }
+
+  /** Ask which of its replies were kept: when the view opens, and once for each new message. */
+  async function askKept() {
+    if (!sound) return;
+    const mine = opening;
+    try {
+      const marks = await sound.kept(id);
+      if (opening !== mine) return;
+      kept = new Set(marks);
+      paintPlays();
+    } catch (err) {
+      failed(err);
+    }
   }
 
   /** The current message fills the view's height, so that it opens at the top with the older ones out of sight above. */
@@ -206,10 +243,11 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     view.toggleAttribute("data-chat", on());
     list.dataset.start = talk.start;
     if (inert) {
-      for (const b of list.querySelectorAll(".chat-copy, .q-copy, .q-table[data-scrolls], .q-link[role='button']")) {
+      for (const b of list.querySelectorAll(".chat-acts button, .q-copy, .q-table[data-scrolls], .q-link[role='button']")) {
         if (b.getAttribute("tabindex") !== "-1") b.setAttribute("tabindex", "-1");
       }
     } else drew = true;
+    paintPlays();
     fit(); // before the place is held: an observer would tell a frame late
     return became;
   }
@@ -247,7 +285,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
       drew = false;
       list.toggleAttribute("data-chat-inert", here);
       const tab = here ? "-1" : "0";
-      for (const b of list.querySelectorAll(".chat-copy, .q-copy, .q-table[data-scrolls], .q-link[role='button']")) {
+      for (const b of list.querySelectorAll(".chat-acts button, .q-copy, .q-table[data-scrolls], .q-link[role='button']")) {
         if (b.getAttribute("tabindex") !== tab) b.setAttribute("tabindex", tab);
       }
     }
@@ -276,6 +314,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
         return to && { ...place, el: to };
       });
       unread = false;
+      if (what !== "older") askKept();
       again ||= page.more;
       got = true;
     } catch (err) {
@@ -316,9 +355,11 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     text.focus({ preventScroll: true });
   });
   list.addEventListener("click", async (e) => {
-    const el = e.target.closest(".chat-copy")?.closest("article");
-    if (!el) return;
-    await copyNote(entries.get(el.dataset.key).text);
+    const button = e.target.closest(".chat-acts button");
+    if (!button) return;
+    const item = entries.get(button.closest("article").dataset.key);
+    if (button.classList.contains("play")) sound.press(id, { mark: item.mark, key: keyOf(item) });
+    else await copyNote(item.text);
   });
   const sized = new ResizeObserver(() => {
     if ((on() || due) && shape() !== laid) settle();
@@ -328,7 +369,7 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
   function begin(c) {
     opening++;
     [id, card, talk, asking, again, prepended, carried, place] = [c?.id ?? null, c, EMPTY, null, false, 0, [], null];
-    [seen, unread, due, inert, drew] = [UNSEEN, false, false, true, false];
+    [seen, unread, due, inert, drew, kept] = [UNSEEN, false, false, true, false, new Set()];
     list.setAttribute("data-chat-inert", "");
     list.replaceChildren();
     draw();
@@ -347,6 +388,8 @@ export function createChat({ view, read, copy = (text) => navigator.clipboard.wr
     close() {
       begin(null);
     },
+    /** Which reply plays, painted again. */
+    paint: paintPlays,
     /** The open card as now painted; `fill` writes the current part. Its last message goes up into the conversation where it stood. */
     follow(c, fill) {
       const was = card;
