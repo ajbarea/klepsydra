@@ -866,10 +866,17 @@ function playState(c) {
   return { playing, coming, hidden: !playing && !coming && c.clip === null, label: playing ? c.stopLabel : coming ? c.comingLabel : c.playLabel };
 }
 
+/** Show or hide a play button; one that goes with the focus on it hands that to the first of `next` that can take it. */
+function showPlay(play, hidden, ...next) {
+  const held = hidden && document.activeElement === play;
+  play.hidden = hidden;
+  if (held) next.find(usable)?.focus({ preventScroll: true });
+}
+
 function paintPlay(el, c) {
   const play = el.querySelector(".play");
   const now = playState(c);
-  play.hidden = now.hidden;
+  showPlay(play, now.hidden, el.querySelector(".look"), wall);
   play.classList.toggle("playing", now.playing);
   play.classList.toggle("coming", now.coming);
   setOff(play, now.coming);
@@ -1402,7 +1409,7 @@ function fillPortrait(c) {
   } else remote.removeAttribute("href");
   const play = portrait.querySelector(".view-play");
   const now = playState(c);
-  play.hidden = now.hidden;
+  showPlay(play, now.hidden, portrait.querySelector(".view-text"), portrait.querySelector(".close"));
   setText(play, now.playing ? "Stop" : now.coming ? "Voice on its way" : "Play reply");
   setOff(play, now.coming);
   play.setAttribute("aria-label", now.label);

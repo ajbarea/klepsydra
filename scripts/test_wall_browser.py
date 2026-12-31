@@ -7739,6 +7739,22 @@ def reply_on_its_way(wall):
     page.locator(f'.card[data-key="{key}"] .play').click()
     gone = button()
     wall.check(gone["shown"] is False, "once stopped, the older clip is not offered beside the new words", gone)
+
+    # A button that goes with the focus on it leaves that on its card, or in the open view.
+    at_focus = "() => { const e = document.activeElement; return [e.className, e.closest('.card')?.dataset.key ?? e.closest('dialog')?.id ?? null]; }"
+    told("Ready.", reply_at=at + 9)
+    page.locator(f'.card[data-key="{key}"] .play').focus()
+    told("Newer words.")
+    drawn(page)
+    kept = page.evaluate(at_focus)
+    wall.check(kept == ["look", key], "a play button that goes leaves the focus on its card", kept)
+    told("Ready.", reply_at=at + 9)
+    page.evaluate("(k) => document.querySelector(`.card[data-key='${k}'] .task`).click()", key)
+    page.locator(".view-play").focus()
+    told("Newer words.")
+    drawn(page)
+    kept = page.evaluate(at_focus)
+    wall.check(kept == ["view-text", "portrait"], "and in the session view, on its text", kept)
     page.close()
 
 

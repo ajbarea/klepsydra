@@ -44,8 +44,10 @@ fn wake(dirs: &[PathBuf], res: notify::Result<notify::Event>) -> Option<Wake> {
         return Some(Wake::Rewatch);
     }
     let session = |p: &PathBuf| match p.extension().and_then(|e| e.to_str()) {
-        Some("json" | "beat" | "cleared") => true,
-        // A clip put in its place, not the temp file it is written to.
+        // keryx names its temp files `tmp-<pid>-<session id>.json`.
+        Some("json" | "beat" | "cleared") => !p
+            .file_name()
+            .is_some_and(|n| n.as_encoded_bytes().starts_with(b"tmp-")),
         Some("wav") => p
             .file_stem()
             .and_then(|s| s.to_str())
@@ -715,6 +717,18 @@ mod tests {
                 .any(|p| p.what.starts_with("fleet folder not read")),
             "{problems:?}"
         );
+    }
+
+    #[test]
+    fn a_temp_file_wakes_nobody_and_what_it_becomes_does() {
+        let told = |name: &str| {
+            let event = notify::Event::new(EventKind::Any).add_path(PathBuf::from("/k").join(name));
+            wake(&[PathBuf::from("/k")], Ok(event)).is_some()
+        };
+        for name in [format!("{A}.json"), format!("{A}.wav")] {
+            assert!(told(&name) && !told(&format!("tmp-77-{name}")), "{name}");
+        }
+        assert!(!told(&format!("{A}.json.77.tmp")));
     }
 
     /// A session whose reply is `text`, said at `at`, in the fleet folder.

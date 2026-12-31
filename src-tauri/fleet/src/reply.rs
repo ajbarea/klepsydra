@@ -30,6 +30,8 @@ const MAX_MARK_BYTES: u64 = 4096;
 const MARK_VERSION: u64 = 1;
 /// How long a clip that keryx says it is making is waited for.
 const MAKING_FOR: i64 = 60;
+/// And one it has made, whose mark file comes an instant before it.
+const LANDING_FOR: i64 = 5;
 /// A mark file dated further ahead of the clock than this is not a new one.
 const MAKING_AHEAD: i64 = 5;
 /// The mark covers this many of a reply's characters, white space aside.
@@ -121,14 +123,28 @@ impl Clip {
         let holds = self.wav.filter(|(_, len)| Some(*len) == told.bytes);
         match (told.mark == mark, holds) {
             (true, Some((at, _))) => Fit::Plays(at),
-            (true, None) if told.bytes == Some(0) => Fit::None,
-            // Being made, or named an instant before it is put there.
-            (true, None) if (-MAKING_AHEAD..=MAKING_FOR).contains(&(now - told.at)) => Fit::Coming,
-            (true, None) => Fit::None,
+            (true, None) => {
+                let wait = match told.bytes {
+                    None => MAKING_FOR,
+                    Some(len) if playable(len) => LANDING_FOR,
+                    Some(_) => return Fit::None, // nothing to hear, or too long to play
+                };
+                match (-MAKING_AHEAD..=wait).contains(&(now - told.at)) {
+                    true => Fit::Coming,
+                    false => Fit::None,
+                }
+            }
             (false, Some(_)) => Fit::None,
+            // An older keryx's clip. Or, for the moment until the card has the
+            // reply the mark names, one that no longer tells whose it is.
             (false, None) => by_time(),
         }
     }
+}
+
+/// Whether a clip of `len` bytes holds sound and is not too long to play.
+fn playable(len: u64) -> bool {
+    len > HEADER_BYTES && len <= MAX_BYTES
 }
 
 /// A file's time in epoch seconds.
@@ -170,7 +186,7 @@ impl Clips {
                 continue;
             };
             if ext == "wav" {
-                if stamp.len > HEADER_BYTES && stamp.len <= MAX_BYTES {
+                if playable(stamp.len) {
                     let wav = secs(&stamp).map(|at| (at, stamp.len));
                     out.entry(session.to_owned()).or_default().wav = wav;
                 }
@@ -219,11 +235,7 @@ pub fn read(dir: &Path, session: &str, at: i64) -> Option<Vec<u8>> {
     }
     let mut bytes = Vec::new();
     file.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
-    let len = bytes.len() as u64;
-    (len > HEADER_BYTES
-        && len <= MAX_BYTES
-        && bytes.starts_with(b"RIFF")
-        && bytes[8..12] == *b"WAVE")
+    (playable(bytes.len() as u64) && bytes.starts_with(b"RIFF") && bytes[8..12] == *b"WAVE")
         .then_some(bytes)
 }
 
@@ -286,20 +298,10 @@ mod tests {
 
     /// The clip there now, whatever its time.
     fn read_now(dir: &Path, session: &str) -> Option<Vec<u8>> {
-        let file = std::fs::metadata(dir.join(FOLDER).join(format!("{session}.wav")));
-        read(
-            dir,
-            session,
-            file.map_or(0, |m| secs(&Stamp::of(&m).unwrap_or(EPOCH)).unwrap()),
-        )
+        let clip = dir.join(FOLDER).join(format!("{session}.wav"));
+        let at = Stamp::at(&clip).and_then(|s| secs(&s)).unwrap_or(0);
+        read(dir, session, at)
     }
-
-    const EPOCH: Stamp = Stamp {
-        len: 0,
-        modified: UNIX_EPOCH,
-        changed: UNIX_EPOCH,
-        id: 0,
-    };
 
     fn marked(reply: serde_json::Value) -> Option<String> {
         mark_in(&serde_json::json!({ "reply": reply }))
@@ -415,6 +417,18 @@ mod tests {
                 old,
                 ours(Some(900), NOW),
                 Fit::Coming,
+            ),
+            (
+                "made, and still not there",
+                old,
+                ours(Some(900), NOW - 6),
+                Fit::None,
+            ),
+            (
+                "too long to play",
+                None,
+                ours(Some(MAX_BYTES + 1), NOW),
+                Fit::None,
             ),
             ("nothing to hear", None, ours(Some(0), NOW), Fit::None),
             (

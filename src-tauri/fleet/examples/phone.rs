@@ -23,7 +23,7 @@ use klepsydra_fleet::{palette, theme};
 use serde_json::Value;
 
 /// The snapshot's times, as the wall's ?demo shifts them (feed.js TIMES).
-const TIMES: [&str; 10] = [
+const TIMES: [&str; 11] = [
     "status_at",
     "active_at",
     "updated_at",
@@ -34,6 +34,7 @@ const TIMES: [&str; 10] = [
     "until",
     "settled_at",
     "turn_at",
+    "reply_at",
 ];
 
 fn shifted(v: &mut Value, by: i64) {

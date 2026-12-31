@@ -1353,6 +1353,9 @@ def main() -> int:
                 plays = page.evaluate("[...document.querySelectorAll('.card .play')].filter((b) => b.checkVisibility()).length")
                 with_clip = sum("reply_at" in s and (s.get("said") or {"at": 0})["at"] <= s["reply"]["at"] for s in fleet["sessions"])
                 run.check(plays == with_clip, "a play button on each card that shows a reply keryx kept", [plays, with_clip])
+                # The server sends the clip its card offers, by its time.
+                at = next(s["reply_at"] for s in page.evaluate("fetch('/fleet.json').then((r) => r.json())")["sessions"] if s["session_id"] == CLIP_ID)
+                os.utime(pathlib.Path(tmp) / "klepsydra" / "replies" / f"{CLIP_ID}.wav", (at, at))
                 got = page.evaluate("""async (id) => {
                   const a = await fetch(`/audio/${id}`);
                   const demo = await fetch('/audio/demo-1-am_michael');
