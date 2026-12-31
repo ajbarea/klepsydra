@@ -6,7 +6,7 @@ set -uo pipefail
 unset KERYX_VOICE
 
 here=$(cd "$(dirname "$0")" && pwd)
-launch="$here/klepsydra-launch.sh"
+launch="$here/klepsydra-launch.sh" self=$(readlink -f -- "$here/klepsydra-launch.sh")
 work=$(mktemp -d)
 # shellcheck source=fleet/tests/isolate.sh
 . "$here/../fleet/tests/isolate.sh" && isolate "$work" || exit 2 # never this machine's own fleet
@@ -121,7 +121,7 @@ check "first: a tab that opened needs no words" "$out" ""
 check "first: one window" "$(windows)" "1"
 check "first: one tab" "$(tabs)" "1"
 check "first: the tab attaches by the socket's path" "$(head -1 "$WT_LOG")" \
-  "-w fleet new-tab --title klepsydra sessions --suppressApplicationTitle wsl.exe -d Test -e tmux -S $(t display -p '#{socket_path}') attach -t =fleet"
+  "-w fleet new-tab --title klepsydra sessions --suppressApplicationTitle wsl.exe -d Test -e bash $self tab $(t display -p '#{socket_path}') =fleet"
 check "first: an attached tab leaves no pending stamp" "$([[ -e $pending ]] && echo left)" ""
 check "first: conf loaded" "$(t show -gv automatic-rename-format)" "#{pane_title}"
 check "first: focus events on" "$(t show -gv focus-events)" "on"
@@ -472,7 +472,7 @@ detach_all
 jmp "$first" "$fpid" "$fstart" >/dev/null 2>&1
 check "jump without a client: one tab" "$(tabs)" "1"
 check "jump's tab names the socket" "$(head -1 "$WT_LOG")" \
-  "-w fleet new-tab --title klepsydra sessions --suppressApplicationTitle wsl.exe -d Test -e tmux -S $socket attach -t =fleet"
+  "-w fleet new-tab --title klepsydra sessions --suppressApplicationTitle wsl.exe -d Test -e bash $self tab $socket =fleet"
 # A hand-started tmux on another socket gets a plain tab.
 tmux -L "$sock2" -f /dev/null new-session -d -s hand "sleep 600"
 socket2=$(tmux -L "$sock2" display -p '#{socket_path}')
@@ -482,7 +482,12 @@ p2=$(tmux -L "$sock2" display -p '#{pane_pid}')
 out=$(bash "$launch" jump "$socket2" "$pane2" "$p2" "$(pstart "$p2")" 2>&1); rc=$?
 check "other socket: exit 0" "$rc" "0"
 check "other socket: a plain tab" "$(head -1 "$WT_LOG")" \
-  "-w fleet new-tab wsl.exe -d Test -e tmux -S $socket2 attach -t =hand"
+  "-w fleet new-tab wsl.exe -d Test -e bash $self tab $socket2 =hand"
+detach_all; : >"$WT_LOG"
+mkdir -p "$work/a b"; cp "$launch" "$work/a b/launch.sh"
+bash "$work/a b/launch.sh" jump "$socket" "$first" "$fpid" "$fstart" >/dev/null 2>&1
+check "#1268: a launcher at a path wt.exe could split: the tab runs tmux itself" "$(head -1 "$WT_LOG")" \
+  "-w fleet new-tab --title klepsydra sessions --suppressApplicationTitle wsl.exe -d Test -e tmux -S $socket attach -t =fleet"
 tmux -L "$sock2" kill-server 2>/dev/null
 # The user's ~/.tmux.conf can turn focus events back off.
 printf 'set -g focus-events off\n' >"$HOME/.tmux.conf"
@@ -750,7 +755,7 @@ t kill-pane -t "$p"
 
 out=$(bash "$launch" bogus 2>&1); rc=$?
 check "unknown command: exit 1" "$rc" "1"
-check "unknown command: says so" "$out" "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL [EFFORT]] | copilot [MODEL]] | models | engines | signins | signin|signin-name|signin-tab KEY | signout KEY WHO | voices | recover | jump|end|interrupt|wrapup SOCKET PANE PID START"
+check "unknown command: says so" "$out" "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL [EFFORT]] | copilot [MODEL]] | models | engines | signins | signin|signin-name|signin-tab KEY | signout KEY WHO | voices | recover | tab SOCKET TARGET | jump|end|interrupt|wrapup SOCKET PANE PID START"
 check "unknown command: no tab" "$(tabs)" "1"
 
 # A change of Who speaks in Settings runs the installed fleet voices at once, with

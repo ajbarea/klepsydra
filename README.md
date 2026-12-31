@@ -203,7 +203,7 @@ make install-hooks   # from the main checkout
 ```
 
 It copies the files `HOOK_COPIES` lists into `~/.claude`: the status line, the fleet, engine,
-wrap-up, pane-died, browser, orchestrator, agent card, PR gate, engine guards and Copilot error hooks, the
+wrap-up, pane-died, pane-opened, browser, orchestrator, agent card, PR gate, engine guards and Copilot error hooks, the
 card itself, the sign-in script, the launcher and its tmux settings, the agy settings (two files) and rules, the
 wrap-up skill and the cast (as
 `klepsydra-cast.json`), and archives a copy it replaces. When `~/.gemini`
@@ -1045,7 +1045,8 @@ A session starts in `launch_dir` as a window of the tmux session `fleet` on the
 socket `klepsydra`. The first opens a Windows Terminal window named `fleet` with one
 tab, and each later one adds a tmux window to that tab. Closing the tab leaves the
 sessions running, and the next session or Jump reattaches. The tab attaches to the
-tmux server by its socket path.
+tmux server by its socket path. When that server ends, its tab on Windows closes too, so
+the next start opens the only one; a tab that could not attach stays open and says why.
 
 agy and Copilot start locked: read-only, no shell, in
 `launch_dir`. agy starts with Remote Control on, so Google's Antigravity app
@@ -1079,7 +1080,9 @@ session. When a pane's process ends with an error, its `pane-died` hook
 (`klepsydra-pane-died.sh`) starts the pane again on its saved last screen until
 Enter closes it, since tmux 3.4 crashes on a focus event to a dead pane (#290);
 `fleet install` has a running server read the conf, so it takes the hook at
-once. The `fleet-tmux-watch.timer` runs `fleet recover` (which also starts a
+once. Another hook (`klepsydra-pane-opened.sh`) notes each pane the server opens, with
+its folder and command and no value given to a name, in the fleet's `tmux-panes`: when the
+server ends, the log names the last ones. The `fleet-tmux-watch.timer` runs `fleet recover` (which also starts a
 fresh Heph when none is on record) when the fleet's server dies with a crash record (WSL's crash dump or journal line), also on the next
 boot when WSL shut down after the crash (the watchdog is a systemd timer, not
 the overlay). At a boot, `fleet recover` first waits up to `FLEET_RUNTIME_WAIT` seconds (180)

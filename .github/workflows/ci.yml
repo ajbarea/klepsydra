@@ -245,6 +245,8 @@ jobs:
           bwrap --dev-bind / / --unshare-pid --proc /proc true || sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Test box tests
         run: python3 -I fleet/tests/test_box.py && python3 -I fleet/tests/test_box.py --mutate
+      - name: Ended tmux server tests
+        run: python3 -I fleet/tests/test_tmux_died.py && python3 -I fleet/tests/test_tmux_died.py --mutate
 
   # Alone, since it fills the runner's memory.
   lint:

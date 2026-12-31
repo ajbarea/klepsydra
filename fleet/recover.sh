@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # recover.sh [--dry-run] [--no-orchestrator] (`fleet recover`): bring the
-# fleet back after a hard shutdown. Each agent in panes.tsv whose session no
-# longer runs (session_alive: not on this boot, or its process gone) is
-# launched fresh from its brief, one at a time FLEET_STAGGER_S apart, with a
-# resume hint: its transcript's last two replies and a pointer to its newest
-# IMPL.md. The orchestrator, when his session is gone too, is launched from a
-# note naming HEPH.md and holding AJ's messages to him since HEPH.md was last
-# written; with no session of his on record, or one that ended cleanly, he
-# starts fresh, so a run always leaves a Heph. A running agent is left alone, so
+# fleet back after a restart of the machine or the end of its tmux server. Each
+# agent in panes.tsv whose session no longer runs (session_alive: not on this
+# boot, or its process gone) is launched fresh from its brief, one at a time
+# FLEET_STAGGER_S apart, with why it stopped as far as the fleet knows
+# (session_stop) and a resume hint: its transcript's last two replies and a
+# pointer to its newest IMPL.md. The orchestrator, when his session is gone too,
+# is launched from a note naming HEPH.md and holding AJ's messages to him since
+# HEPH.md was last written; with no session of his on record, or one that ended
+# cleanly, he starts fresh, so a run always leaves a Heph. A running agent is left alone, so
 # a second run does nothing; a pane that still runs a live session gets its row
 # repaired, not a second agent. One run at a time (a lock), so AJ and Heph never
 # both launch.
@@ -117,6 +118,17 @@ last_replies() { # TRANSCRIPT
     tail -2 | cut -c1-500 | sed 's/^/> /'
 }
 
+# When the running fleet server started, and what is known of the end of the one before it: read
+# before any launch, which starts a server and changes the rows that say who ran.
+srv_start=""
+if (( ! dry )); then
+  srv_start=$(fleet_server_start)
+  { read -r was_pid was_start was_boot was_epoch <"$FLEET_STATE/tmux-server"; } 2>/dev/null
+  if [[ -n ${was_start:-} && $was_boot == "$(cat "${FLEET_BOOT_ID:-/proc/sys/kernel/random/boot_id}" 2>/dev/null)" && $(proc_start "$was_pid") != "$was_start" ]]; then
+    server_ended "$was_pid" "$was_start" "$was_boot" "${was_epoch:-0}"
+  fi
+fi
+
 launched=0
 # Wait out the stagger before every launch but the first.
 stagger() { (( launched++ )) && sleep "$STAGGER"; return 0; }
@@ -211,10 +223,12 @@ while IFS=$'\t' read -r -u 3 p name brief sid _; do
   marked=""
   [[ -z $cap_said ]] && login_expired "$cap_to" && marked=$cap_to
   txt="$FLEET_STATE/fresh-$name-$(date +%Y%m%d-%H%M)-recover.src"
-  why="was stopped by a hard shutdown of the PC" cut=""
-  (( was_paused )) && why="was set aside with fleet pause and is now back"
+  session_stop "$sid" "$srv_start"
+  why=$STOP_WHY facts=$STOP_FACTS cut=""
+  (( was_paused )) && why="was set aside with fleet pause and is now back" facts=""
   [[ -n $cap_said$marked ]] || {
     fresh_preamble "$why" &&
+      { [[ -z $facts ]] || printf '\n\n%s' "$facts"; } &&
       printf '\n\nWhere it was, its last replies:\n%s\n' "${replies:-> (no transcript found)}" &&
       { [[ -z $impl ]] || printf '\nIts newest IMPL.md: %s\n' "$impl"; } &&
       printf '\n' && cat "$brief"
@@ -311,7 +325,8 @@ elif (( orch_too )); then
       elif [[ -n $fresh ]]; then
         heph_note "is you, in a new session" "$osid" "$HEPH" '`fleet recover` found no orchestrator to bring back and relaunched the agents in panes.tsv.' fresh >"$txt" || cut=1
       else
-        heph_note "was stopped by a hard shutdown of the PC" "$osid" "$HEPH" '`fleet recover` has relaunched the agents in panes.tsv.' >"$txt" || cut=1
+        session_stop "$osid" "$srv_start"
+        heph_note "$STOP_WHY" "$osid" "$HEPH" '`fleet recover` has relaunched the agents in panes.tsv.'"${STOP_FACTS:+ $STOP_FACTS}" >"$txt" || cut=1
       fi
       if [[ -n $cut ]]; then
         flog ERROR "recovery not launched: the note could not be written whole" event=fleet.recover.brief_not_written name=orchestrator brief="$txt"

@@ -4,6 +4,7 @@
 #   wsl.exe -e bash -l .claude/klepsydra-launch.sh models|engines
 #   wsl.exe -e bash -l .claude/klepsydra-launch.sh signins | signin|signin-name|signin-tab KEY | signout KEY WHO
 #   wsl.exe -e bash .claude/klepsydra-launch.sh jump|end|interrupt|wrapup SOCKET PANE PID START
+#   wsl.exe -e bash KLEPSYDRA-LAUNCH.SH tab SOCKET TARGET   (what a Windows Terminal tab runs)
 # `new` starts claude in DIR as a window of tmux session "fleet" (socket
 # "klepsydra"), or with `agy MODEL` Antigravity's CLI on MODEL, locked
 # (read-only, no shell) and once the helper rules are in agy's rules folder, refused while
@@ -15,7 +16,8 @@
 # `end` types /exit into that Claude Code, `wrapup` types /klepsydra-wrapup
 # and `interrupt` presses Esc there, on klepsydra's own tmux server only. `new` and `jump` open a Windows Terminal tab (window "fleet", titled TAB_TITLE) only when no
 # client shows the session and no tab opened in the last PENDING_FOR seconds is
-# still starting. One line out: stdout on success, stderr on failure.
+# still starting. `tab` attaches TARGET there, and closes the tab when the server it showed ends.
+# One line out: stdout on success, stderr on failure.
 set -uo pipefail
 
 SOCKET_NAME=${KLEPSYDRA_TMUX_SOCKET:-klepsydra} # default is FLEET_SOCKET in launch.rs
@@ -141,6 +143,7 @@ PROC_ROOT=${KLEPSYDRA_PROC:-/proc} # tests point this at a fake /proc
 PENDING=${LOCK_DIR:+$LOCK_DIR/klepsydra-tab-pending-$UID}
 PENDING_FOR=30
 # A socket path safe to hand wt.exe, which splits its arguments at ";".
+# The launcher's own path meets the same rule before a tab is given it.
 SOCKET_RE='^/[A-Za-z0-9._/-]{1,255}$'
 # What a Claude session is started on: launch.rs's CLAUDE_MODELS and EFFORTS,
 # which a guard test holds these to. Only a word matched here reaches a command.
@@ -246,6 +249,25 @@ tab_pending() { # key
   [[ $at =~ ^[0-9]+$ && $key == "$1" ]] && (( now >= at && now - at < PENDING_FOR ))
 }
 
+# What a Windows Terminal tab runs: tmux attached to TARGET. Terminal closes a tab whose command
+# ends with 0 and leaves any other open with its last lines (closeOnExit's default, "automatic";
+# learn.microsoft.com/windows/terminal/customize-settings/profile-advanced). tmux ends with 1 both
+# when the server a tab shows ends and when it could not attach, but tells them apart by where it
+# says so (client.c, client_main): on stdout once it had attached, on stderr before. So a tab whose
+# server ended closes, and the next start opens the only one (#1268); one that never attached
+# stays, with tmux's reason.
+tab() { # SOCKET TARGET
+  local why rc
+  [[ $1 =~ $SOCKET_RE ]] || fail "Not a tmux socket path: $1"
+  exec 3>&1
+  why=$(tmux -S "$1" attach -t "$2" 2>&1 >&3 3>&-)
+  rc=$?
+  (( rc == 1 )) && [[ -z $why ]] && exit 0
+  [[ -z $why ]] || printf '%s\n' "$why" >&2
+  [[ -n $why ]] && (( rc == 0 )) && rc=1 # tmux 3.4 gives 0 when the socket's folder is not there
+  exit "$rc"
+}
+
 # Open a tab attached to `target`, unless one is still starting, then wait for
 # its client so the next launch sees it; ATTACHED says whether it came. If
 # wt.exe fails, run undo.
@@ -257,7 +279,11 @@ open_tab() { # target tmux-socket-args...
   if is_wsl; then
     # The lock fd is closed for wt.exe so a tab never outlives the lock; its
     # stdin is /dev/null, since WSL interop hands stdin to wt.exe, which drains it.
-    "$WT" -w fleet new-tab "${TITLE_ARGS[@]}" wsl.exe -d "$WSL_DISTRO_NAME" -e tmux "$@" attach -t "$target" \
+    local -a attach=(tmux "$@" attach -t "$target")
+    local self
+    self=$(readlink -f -- "$0")
+    [[ $# == 2 && $1 == -S && $self =~ $SOCKET_RE ]] && attach=(bash "$self" tab "$2" "$target")
+    "$WT" -w fleet new-tab "${TITLE_ARGS[@]}" wsl.exe -d "$WSL_DISTRO_NAME" -e "${attach[@]}" \
       </dev/null >/dev/null 2>&1 {LOCKFD}>&- || {
       undo
       fail "Windows Terminal did not open a tab."
@@ -1149,9 +1175,10 @@ case ${1:-} in
   folder) (( $# == 2 )) || fail "usage: klepsydra-launch.sh folder DIR"; folder "$2" ;;
   github) (( $# == 2 )) || fail "usage: klepsydra-launch.sh github URL"; github "$2" ;;
   link) (( $# == 2 )) || fail "usage: klepsydra-launch.sh link URL"; link "$2" ;;
+  tab) (( $# == 3 )) || fail "usage: klepsydra-launch.sh tab SOCKET TARGET"; tab "$2" "$3" ;;
   jump) (( $# == 5 )) || fail "usage: klepsydra-launch.sh jump SOCKET PANE PID START"; jump "$2" "$3" "$4" "$5" ;;
   end) (( $# == 5 )) || fail "usage: klepsydra-launch.sh end SOCKET PANE PID START"; end_session "$2" "$3" "$4" "$5" ;;
   wrapup) (( $# == 5 )) || fail "usage: klepsydra-launch.sh wrapup SOCKET PANE PID START"; wrapup "$2" "$3" "$4" "$5" ;;
   interrupt) (( $# == 5 )) || fail "usage: klepsydra-launch.sh interrupt SOCKET PANE PID START"; interrupt "$2" "$3" "$4" "$5" ;;
-  *) fail "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL [EFFORT]] | copilot [MODEL]] | models | engines | signins | signin|signin-name|signin-tab KEY | signout KEY WHO | voices | recover | jump|end|interrupt|wrapup SOCKET PANE PID START" ;;
+  *) fail "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL [EFFORT]] | copilot [MODEL]] | models | engines | signins | signin|signin-name|signin-tab KEY | signout KEY WHO | voices | recover | tab SOCKET TARGET | jump|end|interrupt|wrapup SOCKET PANE PID START" ;;
 esac
