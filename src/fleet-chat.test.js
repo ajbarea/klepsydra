@@ -111,5 +111,6 @@ test("a cut message is known where the file holds its words with other spaces or
 test("a cut list is known again where the file took the empty line before it off", () => {
   const whole = `\n\n${Array.from({ length: 40 }, (_, i) => `${i + 1}. the step number ${i + 1}`).join("\n")}`;
   for (let end = 300; end < 420; end++) assert.ok(shows(whole.trim(), whole.slice(0, end), true), JSON.stringify(whole.slice(end - 12, end)));
+  assert.ok(!shows("hello", " ".repeat(601), true), "a start with no words is the start of no other message");
   assert.ok(!shows(whole.trim().replace("step number 3", "stage 3"), whole.slice(0, 400), true), "another list is not it");
 });
