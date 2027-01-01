@@ -46,10 +46,10 @@ const DROP = 6; // px between a button and its menu
  * Wire `button` to `menu`, which opens under it: a click opens and shuts it, an arrow key on the button opens it at its
  * first or last item, and the item under the pointer is the one the keyboard is on, so one is marked at a time. `draw()`
  * fills it before it shows. `pick(item, close)` does what an item says; one that is off does nothing. `backs()` take the
- * focus when the button has gone. Returns { open(last), close(refocus), has(node), shown }.
+ * focus when the button has gone. `end`: the menu's right edge is in line with the button's, not its left. Returns { open(last), close(refocus), has(node), shown }.
  * @part Menu button: a button in the bar and the list of actions it opens. Not: a card's own menu, which stays inside its card, or a drawer.
  */
-export function createMenuButton({ button, menu, draw, pick, backs = () => [] }) {
+export function createMenuButton({ button, menu, draw, pick, backs = () => [], end = false }) {
   const close = (refocus) => {
     if (menu.hidden) return;
     const held = menu.contains(document.activeElement);
@@ -64,7 +64,9 @@ export function createMenuButton({ button, menu, draw, pick, backs = () => [] })
     button.setAttribute("aria-expanded", "true");
     const at = button.getBoundingClientRect();
     const top = at.bottom + DROP;
-    Object.assign(menu.style, { left: `${Math.max(EDGE, Math.min(at.left, innerWidth - menu.offsetWidth - EDGE))}px`, top: `${top}px`, maxHeight: `${innerHeight - top - EDGE}px` });
+    const wide = document.documentElement.clientWidth; // with no scrollbar: what `right` is counted from
+    Object.assign(menu.style, end ? { left: "auto", right: `${Math.max(EDGE, Math.min(wide - at.right, wide - menu.offsetWidth - EDGE))}px` } : { left: `${Math.max(EDGE, Math.min(at.left, innerWidth - menu.offsetWidth - EDGE))}px` });
+    Object.assign(menu.style, { top: `${top}px`, maxHeight: `${innerHeight - top - EDGE}px` });
     menu.scrollTop = 0;
     enterMenu(menu, last);
   };

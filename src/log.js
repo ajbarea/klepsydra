@@ -1,11 +1,11 @@
-// The front end's one logger. warn and error go to the console and, inside
+// The front end's one logger. info, warn and error go to the console and, inside
 // the app, to its log file through tauri-plugin-log's `log` command, so one
 // file holds both sides. debug lines appear only while localStorage's
 // "klepsydra.debug" is "1". The phone wall has no app, so its lines stay in
 // its console.
 
 /** tauri-plugin-log's LogLevel numbers. */
-export const LEVELS = { debug: 2, warn: 4, error: 5 };
+export const LEVELS = { debug: 2, info: 3, warn: 4, error: 5 };
 /** The longest message sent to the log file; the rest is cut. */
 export const MAX_CHARS = 2000;
 export const DEBUG_KEY = "klepsydra.debug";
@@ -125,6 +125,8 @@ export function createLog(where, env = {}) {
   return {
     /** Detail for one problem; dropped unless the debug flag is on. */
     debug: (text, fields) => debugOn() && line("debug", text, undefined, fields),
+    /** A change worth a line of its own: once per change, never on a poll or a press. */
+    info: (text, fields) => line("info", text, undefined, fields),
     /** Unexpected, but the page goes on as before. */
     warn: (text, err, fields) => line("warn", text, err, fields),
     /** One piece of work failed; the page goes on. */

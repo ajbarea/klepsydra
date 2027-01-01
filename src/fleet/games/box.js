@@ -46,7 +46,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   let own = null; // what is kept of it: its boards, tab, lessons and tally
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   const still = () => reduce.matches || !state.motion;
-  const sound = createSound();
+  const sound = createSound({ listed: !served && Boolean(navigator.userAgentData), changed: () => heard() });
   sound.on = state.sound;
 
   const which = button("box-which", "");
@@ -332,9 +332,19 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
 
   // ------------------------------------------------------------ the menu and the keys
   const CHECKS = { sound: "Sound", motion: "Motion", symbols: "Symbols" };
+  const SILENT = { "no speaker": "Sound: no speaker yet", "did not start": "Sound: none yet" };
+  const soundWords = () => (state.sound && SILENT[sound.lack]) || CHECKS.sound;
+  /** The sound found its way out, or lost it: the switch says so, aloud too while the menu is open. */
+  function heard() {
+    const b = menu.querySelector("[data-act='sound']");
+    if (menu.hidden || !b) return;
+    b.textContent = soundWords();
+    if (sound.lack) say("There is no sound yet.");
+  }
   const drop = createMenuButton({
     button: more,
     menu,
+    end: true,
     draw() {
       const item = (act, words, on = null) => {
         const b = button("", words);
@@ -351,7 +361,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
         another,
         item("lessons", "Play the first three boards"),
         rule,
-        ...Object.entries(CHECKS).map(([act, words]) => item(act, words, state[act])),
+        ...Object.keys(CHECKS).map((act) => item(act, act === "sound" ? soundWords() : CHECKS[act], state[act])),
         ...(served ? [] : [item("keys", "Keys")]),
       );
     },
@@ -367,6 +377,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
         if (act === "symbols") game.repaint(); // what lies still is kept drawn
         if (act === "sound") {
           sound.on = state.sound;
+          chosen.textContent = soundWords();
           sound.clay();
         }
         save();
@@ -546,6 +557,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       for (const w of waiting) known.add(w.id);
       dialog.showModal();
       onShown(true);
+      sound.wake();
       if (round && !(board.tab === "day" && board.number !== dayNumber())) {
         size();
         label();

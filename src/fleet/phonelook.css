@@ -7,7 +7,7 @@
 .served .lead > .look-open { background: none; border-color: transparent; }
 @media (max-width: 640px) {
   .served .lead > .look-open { display: none; }
-  .served .phone-tabs { grid-template-columns: 1fr 1fr 44px; }
+  .served .phone-tabs { grid-template-columns: 1fr 1fr 44px 44px; } /* the still pool (stillpool.css), then the gear */
 }
 
 /* Low, over a clear page: each change shows on the cards above it. */

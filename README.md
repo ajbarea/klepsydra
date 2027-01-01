@@ -1832,17 +1832,21 @@ until then the drawer says how many wait for the next app build or
 
 ### The still pool
 
-The small pool in the corner of the Timeline (on the phone, at the foot of the page)
+The small pool at the top left, in Agents and in the Timeline (beside the gear on the phone, and at the foot of the page where a narrow window's bar is full),
 opens a box of quiet games, for a break while the agents work. The name at the top left changes the game.
 
 | Game | What you do |
 | --- | --- |
-| **Pour** | Tap a jar, then the jar to pour into, until each holds one liquid. When your board can no longer be solved, a hint offers the way back. |
+| **Pour** | Tap a jar, then the jar to pour into, until each holds one liquid. When your board can no longer be solved, a hint says so, and one button leads back to the newest spot from which it can. |
 | **Escape** | Tap a stream and it runs out the way it points, if nothing is in its way. Free the gold one, the nymph Arethusa. Rest on a stream to see its way out. |
 
 Undo and restart are free, and there is no clock. Every board can be solved. Boards come in three sizes, and there is one for each day. When an agent
 needs you the game stops and keeps your board. Nothing of it loads until you open it,
 and your boards and records stay in this browser.
+
+Sound is off until you turn it on in the menu. It plays wherever your system sends sound: connect or unplug a
+speaker during a game, and the next sound follows. With no speaker the game goes on in silence, and on Windows the menu says so.
+The log has one `box_sound` line for each change, with no device names.
 
 ## How often it refreshes
 

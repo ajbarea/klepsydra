@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { contrast } from "./fleet/contrast.js";
-import { CAVITY, LIP, UNIT, level, standing, tipFor, turned, under } from "./fleet/games/amphora.js";
+import { CAVITY, LIP, SHAPE, UNIT, level, over, standing, tipFor, turned, under } from "./fleet/games/amphora.js";
 import { counted, dayNumber, readBox, writeBox } from "./fleet/games/keep.js";
 import { LIQUIDS } from "./fleet/games/liquids.js";
 import { CAP, Round, done, fits, poured, pours, solved, stuck, topRun } from "./fleet/games/rules.js";
@@ -172,6 +172,32 @@ test("the jars fit their room at every size, and each is a target of 44 px or mo
       assert.ok(rows * high * 1.17 + high * 0.3 <= h + 1, `${n} in ${w}x${h}: height`);
       assert.ok(per * high * 0.56 <= w, `${n} in ${w}x${h}: width`);
       assert.ok(Math.min((w * 0.96) / per, high * 0.6) >= 44, `${n} in ${w}x${h}: ${Math.round(high)} high`);
+    }
+  }
+});
+
+test("never more than five jars in a row: 2 by 3, 2 by 4, 2 by 5, and on a phone on its side as large as they go (#1315)", () => {
+  for (const [w, h] of [[1555, 715], [1834, 594], [955, 594], [955, 751], [1280, 560], [2560, 1200]]) {
+    for (const n of [6, 8, 10]) {
+      const { rows, per } = grid(n, w, h);
+      assert.deepEqual([rows, per], [2, n / 2], `${n} in ${w}x${h}`);
+    }
+  }
+  for (const n of [6, 8, 10]) assert.equal(grid(n, 728, 220).rows, 1, "too low for two rows that can be seen");
+});
+
+test("a jar that leans over another to pour keeps out of its way", () => {
+  for (const side of [1, -1]) {
+    for (let units = 0.25; units <= CAP; units += 0.25) {
+      const lean = tipFor(units);
+      const { x, y, mouth } = over({ x: 0, y: 0 }, 1, side, lean);
+      const seen = turned(SHAPE, lean).map(([px, py]) => ({ x: x + px * side, y: y - py }));
+      const wide = (up) => SHAPE.reduce((a, p) => (p[0] >= 0 && Math.abs(p[1] - up) < Math.abs(a[1] - up) ? p : a))[0];
+      const hides = seen.filter((p) => p.y <= 0 && p.y >= -1 && Math.abs(p.x) < wide(-p.y));
+      assert.deepEqual(hides, [], `${units} units, from side ${side}: it covers the jar it pours into`);
+      assert.ok(mouth.y < -1, "the lip is above the other's");
+      const [[lx, ly]] = turned([LIP], lean);
+      assert.ok(Math.hypot(x + lx * side - mouth.x, y - ly - mouth.y) < 1e-9 && Math.abs(mouth.x) < 0.09, "and over its opening");
     }
   }
 });
