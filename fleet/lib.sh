@@ -1292,6 +1292,34 @@ prompt_answer() { # TP [FROM]
   jq -r --arg re "$LOGIN_RE" 'if .isApiErrorMessage != true then "answered"
     elif ([.message.content[]? | .text? // empty] | join(" ") | test($re)) then "login" else "error" end' <<<"$rec" 2>/dev/null
 }
+# When the newest API answer in session transcript TP that had ended by AT came, in epoch seconds; 0 with
+# none. An answer is several records of one message id, and ends with its last; an API error, or words Claude
+# Code wrote itself, are none. Read from the end, and no further than that answer. Fails when nothing reads,
+# when an answer's time does not, or when it found none and did not reach the start (FLEET_TAC_S seconds).
+answer_by() { # TP AT
+  local got="" rc=""
+  [[ -f $1 && -r $1 ]] || return 1
+  { read -r got; read -r rc; } < <(timeout "${FLEET_TAC_S:-5}" tac -- "$1" 2>/dev/null | jq -nRr --argjson at "$2" '
+    label $found | foreach ((inputs | (fromjson? // empty) | objects), null) as $r ({reads: false, id: null, at: null};
+      if $r == null then .
+      else .reads = true
+        | if $r.type == "assistant" and $r.isApiErrorMessage != true and ($r.message | type) == "object"
+            and $r.message.model != "<synthetic>" and ($r.message.id // $r.uuid) != .id
+          then .id = ($r.message.id // $r.uuid)
+            | .at = ($r.timestamp | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601 | if . <= $at then . else null end)
+          else . end
+      end;
+      if .at then (.at, break $found) elif $r == null and .reads then 0 else empty end)' 2>/dev/null; echo "${PIPESTATUS[0]}")
+  [[ -n $rc ]] && (( got || ! rc )) && echo "$got"
+}
+# Whether the wall (its fleet.json on stdin) shows session SID's answer of AT under another account than its
+# card's: after a /login the card names the old one until the next prompt. SID's own file says which, and only
+# the wall that the answer arrived: one that stopped reading the files shows none, however new they are.
+answer_moved() { # SID AT
+  cat -- - "$KLEPSYDRA_DIR"/accounts/*/"$1".json 2>/dev/null | jq -en --argjson at "$2" '
+    def new: select((.observed_at | type) == "number" and .observed_at >= $at) | .label // empty;
+    input as $wall | [inputs | objects | new] as $own | any($wall.usage[]? | new; IN($own[]))' >/dev/null 2>&1
+}
 # Whether an expired login answered the prompt a pane showing SCREEN was sent,
 # for launch.sh and sent_login alike: the transcript's answer (prompt_answer TP
 # FROM) once there is one, else the screen (login_screen), less the prompt's
