@@ -10,8 +10,8 @@ fleet_stop_file() { printf '%s/stopped' "${FLEET_STATE:-$HOME/.local/state/fleet
 
 # Whether the fleet is stopped. Sets STOPPED_SAID, the sentence a refusal prints, and its parts
 # STOPPED_AT (as text), STOPPED_BY and STOPPED_WHY.
-# shellcheck disable=SC2034 # the parts are for the caller
 STOPPED_SAID="" STOPPED_AT="" STOPPED_BY="" STOPPED_WHY=""
+# shellcheck disable=SC2034 # they are for the caller
 fleet_stopped() {
   local f d at="" by="" why=""
   STOPPED_SAID="" STOPPED_AT="" STOPPED_BY="" STOPPED_WHY=""
