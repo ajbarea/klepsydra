@@ -298,6 +298,8 @@ def cards_agree(hook, only=None):
                 else:
                     w.fire(event, T + 60, **here)
                 card = w.card()
+                if name == "heading cut at a space":
+                    same(f"{name}: the cut line keeps its end mark", card["prompt"]["text"].endswith("."), True)
                 for field in ("kept_last", "written_at", "turns_at"):  # when and how it was written
                     card.pop(field, None)
                 card = json.dumps(card).replace(str(w.work), "/W")

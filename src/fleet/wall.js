@@ -1398,6 +1398,7 @@ function showPortrait(id) {
   portrait.showModal();
   setText(portrait.querySelector(".view-acts .note"), ""); // the last session's
   fillPortrait(c);
+  readWhole(c);
   portrait.querySelector(".view-text").scrollTop = 0;
   replayer.shut(); // the last session's, whose close may be told of only now
   chat.open(c);
