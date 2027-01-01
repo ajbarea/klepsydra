@@ -100,6 +100,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   let board = null; // the engine's, with { tab, size, number, mine }
   let loading = false; // another board is on its way: the one on screen takes no more
   let passing = false; // the strip holds a hint or an error, which the next move takes away
+  let tidy = () => {}; // takes the button that has nothing left to do out of the strip
   let owed = null; // what is said once the picture is there: "solved", or a word of the game's
   let due = 0; // the timer until it is said
   let asking = 0; // the newest board or hint asked for: an older answer is dropped
@@ -152,6 +153,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     setOff(undo, !round.undoable);
     setOff(restart, !round.begun);
     setOff(hint, game.over);
+    tidy();
   }
   /** The board's button the keys begin at. */
   const first = () => stage.querySelector("[data-first]:not([hidden])") ?? stage.querySelector("button:not([hidden])");
@@ -182,15 +184,21 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       return;
     }
     const today = board.tab === "day";
-    const go = today ? button("box-go", "Close", () => dialog.close()) : button("box-go", "Next board", () => next());
+    const go = today ? button("box-go box-end", "Close", () => dialog.close()) : button("box-go", "Next board", () => next());
     const on = today ? button("box-act", "Another board", () => next("small")) : go; // a finger used to "Next board" finds a board there, and never the way out
     const score = [...game.score(), tallied()].filter(Boolean).join(" ");
     const p = line(score);
     p.id = "box-score";
-    const folds = [{ label: "Score", text: score }, ...(game.more ?? [])].map(({ label: words, text, act, off }) => {
+    const onward = () => (go.checkVisibility() ? go : shut).focus({ preventScroll: true }); // a phone may have room for the bar's Close alone
+    tidy = () => {};
+    const folds = [{ label: "Score", text: score }, ...(game.more ?? [])].map(({ label: words, text, act, spent }) => {
       if (act) {
         const b = button("box-act", words, act);
-        setOff(b, off);
+        tidy = () => {
+          const held = b === document.activeElement;
+          b.classList.toggle("is-spent", spent()); // its place is kept: no other button moves under a finger
+          if (held && spent()) onward();
+        };
         return b;
       }
       const open = button("box-act", words, () => {
@@ -207,8 +215,9 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     });
     tell(el("p", "box-word", game.word), on, ...folds, ...(today ? [go] : []));
     foot.append(p); // under the row, its place kept while it is not seen: nothing moves for it
+    tidy();
     say(game.word);
-    if (stage.contains(document.activeElement) || document.activeElement === dialog || focusLost()) go.focus({ preventScroll: true });
+    if (stage.contains(document.activeElement) || document.activeElement === dialog || focusLost()) onward();
   }
 
   // ------------------------------------------------------------ a board

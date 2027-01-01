@@ -1,5 +1,13 @@
 # IMPL: klepsydra main
 
+## Branch feat/game-sounds-1316 (#1331, #1325, part 1 of #1316): the first three boards first, real water and clay, no free help
+- **Slice**: one commit each. The lock: a game's other boards open once its first three are solved, in Pour and in Escape, with no way past. The sounds: water, clay and a climb of chimes. Escape: only Small shows where a stream would go.
+- **Lock** (`box.js` `locked`, `refuse`, `locks`): one test, `own.lessons < LESSONS`, on tabs, keys, Menu, `deal`, `turnTo` and the board a reload opens. What was kept of the other sizes stays. On a phone Close stands 12 px from any other button.
+- **Sounds** (`samples.js` makes them, `sound.js` plays them): bubbles at Minnaert's pitch and the air of the jar as a pipe; struck clay as modes that die away. One take of each of 13 is made while the page is idle, begun by the first sound heard; one that is not ready is made after the move. Each take is heard once. A board with n jars takes the last n of `CLIMB`.
+- **Escape** (`escape.js` `look`, `met`): on Middle, Large and Today only the stream lights up; after a bounce what stopped it stays marked until the next move. `spent` takes "Clear the board" away with its place kept.
+- **Verify**: `node --test src/games-samples.test.js src/games-sound.test.js src/guards.test.js`; `scripts/test_games_browser.py first_three loudness escape_no_peek escape_board day_board`.
+- Left to others: the lyre, the speaker button and Settings (#1316), medals and the finish (#1314), the calendar (#1313).
+
 ## Branch feat/pour-rows-1315 (#1315, #1318, #1319): two rows of jars, buttons that look like buttons, sound that plays
 - **Slice**: the owner played Pour full screen. Never more than five jars in a row (2 by 3, 2 by 4, 2 by 5), the guests beside them on a wide screen, one look for the box's buttons, a lost board that offers the way back and Restart, a pool in Agents too, and sound that follows the speaker. One commit each for #1318 and #1319.
 - **Rows** (`scene.js` `grid`, `ACROSS`): a phone on its side keeps the largest jars. Wide (1000 px or more, 3:2 or wider, `games.css`): the guests stand in two columns; `pour.js` gives them the place of the jars (`--jars-*`), the shelves end beside them, and at the end the water falls over the shelf's end.

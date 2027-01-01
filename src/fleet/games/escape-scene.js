@@ -89,7 +89,8 @@ export function createEscapeScene(canvas, { still, marks, light }) {
   let rim = 0;
   let dpr = 1;
   let reach = 0; // squares from the head to where nothing is seen any more
-  let shown = -1; // the stream whose way out is shown
+  let shown = -1; // the stream that is looked at
+  let told = false; // its way out is shown too
   let focus = -1;
   let aim = -1; // the stream a hint points at
   let last = 0;
@@ -486,10 +487,10 @@ export function createEscapeScene(canvas, { still, marks, light }) {
     well(at) {
       well = at;
     },
-    /** Show stream `i`'s way out; -1 for none. Returns whether that is another than before. */
-    look(i) {
-      const other = shown !== i;
-      shown = i;
+    /** Light stream `i` up, and with `way` show its way out; -1 for none. Returns whether that is another look than before. */
+    look(i, way = false) {
+      const other = shown !== i || told !== way;
+      [shown, told] = [i, way];
       return other;
     },
     focus(i) {
@@ -549,7 +550,7 @@ export function createEscapeScene(canvas, { still, marks, light }) {
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       if (shown >= 0 && !state[shown].gone) {
         if (!moving(state[shown])) drawStream(shown);
-        drawWay(shown);
+        if (told) drawWay(shown);
       }
       for (const i of go) drawStream(i);
       if (spring >= 0) drawSpring();
