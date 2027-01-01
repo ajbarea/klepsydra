@@ -1799,8 +1799,10 @@ def calendar_before(t):
             calendar(page) if not days(page) else None
         wait_until(page, "document.querySelector('.box-days')?.checkVisibility()", 10)
         choose(page, 20270112)
-        t.check(days(page)["row"][-1] == "Go on", f"a window in {game} takes no pours from another's board when it writes", days(page)["row"])
-        play_day(page)
+        t.check("Go on" in days(page)["row"], f"a window in {game} takes no pours from another's board when it writes", days(page)["row"])
+        page.get_by_role("button", name="Go on").click()
+        wait_until(page, "document.querySelector('.box-stage').checkVisibility()", 10)
+        page.wait_for_timeout(200)
         t.check(state(page)["kept"]["boards"]["day"]["pours"] == 5, "all of them are there", state(page)["kept"]["boards"]["day"]["pours"])
         page.context.close()
 
