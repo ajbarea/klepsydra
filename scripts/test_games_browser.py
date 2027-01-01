@@ -1752,6 +1752,8 @@ def calendar_before(t):
     choose(page, 20270112)
     play_day(page)
     other = page.context.new_page()
+    other.asked_for = []
+    other.on("request", lambda r: other.asked_for.append(r.url))
     other.goto(f"http://{t.addr}/")
     wait_until(other, "document.querySelectorAll('.card').length > 0", 15)
     other.evaluate("document.querySelector('[data-view=\"day\"]').click()")
