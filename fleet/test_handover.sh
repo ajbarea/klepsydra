@@ -311,7 +311,6 @@ server_card() { # [START]: the stand-in for this tmux server's process: on_this_
 }
 cat >"$work/launcher" <<EOF
 #!/usr/bin/env bash
-sleep 2 # Claude Code takes a while to start
 tmux -L "\$KLEPSYDRA_TMUX_SOCKET" new-window -d -t fleet: -c "\$3" "\$KLEPSYDRA_CLAUDE"
 EOF
 no_rotation() { rm -f -- "$FLEET_STATE/orchestrator.rotate"; }
@@ -449,11 +448,19 @@ reset; orch
 during <<EOF
 setsid bash "$here/send.sh" "$o" "from a stopped sender" >/dev/null 2>&1 & pid=\$!
 for _ in \$(seq 100); do grep -q '"fleet.send.waits"' "$FLEET_LOG" && break; sleep 0.1; done
-kill -KILL -- "-\$pid"
+if ! grep -q '"fleet.send.waits"' "$FLEET_LOG"; then
+  echo sender-exited-before-wait >"$work/stopped-sender-state"
+elif kill -0 -- "-\$pid" 2>/dev/null; then
+  echo sender-waiting >"$work/stopped-sender-state"
+  kill -KILL -- "-\$pid"
+else
+  echo sender-exited-before-stop >"$work/stopped-sender-state"
+fi
 EOF
 pass_once; n=$(cat "$work/new.pane")
 until_ok 20 test "$(kept_n)" = 0
 check "a sender killed while it waits: its report still arrives, once" "$(leads) new=$(subs new 'stopped sender') old=$(subs orch 'stopped sender')" "$n new=1 old=0"
+check "stopped sender setup reached its wait before the stop" "$(cat "$work/stopped-sender-state" 2>/dev/null)" "sender-waiting"
 
 reset; orch
 during <<EOF
@@ -477,7 +484,16 @@ check "one whose sender was stopped in its paste is not sent twice: set aside, w
 state orch '{"above":["⏺ Done."],"rc":"on","enter_ignore":99}'
 keepfile 7 orchestrator "stopped in its paste"
 setsid bash "$here/send.sh" --kept "$FLEET_STATE/outbox/7.msg" >/dev/null 2>&1 & pid=$!
-until_ok 15 grep -q '^PASTE' "$work/orch.log"; kill -KILL -- "-$pid"; wait "$pid" 2>/dev/null
+if until_ok 15 grep -q '^PASTE' "$work/orch.log"; then
+  if kill -0 -- "-$pid" 2>/dev/null; then
+    kill -KILL -- "-$pid"
+  else
+    check "stopped paste setup was alive at PASTE" "process already exited" "process alive"
+  fi
+else
+  check "stopped paste setup reached PASTE before the stop" "did not reach PASTE" "reached PASTE"
+fi
+wait "$pid" 2>/dev/null
 state orch '{"above":["⏺ Done."],"rc":"on","clear":true}'; pass_once
 check "...as is one stopped so just now" "$(subs orch 'stopped in its paste') $(kept_n) $(logged fleet.send.unsure)" "0 0 2"
 keepfile 2 orchestrator "still being sent"; keepfile 2b orchestrator "sent after it"
@@ -545,10 +561,15 @@ check "a message to the number it had finds it" "$(fsend "$w" "a second word") $
 check "its new pane is marked until the move is decided, and not after" "$(cat "$work/keep-mark") $(find "$FLEET_STATE/launching" -type f | wc -l)" "1 0"
 check "what the move started does not keep the lock" "$(pane_moving "$w" && echo held || echo free) $(pane_moving "$n" && echo held || echo free)" "free free"
 
-FLEET_KEEP_MARK=1 FLEET_LAUNCHER="$work/launcher" FLEET_CLAUDE="python3 -I $fake $work/new.json $work/new.log" setsid bash "$here/launch.sh" w5 "$work/brief.src" >/dev/null 2>&1 & pid=$!
+printf '%s' '{"above":["Waiting for the handover stop"],"rc":"on","on_submit":"none","exit_on_exit":false}' >"$work/new.json"
+FLEET_KEEP_MARK=1 FLEET_READY_WAIT=60 FLEET_LAUNCHER="$work/launcher" FLEET_CLAUDE="python3 -I $fake $work/new.json $work/new.log" setsid bash "$here/launch.sh" w5 "$work/brief.src" >/dev/null 2>&1 & pid=$!
 until_ok 20 compgen -G "$FLEET_STATE/launching/%*" >/dev/null; had=$(find "$FLEET_STATE/launching" -type f | wc -l)
-kill -TERM -- "-$pid"; wait "$pid" 2>/dev/null
-check "a launch that is stopped before it names its pane leaves no mark on it" "$had $(find "$FLEET_STATE/launching" -type f | wc -l)" "1 0"
+if kill -0 -- "$pid" 2>/dev/null; then
+  kill -TERM -- "-$pid"; wait "$pid" 2>/dev/null
+  check "a launch that is stopped before it names its pane leaves no mark on it" "$had $(find "$FLEET_STATE/launching" -type f | wc -l)" "1 0"
+else
+  check "a launch that is stopped before it names its pane is still running for the stop" "launch already ended before stop" "launch still running"
+fi
 
 reset; worker; echo NOT-DELIVERED >"$work/brief-state"
 during <<EOF
@@ -701,9 +722,17 @@ echo "%77	w9	$work/brief.src	$S1-x	$work	$work/cfg-a" >"$REGISTRY"
 cat >"$work/killed.sh" <<EOF
 setsid bash "$here/done.sh" w9 "its sender was stopped" >/dev/null 2>&1 & pid=\$!
 for _ in \$(seq 100); do grep -q '"fleet.send.waits"' "$FLEET_LOG" && break; sleep 0.1; done
-kill -KILL -- "-\$pid"
+if ! grep -q '"fleet.send.waits"' "$FLEET_LOG"; then
+  echo sender-exited-before-wait >"$work/done-sender-state"
+elif kill -0 -- "-\$pid" 2>/dev/null; then
+  echo sender-waiting >"$work/done-sender-state"
+  kill -KILL -- "-\$pid"
+else
+  echo sender-exited-before-stop >"$work/done-sender-state"
+fi
 EOF
 : >"$FLEET_LOG"; hold_pane "$o" bash "$work/killed.sh" 2>/dev/null
+check "stopped done sender setup reached its wait before the stop" "$(cat "$work/done-sender-state" 2>/dev/null)" "sender-waiting"
 awk -F'\t' -v OFS='\t' '{ $1 -= 900 } { print }' "$FLEET_STATE/done-reports.tsv" >"$work/dr" && cp "$work/dr" "$FLEET_STATE/done-reports.tsv"
 pass_once; bash "$here/inbox.sh" deliver --all >"$work/in.out" 2>&1
 check "a fleet done that is stopped while it waits: its report arrives, and is not offered again" "$(subs orch 'its sender was stopped') $(cat "$work/in.out")" "1 no unread reports"
