@@ -28,6 +28,10 @@ DEFAULT_CONFIG=${FLEET_DEFAULT_CONFIG:-$HOME/.claude}
 ACCOUNT_RE='^[0-9A-Za-z][0-9A-Za-z-]{0,63}$'
 # --- end the tools ---
 GH=${KLEPSYDRA_GH:-gh}
+# agy and Copilot start through the launcher, with the variables an engine gets and no others
+# (engine_env there). It takes this shell's place, so a time limit or a kill reaches the tool.
+SIGNIN_LAUNCHER=$(dirname -- "$(readlink -f -- "$0")")/klepsydra-launch.sh # before any cd: $0 may be relative
+signin_engine() { exec bash -- "$SIGNIN_LAUNCHER" __engine "$@"; }
 # Seconds one tool may take to say whether it is signed in. agy gives up on a
 # dead network by itself after about 16.
 SIGNIN_ASK=${KLEPSYDRA_SIGNIN_ASK:-25}
@@ -209,7 +213,7 @@ signin_row_claude() { # DIR
 signin_row_agy() {
   local said rc
   command -v "$AGY" >/dev/null 2>&1 || { signin_row agy agy missing; return; }
-  said=$(cd -- "$HOME" && timeout -k 2 "$SIGNIN_ASK" "$AGY" login --status </dev/null 2>&1); rc=$?
+  said=$(cd -- "$HOME" && signin_engine timeout -k 2 "$SIGNIN_ASK" "$AGY" login --status </dev/null 2>&1); rc=$?
   if (( rc == 0 )); then signin_row agy agy in
   elif (( rc == 1 )) && [[ ${said,,} == *"not signed in"* ]]; then signin_row agy agy out
   else signin_row agy agy unknown; fi
@@ -252,7 +256,7 @@ signin_copilot_said() {
   local ask='{"jsonrpc":"2.0","id":1,"method":"auth.getStatus","params":{}}' h body n at _
   local LC_ALL=C CP CP_PID
   cd -- "$HOME" || return 1
-  coproc CP { exec timeout -k 2 "$SIGNIN_ASK" "$COPILOT" --headless --no-auto-update --stdio 2>/dev/null; }
+  coproc CP { signin_engine timeout -k 2 "$SIGNIN_ASK" "$COPILOT" --headless --no-auto-update --stdio 2>/dev/null; }
   local out=${CP[0]:-} to=${CP[1]:-}
   [[ -n $out && -n $to ]] || return 0 # it is over already, and bash took its pipes back
   { printf 'Content-Length: %d\r\n\r\n%s' "${#ask}" "$ask" >&"$to"; } 2>/dev/null
@@ -346,6 +350,7 @@ signin_cmd() {
 # which the tool would use or keep instead of a new one.
 signin_exec() {
   local v
+  if [[ $TOOL == agy || $TOOL == copilot ]]; then cd -- "$HOME" && signin_engine "$@"; fi
   for v in $(compgen -e); do
     [[ $v == CLAUDE* || $v == ANTHROPIC* || $v == GH_TOKEN || $v == GITHUB_TOKEN || $v == COPILOT_GITHUB_TOKEN ]] && unset "$v"
   done
@@ -536,7 +541,7 @@ signin_out() { # WHO
       [[ $now == "${who#-}" ]] || fail "That account is no longer signed in there. Nothing was signed out."
       signin_remember "$DIR"
       signin_claude "$DIR" auth logout >/dev/null ;;
-    agy) (cd -- "$HOME" && timeout -k 2 "$SIGNIN_ASK" "$AGY" logout </dev/null >/dev/null 2>&1) ;;
+    agy) (cd -- "$HOME" && signin_engine timeout -k 2 "$SIGNIN_ASK" "$AGY" logout </dev/null >/dev/null 2>&1) ;;
     gh)
       [[ $who =~ ^[0-9A-Za-z][0-9A-Za-z_-]{0,63}$ ]] || fail "That is not a GitHub account name."
       # No time limit: gh may renew the login first, and cutting that short can lose it.

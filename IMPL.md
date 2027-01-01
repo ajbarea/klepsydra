@@ -18,6 +18,19 @@
 - **Verify**: `cd src-tauri && cargo test -p klepsydra-fleet --lib escape::`; `node --test src/games-escape.test.js`; `scripts/test_games_browser.py escape_board escape_keys escape_touch escape_first escape_sizes`.
 - **Next**: the gate, the clip, the pull request. Never merge.
 
+## Branch headless-engine-env: engines start with an allow list of variables
+- **Slice**: `ENGINE_KEEP`, `engine_names`, `engine_env DIR CMD...` and `engine_env_said` in the block that `fleet/lib.sh` and `hooks/klepsydra-launch.sh` share; every start of agy or Copilot goes through it (docs/engines.md, "What an engine starts with").
+- **Decided**: it execs the command instead of changing the shell. Bash cannot unset a name that is no identifier, and the caller keeps its own variables. `env -u NAME` puts names on a command line, never a value. Sign-in goes through the launcher's `__engine`, so there is no third copy.
+- **Decided**: hooks' names are listed one by one, not as `KLEPSYDRA_*`; `test_the_hooks_names_are_on_the_list` reads the hook files. phylax's and keryx's are written out (other repos).
+- **Log**: the set that counts is every name ever left out, so two kinds of start do not take turns logging.
+- **Verify**: `python3 -I fleet/test_worker_env.py`, then `--mutate [TEXT...]`; `make test-delegate`, `make test-launch`, `bash hooks/test_signin.sh`.
+- **r1** (fresh Opus, 99f17cc8): 0 Blocking, 2 Should-fix (sign-in run by a relative path did not find the launcher; a hook's own key is now in the docs, by the escape), 6 Nits; fixed but one: with no `lib.sh` to log through, a name counts as said.
+- **r2** (fresh Opus, c26d26e1): 0 Blocking, 2 Should-fix, both from r1's fix (jq was still given the typed words; a name set only in the settings was lost for windows), 1 Nit. Fixed: jq now reads the settings' pairs out and bash picks, in `engine_settings`.
+- **r3** (fresh Opus, 03c86512): clean, 3 Nits, left: a proxy named in `FLEET_ENGINE_PASS` and set in no settings has the shell's value; a NUL in a settings value prints bash's warning; a line break between names in the settings drops them.
+- **CI, first run** (#1322): uutils' `env` (the runner's) takes no `-u` before a name that starts with a dash, so it is `--unset=NAME`; one doctor case loaded `engines.sh` without `lib.sh`. GitGuardian took two quoted shell names side by side in a list of `test_worker_env.py` (the working folder and the shell level) for a password; the list is one string now (`BASH_OWN`), and the branch is squashed so no commit holds the old lines.
+- **Last read** (fresh Opus, 52a35ef4, the whole commit): clean, 4 Nits; three fixed (`KERYX_LOG_LEVEL` listed; the source of `GEMINI_CONFIG_DIR`; agy's own switches named in the docs). Left: an engine whose path holds `=` starts only behind `timeout` or `systemd-run`.
+- **Seen live** (12-31, by the orchestrator): a print run and a window of each real tool, the model list, Settings' sign-in rows: 27 names in each process, no key among them. `agy server status` stayed inactive.
+
 ## Branch refactor/box-frame-1000 (#1000): the box's frame, apart from Pour
 - **Slice**: `src/fleet/games/box.js` is the frame (bar, sizes, menu, strip, pause, what is kept) and `pour.js` what is Pour's, so that Escape (`feat/escape-1000`, next) uses the same frame. A player sees no change but three small faults mended.
 - **Decided**: a game is an object the frame asks (`deal`, `begin`, `place`, `frame`, `standing`, `score` and so on); the frame hands it its parts and `moved`, `won`, `stepped`. The size to open next is written when its board is laid out, so nothing has to put it back; with no board on screen, when it is chosen. So a reload while another size loads now opens the one on screen, where Pour opened the one asked for.

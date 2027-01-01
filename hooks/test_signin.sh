@@ -131,6 +131,7 @@ chmod +x "$work/bin/"*
 export KLEPSYDRA_CLAUDE="$work/bin/claude" KLEPSYDRA_AGY="$work/bin/agy" KLEPSYDRA_GH="$work/bin/gh" KLEPSYDRA_COPILOT="$work/bin/copilot" KLEPSYDRA_WT="$work/bin/wt.exe"
 export PATH="$work/bin:$PATH" # so no name typed here can start a real tool
 export KLEPSYDRA_SIGNIN_ASK=3
+export FLEET_ENGINE_PASS="T A B C MAIL TOKEN LOGIN" # what the stand-ins for agy and Copilot read
 
 L() { bash "$launch" "$@"; }
 key() { printf 'claude-%s' "$(printf '%s' "$1" | sha256sum | cut -c1-12)"; }

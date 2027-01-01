@@ -7609,7 +7609,7 @@ printf '%s\n' '#!/usr/bin/env bash' '[[ $1 == models ]] || exit 2' "printf 'Fetc
   >"$work/fake-agy"
 chmod +x "$work/fake-agy"
 check "doctor: #513 agy's listing gives its ids, without the banner" \
-  "$(FLEET_AGY="$work/fake-agy" bash -c '. "$1/engines.sh"; eng_models agy' _ "$here")" $'claude-sonnet-4-6\ngemini-3.8-flash-high\ngpt-oss-120b-medium'
+  "$(FLEET_AGY="$work/fake-agy" bash -c '. "$1/lib.sh"; . "$1/engines.sh"; eng_models agy' _ "$here")" $'claude-sonnet-4-6\ngemini-3.8-flash-high\ngpt-oss-120b-medium'
 mkdir -p "$work/copilot-home"
 python3 -I -c 'import json, sqlite3, sys
 c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE app_state (key TEXT PRIMARY KEY, value TEXT)")

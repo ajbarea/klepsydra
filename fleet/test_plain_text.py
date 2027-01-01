@@ -44,6 +44,7 @@ os.environ |= {
     "FLEET_HOOK_DIR": str(ROOT / "hooks"),
     "FLEET_SYSTEMD_RUN": "none",
     "FLEET_MIN_AVAIL_MB": "1",
+    "FLEET_ENGINE_PASS": "AGY_RAW",  # what the stand-in reads
     "FLEET_AGY": str(TMP / "bin" / "agy"),
     "FLEET_AGY_MODELS": "gemini-4-hydrogen-high",
     "FLEET_DELEGATE_POLL": "0.3",

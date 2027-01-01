@@ -396,6 +396,44 @@ should review it. A task file or follow-up that looks like it holds a secret is 
 The rules file is short (under agy's 24,000-byte limit, tested) and names no
 person, course or account.
 
+## What an engine starts with
+
+agy and Copilot start with the variables on a list, and no others. The list is `ENGINE_KEEP` in
+`fleet/lib.sh` (the launcher holds the same one; a test compares them), and `engine_env` applies it.
+
+| Names | Why |
+|---|---|
+| the shell's (`PATH`, `HOME`, `USER`, `SHELL`, `LANG`, `LC_*`, `TZ`, `TMPDIR`, ...) | every program needs them |
+| the terminal's and the desktop's (`TERM`, `COLORTERM`, `TMUX`, `DISPLAY`, `XDG_*`, `WSL_*`, `DBUS_SESSION_BUS_ADDRESS`, `SSH_CONNECTION`, `EDITOR`, `BROWSER`, ...) | how each draws its screen, opens a page and finds the login it keeps |
+| `COPILOT_HOME`, `COPILOT_CACHE_HOME`, `COPILOT_AUTO_UPDATE`, `AGY_CLI_DISABLE_AUTO_UPDATE`, `GEMINI_CONFIG_DIR` | where each keeps its files, and whether it updates itself (`copilot help environment`; agy's [change log](https://github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md)); the last is the one klepsydra's own scripts read for agy's folder |
+| the ones klepsydra's, phylax's and keryx's hooks read | the hooks run inside the engine; a test reads klepsydra's hook files and fails on a name the list lacks |
+| the proxy and certificate names in the `env` block of `~/.claude/settings.json` | with the values found there ([a PC that needs a proxy](headless.md#a-pc-that-needs-a-proxy)) |
+
+`COPILOT_DISABLE_LOGIN_SHELL_ENV=1` is always set: without it Copilot also takes what the login shell's profile exports.
+
+**To pass one more:** name it in `FLEET_ENGINE_PASS` (spaces or commas between names; empty by default), in your
+shell or, for every start, in the same `env` block:
+
+```json
+{ "env": { "FLEET_ENGINE_PASS": "COPILOT_GH_HOST", "COPILOT_GH_HOST": "example.ghe.com" } }
+```
+
+agy's other switches (`AGY_ADC_AUTH`, `AGY_CLI_GRAPHICS` and the like, in its change log) are not on the list: name the ones you use.
+A shared agy server that already runs (`agy server status`) keeps the variables of whoever started it.
+
+It takes whole names only, no pattern. A name the block sets too has the block's value: the way that works for every start.
+Any other has the value of the shell that starts the engine; for a tmux window the name must be set where you start it too, and
+the value is the tmux server's. A name these scripts use themselves (`AGY`, `SESSION`) has their value. A hook that needs a
+key of its own, such as a secret scanner's, gets it this way too.
+
+**When something is missing:** the fleet log has one INFO line, `fleet.engine.names_dropped`, whenever a start leaves out
+a name that none before it did: the count and the names, never a value. `$FLEET_STATE/engine-env.names` holds
+all the names said so far; delete it to hear them again. A name of another form (an exported function's) is only counted, as `odd`.
+
+**Every start goes through it:** `fleet delegate` in both modes, the wall's New session, the model and quota questions
+(`klepsydra-launch.sh models`, `fleet doctor`), Settings' sign-in, its status and sign-out, and `fleet/attack_live.sh`. A new
+one calls `engine_env DIR CMD...`, which takes the place of the shell that calls it.
+
 ## Learning a new harness
 
 Per engine, find and record: how it runs one prompt headless and what it
