@@ -2,6 +2,7 @@
 // them (https://www.attalus.org/docs/seg/s55_1264bis.html), beside the vessel that its solves fill, and the year's twelve
 // vessels on a shelf. What is solved it asks of days.js; the vessels are vessels.js's. It takes no time while it is not shown.
 import { setOff } from "../dom.js";
+import { setTip } from "../tips.js";
 import { FIRST, dayAfter, daysIn, monthAfter, monthOf, newestOpen, partsOf, weekdayOf } from "./days.js";
 import { LIQUIDS } from "./liquids.js";
 import { NAMES, many, medalFor, medalIcon } from "./medals.js";
@@ -42,6 +43,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
   const arrow = (to, words, act) => {
     const b = button(`box-turn is-${to}`, "", act);
     b.setAttribute("aria-label", words);
+    setTip(b, words);
     return b;
   };
   const before = arrow("before", "Month before", () => turn(-1));
