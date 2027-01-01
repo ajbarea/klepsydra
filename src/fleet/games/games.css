@@ -110,14 +110,14 @@
 .box[data-game="escape"] .box-foot:has(#box-score) { display: grid; grid-template-columns: minmax(276px, 1fr) auto minmax(0, 1fr); } /* the longest word has its room in each: the buttons stay, whichever it is */
 .box[data-game="escape"] .box-word { justify-self: end; font-size: clamp(22px, 2.6vw, 40px); white-space: nowrap; }
 .box[data-game="escape"] #box-score { grid-column: 1 / -1; justify-self: center; max-width: 74ch; text-wrap: balance; }
-/* Motion off in the box's own menu; the system's setting is the wall's own rule. */
 /* A window of middling width has one row for them too, with the Close of the bar. */
 @media (max-width: 940px) {
   .box[data-game="escape"] .box-foot:has(#box-score) { grid-template-columns: minmax(240px, 1fr) auto minmax(0, 1fr); column-gap: var(--space-2); }
-  .box[data-game="escape"] .box-row { flex-wrap: nowrap; gap: var(--space-1); }
+  .box[data-game="escape"] .box-foot .box-row { flex-wrap: nowrap; gap: var(--space-1); }
   .box[data-game="escape"] .box-foot :is(.box-act, .box-go) { padding: 0 var(--space-2); font-size: 13px; }
   .box[data-game="escape"] .box-end { display: none; }
 }
+/* Motion off in the box's own menu; the system's setting is the wall's own rule. */
 .box[data-still] :is(.box-guest, .box-word) { animation: none; }
 .box[data-still] .box-guest img { transition: none; }
 @keyframes box-rise { from { opacity: 0; transform: translateY(8px); } }
@@ -173,7 +173,7 @@
 @media (max-width: 380px) {
   .box-title { font-size: 18px; }
   .box-which { gap: 4px; }
-  .box[data-game="escape"] .box-row { gap: var(--space-1); }
+  .box[data-game="escape"] .box-foot .box-row { gap: var(--space-1); }
   .box[data-game="escape"] .box-foot :is(.box-act, .box-go) { min-width: 44px; padding: 0 4px; font-size: 12.5px; }
   .box-head .box-act { padding: 0 2px; font-size: 13px; }
 }
@@ -215,14 +215,14 @@
   .box-word { font-size: 26px; }
 }
 /* A small phone on its side: the bar's words draw closer, so that Close is on the screen, and so does Escape's row of four buttons. */
-@media (max-height: 480px) and (max-width: 780px) {
+@media (max-height: 480px) and (max-width: 830px) {
   .box-head { gap: 2px; padding: 2px var(--space-3); }
   .box-title { font-size: 17px; }
   .box-head .box-which { gap: var(--space-2); margin-left: 0; padding: 0 var(--space-2); }
   .box-head .box-tab { padding: 0 6px; font-size: 12.5px; }
   .box-head :is(.box-act, .box-asked) { min-width: 44px; padding: 0 6px; font-size: 12.5px; }
   .box[data-game="escape"] .box-foot:has(#box-score) { grid-template-columns: minmax(0, 340px) max-content; padding: 0 var(--space-3); gap: 0 var(--space-2); }
-  .box[data-game="escape"] .box-row { flex-wrap: nowrap; gap: var(--space-1); }
+  .box[data-game="escape"] .box-foot .box-row { flex-wrap: nowrap; gap: var(--space-1); }
   .box[data-game="escape"] .box-foot :is(.box-act, .box-go) { padding: 0 var(--space-3); font-size: 13px; }
   .box[data-game="escape"] .box-word { font-size: 20px; line-height: 1.05; text-align: right; white-space: normal; }
   .box[data-game="escape"] .box-foot #box-score { font-size: 12px; line-height: 1.15; }

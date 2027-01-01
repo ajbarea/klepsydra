@@ -779,11 +779,23 @@ def someone_asks(t):
         t.check(thin == [], f"{name} at {width}x320: each a target for a finger", thin)
         t.check(past == [] and state(page)["asked"] == "3 need you", f"{name} at {width}x320: the whole bar is in sight, its words in their buttons", past)
         page.context.close()
-    for w, h in ((320, 568), (360, 640), (390, 844), (568, 320), (667, 375), (844, 390)):
+    for w, h in ((320, 568), (360, 640), (390, 844), (568, 320), (667, 375), (781, 400), (800, 360), (831, 400), (844, 390)):
         for box in (LARGE, {**LARGE, **ESCAPE}):
             page = t.play(w, h, box=box, has_touch=True, is_mobile=True)
-            corner = page.evaluate("(() => { const r = (e) => e.getBoundingClientRect(), b = r(document.querySelector('.box-shut')); return Math.max(...[...document.querySelectorAll('.box-head .box-acts button, .box-asked')].filter((e) => r(e).top < b.bottom).map((e) => r(e).right)) === b.right && innerWidth - b.right < 16; })()")
+            corner = page.evaluate("(() => { const r = (e) => e.getBoundingClientRect(), b = r(document.querySelector('.box-shut')); return Math.max(...[...document.querySelectorAll('.box-head .box-acts button, .box-asked')].filter((e) => r(e).top < b.bottom).map((e) => r(e).right)) === b.right && b.right <= innerWidth && innerWidth - b.right < 16; })()")
             t.check(page.evaluate(ALONE) >= 12 and corner, f"{w}x{h}: with someone waiting Close stands alone too, in its corner", [page.evaluate(ALONE), corner])
+            page.context.close()
+    # The card for who waits has two buttons of its own, which the row at the end of a board has no say in.
+    for w, h in ((320, 568), (360, 640), (390, 844), (568, 320), (800, 900)):
+        for box in (LARGE, {**LARGE, **ESCAPE}):
+            t.fleet(2)
+            phone.served_when(t.addr, "/fleet.json", lambda f: f["sessions"][2]["status"] != "needs_you")
+            page = t.play(w, h, box=box, has_touch=True, is_mobile=True)
+            t.fleet(3)
+            t.check(wait_until(page, "document.querySelector('.box-pause').checkVisibility()", 10), f"{w}x{h}: the card comes")
+            page.evaluate("document.querySelector('.box-card .box-go').textContent = 'Go to klepsydra-game-sounds'")  # as long as a folder's name
+            past = page.evaluate("(() => { const r = (e) => e.getBoundingClientRect(), c = r(document.querySelector('.box-card')); return [...document.querySelectorAll('.box-card > *, .box-card button')].filter((e) => r(e).left < c.left - 1 || r(e).right > c.right + 1).map((e) => [e.textContent, r(e).right - c.right]); })()")
+            t.check(past == [], f"{w}x{h}: all of the card is inside it", past)
             page.context.close()
 
 
