@@ -60,6 +60,7 @@ JUDGED_HINT_MS = 10_000  # clock.js HINT_MS is 2.2 s: the zoom hint goes by itse
 JUDGED_LABEL_MS = 10_000  # markdown.js COPIED_MS is 2 s: a Copy button reads Copy again then
 JUDGED_SAVE_MS = 10_000  # wall.js PALETTE_SAVE_MS is 0.4 s: a palette is saved soon after the last change
 JUDGED_END_MS = 10_000  # end.js UNDO_MS is 5 s: a session is ended then, not long after
+JUDGED_FOCUS_MS = 3_000  # end.js UNDO_MS is 5 s: a check that gives up on the focus still looks inside the undo window
 FIT = [  # (width, height, cards, columns)
     (1920, 1000, 16, 4),
     (945, 1000, 7, 2),  # the orchestrator's row, then three of two (#951)
@@ -593,7 +594,7 @@ def cards_take_the_table(wall):
             page.wait_for_selector(".end-confirm:not([aria-disabled='true'])")
             page.wait_for_timeout(600)
             page.locator(".end-confirm").click()
-            page.wait_for_timeout(300)
+            undo_up(page)
             got = [page.locator("#wall .undo:visible").count(), page.evaluate(FITTED)["cut"]]
             wall.check(got == [1, []], f"{n} at half a window, {why or 'asking'}: his state is whole while his End may be undone", got)
             page.locator("#wall > .card.orchestrator .undo").click()
@@ -6678,7 +6679,7 @@ def focus_moved(page, test, arg=None):
     """Wait until `test` holds for the focused element. The wall moves the focus in the dialog's close event, a task of
     its own that a busy machine runs late (#1339). If it never holds, the caller's check still runs, and fails."""
     with contextlib.suppress(PlaywrightTimeout):
-        page.wait_for_function(f"(arg) => {{ const at = document.activeElement; return Boolean(at && ({test})); }}", arg=arg, timeout=4000)
+        page.wait_for_function(f"(arg) => {{ const at = document.activeElement; return Boolean(at && ({test})); }}", arg=arg, timeout=JUDGED_FOCUS_MS)
 
 
 def undo_up(page):
@@ -7241,10 +7242,11 @@ def stray_enter_on_undo_undoes(wall):
     page.get_by_role("menuitem", name="End session…").click()
     confirm_end(page, name)
     undo_up(page)
+    focus = page.evaluate("document.activeElement.className")
     page.keyboard.press("Enter")
     page.wait_for_timeout(6000)
     sent = page.evaluate(ENDS)
-    wall.check(not sent, "a stray Enter after confirming lands on Undo and cancels the end", sent)
+    wall.check(focus == "undo" and not sent, "a stray Enter after confirming lands on Undo and cancels the end", [focus, sent])
     page.close()
 
 
@@ -7971,7 +7973,7 @@ def bulk_end_waits_on_ready(wall):
     name = page.evaluate(f"document.querySelector('{card} .name').textContent")
     state = page.evaluate(f"[document.querySelector('{card} .ending').hidden, document.querySelector('{card} .note').textContent]")
     wall.check(state == [True, f"{name} is no longer ready; not ended"], "its undo window closes at once, and its card says why", state)
-    page.wait_for_timeout(4600)
+    page.wait_for_timeout(5600)  # past the 5 s window of the others
     sent = sorted(a["id"] for _, a in page.evaluate(ENDS))
     wall.check(sent == [k for k in ENDABLE if k != "demo-5-bf_isabella"], "the others still end; the one working again never gets end_session", sent)
     page.close()
