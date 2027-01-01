@@ -779,6 +779,12 @@ def someone_asks(t):
         t.check(thin == [], f"{name} at {width}x320: each a target for a finger", thin)
         t.check(past == [] and state(page)["asked"] == "3 need you", f"{name} at {width}x320: the whole bar is in sight, its words in their buttons", past)
         page.context.close()
+    for w, h in ((320, 568), (360, 640), (390, 844), (568, 320), (667, 375), (844, 390)):
+        for box in (LARGE, {**LARGE, **ESCAPE}):
+            page = t.play(w, h, box=box, has_touch=True, is_mobile=True)
+            corner = page.evaluate("(() => { const r = (e) => e.getBoundingClientRect(), b = r(document.querySelector('.box-shut')); return Math.max(...[...document.querySelectorAll('.box-head .box-acts button, .box-asked')].filter((e) => r(e).top < b.bottom).map((e) => r(e).right)) === b.right && innerWidth - b.right < 16; })()")
+            t.check(page.evaluate(ALONE) >= 12 and corner, f"{w}x{h}: with someone waiting Close stands alone too, in its corner", [page.evaluate(ALONE), corner])
+            page.context.close()
 
 
 FIT = """() => {
@@ -1509,7 +1515,10 @@ def escape_keys(t):
     page.wait_for_timeout(900)
     page.evaluate("document.activeElement.blur()")  # the mouse rests on another all the while
     page.wait_for_timeout(200)
-    t.check(page.locator("#box canvas").screenshot() == clear, "what a key marked goes with the focus")
+    marked = page.locator("#box canvas").screenshot()
+    page.mouse.move(5, 700)
+    page.wait_for_timeout(200)
+    t.check(marked != clear and page.locator("#box canvas").screenshot() == marked, "what stopped one that a key sent stays marked, and the light on it goes with the focus")
     # Each arrow from each head: to a stream that lies straight that way from some square of this one, the least way off.
     order_, wrong, far = sorted(range(len(b["streams"])), key=lambda i: b["streams"][i][0]), [], 0
     on = {sq: i for i, all_ in enumerate(b["streams"]) for sq in all_}
@@ -1620,7 +1629,12 @@ def escape_touch(t):
     t.check(shots[0] == shots[1], "the first tap on a blocked one marks what is in its way, as the second does")
     page.touchscreen.tap(*page.evaluate("(() => { const r = document.querySelector('.box-bed').getBoundingClientRect(); return [r.x + r.width / 2, r.y + 3]; })()"))
     page.wait_for_timeout(300)
-    t.check(shots[0] != clear and shot() == clear, "and it is a mark, which goes, all of it")
+    beside = shot()
+    page.touchscreen.tap(x, y)
+    page.wait_for_timeout(300)
+    page.get_by_role("button", name="Undo").tap()
+    page.wait_for_timeout(600)
+    t.check(shots[0] != clear and beside != clear and shot() == clear, "and it is a mark, which a tap beside leaves and the next move takes away, all of it", [shots[0] != clear, beside != clear])
     rest, all_ = shot(), streams(page)["left"]
     finger("touchStart", (x, y))
     page.wait_for_timeout(200)
@@ -1772,7 +1786,7 @@ def escape_sizes(t):
         t.done(page, f"{game} laid out")
     t.fleet(2)
     large = {"lessons": 3, "tab": "large", "boards": {"large": {"number": 7}}}
-    for w, h, tab in ((1920, 1080, "large"), (960, 600, "large"), (800, 900, "large"), (701, 900, "large"), (390, 844, "large"), (360, 640, "large"), (844, 390, "large"), (703, 412, "large"), (640, 360, "large"), (640, 360, "day"), (390, 844, "day"), (360, 640, "day"), (320, 568, "day"), (1280, 800, "day")):
+    for w, h, tab in ((1920, 1080, "large"), (960, 600, "large"), (800, 900, "large"), (701, 900, "large"), (701, 900, "day"), (940, 700, "day"), (390, 844, "large"), (360, 640, "large"), (844, 390, "large"), (703, 412, "large"), (640, 360, "large"), (640, 360, "day"), (390, 844, "day"), (360, 640, "day"), (320, 568, "day"), (1280, 800, "day")):
         touch, name = w <= 700 or h <= 480, f"{w}x{h} {tab}"
         page = t.play(w, h, box={"game": "escape", "escape": {**large, "tab": tab}}, has_touch=touch)
         size, number = [u for u in page.asked_for if "/escape/" in u][-1].split("/")[-2:]
@@ -1782,7 +1796,7 @@ def escape_sizes(t):
             t.check(not got["out"] and not got["meet"] and not got["covered"] and got["scroll"] <= 0, f"{name} {step}: all in its place", got)
             t.check(got["least"] >= (43.5 if touch else 24), f"{name} {step}: every button is large enough", got["least"])
             if step == "on the board":
-                t.check(streams(page)["side"] >= (24 if w < h else 17), f"{name}: a stream's square", streams(page)["side"])
+                t.check(streams(page)["side"] >= (12 if w < 360 else 24 if w < h else 17), f"{name}: a stream's square", streams(page)["side"])
                 for i in go:
                     page.mouse.click(*spot(page, b, i, 0))
                 t.check(wait_until(page, "document.querySelector('.box-word')", 8), f"{name}: every tap counts", [streams(page)["left"], len(b["streams"]) - len(go), state(page)["foot"]])

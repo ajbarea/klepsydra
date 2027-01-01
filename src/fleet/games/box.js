@@ -331,11 +331,11 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     if (there(tab, kept) && !(tab === "lesson" && locked() && kept.number !== own.lessons)) return deal(tab, tab, kept.number, kept);
     return tab === "lesson" ? deal(tab, tab, Math.min(own.lessons, LESSONS - 1)) : fresh(tab);
   }
-  /** Say what opens the other boards. What can be done on the board on screen stays beside it, and the next move takes the words away. */
+  /** Say what opens the other boards. What can be done on the board on screen stays beside it. The next move takes the words away, but at the end of a board what unfolds next does. */
   function refuse() {
     const text = `The other boards open once the first three are solved.${board ? ` This is ${step().toLowerCase()}.` : ""}`;
     const unfolds = foot.querySelector("#box-score");
-    if (unfolds) { // a solved board: where its score unfolds there is room on every screen, and no button moves
+    if (unfolds) { // a solved board: where its score unfolds there is room on every screen
       for (const b of foot.querySelectorAll("[aria-expanded]")) b.setAttribute("aria-expanded", "false");
       unfolds.textContent = text;
       unfolds.classList.add("is-on");
