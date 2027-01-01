@@ -7,7 +7,9 @@
 - **Records of the hook before**: 300 characters with the whole beside them. `session.rs` sets `cut` on them, or 31 of 32 live cards would have lost their way to the whole text at the install. A prompt had no whole beside it: one of just 300 counts as cut, and today's hook puts `whole` beside a whole one of that length. `TEXT_CHARS` in `reply.rs` (keryx's mark) follows the hook, and a test reads the hook.
 - **Measured**: the largest card shows 398 characters at 1920 px and 516 at 2560. A snapshot of 16 agents: 25.8 to 35.4 KB with long prompts and replies, 30.8 to 45.3 KB at the most. The hook: 57 to 64 ms of processor time before and after, no difference past the spread. 16 cards drawn up: 0.7 to 1.0 ms.
 - **Verify**: `node --test src/*.test.js`; `cargo test -p klepsydra-fleet`; `bash hooks/test_fleet.sh`; `python3 -I hooks/test_kept.py --part=K/3 --mutate`; the browser cases `session_view chat_keeps_its_place chat_markdown_350 chat_markdown_1920 tooltip_cut card_preview_capacity needs_reflows_at_every_size`; the phone suite.
-- **Never merge from here.**
+- **Review**: round 1 read 58e08ce3 whole (one Should-fix, the earlier hook's prompts; fixed), round 2 its fixes at baaae41d (clean; three nits fixed in 3717f8a0, each with a test that goes red without it).
+- **Left**: a card that runs out of lines is cut by the browser, maybe inside a word (#1337). 600 characters and then only white space get a "…" too many.
+- **Next**: CI on the pull request, then the orchestrator's review and install. Never merge from here.
 
 ## Branch feat/meter-resting-1274 (#1274): accounts that are out rest at the end until their reset
 - **Slice**: an account whose every lane is spent leaves the row for a small group at its end: its mark and when it is back, the first back first. The one rule is `backOf` and `restingLast` in `src/gauge.js`; the docked bar and the stacked form (`shownChips` in `chips.js`, `syncChips` in `chipview.js`) and the phone's rings (`restRows` in `phonebar.js`, `syncEntries` in `gaugeview.js`) all ask it. `src/fleet/groups.js` is the new shared part: rows that move between lists, the same element, a glide.
