@@ -492,7 +492,10 @@ stop_all() { # BY WHY
       (( launched )) || continue
       sleep "$SETTLE_S" # a start on its way shows itself
       look
-      nothing_left && keep_stop_file "$by" "$why" && { clean=1; break; }
+      if nothing_left; then
+        keep_stop_file "$by" "$why" && { clean=1; break; }
+        launched=0 # a launch that asked while the file was gone may be on its way: another turn at its lock
+      fi
     fi
     others=()
     for it in "${ITEMS[@]}"; do [[ $it == orchestrator"$SEP"* ]] || others+=("$it"); done
@@ -501,7 +504,10 @@ stop_all() { # BY WHY
     elif (( ${#ITEMS[@]} )); then end_all "${ITEMS[@]}"
     else sleep 1; fi
   done
-  (( clean )) || look # the last pass ended some
+  if (( ! clean )); then # the last pass ended some, or wrote the file again
+    (( launched )) || { launches_done && launched=1; }
+    look
+  fi
   (( launched )) || trouble "a launch still holds its lock, so its agent may still come"
   (( ${#OTHERS[@]} == 0 )) || say "left as they are, not started by the fleet: ${OTHERS[*]}"
   if ! nothing_left; then

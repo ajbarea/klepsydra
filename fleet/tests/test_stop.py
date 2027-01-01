@@ -332,6 +332,16 @@ class Stop(Case):
         for pane, _ in notes:
             self.assertIn(pane, r.stdout.split("left as they are")[1])
 
+    def test_a_window_that_names_one_agent_and_has_the_names_of_another_stays(self):
+        """A server that an agent's shell started gives every window that agent's variables."""
+        bare, self.env = self.env, self.env | {"KLEPSYDRA_AGENT": "heph", "KLEPSYDRA_SESSION": SIDS[0]}
+        _, pid = self.window(f"sleep 1000; : KLEPSYDRA_AGENT=w9 KLEPSYDRA_SESSION={SIDS[7]} x", "mine")
+        self.env = bare
+        self.assertIn(f"KLEPSYDRA_SESSION={SIDS[0]}", Path(f"/proc/{pid}/environ").read_text())
+        r = self.stop()
+        self.assertStopped(r)
+        self.assertTrue(running(pid), r.stdout)
+
     def test_a_window_whose_environment_does_not_read_is_left_and_named(self):
         closed = "import ctypes, time; ctypes.CDLL(None).prctl(4, 0); open('closed', 'w'); time.sleep(1000)"  # PR_SET_DUMPABLE
         pane, pid = self.window(f"{sys.executable} -I -c {shlex.quote(closed)} KLEPSYDRA_AGENT=w9 KLEPSYDRA_SESSION={SIDS[7]} x", "mine")
@@ -421,6 +431,28 @@ class Stop(Case):
         self.assertEqual((p.returncode, self.stop_file.exists(), running(pid), running(started[1])), (0, True, False, False), out + err)
         self.assertTrue(self.stop_file.read_text().endswith("\tone\n"))
         self.assertIn("fleet.stop.file_rewritten", self.log_f.read_text())
+
+    def test_a_launch_that_asked_while_the_file_was_gone_is_waited_for(self):
+        """The stop has had its turn at the launch's lock by then, and takes another. After its last pass it can only name what came."""
+        for passes, left in (("6", False), ("2", True)):
+            with self.subTest(passes=passes):
+                p, _ = self.begun("one", FLEET_STOP_WAIT_S="12", FLEET_STOP_SETTLE_S="2", FLEET_STOP_PASSES=passes)
+                while not (line := p.stdout.readline()).startswith("ending: "):
+                    self.assertTrue(line, "the stop ended before its first agent did")
+                self.stop_file.unlink()
+                with (self.state / ".launch.lock").open("w") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    self.assertTrue(wait_for(self.stop_file.exists), "the file did not come back")
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        p.wait(6)
+                    _, late = self.agent("late", 2)
+                with p.stdout, p.stderr:
+                    out, err = p.stdout.read(), p.stderr.read()
+                self.assertEqual((p.wait(60), running(late), "could not end: worker late" in err), (int(left), left, left), out + err)
+                self.assertEqual("the fleet is stopped" in out, not left)
+                self.assertNotIn("still holds its lock", err)
+                self.log_f.unlink()
+                self.stop_file.unlink()
 
     def test_a_stop_file_that_goes_and_cannot_be_written_is_no_stop(self):
         p, pid = self.begun("one")
@@ -1495,6 +1527,9 @@ MUTANTS = {
         ("the start command is enough", STOP, '        1) name="" ;;\n', ""),
         ("any program with the word", STOP, "[[ ${argv[0]##*/} == env ]] ||", "true ||"),
     ],
+    "Stop.test_a_window_that_names_one_agent_and_has_the_names_of_another_stays": [
+        ("any agent's names do", STOP, """ && $env == *$'\\n'"KLEPSYDRA_SESSION=$2"$'\\n'*""", ""),
+    ],
     "Stop.test_a_window_whose_environment_does_not_read_is_left_and_named": [
         ("unread is an agent", STOP, "[[ -z $UNREAD ]] || return 2", "[[ -z $UNREAD ]] || return 0"),
         ("unread is not said", STOP, "[[ -z $UNREAD ]] || return 2", "[[ -z $UNREAD ]] || return 1"),
@@ -1509,6 +1544,10 @@ MUTANTS = {
     "Stop.test_a_stop_file_that_goes_while_it_stops_is_written_again": [
         ("not written again", STOP, "  ! stop_there || return 0\n", "  return 0\n"),
         ("no look after", STOP, "event=fleet.stop.file_rewritten file=\"$STOP_F\" 2>/dev/null\n  return 1", "event=fleet.stop.file_rewritten file=\"$STOP_F\" 2>/dev/null\n  return 0"),
+    ],
+    "Stop.test_a_launch_that_asked_while_the_file_was_gone_is_waited_for": [
+        ("one turn at the lock is enough", STOP, "        launched=0 # a launch", "        : # a launch"),
+        ("no turn after the last pass", STOP, "    (( launched )) || { launches_done && launched=1; }\n    look\n  fi\n", "    look\n  fi\n"),
     ],
     "Stop.test_a_stop_file_that_goes_and_cannot_be_written_is_no_stop": [("says stopped", STOP, "  if ! stop_there; then", "  if false; then")],
     "Stop.test_a_stop_that_meets_a_start_has_the_last_word": [
