@@ -207,6 +207,8 @@ enum Route {
     PourBoard(&'static str, u32),
     /// What to pour next in the jars named (`pour::hint`).
     PourAnswer(String),
+    /// A board of Escape, the box's second game: its size and number.
+    EscapeBoard(&'static str, u32),
 }
 
 /// The parts of a request that decide its answer.
@@ -306,6 +308,15 @@ pub fn asset_type(path: &str) -> Option<&'static str> {
     })
 }
 
+/// A board's size and number, as "large/175".
+fn sized(which: &str) -> Option<(&'static str, u32)> {
+    let (what, number) = which.split_once('/')?;
+    let size = ["small", "middle", "large", "lesson"]
+        .into_iter()
+        .find(|s| *s == what)?;
+    Some((size, number.parse().ok()?))
+}
+
 fn route(path: &str) -> Option<Route> {
     match path {
         "/" => Some(Route::Asset("wall.html".into())),
@@ -314,15 +325,15 @@ fn route(path: &str) -> Option<Route> {
         "/events" => Some(Route::Events),
         "/day.json" => Some(Route::Day),
         "/whatsnew.json" => Some(Route::WhatsNew),
+        _ if path.starts_with("/pour/answer/") => {
+            let jars = &path["/pour/answer/".len()..];
+            (jars.len() <= 60).then(|| Route::PourAnswer(jars.into()))
+        }
         _ if path.starts_with("/pour/") => {
-            let (what, which) = path["/pour/".len()..].split_once('/')?;
-            if what == "answer" {
-                return (which.len() <= 60).then(|| Route::PourAnswer(which.into()));
-            }
-            let size = ["small", "middle", "large", "lesson"]
-                .into_iter()
-                .find(|s| *s == what)?;
-            which.parse().ok().map(|n| Route::PourBoard(size, n))
+            sized(&path["/pour/".len()..]).map(|(size, n)| Route::PourBoard(size, n))
+        }
+        _ if path.starts_with("/escape/") => {
+            sized(&path["/escape/".len()..]).map(|(size, n)| Route::EscapeBoard(size, n))
         }
         _ if path.starts_with("/audio/") => {
             let id = &path["/audio/".len()..];
@@ -717,14 +728,18 @@ fn handle(req: &Request<Incoming>, s: &Shared) -> Reply {
             None => refuse(StatusCode::SERVICE_UNAVAILABLE),
         },
         Route::Day => latest(&s.day, only_head),
-        // The hidden box's boards and hints: worked out from the address alone. They are the two routes that work for their
+        // The hidden box's boards and hints: worked out from the address alone. They are the routes that work for their
         // answers, so not for another site's page, which could ask without end.
-        Route::PourBoard(..) | Route::PourAnswer(_)
+        Route::PourBoard(..) | Route::PourAnswer(_) | Route::EscapeBoard(..)
             if header(HeaderName::from_static("sec-fetch-site")) == Some("cross-site") =>
         {
             refuse(StatusCode::FORBIDDEN)
         }
         Route::PourBoard(size, number) => match crate::pour::asked(size, number) {
+            Some(board) => worked_out(&board, only_head),
+            None => refuse(StatusCode::NOT_FOUND),
+        },
+        Route::EscapeBoard(size, number) => match crate::escape::asked(size, number) {
             Some(board) => worked_out(&board, only_head),
             None => refuse(StatusCode::NOT_FOUND),
         },
@@ -1331,6 +1346,8 @@ mod tests {
                 Some(Route::PourBoard("large", u32::MAX)),
             ),
             ("/pour/lesson/9", Some(Route::PourBoard("lesson", 9))),
+            ("/escape/lesson/2", Some(Route::EscapeBoard("lesson", 2))),
+            ("/escape/large/7", Some(Route::EscapeBoard("large", 7))),
             (
                 "/pour/answer/0011-1100-",
                 Some(Route::PourAnswer("0011-1100-".into())),
@@ -1346,6 +1363,8 @@ mod tests {
             "/pour/small/-1",
             "/pour/small/4294967296",
             "/pour/huge/1",
+            "/escape/answer/0011",
+            "/escape/small/",
             "/pour/small/1/2",
             &format!("/pour/answer/{}", "0".repeat(61)),
             "/dev-fleet.json",
@@ -1769,10 +1788,22 @@ mod tests {
         assert_eq!(read("/pour/answer/0001-1110"), (200, Some(Value::Null)));
         assert_eq!(read("/pour/answer/001-110").0, 404, "no board's liquids");
         let other = "Sec-Fetch-Site: cross-site\r\n";
-        for path in ["/pour/answer/0011-1100-", "/pour/large/175"] {
+        for path in [
+            "/pour/answer/0011-1100-",
+            "/pour/large/175",
+            "/escape/large/175",
+        ] {
             assert_eq!(get(addr, "GET", path, other).0, 403, "{path}");
         }
         assert_eq!(read("/pour/lesson/3").0, 404, "past the last lesson");
+        let board = serde_json::to_value(crate::escape::asked("middle", 7)).unwrap();
+        assert_eq!(read("/escape/middle/7"), (200, Some(board)));
+        assert_eq!(read("/escape/lesson/3").0, 404, "past the last lesson");
+        assert_eq!(
+            get(addr, "POST", "/escape/middle/7", "").0,
+            405,
+            "read only"
+        );
         assert_eq!(read("/pour/answer/00000").0, 404, "no jar holds five");
         assert_eq!(read("/pour/answer/%30").0, 404);
         assert_eq!(get(addr, "POST", "/pour/middle/7", "").0, 405, "read only");

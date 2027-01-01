@@ -1,6 +1,6 @@
 // The hidden box (#1000): the frame around a game. It has the bar, the sizes, the menu, the strip under the board, the pause
 // for who waits on the person, and what is kept. It is loaded when the box is first opened (stillpool.js), and takes no
-// time while it is shut. What is a game's own (its board, picture, words and hints) is in the game's file: pour.js.
+// time while it is shut. What is a game's own (its board, picture, words and hints) is in the game's file: pour.js, escape.js.
 
 import { announcer, focusLost, setOff } from "../dom.js";
 import { showFace } from "../face.js";
@@ -8,7 +8,8 @@ import { keyRow, keysTo, wearKeys } from "../keys.js";
 import { createMenuButton } from "../menu.js";
 import { radioGroup } from "../radios.js";
 import { setTip } from "../tips.js";
-import { TABS, counted, dayNumber, readBox, writeBox } from "./keep.js";
+import { createEscape } from "./escape.js";
+import { TABS, counted, dayNumber, ownOf, readBox, writeBox } from "./keep.js";
 import { createPour } from "./pour.js";
 import { createSound } from "./sound.js";
 
@@ -41,13 +42,22 @@ const line = (text) => el("p", "box-say", text);
  */
 export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = () => {} }) {
   const state = readBox();
-  state.lessons = Math.min(Math.max(Math.trunc(state.lessons), 0), LESSONS);
+  let game = null; // the one on screen
+  let own = null; // what is kept of it: its boards, tab, lessons and tally
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   const still = () => reduce.matches || !state.motion;
   const sound = createSound();
   sound.on = state.sound;
 
-  const title = el("h2", "box-title");
+  const which = button("box-which", "");
+  which.setAttribute("aria-haspopup", "menu");
+  which.setAttribute("aria-expanded", "false");
+  which.setAttribute("aria-controls", "box-games");
+  const list = el("div", "session-menu box-menu box-games");
+  Object.assign(list, { id: "box-games", hidden: true });
+  list.setAttribute("role", "menu");
+  list.setAttribute("aria-label", "Games");
+  const title = el("h2", "box-title", which);
   title.id = "box-title";
   const tabs = el("div", "box-tabs");
   tabs.setAttribute("aria-label", "Board");
@@ -82,7 +92,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   const play = el("div", "box-play", guests, stage, canvas, foot);
   dialog.tabIndex = -1;
   dialog.setAttribute("aria-labelledby", "box-title");
-  const head = el("header", "box-head", title, tabs, asked, el("div", "box-acts", undo, restart, hint, more, shut), menu);
+  const head = el("header", "box-head", title, tabs, asked, el("div", "box-acts", undo, restart, hint, more, shut), menu, list);
   dialog.replaceChildren(head, play, pause, live);
 
   let round = null;
@@ -101,11 +111,12 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   // ------------------------------------------------------------ the picture
   const loop = (t) => {
     raf = 0;
+    if (!round) return; // another game, whose board is on its way
     if (game.frame(t / 1000)) kick();
     if (!owed || game.busy()) return;
     const what = owed;
     owed = null;
-    due = setTimeout(() => ending(what), what === "solved" && !still() ? WORD_MS : 0);
+    due = setTimeout(() => ending(what), what === "solved" && !still() ? (game.wait ?? WORD_MS) : 0);
   };
   const kick = () => {
     if (!raf && dialog.open) raf = requestAnimationFrame(loop);
@@ -128,7 +139,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   moves();
   reduce.addEventListener("change", moves);
   new MutationObserver(() => {
-    game.repaint();
+    game?.repaint();
     kick();
   }).observe(document.documentElement, { attributeFilter: ["data-scheme"] });
 
@@ -137,10 +148,10 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     game.label();
     setOff(undo, !round.undoable);
     setOff(restart, !round.begun);
-    setOff(hint, round.solved);
+    setOff(hint, game.over);
   }
   /** The board's button the keys begin at. */
-  const first = () => stage.querySelector("button");
+  const first = () => stage.querySelector("[data-first]:not([hidden])") ?? stage.querySelector("button:not([hidden])");
   /** The strip under the board: `words`, then its buttons. Nothing covers the board. */
   function tell(words = null, ...buttons) {
     passing = false;
@@ -156,7 +167,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
 
   /** How many boards like this one were solved, and how many with gold. */
   function tallied() {
-    const tally = state.tally[board.tab];
+    const tally = own.tally[board.tab];
     return tally ? `${board.tab === "day" ? "Daily" : LABELS[board.tab]} boards solved: ${tally.solved}, with gold: ${tally.fewest}.` : "";
   }
   function ending(what) {
@@ -166,24 +177,37 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     }
     const today = board.tab === "day";
     const go = today ? button("box-go", "Close", () => dialog.close()) : button("box-go", "Next board", () => next());
-    const p = line([...game.score(), tallied()].filter(Boolean).join(" "));
+    const on = today ? button("box-act", "Another board", () => next("small")) : go; // a finger used to "Next board" finds a board there, and never the way out
+    const score = [...game.score(), tallied()].filter(Boolean).join(" ");
+    const p = line(score);
     p.id = "box-score";
-    const open = button("box-act", "Score", () => {
-      const on = p.classList.toggle("is-on");
-      open.setAttribute("aria-expanded", String(on));
-      if (on) say(p.textContent);
+    const folds = [{ label: "Score", text: score }, ...(game.more ?? [])].map(({ label: words, text, act, off }) => {
+      if (act) {
+        const b = button("box-act", words, act);
+        setOff(b, off);
+        return b;
+      }
+      const open = button("box-act", words, () => {
+        const on = open.getAttribute("aria-expanded") !== "true";
+        for (const b of folds) if (b.hasAttribute("aria-expanded")) b.setAttribute("aria-expanded", String(on && b === open));
+        p.classList.toggle("is-on", on);
+        if (!on) return;
+        p.textContent = text;
+        say(text);
+      });
+      open.setAttribute("aria-expanded", "false");
+      open.setAttribute("aria-controls", p.id);
+      return open;
     });
-    open.setAttribute("aria-expanded", "false");
-    open.setAttribute("aria-controls", p.id);
-    tell(el("p", "box-word", game.word), go, ...(today ? [button("box-act", "Another board", () => next("small"))] : []), open);
+    tell(el("p", "box-word", game.word), on, ...folds, ...(today ? [go] : []));
     foot.append(p); // under the row, its place kept while it is not seen: nothing moves for it
     say(game.word);
-    if (stage.contains(document.activeElement) || focusLost()) go.focus({ preventScroll: true });
+    if (stage.contains(document.activeElement) || document.activeElement === dialog || focusLost()) go.focus({ preventScroll: true });
   }
 
   // ------------------------------------------------------------ a board
   function save() {
-    if (board) state.boards[board.tab] = { number: board.number, mine: board.mine, ...round.state };
+    if (board) own.boards[board.tab] = { number: board.number, mine: board.mine, ...round.state };
     writeBox(state);
   }
   /** A move changes the board: what was said of it, or is still to be said, goes. */
@@ -195,9 +219,9 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   /** The board is solved, `clean` if in the fewest moves with no hint; the word comes once the picture is there. */
   function won(clean) {
     sound.solved();
-    delete state.left[board.tab];
-    if (board.tab === "lesson") state.lessons = Math.max(state.lessons, board.number + 1);
-    else state.tally = counted(state.tally, board.tab, clean, board.mine);
+    delete own.left[board.tab];
+    if (board.tab === "lesson") own.lessons = Math.max(own.lessons, board.number + 1);
+    else own.tally = counted(own.tally, board.tab, clean, board.mine);
     board.mine = clean || board.mine === "clean" ? "clean" : "solved";
     owed = "solved";
   }
@@ -215,7 +239,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   function standing(words = null) {
     clearTimeout(due);
     owed = null;
-    const before = round.past.length ? null : state.left[board.tab];
+    const before = round.past.length ? null : own.left[board.tab];
     if (round.solved) ending("solved");
     else if (!game.standing()) {
       if (before) tell(line("A new board."), button("box-act", "Back to the one before", () => deal(board.tab, board.tab, before.number, before)));
@@ -225,20 +249,20 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   }
   /** Lay `made` (the engine's board) out and play it on from `saved`. `behind` is the half-played one it takes the place of. */
   function lay(made, saved, behind) {
-    if (behind) state.left[made.tab] = behind;
-    if (made.tab !== "lesson") state.tab = made.tab; // one asked for again after it failed, too
+    if (behind) own.left[made.tab] = behind;
+    if (made.tab !== "lesson") own.tab = made.tab; // one asked for again after it failed, too
     board = made;
     loading = false;
     clearTimeout(due);
     owed = null;
     round = game.begin(made, saved);
     pick.check(made.tab);
-    if (!there(made.tab, state.left[made.tab]) || state.left[made.tab].number === made.number) delete state.left[made.tab];
+    if (!there(made.tab, own.left[made.tab]) || own.left[made.tab].number === made.number) delete own.left[made.tab];
+    game.seat(); // before the board has its place: a row of guests takes room from it
     size();
-    game.seat();
     label();
     standing(round.past.length ? "Your board, as you left it." : "A new board.");
-    if (focusLost() || document.activeElement === dialog) first().focus({ preventScroll: true });
+    if (focusLost() || document.activeElement === dialog) first()?.focus({ preventScroll: true });
     save();
     kick();
   }
@@ -280,21 +304,21 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   const there = (tab, kept) => Number.isInteger(kept?.number) && kept.number >= 0 && kept.number < (tab === "lesson" ? LESSONS : 2 ** 32);
   /** A tab's board: the one left there, else a new one. */
   function turnTo(tab) {
-    if (!board && tab !== "lesson") state.tab = tab; // with none on screen, the one asked for is the one to open next, whether it comes or not
-    const kept = state.boards[tab];
+    if (!board && tab !== "lesson") own.tab = tab; // with none on screen, the one asked for is the one to open next, whether it comes or not
+    const kept = own.boards[tab];
     if (tab === "day") {
       const number = dayNumber();
       return deal(tab, "middle", number, kept?.number === number ? kept : null);
     }
     if (there(tab, kept)) return deal(tab, tab, kept.number, kept);
-    return tab === "lesson" ? deal(tab, tab, Math.min(state.lessons, LESSONS - 1)) : fresh(tab);
+    return tab === "lesson" ? deal(tab, tab, Math.min(own.lessons, LESSONS - 1)) : fresh(tab);
   }
   const fresh = (tab, behind) => deal(tab, tab, crypto.getRandomValues(new Uint32Array(1))[0], null, behind);
   /** The next board: the lessons in their order, then another of the same size; `anew` for one never seen. */
   function next(size = null, anew = false) {
     const tab = size ?? (board.tab === "lesson" ? "small" : board.tab);
     if (!size && board.tab === "lesson" && board.number + 1 < LESSONS) return deal("lesson", "lesson", board.number + 1);
-    const kept = state.boards[tab];
+    const kept = own.boards[tab];
     const half = kept?.past?.length > 0 && game.unsolved(kept); // one restarted counts: undo brings its pours back
     if (half && tab !== board.tab && !anew) return turnTo(tab); // one half played there is the next one
     return fresh(tab, half ? kept : null); // one never played on takes no other's place
@@ -336,10 +360,11 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       if (!(act in CHECKS)) close(true); // a switch leaves the menu open, for the next one
       if (act === "new") next(board.tab === "lesson" ? "small" : board.tab, true);
       else if (act === "lessons") deal("lesson", "lesson", 0);
-      else if (act === "keys") openKeys();
+      else if (act === "keys") sheet();
       else {
         state[act] = !state[act];
         chosen.setAttribute("aria-checked", String(state[act]));
+        if (act === "symbols") game.repaint(); // what lies still is kept drawn
         if (act === "sound") {
           sound.on = state.sound;
           sound.clay();
@@ -350,17 +375,70 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     },
   });
   setTip(more, "New board, sound, motion, symbols");
+  const choice = createMenuButton({
+    button: which,
+    menu: list,
+    draw() {
+      list.replaceChildren(...Object.values(games).map((g) => {
+        const b = button("", "");
+        b.append(el("strong", "", g.title), el("span", "", g.does));
+        b.setAttribute("role", "menuitemradio");
+        b.setAttribute("aria-checked", String(g === game));
+        b.tabIndex = -1;
+        b.dataset.game = g.name;
+        return b;
+      }));
+    },
+    pick(chosen, close) {
+      close(true);
+      if (chosen.dataset.game !== game.name) turnGame(chosen.dataset.game);
+    },
+  });
+  setTip(which, "Another game");
+  /** Put the game `name` into the frame, with no board yet. */
+  function wear(name) {
+    game = games[name];
+    own = ownOf(state, name);
+    own.lessons = Math.min(Math.max(Math.trunc(own.lessons), 0), LESSONS);
+    state.game = name;
+    which.textContent = game.title;
+    stage.setAttribute("aria-label", game.pieces);
+    dialog.dataset.game = name;
+    for (const [b, goes] of [[undo, "box-undo"], [restart, "box-restart"], [hint, "box-hint"], [shut, "box-shut"]]) wearKeys(b, served ? [] : keysTo(goes, name), b.textContent);
+  }
+  /** Turn to another game: the board on screen is kept, and its own comes back as it was left. */
+  function turnGame(name) {
+    save();
+    ask(); // whatever was on its way for the other one comes too late
+    clearTimeout(due);
+    owed = round = board = null;
+    loading = false;
+    stage.replaceChildren();
+    guests.replaceChildren();
+    tell();
+    canvas.width = 0;
+    wear(name);
+    dialog.focus({ preventScroll: true }); // the board has it once it is there
+    begin();
+  }
+  /** The board to open with: the one left, or the first there is to learn from. */
+  const begin = () => turnTo(own.tab ?? (own.lessons < LESSONS ? "lesson" : "small"));
 
+  /** The list of keys, over the board: as at the pause, a press that is still held does nothing under it. */
+  function sheet() {
+    game.release?.();
+    openKeys();
+  }
   /** Escape folds the score or lets go of what is picked first; then it shuts the box, which keeps the board. */
   function escape(e) {
-    if (!menu.hidden || !pause.hidden) return;
+    if (!menu.hidden || !list.hidden || !pause.hidden) return;
     const open = foot.querySelector("[aria-controls='box-score'][aria-expanded='true']");
     if (open) open.click();
     else if (!round || !game.letGo()) return;
     e.preventDefault();
   }
   dialog.addEventListener("keydown", (e) => {
-    if (e.defaultPrevented || !menu.hidden || !pause.hidden || !round) return;
+    if (e.defaultPrevented || !menu.hidden || !list.hidden || !pause.hidden || !round) return;
     if (e.key === "Escape") { // at the key: a browser lets a page refuse only so many `cancel`s in a row
       if (e.repeat) e.preventDefault(); // held down, it is one press
       else escape(e);
@@ -377,22 +455,25 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       return;
     }
     if (e.altKey || e.repeat || game.key(e)) return;
-    const act = keyRow(e, "pour", game.name)?.act;
+    const act = keyRow(e, "box", game.name)?.act;
     if (act === "undo") now()?.undo();
     else if (act === "restart") now()?.restart();
     else if (act === "hint") now() && game.hint();
     else if (act === "next" && now()?.solved && board.tab !== "day") next();
-    else if (act === "keys" && !served) openKeys();
+    else if (act === "keys" && !served) sheet();
     else return;
     e.preventDefault();
     e.stopPropagation();
   });
-  dialog.addEventListener("pointerdown", (e) => drop.has(e.target) || drop.close(false), true);
+  dialog.addEventListener("pointerdown", (e) => {
+    for (const m of [drop, choice]) if (!m.has(e.target)) m.close(false);
+  }, true);
   dialog.addEventListener("cancel", (e) => {
     if (e.target === dialog) escape(e); // a phone's Back
   });
   dialog.addEventListener("close", (e) => {
     if (e.target !== dialog) return;
+    game.release?.(); // one still held is over, though the box opens again before it ends
     lift(); // who waits has been seen; opened again, the board is there and the count says how many
     clearTimeout(due);
     sound.rest();
@@ -418,6 +499,8 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   }
   function stop(who) {
     drop.close(false);
+    choice.close(false);
+    game.release?.();
     stopped = who.id;
     const img = el("img");
     img.alt = "";
@@ -432,8 +515,8 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     pause.focus({ preventScroll: true });
   }
 
-  const game = createPour({
-    el, button, line, guests, stage, canvas, cast, still, sound, say, tell, word, now, moved, won, stepped, standing, ask,
+  const parts = {
+    el, button, line, guests, stage, canvas, cast, still, sound, say, tell, word, now, moved, won, stepped, standing, ask, kick,
     marks: () => state.symbols,
     get board() {
       return board;
@@ -446,14 +529,17 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     pass() {
       passing = true;
     },
-  });
-  title.textContent = game.title;
-  stage.setAttribute("aria-label", game.pieces);
-  for (const [b, goes] of [[undo, "pour-undo"], [restart, "pour-restart"], [hint, "pour-hint"], [shut, "pour-shut"]]) wearKeys(b, served ? [] : keysTo(goes, game.name), b.textContent);
+  };
+  const games = { pour: createPour(parts), escape: createEscape(parts) };
+  wear(state.game);
 
   return {
     get shown() {
       return dialog.open;
+    },
+    /** The game on screen: its keys act. */
+    get game() {
+      return game.name;
     },
     open() {
       if (dialog.open) return;
@@ -463,10 +549,10 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       if (round && !(board.tab === "day" && board.number !== dayNumber())) {
         size();
         label();
-      } else turnTo(state.tab ?? (state.lessons < LESSONS ? "lesson" : "small"));
+      } else begin();
       dialog.focus({ preventScroll: true }); // the board has it once a board is there
       if (!round) return;
-      first().focus({ preventScroll: true });
+      first()?.focus({ preventScroll: true });
       if (!loading && !game.hinting) standing(); // a hint stands as it was
     },
     /** Who waits on the person now. A new one pauses the game; the board stays. */

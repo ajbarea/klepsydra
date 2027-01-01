@@ -1824,10 +1824,14 @@ until then the drawer says how many wait for the next app build or
 ### The still pool
 
 The small pool in the corner of the Timeline (on the phone, at the foot of the page)
-opens a box of quiet games, for a break while the agents work. The first is **Pour**: tap a jar, then the jar to pour into,
-until each holds one liquid. Undo and restart are free, and there is no clock.
-Every board can be solved; when yours no longer can, a hint
-offers the way back. Boards come in three sizes, and there is one for each day. When an agent
+opens a box of quiet games, for a break while the agents work. The name at the top left changes the game.
+
+| Game | What you do |
+| --- | --- |
+| **Pour** | Tap a jar, then the jar to pour into, until each holds one liquid. When your board can no longer be solved, a hint offers the way back. |
+| **Escape** | Tap a stream and it runs out the way it points, if nothing is in its way. Free the gold one, the nymph Arethusa. Rest on a stream to see its way out. |
+
+Undo and restart are free, and there is no clock. Every board can be solved. Boards come in three sizes, and there is one for each day. When an agent
 needs you the game stops and keeps your board. Nothing of it loads until you open it,
 and your boards and records stay in this browser.
 

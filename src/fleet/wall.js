@@ -3662,7 +3662,7 @@ addEventListener("hashchange", showView);
 wearKeys(settingsButton, served ? [] : keysTo("settings", "agents"), "Settings");
 /** Where the keys act now, for the "?" sheet: the open box, the settings page, or the wall's view. */
 const keysNow = () => ({
-  ...(pool.shown ? { view: "pour" } : settingsEl.hidden ? rooms.keysAt() : { view: "settings", layout: rooms.layout }),
+  ...(pool.shown ? { view: pool.game } : settingsEl.hidden ? rooms.keysAt() : { view: "settings", layout: rooms.layout }),
   has: (where) => (where === "app" ? inTauri : where === "box" ? pool.shown : !served),
 });
 const keySheet = createKeySheet({ dialog: document.getElementById("keys-sheet"), now: keysNow });

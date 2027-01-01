@@ -5,7 +5,7 @@ import { setTip } from "./tips.js";
 
 /**
  * `place(pool)` puts the pool where it belongs. `box()` is what the box needs from the wall (games/box.js createBox), `failed(err)` hears
- * that it did not load. Returns `asks(list)` for who waits on the person now, and `shown`.
+ * that it did not load. Returns `asks(list)` for who waits on the person now, `shown` and `game`.
  */
 export function createStillPool({ place, dialog, box, failed }) {
   const pool = document.createElement("button"); // raw-ok: a pool to look into, not a control of the wall
@@ -43,6 +43,10 @@ export function createStillPool({ place, dialog, box, failed }) {
   return {
     get shown() {
       return made?.shown ?? false;
+    },
+    /** The game on screen in the box. */
+    get game() {
+      return made?.game;
     },
     asks(list) {
       waiting = list;

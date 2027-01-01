@@ -15,6 +15,8 @@ use std::collections::HashSet;
 
 use serde::Serialize;
 
+use crate::dice::Dice;
+
 /// Units in a full jar.
 pub const CAP: usize = 4;
 /// Empty jars on a dealt board.
@@ -211,29 +213,10 @@ pub struct Board {
     pub length: usize,
 }
 
-/// SplitMix64 (Steele, Lea and Flood, 2014), written out: a board's number has
-/// to mean the same board in every version, which no crate's default promises.
-struct Dice(u64);
-
-impl Dice {
-    fn roll(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let z = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        let z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-    /// A number under `n`. For so small an `n` the lean of the high bits is under one in 2^58.
-    fn under(&mut self, n: usize) -> usize {
-        ((u128::from(self.roll()) * n as u128) >> 64) as usize
-    }
-}
-
 fn deal(size: Size, dice: &mut Dice) -> Jars {
     let full = size.liquids();
     let mut all: Vec<Jar> = (0..full * CAP).map(|i| (i / CAP + 1) as Jar).collect();
-    for i in (1..all.len()).rev() {
-        all.swap(i, dice.under(i + 1));
-    }
+    dice.shuffle(&mut all);
     let mut jars = [0; MOST];
     for (jar, mix) in jars.iter_mut().zip(all.chunks(CAP)) {
         *jar = mix.iter().rev().fold(0, |j, &liquid| j << 4 | liquid);

@@ -5,6 +5,8 @@ import { setTip } from "./tips.js";
 
 /** The wall's three views: the agents, the Timeline and Needs you. */
 const WALL = ["agents", "day", "needs"];
+/** The games of the hidden box, each a view of its own. */
+const GAMES = ["pour", "escape"];
 
 /**
  * One row a key: `key` as KeyboardEvent says it (a letter in lower case; `ctrl` for Ctrl or Cmd with it), the views it
@@ -51,13 +53,17 @@ export const KEYS = [
   { key: "Enter", on: ["drawer"], by: "drawer", act: "edge-shut", does: "Close it, from its edge" },
   { key: "Escape", on: ["drawer"], by: "drawer", act: "shut", goes: "shut", does: "Leave full screen, then close" },
 
-  { key: "1", cap: "1 to 0", on: ["pour"], by: "pour", act: "jar", where: "box", does: "Pick jar 1 to 10, or pour into it" },
-  { key: "u", on: ["pour"], by: "pour", act: "undo", goes: "pour-undo", where: "box", does: "Take the last step back, a restart too" },
-  { key: "r", on: ["pour"], by: "pour", act: "restart", goes: "pour-restart", where: "box", does: "Start this board again" },
-  { key: "h", on: ["pour"], by: "pour", act: "hint", goes: "pour-hint", where: "box", does: "Show one good pour" },
-  { key: "n", on: ["pour"], by: "pour", act: "next", where: "box", does: "Next board, once this one is solved" },
-  { key: "?", on: ["pour"], by: "pour", act: "keys", where: "box", does: "Show or close the keys of Pour" },
-  { key: "Escape", on: ["pour"], by: "pour", act: "shut", goes: "pour-shut", where: "box", does: "Fold the score or put the jar down, then close; the board stays" },
+  { key: "1", cap: "1 to 0", on: ["pour"], by: "box", act: "jar", where: "box", does: "Pick jar 1 to 10, or pour into it" },
+  { key: "ArrowUp", cap: "↑ ↓ ← →", on: ["escape"], by: "box", act: "head", where: "box", does: "Go to the stream beside this one, and see where it would run; Tab goes to each in turn" },
+  { key: "Enter", on: ["escape"], by: "box", act: "send", where: "box", does: "Send it off" },
+  { key: "u", on: GAMES, by: "box", act: "undo", goes: "box-undo", where: "box", does: "Take the last step back, a restart too" },
+  { key: "r", on: GAMES, by: "box", act: "restart", goes: "box-restart", where: "box", does: "Start this board again" },
+  { key: "h", on: ["pour"], by: "box", act: "hint", goes: "box-hint", where: "box", does: "Show one good pour" },
+  { key: "h", on: ["escape"], by: "box", act: "hint", goes: "box-hint", where: "box", does: "Show one that can go, and has to" },
+  { key: "n", on: GAMES, by: "box", act: "next", where: "box", does: "Next board, once this one is solved" },
+  { key: "?", on: GAMES, by: "box", act: "keys", where: "box", does: "Show or close these keys" },
+  { key: "Escape", on: ["pour"], by: "box", act: "shut", goes: "box-shut", where: "box", does: "Fold the score or put the jar down, then close; the board stays" },
+  { key: "Escape", on: ["escape"], by: "box", act: "shut", goes: "box-shut", where: "box", does: "Fold what is open, then close; the board stays" },
 
   { key: "a", on: ["agents", "needs"], by: "rooms", act: "agents", goes: "agents", does: "Show the agents" },
   { key: "t", on: WALL, by: "rooms", act: "day", goes: { agents: "day", needs: "day", day: "agents" }, does: "Show the Timeline, or go back from it" },
@@ -126,7 +132,7 @@ export function fillCaps(root) {
 }
 
 /** The views in the sheet's order, each with its name there. */
-const NAMES = { agents: "The agents", day: "The Timeline", needs: "Needs you", settings: "Settings", drawer: "A side drawer", pour: "Pour" };
+const NAMES = { agents: "The agents", day: "The Timeline", needs: "Needs you", settings: "Settings", drawer: "A side drawer", pour: "Pour", escape: "Escape" };
 
 /**
  * What the "?" sheet lists: `[{ view, name, rows: [{ does, keys }] }]`, `view`'s own keys first, then what the other
@@ -137,7 +143,7 @@ export function keySheet(view, { layout = null, beside = null, has = () => true 
   const taken = new Set(beside === "day" ? KEYS.filter((r) => r.by === "clock").map((r) => r.key) : []);
   const listed = new Set();
   // The box is modal: no key of the wall behind it acts, so none is listed.
-  return [view, ...(view === "pour" ? [] : Object.keys(NAMES).filter((v) => v !== view))].map((v) => {
+  return [view, ...(GAMES.includes(view) ? [] : Object.keys(NAMES).filter((v) => v !== view))].map((v) => {
     const rows = new Map();
     for (const r of KEYS) {
       if (!r.on.includes(v) || listed.has(r) || (r.layouts && layout && !r.layouts.includes(layout)) || (r.where && !has(r.where))) continue;
