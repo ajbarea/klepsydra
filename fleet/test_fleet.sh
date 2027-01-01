@@ -3144,7 +3144,7 @@ EOF
 bwait() { BWAIT=$1 FLEET_BROWSER_SCRIPT="$work/bwait.sh" doctor | grep 'MCP browsers'; }
 check "#1343: marked and idle: no warning, and the line says so" "$(bwait waiting)" \
   "ok   MCP browsers: pid 4301 (session dddddddd, idle 40 min, waiting for the user)"
-check "#1343: not marked (another window's mark, one a day old, or none): idle still warns" "$(bwait - | grep -o '^warn .*past 30 min)')" \
+check "#1343: not marked: idle still warns" "$(bwait - | grep -o '^warn .*past 30 min)')" \
   "warn MCP browsers: pid 4301 (session dddddddd, idle 40 min, past 30 min)"
 bproc 4310 1 chrome /opt/google/chrome/chrome "--user-data-dir=$bc/mcp-chrome-bb" --remote-debugging-pipe
 check "#379: one whose MCP server is gone warns" \

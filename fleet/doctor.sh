@@ -24,7 +24,8 @@
 # the line, and the last 24 hours of waits, warning on a wait past an hour, or
 # when a worker and the orchestrator count different numbers of slots.
 # Open Playwright MCP browsers (pid, owning session, idle time), with a warning
-# past FLEET_BROWSER_IDLE_MIN or for one whose MCP server is gone.
+# past FLEET_BROWSER_IDLE_MIN, unless it is marked as waiting for the user, or for
+# one whose MCP server is gone.
 # agy's and Copilot's model lists, kept in models-<engine>.txt: a change is a
 # warning to review routing in docs/engines.md for 3 days.
 # The lock folder the hooks and launcher share (FAIL with the reason when they

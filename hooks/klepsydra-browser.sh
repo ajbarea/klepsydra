@@ -584,7 +584,7 @@ drop_waiting() { # session file
 # that still holds: made less than WAIT_MAX_S (a day) ago, with no newer prompt
 # in that session's card. It reads the marks and never removes one.
 WAIT_MAX_S=${KLEPSYDRA_BROWSER_WAIT_MAX_S:-86400}
-[[ $WAIT_MAX_S =~ ^[0-9]{1,9}$ ]] || WAIT_MAX_S=86400
+[[ $WAIT_MAX_S =~ ^(0|[1-9][0-9]{0,8})$ ]] || WAIT_MAX_S=86400 # a leading 0 reads as octal
 marked() { # window
   local f sid at asked n
   local -a held=()
@@ -597,7 +597,7 @@ marked() { # window
     { mapfile -t -n 64 held <"$f"; } 2>/dev/null
     at=${held[0]:-}
     [[ $at =~ ^[1-9][0-9]{0,11}$ ]] || continue
-    (( n - at < WAIT_MAX_S )) || continue
+    (( at <= n && n - at < WAIT_MAX_S )) || continue
     [[ " ${held[*]:1} " == *" $1 "* ]] || continue
     asked=0
     [[ -n $SESSIONS && -f $SESSIONS/$sid.json && ! -L $SESSIONS/$sid.json ]] &&

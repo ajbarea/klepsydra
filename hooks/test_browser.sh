@@ -476,6 +476,8 @@ check "list: a mark for another window (the marked one closed, a new one opened)
   "$(fresh; waiting $S1 >/dev/null; rm -rf -- "${P:?}/300"; proc 303 202 chrome /opt/google/chrome/chrome "--user-data-dir=$cache/mcp-chrome-c35bcf5"; listed)" "303:- 500:- 501:- 710:- "
 check "list: a mark a day old no longer counts" \
   "$(fresh; waiting $S1 >/dev/null; KLEPSYDRA_NOW=$((NOW + 86399)) listed; KLEPSYDRA_NOW=$((NOW + 86400)) listed)" "300:waiting 500:- 501:- 710:- 300:- 500:- 501:- 710:- "
+check "list: a mark from after this clock's now does not count" "$(fresh; waiting $S1 >/dev/null; KLEPSYDRA_NOW=$((NOW - 1)) listed)" "300:- 500:- 501:- 710:- "
+check "list: a limit with a leading 0 is not octal: the day holds" "$(fresh; waiting $S1 >/dev/null; KLEPSYDRA_BROWSER_WAIT_MAX_S=086400 listed)" "300:waiting 500:- 501:- 710:- "
 check "list: the session's next prompt ends it" "$(fresh; waiting $S1 >/dev/null; asked_at $((NOW + 10)); listed)" "300:- 500:- 501:- 710:- "
 two() { # a second server's window beside the first
   fresh
@@ -544,7 +546,7 @@ old_mark() { marked_list >/dev/null; KLEPSYDRA_NOW=$((NOW + 86400)) listed; }
 new_prompt() { marked_list >/dev/null; asked_at $((NOW + 10)); listed; }
 hmutant "list: the column is never set" 's/^      marked "\$pid:\$start:\${dir##\*\/}" && wait=waiting$/      :/' marked_list "300:- 500:- 501:- 710:- "
 hmutant "list: a mark is for any window" 's/^    \[\[ " \${held\[\*\]:1} " == \*" \$1 "\* \]\] || continue$/    :/' other_window "303:waiting 500:waiting 501:waiting 710:waiting "
-hmutant "list: a mark never grows old" 's/^    (( n - at < WAIT_MAX_S )) || continue$/    :/' old_mark "300:waiting 500:- 501:- 710:- "
+hmutant "list: a mark never grows old" 's/^    (( at <= n \&\& n - at < WAIT_MAX_S )) || continue$/    :/' old_mark "300:waiting 500:- 501:- 710:- "
 hmutant "list: a newer prompt does not end it" 's/ \&\& (( asked <= at )) \&\& return 0$/ \&\& return 0/' new_prompt "300:waiting 500:- 501:- 710:- "
 unset KLEPSYDRA_DIR KLEPSYDRA_STATE
 
