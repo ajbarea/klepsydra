@@ -6,7 +6,9 @@
 - **On every draw** nothing is measured or written unless a row changes lists: DOM writes in 30 s at rest are 1121 on main and here.
 - **Verify**: `node --test src/gauge.test.js src/fleet-groups.test.js src/fleet-chips.test.js src/fleet-chipview.test.js src/fleet-phonebar.test.js src/fleet-palette.test.js`; `scripts/test_accounts_browser.py out_rests_at_the_end out_comes_back_at_its_reset out_glides no_account_portrait_stays out_reads_in_every_palette`; `scripts/test_wall_browser.py strip_words_keep_their_ink`; `scripts/test_phone_browser.py`.
 - **r1** (fresh Opus, 13e2f1d0): 0 Blocking, 2 Should-fix (a bystander's portrait lost the focus; the full-strength check could not fail), 4 smaller. All fixed, with the group's line that swept in from the right, which the clip showed.
-- **Next**: round 2, `make pre-push`, the pull request, then the orchestrator's review. Never merge from here.
+- **r2** (another, 985a7cc4): clean; 2 Minor, both fixed (the group's key could be an account's id; no test saw the phone's list go).
+- **Left**: a browser with no `moveBefore` (Safari, before Chrome 133) still loses the focus when a row passes it; the phone's rows take none. The window takes its new width at once, so a row that glides in from beyond it is cut off for part of 280 ms.
+- **Next**: the pull request's CI, then the orchestrator's review and install. Never merge from here.
 
 ## Branch feat/pour-rows-1315 (#1315, #1318, #1319): two rows of jars, buttons that look like buttons, sound that plays
 - **Slice**: the owner played Pour full screen. Never more than five jars in a row (2 by 3, 2 by 4, 2 by 5), the guests beside them on a wide screen, one look for the box's buttons, a lost board that offers the way back and Restart, a pool in Agents too, and sound that follows the speaker. One commit each for #1318 and #1319.

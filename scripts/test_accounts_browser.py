@@ -648,7 +648,7 @@ def out_glides(wall):
         m = page.evaluate(REST)
         wall.check(bool(m["sliding"]) == want, f"{what}: {'glides' if want else 'moves nothing'}", m["sliding"])
         page.wait_for_timeout(450)
-        wall.check("resting" not in m["sliding"], f"{what}: a group that has just come has no earlier place, so its line does not sweep in", m["sliding"])
+        wall.check(":resting" not in m["sliding"], f"{what}: a group that has just come has no earlier place, so its line does not sweep in", m["sliding"])
         wall.check(page.evaluate(REST)["sliding"] == [], f"{what}: and is at rest after it", None)
     for held, before, after, what in (
         (HOME, {}, {HOME: 9_000}, "on a portrait that moves"),

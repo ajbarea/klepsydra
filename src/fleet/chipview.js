@@ -121,7 +121,7 @@ function paint(c, chip, opts) {
   }
 }
 
-const RESTING = "resting"; // the group's own key among the chips' (an account id or "engine:placeholder")
+const RESTING = ":resting"; // the group's own key among the chips', which no account id or "engine:placeholder" is
 
 /** The group of the accounts that are out. */
 function makeGroup() {

@@ -147,7 +147,7 @@ test("an account that runs out moves, faces and all, to a named group at the end
     const me = box.children[0];
     const faces = me.children[1];
     at(100);
-    assert.deepEqual(ids(box), ["rit", "resting"], layout);
+    assert.deepEqual(ids(box), ["rit", ":resting"], layout);
     const group = box.children[1];
     assert.deepEqual([group.attrs.role, group.attrs["aria-label"]], ["group", "Out until reset"]);
     assert.equal(group.children[0], me, "the same element");
@@ -196,4 +196,13 @@ test("a change of layout jumps, even when an account runs out in the same draw (
   at(40, "linear");
   assert.deepEqual([at(100, "stacked"), at(40, "stacked")], [false, true]);
   globalThis.matchMedia = () => ({ matches: true });
+});
+
+test("an account whose id is the word for the group is an account like any other (#1274)", () => {
+  const box = new El("div");
+  const at = (pct) => { syncChips(box, shownChips(toChips(toRows([reading("resting", "Personal", { five_hour: win(pct, 3600) })], NOW), NOW, [])), { ...OPTS, layout: "linear" }); return box.children.map((c) => [c.dataset.key, c.children.length]); };
+  const [[key], ...others] = at(5);
+  assert.deepEqual([key, others.some(([k]) => k === "resting" || k === ":resting")], ["resting", false]);
+  const last = at(100).at(-1);
+  assert.deepEqual([last, box.children.at(-1).children[0].dataset.key], [[":resting", 1], "resting"]);
 });

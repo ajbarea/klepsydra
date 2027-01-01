@@ -1617,6 +1617,10 @@ def main() -> int:
                     page.wait_for_timeout(300)
                     check_gauges(run, page, "dark", scheme)
                 page.emulate_media(color_scheme=None)
+                write_reading(klepsydra, TEAM, "Team", {"five_hour": (12, 2 * 3600 + 600), "seven_day": (30, 2 * 86400)}, session="00000000-0000-4000-8000-000000000002")
+                wait_until(page, "document.querySelectorAll('#usage-sheet .limit-rows').length === 1", 15)
+                got = page.evaluate(lists)
+                run.check(len(got) == 1 and {"Team \u00b7 session", "Team \u00b7 week"} <= set(got[0][1]), "with room again it is back among the others, and its list is gone", got)
 
                 # No reading left: the gauges wait, as the strip does; an open Usage sheet closes, its button gone, and a card has the focus.
                 page.evaluate("document.getElementById('usage-sheet').open || document.getElementById('usage-open').click()")
