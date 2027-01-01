@@ -12,8 +12,8 @@
 # fleet/launch.sh's and whose processes have that agent's variables, a fleet delegate's lane by the process on
 # record, a pane on record that still runs its recorded session, a job's runner or scope, and what the CI watch
 # triages with. Every other pane stays, such as a Claude window of your own; so does the tmux server. A pane that
-# names an agent and whose environment does not read stays too, and the stop says so and exits 1. A session on record
-# that outlived its pane ends when its process has that agent's variables; without them it stays, named, exit 1.
+# names an agent and whose environment does not read stays too, and the stop says so and exits 1. An agent that
+# launch.sh started ends wherever it runs; a session on record that goes on in any other process stays, named, exit 1.
 # Nothing is deleted: worktrees, branches, rows, briefs and transcripts stay for fleet recover. Slurm jobs and
 # GitHub runs are outside it.
 # A terminal and the orchestrator may stop the fleet; only a terminal may start it. --dry-run changes nothing.
@@ -122,6 +122,14 @@ caller() {
 
 # --- what runs ---
 
+# As the library's, with a limit. A server that hangs keeps its client's output open, so a caller that reads it
+# would wait on: the reader here has a limit of its own.
+t() {
+  (unset TMUX TRACEPARENT FLEET_RUN_ID CLAUDECODE KLEPSYDRA_AGENT KLEPSYDRA_SESSION KLEPSYDRA_SUCCEEDS KLEPSYDRA_HEADLESS KERYX_VOICE
+    exec timeout -k 1 "$ASK_S" tmux -L "$FLEET_SOCK" "$@") | timeout "$((ASK_S + 2))" cat
+  return "${PIPESTATUS[0]}"
+}
+
 # TREE: PID and all processes below it, as pid:start, never this command or what it started.
 TREE=()
 tree() { # PID
@@ -223,14 +231,14 @@ runs_agent() { # PID SID
 look_panes() {
   local out rc id pid dead win cmd orch="" name sid lane unread
   # The start command last, its control characters as _: it may hold any text.
-  out=$(unset TMUX; timeout 20 tmux -L "$FLEET_SOCK" list-panes -a \
+  out=$(t list-panes -a \
     -F $'#{pane_id}\t#{pane_pid}\t#{pane_dead}\t_#{s/[^ -~]/_/:window_name}\t#{s/[^ -~]/_/:pane_start_command}' 2>&1)
   rc=$?
   if (( rc )); then
     case $out in
       *"no server running"* | *"No such file or directory"* | *"Connection refused"*) return 0 ;;
     esac
-    trouble "the fleet's tmux server did not list its panes (${out:-no answer in 20 s})"
+    trouble "the fleet's tmux server did not list its panes (${out:-no answer in $ASK_S s})"
     return 1
   fi
   orch=$(orchestrator)
@@ -335,33 +343,46 @@ look_triages() {
   return 0
 }
 
-# A session on record that runs in none of what was found: its tmux server is gone and it stayed, or it goes on
-# somewhere else. Its own process says whose it is, by the names launch.sh gave it. Without them a person may have
-# taken it up in a window of their own: it stays, and is a doubt while its row is in the registry.
+# Whether PID is an agent's own process as launch.sh started it: the session id it chose is in the environment and on
+# the command line, through every /clear. What runs from an agent's shell has the first alone (docs/faces.md).
+# Sets LAUNCHED, the agent's name.
+LAUNCHED=""
+launched() { # PID
+  local env argv sid re
+  env=$'\n'$(proc_env "$1" /proc)$'\n'
+  re=$'\nKLEPSYDRA_SESSION=([0-9a-f-]{36})\n'
+  [[ $env =~ $re ]] && sid=${BASH_REMATCH[1]} || return 1
+  re=$'\nKLEPSYDRA_AGENT=([^\n]+)\n'
+  [[ $env =~ $re ]] && LAUNCHED=${BASH_REMATCH[1]} || return 1
+  argv=$'\n'$(tr '\0' '\n' 2>/dev/null <"/proc/$1/cmdline")$'\n'
+  [[ $argv == *$'\n--session-id\n'"$sid"$'\n'* ]]
+}
+# The agents in none of what was found, whatever the records say: their tmux server is gone, or does not answer, and
+# they stayed. Then the sessions on record that go on somewhere else, in a process that is no agent's: a person may
+# have taken one up in a window of their own, so it stays and is a doubt.
 look_loose() {
-  local rec name sid pid p it env kind found=""
-  while IFS=$'\t' read -r rec name sid; do
-    pid=$(session_pid "$sid") || continue
-    if [[ -z $found ]]; then
-      found=" "
-      for it in "${ITEMS[@]}"; do
-        IFS=$SEP read -r _ _ _ p _ <<<"$it"
-        [[ $p != - ]] && tree "$p" && found+="${TREE[*]%%:*} "
-      done
-    fi
-    [[ $found != *" $pid "* ]] || continue
-    found+="$pid "
-    env=$'\n'$(proc_env "$pid" /proc)$'\n'
-    if [[ $env == *$'\n'"KLEPSYDRA_AGENT=$name"$'\n'* && $env == *$'\n'"KLEPSYDRA_SESSION=$sid"$'\n'* ]]; then
-      kind=worker
-      [[ $name != "$FLEET_ORCH_NAME" ]] || kind=orchestrator
-      item "$kind" "$name" - "$pid" -
-    elif [[ $rec == over ]]; then OTHERS+=("$name's old session (pid $pid)")
-    else trouble "the session of $name runs on outside its pane (pid $pid) and was left: its process does not carry that agent's names, so it may be in a window of your own"; fi
+  local name sid pid p it kind orch seen_pids=" "
+  for it in "${ITEMS[@]}"; do
+    IFS=$SEP read -r _ _ _ p _ <<<"$it"
+    [[ $p != - ]] && tree "$p" && seen_pids+="${TREE[*]%%:*} "
+  done
+  orch=$(session_pid "$(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)")
+  while read -r pid; do
+    [[ $seen_pids != *" $pid "* ]] || continue
+    launched "$pid" || continue
+    tree "$pid" && seen_pids+="${TREE[*]%%:*} "
+    kind=worker
+    [[ $LAUNCHED != "$FLEET_ORCH_NAME" && $pid != "$orch" ]] || kind=orchestrator
+    item "$kind" "$LAUNCHED" - "$pid" -
+  done < <(grep -lzxF -e --session-id /proc/[0-9]*/cmdline 2>/dev/null | cut -d/ -f3)
+  while IFS=$'\t' read -r name sid; do
+    pid=$(session_pid "$sid") && [[ $seen_pids != *" $pid "* ]] || continue
+    { IFS= read -r -d '' p <"/proc/$pid/cmdline"; } 2>/dev/null || continue # ended, and its parent has not taken note
+    seen_pids+="$pid "
+    trouble "the session of $name runs on outside its pane (pid $pid) and was left: its process is not one that the fleet launched, so it may be in a window of your own"
   done < <({
-    printf 'now\t%s\t%s\n' "$FLEET_ORCH_NAME" "$(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)"
-    awk -F'\t' '$4 != "" { print "now\t" $2 "\t" $4 }' "$REGISTRY" 2>/dev/null
-    awk -F'\t' '$4 != "" { print "over\t" $2 "\t" $4 }' "$FLEET_FINISHED" 2>/dev/null
+    printf '%s\t%s\n' "$FLEET_ORCH_NAME" "$(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)"
+    awk -F'\t' '$4 != "" { print $2 "\t" $4 }' "$REGISTRY" 2>/dev/null
   })
   return 0
 }
@@ -397,12 +418,13 @@ any_alive() { # PID:START...
   return 1
 }
 # Takes the scope that holds the fleet's tmux server out of `units`: every window would end with it, a person's too.
+SPARED=""
 spare_server() {
   local srv u
   local -a kept=()
   srv=$(t display-message -p '#{pid}' 2>/dev/null) && srv=$(FLEET_PROC=/proc proc_cgroup "$srv") || return 0
   for u in "${units[@]}"; do
-    if [[ $u == "${srv##*/}" ]]; then say "not stopped as a whole: $u, since the fleet's tmux server and every window run in it"
+    if [[ $u == "${srv##*/}" ]]; then SPARED="$u was not stopped as a whole, since the fleet's tmux server and every window run in it"
     else kept+=("$u"); fi
   done
   units=("${kept[@]}")
@@ -557,7 +579,7 @@ stop_all() { # BY WHY
   (( ${#OTHERS[@]} == 0 )) || say "left as they are, not started by the fleet: ${OTHERS[*]}"
   if ! nothing_left; then
     for it in "${ITEMS[@]}"; do left+="${left:+, }$(told_of "$it")"; done
-    left+="${TROUBLE:+${left:+; }$TROUBLE}"
+    left+="${TROUBLE:+${left:+; }$TROUBLE}${SPARED:+; $SPARED}"
     flog ERROR "fleet stop could not end everything" event=fleet.stop.incomplete left="$left" 2>/dev/null
     err "could not end: $left"
     say "NOT STOPPED: see what is named above, then run fleet stop --all again."
@@ -628,6 +650,7 @@ done
 WAIT_S=$(num_env FLEET_STOP_WAIT_S 15 1 300) || exit 2
 PASSES=$(num_env FLEET_STOP_PASSES 6 2 50) || exit 2
 SETTLE_S=$(num_env FLEET_STOP_SETTLE_S 1 0 60) || exit 2
+ASK_S=$(num_env FLEET_STOP_ASK_S 15 1 60) || exit 2
 why=${why//[[:cntrl:]]/ }
 why=${why:-no reason given}
 caller
