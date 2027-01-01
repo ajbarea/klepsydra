@@ -81,9 +81,9 @@ Use the lanes in this order:
 1. It writes the stop file, `stopped` in the state folder: when, by whom, why. Each program that starts or wakes an
    agent reads it first and refuses with one sentence: `launch.sh` and what goes through it, `recover`, `headless`
    (each resume too), `delegate`, `send`, `keepalive`, the resume service, `rotate`, `handoff --resume`, the CI
-   watch's triage and the wall's start buttons. A `fleet schedule` job that falls due is kept and goes after
+   watch's triage and the wall's start and wrap-up buttons. A `fleet schedule` job that falls due is kept and goes after
    `fleet start`. The file counts by being there: an empty or unreadable one still means stopped.
-2. It ends the workers, headless jobs and delegate jobs, then the orchestrator. Each gets TERM and
+2. It ends the workers, headless and delegate jobs and a running CI triage, then the orchestrator. Each gets TERM and
    `FLEET_STOP_WAIT_S` (15) seconds to go, then KILL.
 3. It looks again until one whole pass finds no agent, `FLEET_STOP_PASSES` (6) times at most, and names what it
    could not end. Exit 0 means that nothing is left.
@@ -94,7 +94,8 @@ Use the lanes in this order:
 counts only for what runs in its pane now. Slurm jobs and GitHub runs are outside it. No worktree, branch, brief,
 row or transcript is removed.
 
-**Who may.** You in a terminal, and the orchestrator; a worker is refused. His call goes on in a scope of its own,
+**Who may.** You in a terminal, and the orchestrator. A worker is refused, by the processes above it and by its scope;
+that keeps out a mistake, not an agent that means to get past it. His call goes on in a scope of its own,
 since it ends him last. Its output is in `log/stop-*.log`.
 
 **Going back.** `fleet start`, in a terminal outside any agent's session, removes the file and starts nothing.

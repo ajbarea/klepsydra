@@ -1097,6 +1097,7 @@ end_session() { # socket pane pid start
 # Ask an idle session to wrap up. A session mid-turn is refused, since
 # Ctrl+C would stop its turn; the Stop hook asks it when the turn ends.
 wrapup() { # socket pane pid start
+  not_stopped # it starts a turn
   local socket=$1 pane=$2 session
   local -a t=()
   local open_to="ask it there: type /klepsydra-wrapup"

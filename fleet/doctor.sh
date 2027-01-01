@@ -174,6 +174,10 @@ report() {
   [[ -n $ms ]] || ms=$((MS_NOW - lap))
   check=$(tilde "$2") detail=$(tilde "$3")
   check=${check//[$'\t\r\n']/ } detail=${detail//[$'\t\r\n']/ }
+  # While fleet stop --all holds, its own line says it: what it ended is no trouble of its own.
+  if [[ -n ${HALTED:-} && $st != ok ]]; then
+    case $check in agents | "pane watcher" | "remote control "*) st=ok detail="the fleet is stopped ($detail)" ;; esac
+  fi
   local -a vals=() subjects=()
   for kv in "${@:4}"; do
     case $kv in
@@ -470,8 +474,10 @@ if (( prune )); then
   exit 0
 fi
 
-# fleet stop --all: while it holds, agents that are gone and work that waits are as they should be.
+# fleet stop --all: while it holds, agents that are gone are as they should be (report).
+HALTED=""
 if fleet_stopped; then
+  HALTED=1
   report warn "fleet stop" "stopped since $STOPPED_AT, by $STOPPED_BY: $STOPPED_WHY (fleet start ends it)" about="$STOPPED_AT" do="fleet start"
 fi
 if $SYSTEMCTL --user is-active --quiet fleet-resume-at-reset.service 2>/dev/null; then

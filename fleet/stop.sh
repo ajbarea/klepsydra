@@ -3,14 +3,14 @@
 # and keeps them stopped. stop.sh start (`fleet start`) ends that.
 #   1. The stop file goes first ($FLEET_STATE/stopped: when, by whom, why). Every program that starts or
 #      wakes an agent reads it (fleet/stopped.sh, fleet/stopped.py) and starts nothing.
-#   2. Then the agents end: workers, headless jobs and delegate jobs, and the orchestrator last. Each gets
+#   2. Then the agents end: workers, headless and delegate jobs, a CI triage, and the orchestrator last. Each gets
 #      TERM on its own scope and processes, FLEET_STOP_WAIT_S (15) to go, then KILL.
 #   3. It looks again until one whole pass finds none, FLEET_STOP_PASSES (6) times at most, so a start that had
 #      passed its check just before the file came ends too. What it could not end it names.
 # Exits 0 only when nothing is left and the file is written, 1 otherwise, 2 for a call it refuses.
 # An agent is what the fleet has a record of, compared with what runs now: a pane whose own start command is
-# fleet/launch.sh's or fleet delegate's, a pane on record that still runs its recorded session, and a job's
-# runner or scope. Every other pane stays, such as a Claude window of your own; so does the tmux server.
+# fleet/launch.sh's or fleet delegate's, a pane on record that still runs its recorded session, a job's runner
+# or scope, and what the CI watch triages with. Every other pane stays, such as a Claude window of your own; so does the tmux server.
 # Nothing is deleted: worktrees, branches, rows, briefs and transcripts stay for fleet recover. Slurm jobs and
 # GitHub runs are outside it.
 # A terminal and the orchestrator may stop the fleet; only a terminal may start it. --dry-run changes nothing.
@@ -76,8 +76,10 @@ caller() {
   local -a above
   mapfile -t above < <(agents_above)
   if (( ${#above[@]} == 0 )); then
-    # An agent's command that left its session behind still has its names.
-    [[ -n ${CLAUDECODE:-}${KLEPSYDRA_AGENT:-}${KLEPSYDRA_HEADLESS:-} ]] || CALLER=terminal
+    # An agent's command that left its session behind still has its names, or its scope.
+    [[ -z ${CLAUDECODE:-}${KLEPSYDRA_AGENT:-}${KLEPSYDRA_HEADLESS:-} ]] || return
+    env=$(proc_cgroup self)
+    [[ ${env##*/} == fleet-*.scope && ${env##*/} != fleet-stop-* ]] || CALLER=terminal
     return
   fi
   (( ${#above[@]} == 1 )) || return
@@ -126,20 +128,26 @@ scopes_of() { # NAME
   done | sort -u
 }
 scope_runs() { # UNIT, as a job's record names it
-  [[ $1 =~ ^fleet-(headless|delegate)-[A-Za-z0-9._-]+-[0-9]+$ ]] &&
-    timeout 15 "$SC" --user is-active --quiet "$1.scope" 2>/dev/null
+  [[ $1 =~ ^fleet-(headless|delegate)-[A-Za-z0-9._-]+-[0-9]+$ ]] && any_unit "$1.scope"
+}
+# Whether one of these scopes still holds a process: "deactivating" has one that did not go at TERM.
+any_unit() { # UNIT...
+  (( $# )) && timeout 15 "$SC" --user show -p ActiveState --value "$@" 2>/dev/null | grep -qE '^(active|activating|deactivating|reloading)$'
 }
 
 # ITEMS: one agent each, as KIND, NAME, PANE, PID and UNIT ("-" for none). OTHERS: the panes that stay.
-# TMUX_TROUBLE: why the panes could not be listed.
-ITEMS=() OTHERS=() TMUX_TROUBLE=""
+# TROUBLE: why some could not be looked for.
+ITEMS=() OTHERS=() TROUBLE=""
+trouble() { TROUBLE+="${TROUBLE:+; }$1"; }
 SEP=$'\x1f'
 item() { ITEMS+=("$1$SEP$2$SEP$3$SEP$4$SEP$5"); } # KIND NAME PANE PID UNIT
 look() {
-  ITEMS=() OTHERS=() TMUX_TROUBLE=""
+  ITEMS=() OTHERS=() TROUBLE=""
+  command -v jq >/dev/null || trouble "jq is missing, so the jobs' records cannot be read"
   look_panes
   look_headless
   look_delegates
+  look_triages
 }
 AGENT_RE='(^|[ "])KLEPSYDRA_AGENT=([^ ]+) KLEPSYDRA_SESSION=[0-9a-f-]{36} '
 LANE_RE='^_eng-[a-z]+-([0-9]{4}-[0-9]{6}-[0-9a-f]{4})$'
@@ -153,7 +161,7 @@ look_panes() {
     case $out in
       *"no server running"* | *"No such file or directory"* | *"Connection refused"*) return 0 ;;
     esac
-    TMUX_TROUBLE="the fleet's tmux server did not list its panes (${out:-no answer in 20 s})"
+    trouble "the fleet's tmux server did not list its panes (${out:-no answer in 20 s})"
     return 1
   fi
   orch=$(orchestrator)
@@ -184,16 +192,19 @@ in_pane() { # PANE PID SID
   runs=$(pane_claude "$1") && [[ $runs == "$3" ]] && return 0
   pane_runs "$1" "$3" && pid=$(session_pid "$3") && tree "$2" && in_tree "$pid"
 }
-# The records FILE of the jobs in FOLDER, each through JQ; one that does not parse hides no other.
+# The records FILE of the jobs in FOLDER, each through JQ; "?" and the file for one that does not read.
 records() { # FOLDER FILE JQ
   local f
   for f in "$FLEET_STATE/$1"/*/"$2"; do
-    [[ ! -f $f ]] || jq -r "$3"' | map(tostring | gsub("[\\t\\n]"; " ")) | join("\t")' "$f" 2>/dev/null || :
+    [[ -f $f ]] || continue
+    { [[ -s $f ]] && jq -r "$3"' | map(tostring | gsub("[\\t\\n]"; " ")) | join("\t")' "$f" 2>/dev/null; } || printf '?\t%s\n' "$f"
   done
 }
 look_headless() {
   local f name unit began pid runs
   while IFS=$'\t' read -r f name unit began; do
+    # Its runner's command line names it all the same.
+    if [[ $f == '?' ]]; then f=$name name=${name%/job.json} name=${name##*/} unit=- began=0; fi
     f=${f%/job.json} pid="" runs=""
     [[ $f == */"$name" ]] || continue
     { read -r pid <"$f/pid"; } 2>/dev/null
@@ -212,11 +223,27 @@ look_headless() {
 look_delegates() {
   local f id pid start unit
   while IFS=$'\t' read -r f pid start unit; do
+    if [[ $f == '?' ]]; then
+      # A job's time limit is under 28 hours: an older one is over.
+      [[ -z $(find "$pid" -mmin -1680 2>/dev/null) ]] || trouble "a delegate's record does not read, so it may still run: $pid (move it away once it is over)"
+      continue
+    fi
     id=${f%/meta.json} id=${id##*/}
     [[ $pid =~ ^[1-9][0-9]*$ ]] && alive "$pid:$start" || pid=-
     scope_runs "$unit" || unit=-
     [[ $pid == - && $unit == - ]] || item delegate "$id" - "$pid" "$unit"
   done < <(records delegate meta.json 'select(.runner) | [input_filename, .runner, (.runner_start // "-"), (.unit // "-" | if . == "" then "-" else . end)]')
+}
+
+# The CI watch runs a claude to triage a red run: what is below the watch ends, never the watch.
+look_triages() {
+  local f pid start
+  for f in "$FLEET_STATE/ci/triaging-"*; do
+    pid="" start=""
+    { read -r pid start <"$f"; } 2>/dev/null
+    [[ $pid =~ ^[1-9][0-9]*$ ]] && alive "$pid:$start" && item triage "${f##*/triaging-}" - "$pid" -
+  done
+  return 0
 }
 
 told_of() { # ITEM: how a line names it
@@ -247,6 +274,7 @@ end_all() { # ITEM...
     IFS=$SEP read -r kind name pane pid unit <<<"$it"
     [[ $unit == - ]] || units+=("$unit.scope")
     if [[ $pid != - ]] && tree "$pid"; then
+      [[ $kind != triage ]] || TREE=("${TREE[@]:1}")
       # A delegate's own script says how its job ended once its engine is gone, so it gets no TERM.
       if [[ $kind == delegate && $unit != - ]]; then later+=("${TREE[@]}"); else procs+=("${TREE[@]}"); fi
       while IFS= read -r u; do units+=("$u"); done < <(scopes_of "$([[ $kind == worker || $kind == orchestrator ]] || printf '%s-' "$kind")$name")
@@ -260,13 +288,13 @@ end_all() { # ITEM...
   (( ${#units[@]} == 0 )) || timeout 20 "$SC" --user stop --no-block "${units[@]}" 2>/dev/null
   send_sig TERM "${procs[@]}"
   until=$((SECONDS + WAIT_S))
-  while any_alive "${procs[@]}" "${later[@]}" && (( SECONDS < until )); do sleep 0.2; done
-  if any_alive "${procs[@]}" "${later[@]}"; then
+  while { any_alive "${procs[@]}" "${later[@]}" || any_unit "${units[@]}"; } && (( SECONDS < until )); do sleep 0.2; done
+  if any_alive "${procs[@]}" "${later[@]}" || any_unit "${units[@]}"; then
     (( ${#units[@]} == 0 )) || timeout 20 "$SC" --user kill --signal=KILL "${units[@]}" 2>/dev/null
     # With what they started since, which no list has yet.
     for p in "${procs[@]}" "${later[@]}"; do alive "$p" && tree "${p%%:*}" && send_sig KILL "${TREE[@]}"; done
     sleep 0.5
-  elif (( ${#procs[@]} + ${#later[@]} == 0 )); then
+  elif (( ${#procs[@]} + ${#later[@]} + ${#units[@]} == 0 )); then
     sleep 2 # a scope or a runner on its way, with no process to watch yet
   fi
   for p in "${panes[@]}"; do
@@ -349,10 +377,10 @@ stop_all() { # BY WHY
   (( ${#OTHERS[@]} == 0 )) || say "left as they are, not started by the fleet: ${OTHERS[*]}"
   if ! nothing_left; then
     for it in "${ITEMS[@]}"; do left+="${left:+, }$(told_of "$it")"; done
-    left+="${TMUX_TROUBLE:+${left:+; }$TMUX_TROUBLE}"
+    left+="${TROUBLE:+${left:+; }$TROUBLE}"
     flog ERROR "fleet stop could not end everything" event=fleet.stop.incomplete left="$left" 2>/dev/null
     err "could not end: $left"
-    say "NOT STOPPED: the agents named above still run. Run fleet stop --all again."
+    say "NOT STOPPED: see what is named above, then run fleet stop --all again."
     return 1
   fi
   if (( ! wrote )) && ! write_stop_file "$by" "$why"; then
@@ -363,7 +391,7 @@ stop_all() { # BY WHY
   flog WARN "the fleet is stopped" event=fleet.stop.done by="$by" why="$why" 2>/dev/null
   say "the fleet is stopped: no agent runs, and none starts until fleet start in a terminal."
 }
-nothing_left() { (( ${#ITEMS[@]} == 0 )) && [[ -z $TMUX_TROUBLE ]]; }
+nothing_left() { (( ${#ITEMS[@]} == 0 )) && [[ -z $TROUBLE ]]; }
 
 start() {
   local lock tmp was=""
@@ -425,7 +453,7 @@ if (( dry )); then
   (( ${#ITEMS[@]} )) || say "no agent of the fleet runs"
   for it in "${ITEMS[@]}"; do say "would end: $(told_of "$it")"; done
   (( ${#OTHERS[@]} == 0 )) || say "would stay, not started by the fleet: ${OTHERS[*]}"
-  [[ -z $TMUX_TROUBLE ]] || { err "$TMUX_TROUBLE"; exit 1; }
+  [[ -z $TROUBLE ]] || { err "$TROUBLE"; exit 1; }
   exit 0
 fi
 if [[ $CALLER == orchestrator ]]; then

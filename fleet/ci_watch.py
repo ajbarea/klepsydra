@@ -556,6 +556,18 @@ def triage(user: str, repo: str, run_id: int) -> dict:
             "state": "unavailable",
             "why": "techne's ci-audit report mode is not installed",
         }
+    # On record before the stop file is asked, so fleet stop --all sees the triage or the triage sees the file.
+    mark = STATE / "ci" / f"triaging-{repo}-{run_id}"
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    started = Path("/proc/self/stat").read_text().rsplit(") ", 1)[1].split()[19]
+    mark.write_text(f"{os.getpid()} {started}\n")
+    try:
+        return run_triage(user, repo, run_id, script)
+    finally:
+        mark.unlink(missing_ok=True)
+
+
+def run_triage(user: str, repo: str, run_id: int, script: Path) -> dict:
     out = STATE / "ci" / f"{repo}-{run_id}"
     tried = []
     others = []  # failures on an account after another met its limit
