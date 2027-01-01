@@ -277,8 +277,8 @@ pub fn view(entry: &Entry, now: i64) -> Option<View> {
     };
     let shift_said = |s: &Option<Said>| {
         s.as_ref().map(|s| Said {
-            text: s.text.clone(),
             at: at(s.at),
+            ..s.clone()
         })
     };
     let place = f.place.as_ref().map(|p| Place {
@@ -1020,6 +1020,7 @@ mod tests {
         e.file.prompt = Some(Said {
             text: "go".into(),
             at: NOW - 130 + 600,
+            cut: false,
         });
         let v = view(&e, NOW).unwrap();
         assert_eq!(v.status_at, NOW - 120);
@@ -1048,10 +1049,12 @@ mod tests {
         e.file.reply = Some(Said {
             text: "r".into(),
             at: NOW - 350,
+            cut: false,
         });
         e.file.prompt = Some(Said {
             text: "p".into(),
             at: NOW - 300,
+            cut: false,
         });
         assert_eq!(view(&e, NOW).unwrap().updated_at, NOW - 300);
     }
@@ -1242,6 +1245,7 @@ mod tests {
         e.file.reply = Some(Said {
             text: "r".into(),
             at: NOW - 360 + 600,
+            cut: false,
         });
         let v = view(&e, NOW).unwrap();
         assert_eq!(v.status_at, NOW - 400);
@@ -1448,10 +1452,13 @@ mod tests {
         e.file.said = Some(Said {
             text: "narrating".into(),
             at: NOW - 350,
+            cut: true,
         });
         let v = view(&e, NOW).unwrap();
         assert_eq!(v.said.as_ref().unwrap().text, "narrating");
         assert_eq!(v.said.as_ref().unwrap().at, NOW - 350);
+        let json = serde_json::to_value(v).unwrap();
+        assert_eq!(json["said"]["cut"], true, "the wall is told of a cut");
     }
 
     #[test]

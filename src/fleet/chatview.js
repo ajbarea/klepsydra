@@ -15,7 +15,7 @@ const GAP = 8;
 /** How long after a reply's clip its kept copy may still be on its way (keryx encodes it, about 45 ms for each second), in ms. */
 const KEPT_LATE = 5000;
 
-const UNSEEN = { last: -1, words: [], at: -Infinity };
+const UNSEEN = { last: -1, told: [], at: -Infinity };
 
 function previewOf(el) {
   const parts = [];
@@ -230,7 +230,7 @@ export function createChat({ view, read, sound = null, copy = (text) => navigato
     let taken = -1; // they were filed in the order they were said, each once
     carried = carried.filter((c) => {
       const inFile = (s, n) => n > taken && n - prepended > c.after && n < end && s.kind === "agent";
-      let n = talk.said.findIndex((s, k) => inFile(s, k) && shows(s.text, c.raw));
+      let n = talk.said.findIndex((s, k) => inFile(s, k) && shows(s.text, c.raw, c.rawCut));
       // The file holds what the card said next, so it holds this one too: known by its time where its words do not tell.
       if (n < 0 && at >= 0 && c.at) n = talk.said.findLastIndex((s, k) => inFile(s, k) && s.at && !after(s, c.at));
       if (n < 0) {
@@ -278,11 +278,11 @@ export function createChat({ view, read, sound = null, copy = (text) => navigato
   /** How many answers came since the current one was last on the screen, as far as the card has come: one's own words are no news. */
   function fresh() {
     const { n: at, end } = reached(talk.said, card);
-    const known = [...seen.words]; // seen before the file had them: each stands for one entry
+    const known = [...seen.told]; // seen before the file had them: each stands for one entry
     let count = carried.filter((c) => c.at > seen.at).length + (at < 0 && card.message && card.messageAt > seen.at ? 1 : 0);
     for (const s of talk.said.slice(seen.last + 1 + prepended, at < 0 ? end : at + 1)) {
       if (s.kind !== "agent") continue;
-      const k = known.findIndex((words) => shows(s.text, words));
+      const k = known.findIndex((c) => shows(s.text, c.raw, c.rawCut));
       if (k < 0) count++;
       else known.splice(k, 1);
     }
@@ -295,7 +295,7 @@ export function createChat({ view, read, sound = null, copy = (text) => navigato
     const here = !on() || atNow();
     if (here && on()) {
       const { n: at, end } = reached(talk.said, card);
-      seen = { last: (at < 0 ? end - 1 : at) - prepended, words: [...carried.map((c) => c.raw), at < 0 && card.message].filter(Boolean), at: card.messageAt };
+      seen = { last: (at < 0 ? end - 1 : at) - prepended, told: [...carried, ...(at < 0 && card.message ? [{ raw: card.message, rawCut: card.messageCut }] : [])], at: card.messageAt };
     }
     newest.hidden = !on() || (here && !list.children.length);
     const n = here ? 0 : fresh();
@@ -442,7 +442,7 @@ export function createChat({ view, read, sound = null, copy = (text) => navigato
           const shown = shownSource(shownWas);
           const wasMd = shown || (was.message ?? "");
           const wasCut = shown ? shownCut(shownWas) : Boolean(was.messageCut);
-          carried.push({ raw: was.message, at: was.messageAt, md: wasMd, cut: wasCut, after: end - 1 - prepended, key: went });
+          carried.push({ raw: was.message, rawCut: Boolean(was.messageCut), at: was.messageAt, md: wasMd, cut: wasCut, after: end - 1 - prepended, key: went });
         }
       }
       held(() => {

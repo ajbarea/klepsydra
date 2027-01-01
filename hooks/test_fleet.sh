@@ -280,9 +280,18 @@ check "subagent report: a turn begins all the same" "$(field .turn_at)" "$now"
 fire pasted-content.json
 check "pasted text quoting a report is AJ's prompt" "$(field '.prompt.text | startswith("why did this fire?")')" "true"
 
-long=$(printf 'x%.0s' {1..290})$(printf '🙂%.0s' {1..20})
+kept=$(sed -n 's/^PROMPT_CHARS=//p' "$hook") # one more than a card shows, so that the card knows where a text goes on
+printf -v long '%*s' "$((kept - 10))" ''
+long=${long// /x}$(printf '🙂%.0s' {1..20})
 fire user-prompt.json ".prompt = \"$long\""
-check "prompt: first 300 characters" "$(field '.prompt.text | length')" "300"
+check "prompt: its first characters, one more than a card shows" "$(field '.prompt.text | length')" "$kept"
+for n in 299 300; do # 300 is where the hook cut until 2027: the reader takes such a prompt for cut unless the whole is beside it
+  fire user-prompt.json ".prompt = (\"y\" * $n)"
+  check "prompt: $n characters are kept whole" "$(field '.prompt.text | length')" "$n"
+  check "prompt: whether one of $n says that it is whole" "$(field '.prompt.whole == .prompt.text')" "$([[ $n == 300 ]] && echo true || echo false)"
+done
+fire user-prompt.json ".prompt = \"$long\""
+check "prompt: a longer one after it has no whole beside it" "$(field '.prompt | has("whole")')" "false"
 check "prompt: cut on a character, not a byte" "$(field '.prompt.text | endswith("🙂")')" "true"
 
 now=1792353030
@@ -487,7 +496,7 @@ jq -cn --arg t "$long_msg" '{type:"assistant",message:{role:"assistant",content:
 now=1792353085
 fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
 check "a long message: cut on the card, kept to 8000 characters beside it" \
-  "$(field '[(.said.text | length), (.said.whole | length), .said.at]')" '[300,8000,1792353085]'
+  "$(field '[(.said.text | length), (.said.whole | length), .said.at]')" "[$kept,8000,1792353085]"
 now=1792353086
 fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
 check "the same long message again rewrites nothing" "$(field '[.said.at, (.said.whole | length)]')" '[1792353085,8000]'
@@ -497,10 +506,10 @@ EOF
 now=1792353084
 fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
 check "a short message after it leaves no long one behind" "$(field '[.said.text, .said.whole]')" '["Narration updated",null]'''
-fire stop.json ".last_assistant_message = \"${long_msg:0:300}\""
-check "a message exactly as long as the card's cut is kept beside it too, so the view knows it is whole" "$(field '[(.reply.text | length), .reply.whole == .reply.text]')" '[300,true]'
-fire stop.json ".last_assistant_message = \"${long_msg:0:299}\""
-check "one character shorter is not" "$(field '[(.reply.text | length), .reply.whole]')" '[299,null]'
+fire stop.json ".last_assistant_message = \"${long_msg:0:kept}\""
+check "a message exactly as long as the card's cut is kept beside it too, so the view knows it is whole" "$(field '[(.reply.text | length), .reply.whole == .reply.text]')" "[$kept,true]"
+fire stop.json ".last_assistant_message = \"${long_msg:0:kept-1}\""
+check "one character shorter is not" "$(field '[(.reply.text | length), .reply.whole]')" "[$((kept - 1)),null]"
 # Any user may read a command line: no words of a session's file, nor of the event, are ever in one.
 mkdir -p "$work/jq-args"
 printf '#!/bin/bash\nprintf "%%s\\n" "$@" >>"%s/jq-args.log"\nexec "%s" "$@"\n' "$work" "$(command -v jq)" >"$work/jq-args/jq"
@@ -520,7 +529,7 @@ now=1792353084
 fire stop.json ".last_assistant_message = \"$long_msg\""
 fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
 check "a long reply is kept whole, and a short narration after it leaves it be" \
-  "$(field '[(.reply.text | length), (.reply.whole | length), .said.whole]')" '[300,8000,null]'
+  "$(field '[(.reply.text | length), (.reply.whole | length), .said.whole]')" "[$kept,8000,null]"
 fire user-prompt.json
 check "a new prompt drops the narration and keeps the reply's whole text" "$(field '[.said, (.reply.whole | length)]')" '[null,8000]'
 # Both at their longest, in characters JSON writes as six: the file still reaches jq whole.
