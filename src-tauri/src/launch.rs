@@ -236,7 +236,7 @@ pub fn voices_settled() {
     }
 }
 
-/// How long Ignite the forge waits for `fleet recover`'s plan: a cold WSL
+/// How long starting the orchestrator waits for `fleet recover`'s plan: a cold WSL
 /// start, then a dry run that reads every session file.
 const RECOVER_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -247,7 +247,7 @@ fn recover_timed_out() -> String {
     )
 }
 
-/// Ignite the forge: the launcher answers with `fleet recover`'s plan and
+/// Start the orchestrator: the launcher answers with `fleet recover`'s plan and
 /// starts it in the launch's distro, gated with + New session.
 #[tauri::command]
 pub async fn recover_fleet(app: tauri::AppHandle) -> Result<String, String> {

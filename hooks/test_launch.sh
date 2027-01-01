@@ -769,7 +769,7 @@ check "#273: a mode argument is refused before anything runs" "$rc $(wc -l <"$wo
 out=$(FLEET_BIN="$work/nofleet" bash "$launch" voices 2>&1); rc=$?
 check "#273: without the fleet installed it says so" "$rc $out" "1 The fleet commands are not installed (make install-fleet)."
 
-# Ignite the forge answers with recover's plan (a dry run), then runs
+# Start the orchestrator answers with recover's plan (a dry run), then runs
 # fleet recover on its own, since its launches are a minute apart.
 cat >"$work/fbin/fleet" <<EOS
 #!/usr/bin/env bash

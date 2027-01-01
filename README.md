@@ -874,9 +874,9 @@ title.
 stays, so its face is still counted as shown today, and a session that is still
 running brings its card back at its next event, an ended one when it is resumed.
 
-With no session running, Hesychia, Keeper of Quiet, holds the wall in place of
-the cards: "All quiet.", a line on what will appear, and one large **Ignite
-the forge** button. It runs `fleet recover`, which brings back what a restart
+With no session running, the keeper holds the wall in place of the cards:
+"All quiet.", a line on what will appear, and one large **Start the
+orchestrator** button. It runs `fleet recover`, which brings back what a restart
 stopped or, with nothing to bring back, starts a fresh orchestrator, and says
 which in the note beside **+**. **+** stays the way to open a plain
 session. While one runs, the other is off. When only ended cards remain, the same view shows with **Clear N
@@ -1989,7 +1989,7 @@ JSON line in `log/fleet.log`, in the app log's shape.
 | `fleet prs [--json]` | The review queue per engine label: open PRs, median age, Opus review rounds. `--cap` is the free-engine PR cap (#618): agy's and Copilot's hooks deny a free engine's `gh pr create` and `fleet delegate --kind draft` refuses at 10 open agy and Copilot PRs. |
 | `fleet pr-wait N --repo OWNER/REPO` | Waits for a pull request's CI, a required check that is not listed yet included. One line; exit 0 ready, 1 a check failed (required or not), 3 cannot finish, 8 time limit. |
 | `fleet accounts [--json]` | Every allowance the fleet routes on: each config folder's account and room, agy, Copilot's AI credits and room (spent after a refused run until the 1st), Duet's promo credit as last read, and the API credit: whether it answers a one-token request, and its spend per workspace cap. `accounts sync` makes the second folder behave like `~/.claude`; with `--headless` it gives the headless jobs' folder its rules. |
-| `fleet recover` | Relaunches every agent whose session is gone, and Heph: recovered, or fresh when none is on record. The wall's **Ignite the forge** runs it. |
+| `fleet recover` | Relaunches every agent whose session is gone, and Heph: recovered, or fresh when none is on record. The wall's **Start the orchestrator** runs it. |
 | `fleet pause NAME WHY` / `unpause NAME` | Sets an agent aside, or puts it back. |
 | `fleet brief NAME BODY-FILE` | Writes `task-NAME.src`: BODY-FILE's text alone. Workers receive `fleet/brief-tail.md` via `--append-system-prompt-file` at launch; `--check` and `--refresh` flag and strip old rules. |
 | `fleet send [--task] PANE\|orchestrator [TEXT]` | Sends a message so it is submitted (`-` reads stdin). While the fleet moves that session to another pane it waits, and goes to whoever has the pane after (#1303). `--task` puts a finished worker back in `panes.tsv` (alone with no `TEXT`, updates the registry). Control and invisible characters are written out, so it arrives as text. Prints `sent`, `queued`, `kept` (delivered later by the fleet), `retasked`, `not-finished`, `limited`, `not-pasted`, `mixed` or `held`. |
@@ -2139,7 +2139,7 @@ A release ships only when all three hold:
       - Close the tab, then press **+**: the tab reattaches and adds a window.
       - Press **Clear** on an ended card: it goes.
       - With every session ended, the wall reads "All quiet." with **Clear N
-        ended sessions**; press it, then **Ignite the forge**: Heph starts
+        ended sessions**; press it, then **Start the orchestrator**: the orchestrator starts
         (or `fleet recover` brings back what was running).
       - Run `wsl --shutdown` and start klepsydra and a session again: the old
         cards read "ended · gone".
