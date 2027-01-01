@@ -2021,7 +2021,7 @@ def calendar_sizes(t):
     page.get_by_role("menuitemcheckbox", name="Medals and count").click()
     page.keyboard.press("Escape")
     choose(page, 20261224)
-    t.check(page.locator(".box-date-of .box-medal").count() == 0 and page.locator(".box-date-of .box-hole.is-full").count() == 31 and days(page)["says"].startswith("Solved in "), "with the medals off a solved day has a tick", days(page)["says"])
+    t.check(page.locator(".box-date-of .box-medal").count() == 0 and page.locator(".box-date-of .box-hole.is-full").count() == 31 and days(page)["says"].startswith("18 pours. 13 is perfect."), "with the medals off a solved day has a tick", days(page)["says"])
     t.done(page, "the calendar, no motion")
 
     # A finger turns the page; the tap that ends a swipe picks nothing.
