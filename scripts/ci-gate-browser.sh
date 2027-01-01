@@ -14,7 +14,8 @@ playwright=playwright==1.66.1
 wall_parts=8 rooms_parts=2 games_parts=4
 # A job runs this many parts of its suite side by side. The wall's and the rooms' pages mostly wait, on timers and
 # animations, so two took a fifth longer than one and half the runners (measured 12-28, #547). The games draw without
-# a graphics card: @MEASURED@
+# a graphics card, so one part keeps the runner's four processors half to three quarters busy: with two at once each
+# case took 1.4 times as long and one job of four went red, with one alone none of eight (measured 01-01, #1341).
 declare -A at_once=([wall]=2 [rooms]=2 [games]=1)
 # A part that hangs is stopped in time to print every part's log. The job's own limit (30 min, up to 7 of
 # them the install) prints none: GitHub signals the step's first process only, then kills them all.
