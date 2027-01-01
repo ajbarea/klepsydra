@@ -429,7 +429,7 @@ FITTED = """() => {
   const cols = getComputedStyle(wall).gridTemplateColumns.split(' ').length, rows = new Set(seen.map((c) => Math.round(box(c).top))).size;
   const span = (v) => Number(/span (\\d+)/.exec(v)?.[1] ?? 1), cells = (c) => span(getComputedStyle(c).gridColumn) * span(getComputedStyle(c).gridRow);
   const rest = seen.filter((c) => !c.hasAttribute('data-spare')).map(box), even = wall.hasAttribute('data-own-rows') ? ['width'] : ['width', 'height'], spread = (k) => (rest.length ? Math.max(...rest.map((r) => r[k])) - Math.min(...rest.map((r) => r[k])) : 0);
-  const below = [strip, document.getElementById('queue-file')].filter((e) => e && shown(e)).reduce((n, e) => n + box(e).height, 0);
+  const below = [strip, document.getElementById('queue-file'), document.querySelector('.still-pool[data-in="foot"]')].filter((e) => e && shown(e)).reduce((n, e) => n + box(e).height, 0);
   // The orchestrator's marks, none of which needs a figure: the crest's word whole and clear of his name, a frame of three px or more that is not amber, a ground no other card has.
   const lead = seen.find((c) => c.classList.contains('orchestrator')), marks = [];
   if (lead) {
@@ -5876,7 +5876,10 @@ def beside_a_scrollbar(wall):
             wall.check(got["bar"] > 8 and got["told"] == got["drawn"] == got["bar"] and got["tall"][0] == got["tall"][1], f"{width}: beside a scrollbar the app hears where the buttons are", got)
             page.set_viewport_size({"width": width, "height": 6000})
             page.wait_for_timeout(300)
-            got = page.evaluate(told)
+            for _ in range(50):  # said as the scrollbar goes, which a busy machine paints late
+                if (got := page.evaluate(told))["told"] == got["bar"] == 0:
+                    break
+                page.wait_for_timeout(100)
             wall.check(got["bar"] == got["told"] == got["drawn"] == 0, f"{width}: and again as the scrollbar goes", got)
             # Tabbed back to from below, a card's control stops under the bar.
             page.set_viewport_size({"width": width, "height": low})
@@ -9327,10 +9330,10 @@ def work_icon_costs_no_row(wall):
     plain = wall.browser.new_page
     try:
         for state, ci, was, own in (
-            ("quiet", OPEN_WORK, {"day": {1240: 42, 480: 72, 460: 72}, "agents": {750: 101}}, True),
+            ("quiet", OPEN_WORK, {"day": {1240: 42, 480: 72, 460: 72}, "agents": {1200: 42, 750: 101}}, True),
             ("CI red and Fleet failing", {**OPEN_WORK, "red": [red] * 3}, {"day": {1360: 42, 460: 106, 420: 146}, "agents": {1360: 66}}, True),
             ("no reading", None, {"agents": {1310: 45, 540: 79}}, True),
-            ("quiet", OPEN_WORK, {"agents": {1160: 84, 760: 119}}, False),
+            ("quiet", OPEN_WORK, {"agents": {1160: 84, 1024: 60, 760: 119}}, False),
             ("CI red and Fleet failing", {**OPEN_WORK, "red": [red] * 3}, {"day": {1320: 48}, "agents": {760: 143}}, False),
         ):
             wall.browser.new_page = (lambda *a, **k: plain(*a, **{"user_agent": ON_WINDOWS, **k})) if own else plain

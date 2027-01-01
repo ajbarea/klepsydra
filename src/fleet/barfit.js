@@ -53,3 +53,9 @@ export function pickBar(tries, lay) {
   }
   return least.t;
 }
+
+/** `fit`, laid out as `without`, and where the still pool stands (#1318): "in" the bar where that changes nothing else of it, or "away", at the page's foot. */
+export function withPool(fit, without, lay) {
+  const got = lay({ ...fit, pool: "in" });
+  return { ...fit, pool: got.clear && got.rows <= without.rows && got.tall <= without.tall ? "in" : "away" };
+}

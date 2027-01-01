@@ -26,7 +26,7 @@ import { idleLoops, loopKind, loopVideo, setFullLoop, setLoop, stillness } from 
 import { shareRoom } from "./calm.js";
 import { columnsFor, pickFit, stepsFor, leadBlock, placeWall } from "./cardfit.js";
 import { autoWords, parseDensity } from "./density.js";
-import { barTries, collide, pickBar, rowsOf, slimTries } from "./barfit.js";
+import { barTries, collide, pickBar, rowsOf, slimTries, withPool } from "./barfit.js";
 import { createBarGlide } from "./barglide.js";
 import { radioGroup } from "./radios.js";
 import { createMenuButton, enterMenu, heldEnter, wireMenuKeys } from "./menu.js";
@@ -550,9 +550,17 @@ function followDay() {
 }
 if (!inTauri && served) setInterval(() => clock.shown && readDay(), 30_000);
 
-// The still pool of the Timeline, and the box of small games behind it.
+// The still pools, one in sight in each view, and the box of small games behind them.
 const pool = createStillPool({
-  place: (el) => (document.documentElement.classList.contains("served") ? clockRoot : document.getElementById("wc-stage")).append(el),
+  // By the page's mark, as its styles go: one for both views, in the tabs' row, and in the header where the tabs are not, as the gear.
+  places: document.documentElement.classList.contains("served") ? {
+    tabs: (el) => document.querySelector(".phone-tabs .look-open").before(el),
+    bar: (el) => document.querySelector(".lead").prepend(el),
+  } : {
+    day: (el) => document.getElementById("wc-stage").append(el),
+    agents: (el) => document.querySelector(".lead").prepend(el),
+    foot: (el) => document.getElementById("main").append(el), // Agents' where its bar has no room to spare (dressBar)
+  },
   dialog: document.getElementById("box"),
   box: () => ({
     served,
@@ -2305,13 +2313,14 @@ let measured = null; // the size Auto last measured for that room, for Settings 
 let laidHeight = -1; // the wall's height as the last look left it
 let laidWidth = -1; // and its width, all that a docked drawer changes where the cards fill the window
 let laidUnder = -1; // and the height of what stands under it
-const underWall = () => foldLine.offsetHeight + queueSection.offsetHeight;
+const underWall = () => [foldLine, ...standing].reduce((sum, el) => sum + el.offsetHeight, 0);
 let [barTall, barWide] = [0, 0]; // the bar's height at the last look, and the window's width then
 let shownFit = null; // the last fit: { size, packed, fold, columns, fits }; none before the first look, or on a phone
 let foldOpen = false; // the finished cards' line was opened: they show again
 let lastIds = "";
 let cardOf = new Map(); // the last painted card by id, to redraw rings for a new density
 const foldLine = document.getElementById("done-strip");
+const standing = [queueSection, document.querySelector('.still-pool[data-in="foot"]')].filter(Boolean); // under the cards, whatever has folded
 const TIGHTEST = TIGHT_STEPS.map((_, i) => i + 1).join(" "); // data-tight with every row given up
 const SPARE_LINES = 8; // the most lines of a message a card takes from the room to spare
 
@@ -2359,7 +2368,7 @@ function spareCells(grid) {
 }
 
 /** The room the cards have as the wall is dressed, in px of the window: under the bar, over what sits below the wall, less the docked panel. */
-function wallRoom(under = [foldLine, queueSection]) {
+function wallRoom(under = [foldLine, ...standing]) {
   const style = getComputedStyle(wall);
   const top = wall.getBoundingClientRect().top + scrollY;
   let below = parseFloat(getComputedStyle(document.body).paddingBottom) || 0; // the narrow page's tabs
@@ -2421,7 +2430,7 @@ function growWall(held, settled) {
   const was = shownFit;
   bar.dataset.density = wall.dataset.density = "comfortable"; // the room is read in the size it is for: each has its own edges
   dressBar();
-  const { outside, ...room } = wallRoom([queueSection]); // nothing folds here
+  const { outside, ...room } = wallRoom(standing); // nothing folds here
   const p = placeWall({ ...wallCards(), ...room });
   if (!p) return null;
   const same = Boolean(held?.grown && held.columns === p.cols && settled); // a message came: the words keep the size they have
@@ -2478,7 +2487,7 @@ function followEdge() {
     if (shownFit.fits && document.documentElement.scrollHeight > innerHeight) showDensity(); // these cards no longer hold
     return;
   }
-  const { outside, ...room } = wallRoom([queueSection]);
+  const { outside, ...room } = wallRoom(standing);
   const { cols, rows, block } = shownFit.grown;
   const p = placeWall({ ...wallCards(), ...room, shape: { cols, rows, block } });
   if (p) wearPlacing(p, outside, shownFit.cut);
@@ -2527,8 +2536,8 @@ function wallProbe() {
   const line = foldLine.cloneNode(true);
   line.removeAttribute("id");
   probe.append(top, grid, line);
-  // The queue file under the cards, as it shows: Auto keeps the whole Agents room in one screen.
-  if (!queueSection.hidden && getComputedStyle(queueSection).display !== "none") probe.append(queueSection.cloneNode(true));
+  // What stands under the cards, as it shows: Auto keeps the whole Agents room in one screen.
+  for (const el of standing) if (!el.hidden && getComputedStyle(el).display !== "none") probe.append(el.cloneNode(true));
   document.body.append(probe);
   const seen = () => [...grid.children].filter((el) => el.classList.contains("card") && el.offsetHeight);
   const lay = (f, hero) => {
@@ -2927,6 +2936,7 @@ function paintSizes() {
 
 // What the bar has room for: laid out each way in turn until one fits (barfit.js), before anything is painted.
 const barFits = new Map(); // by density, and apart for Compact's slim one: what the bar was last fitted to, and how
+const poolOut = new Map(); // by size too: the window's width at which the pool had no room in the bar
 const isSlim = () => document.body.classList.contains("streams-slim");
 /** The bar as Compact's streams have it (#1244), or not: the clock says so as it lays them out, and the bar is fitted before it goes on. */
 function slimBar(on) {
@@ -2955,13 +2965,13 @@ let tuckSeen = ""; // what More held when the bar was last fitted for good
 /** Fit the bar, and see to what it held: a menu whose tools moved shuts, and the focus goes to a button in sight. */
 function fitBar() {
   if (served || !bar.offsetWidth) return;
-  const held = bar.contains(document.activeElement) ? document.activeElement : null;
+  const held = document.activeElement?.matches(".bar *, .still-pool") ? document.activeElement : null;
   dressBar();
   if (bar.dataset.tuck !== tuckSeen) more.close(false);
   tuckSeen = bar.dataset.tuck;
   markMore();
   tipTally();
-  if (held && !usable(held)) (moreButton.checkVisibility() ? moreButton : ledgerButton).focus({ preventScroll: true });
+  if (held && !usable(held)) ([...document.querySelectorAll(".still-pool")].find((p) => held.matches(".still-pool") && usable(p)) ?? (moreButton.checkVisibility() ? moreButton : ledgerButton)).focus({ preventScroll: true });
 }
 /** The bar as the size it wears needs it, and no more: a look may only be trying that size. */
 function dressBar() {
@@ -2970,21 +2980,32 @@ function dressBar() {
   const shown = [...document.querySelectorAll(".tools > button:not([hidden])")];
   const tools = shown.length;
   const slim = isSlim();
-  const key = [bar.clientWidth, tools, ...shown.map((b) => b.getAttribute("aria-label")), newButton.hidden, document.body.className, fontsLoaded, ...[...bar.querySelectorAll(".lead *, .day-ctl, .day-ctl *")].filter((el) => !el.childElementCount || el.hidden).map((el) => (el.hidden ? 0 : el.textContent))].join("|");
-  const wear = (t) => Object.assign(bar.dataset, { rows: t.rows, tuck: t.tuck });
+  const key = [bar.clientWidth, tools, ...shown.map((b) => b.getAttribute("aria-label")), newButton.hidden, document.body.className, fontsLoaded, document.body.dataset.view, ...[...bar.querySelectorAll(".lead *, .day-ctl, .day-ctl *")].filter((el) => !el.childElementCount || el.hidden).map((el) => (el.hidden ? 0 : el.textContent))].join("|");
+  const wear = (t) => Object.assign(bar.dataset, { rows: t.rows, tuck: t.tuck, pool: t.pool ?? "none" }); // none while it is measured: one at the foot may bring a scrollbar, which narrows the bar
   const density = `${bar.dataset.density}${slim ? " slim" : ""}`; // each has its own sizes, and a look may try both
   const same = barFits.get(density)?.key === key;
-  if (same && ["rows", "tuck"].every((k) => bar.dataset[k] === String(barFits.get(density).fit[k]))) return;
+  if (same && ["rows", "tuck", "pool"].every((k) => bar.dataset[k] === String(barFits.get(density).fit[k]))) return;
   // The slim one never wraps to keep off the window's buttons: it is measured to where they start.
   if (!same) barGlide.step(0); // something came or went on its way to another size: measured where it stands
   const end = () => bar.getBoundingClientRect().right - (slim ? parseFloat(getComputedStyle(bar).paddingRight) : 0);
-  const fit = same ? barFits.get(density).fit
-    : pickBar(slim ? slimTries(tools) : barTries(bar.clientWidth, tools), (t) => {
-      wear(t);
-      const [lead, tail] = [parts(".lead"), parts(".bar-right")];
-      const boxes = [...lead, ...tail], right = end();
-      return { rows: rowsOf(boxes), tall: bar.offsetHeight, clear: !collide(lead, tail) && boxes.every((r) => r.right <= right && r.left >= 0) };
-    });
+  const lay = (t) => {
+    wear(t);
+    const [lead, tail] = [parts(".lead"), parts(".bar-right")];
+    const boxes = [...lead, ...tail], right = end();
+    return { rows: rowsOf(boxes), tall: bar.offsetHeight, clear: !collide(lead, tail) && boxes.every((r) => r.right <= right && r.left >= 0) };
+  };
+  const laid = new Map();
+  const pick = () => pickBar(slim ? slimTries(tools) : barTries(bar.clientWidth, tools), (t) => laid.set(t, lay(t)).get(t));
+  // Put out once, it stays out till the window has another width: bar and pool would take turns for ever where either brings the scrollbar
+  // the other goes by, and no count that comes and goes moves it. Outside Agents there is none to measure.
+  const pooled = (t) => {
+    for (const [size, width] of poolOut) if (width !== innerWidth) poolOut.delete(size); // back at that width later, it is measured again
+    const out = document.body.dataset.view !== "agents" || poolOut.get(density) === innerWidth;
+    const fit = out ? { ...t, pool: "away" } : withPool(t, laid.get(t), lay);
+    if (!out && fontsLoaded && fit.pool === "away") poolOut.set(density, innerWidth);
+    return fit;
+  };
+  const fit = same ? barFits.get(density).fit : pooled(pick());
   barFits.set(density, { key, fit });
   wear(fit);
 }
@@ -3031,7 +3052,7 @@ new ResizeObserver(() => {
 const underSizes = new ResizeObserver(() => {
   if (underWall() !== laidUnder && innerWidth === barWide) lookAgain();
 });
-if (!served) for (const el of [foldLine, queueSection]) underSizes.observe(el);
+if (!served) for (const el of [foldLine, ...standing]) underSizes.observe(el);
 if (inTauri) window.__TAURI__.core.invoke("get_wall_density").then(choose, () => {});
 if (inTauri) window.__TAURI__.core.invoke("get_streams_density").then(chooseStreams, () => {});
 if (inTauri) tauri("get_needs_layout").then((l) => {

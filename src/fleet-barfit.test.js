@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ONE_ROW, barTries, collide, pickBar, rowsOf, slimTries } from "./fleet/barfit.js";
+import { ONE_ROW, barTries, collide, pickBar, rowsOf, slimTries, withPool } from "./fleet/barfit.js";
 
 const box = (top, bottom) => ({ top, bottom });
 
@@ -47,4 +47,11 @@ test("the first that fits is taken, and none that puts a control under the windo
   assert.equal(pickBar(barTries(1440, 2), lay({ none: { rows: 3, clear: true }, tools: { rows: 2, clear: true }, all: { rows: 2, clear: true }, news: { rows: 2, clear: true } })).tuck, "tools");
   assert.equal(pickBar(barTries(420, 2), lay({ none: { rows: 3, clear: true, tall: 156 }, tools: { rows: 3, clear: true, tall: 156 }, all: { rows: 3, clear: true, tall: 156 }, news: { rows: 3, clear: true, tall: 146 } })).tuck, "news", "then the lowest");
   assert.equal(pickBar(barTries(1440, 2), lay({ none: { rows: 2, clear: false }, tools: { rows: 3, clear: false }, all: { rows: 4, clear: true }, news: { rows: 5, clear: true } })).tuck, "all");
+});
+
+test("the still pool is in the bar only where it costs it nothing (#1318)", () => {
+  const fit = { rows: 1, tuck: "tools" };
+  const at = (got) => withPool(fit, { rows: 1, tall: 42, clear: true }, (t) => t.pool === "in" && { rows: 1, tall: 42, clear: true, ...got });
+  assert.deepEqual(at({}), { ...fit, pool: "in" });
+  for (const got of [{ rows: 2 }, { tall: 43 }, { clear: false }]) assert.deepEqual(at(got), { ...fit, pool: "away" }, JSON.stringify(got));
 });

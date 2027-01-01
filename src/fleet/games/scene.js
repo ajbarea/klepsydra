@@ -2,7 +2,7 @@
 // pours it is told of wait here for their turn, so no tap waits for them. It asks for frames only while something moves.
 
 import { CAP, done } from "./rules.js";
-import { CAVITY, LIP, SHAPE, level, standing, tipFor, turned } from "./amphora.js";
+import { CAVITY, SHAPE, level, over, standing, tipFor, turned } from "./amphora.js";
 import { LIQUIDS, drawSymbol } from "./liquids.js";
 
 const TAU = Math.PI * 2;
@@ -22,6 +22,11 @@ const SHADE = [[0, "#0007"], [0.16, "#0000"], [0.24, "#fff3"], [0.34, "#fff0"], 
 const SHELF = 0.17;
 const ABOVE = 0.3;
 const MOST_HIGH = 560; // px: a jar grows to this and no further
+/** No more jars than this in a row (#1315): one look takes them in, and no pour is long. Not where two rows would leave jars lower than `LOW` px. */
+const ACROSS = 5;
+const LOW = 130;
+/** A shelf that ends goes this much of a jar's height past the middle of its last jar. */
+const PAST = 0.62;
 /** Seconds the end takes: the jars empty and their streams run off. */
 const FEAST_S = 4.2;
 /** How much faster a pour goes for each one that waits behind it. */
@@ -36,12 +41,15 @@ const sum = (layers) => layers.reduce((n, l) => n + l.n, 0);
 
 /**
  * How many jars a row holds, and their height, for `n` jars in `w` by `h` px: the largest jars win, and of two that are
- * about as large the one with more rows, which fills the screen and keeps the jars near each other.
+ * about as large the one with more rows, which fills the screen and keeps the jars near each other. Never more than `ACROSS`
+ * in a row, but in a low room, where the largest jars are all that counts.
  */
 export function grid(n, w, h) {
   let best = null;
+  const low = h / (2 * (1 + SHELF) + ABOVE) < LOW;
   for (let rows = 1; rows <= 3 && rows <= n; rows += 1) {
     const per = Math.ceil(n / rows);
+    if (per > ACROSS && !low) continue;
     const high = Math.min((w * 0.96) / per / 0.56, h / (rows * (1 + SHELF) + ABOVE), MOST_HIGH);
     if (!best || high > best.high * 0.94) best = { rows, per, high };
   }
@@ -51,8 +59,9 @@ export function grid(n, w, h) {
 /**
  * The picture on `canvas`. `still()`: nothing travels, each pour is simply there. `marks()`: symbols are drawn.
  * `light()`: the page is a light one. Returns:
- * - `place(n, room, dpr)` lays `n` jars out in `room`, `{ x, y, w, h }` in px of the canvas, which may be larger (a tilted
- *   jar and the rings go past it), and returns each jar's box in that room;
+ * - `place(n, room, dpr, ends)` lays `n` jars out in `room`, `{ x, y, w, h }` in px of the canvas, which may be larger (a tilted
+ *   jar and the rings go past it), and returns each jar's box in that room. The shelves go from side to side, or, with `ends`,
+ *   stop past the last jar; `block` is then where jars and shelves stand, in px of the canvas;
  * - `show(round)` draws the board as it is; `event(e)` takes what the round tells; `ring(i)` marks jar `i`, or none;
  * - `frame(t)` draws at `t` seconds and says whether to ask for another; `busy()` whether a pour is still to be seen.
  */
@@ -60,6 +69,7 @@ export function createScene(canvas, { still, marks, light }) {
   const g = canvas.getContext("2d");
   const back = document.createElement("canvas");
   let [W, dpr, high, per] = [0, 1, 0, 1];
+  let shelf = { from: 0, to: 0, ends: false }; // in px of the room
   let room = { x: 0, y: 0 }; // where the jars' part begins on the canvas
   let cells = []; // each jar's foot, { x, y, row }
   let shelves = []; // each row's top, its first jar and its last, in px
@@ -87,18 +97,23 @@ export function createScene(canvas, { still, marks, light }) {
     c.setTransform(dpr, 0, 0, dpr, room.x * dpr, room.y * dpr);
     const { edge, face, groove, scroll } = clay();
     const t = high * SHELF * 0.62;
+    const { from, to } = shelf;
+    c.beginPath();
+    c.rect(from, -room.y, to - from, back.height / dpr);
+    c.clip();
     for (const { y } of shelves) {
       c.fillStyle = edge;
-      c.fillRect(0, y, W, Math.max(2, t * 0.09));
+      c.fillRect(from, y, to - from, Math.max(2, t * 0.09));
       c.fillStyle = face;
-      c.fillRect(0, y + Math.max(2, t * 0.09), W, t);
-      c.fillStyle = groove; // the channel the jars empty into at the end
-      c.fillRect(0, y + t * 0.24, W, t * 0.6);
+      c.fillRect(from, y + Math.max(2, t * 0.09), to - from, t);
+      c.fillStyle = groove; // the channel the jars empty into at the end: where the shelf ends, it is open on the right
+      c.fillRect(from + (shelf.ends ? t * 0.3 : 0), y + t * 0.24, to - from, t * 0.6);
       c.strokeStyle = scroll;
       c.lineWidth = Math.max(1, t * 0.055);
       c.beginPath();
       const s = t * 0.72;
-      for (let x = s * 0.6 - ((W / 2) % s); x < W + s; x += s) { // a wave scroll, one stroke a wave
+      const [first, last] = shelf.ends ? [from + t * 0.3 + s * 0.6, to - s * 0.45] : [s * 0.6 - ((W / 2) % s), W + s]; // an end cuts no wave
+      for (let x = first; x < last; x += s) { // a wave scroll, one stroke a wave
         c.moveTo(x - s * 0.5, y + t * 0.72);
         c.bezierCurveTo(x - s * 0.1, y + t * 0.72, x - s * 0.2, y + t * 0.36, x + s * 0.15, y + t * 0.36);
         c.bezierCurveTo(x + s * 0.42, y + t * 0.36, x + s * 0.38, y + t * 0.62, x + s * 0.1, y + t * 0.6);
@@ -272,7 +287,7 @@ export function createScene(canvas, { still, marks, light }) {
     const at = cells[p.to];
     const covers = (side) => {
       const i = p.to - side;
-      if (at.x - side * high * 0.95 < 0 || at.x - side * high * 0.95 > W) return 9;
+      if (at.x - side * high * 0.95 < shelf.from || at.x - side * high * 0.95 > shelf.to) return 9;
       if (i === p.from || !cells[i] || cells[i].row !== at.row) return 0;
       return jars[i].layers.length ? 2 : 1;
     };
@@ -330,12 +345,10 @@ export function createScene(canvas, { still, marks, light }) {
     jars[p.to].layers.at(-1).n = p.base + p.n * clamp((now - go - 0.05) / (run - 0.02));
     const tip = tipFor(p.whole - gone);
     const lean = now < go ? tip * ease(clamp((now / go - 0.25) / 0.75)) : now > go + run ? tip * (1 - ease(clamp(((now - go - run) / come) * 1.25))) : tip;
-    const lipX = (LIP[0] * Math.cos(lean) + LIP[1] * Math.sin(lean)) * p.side * high;
-    const lipY = (LIP[1] * Math.cos(lean) - LIP[0] * Math.sin(lean)) * high;
-    const mouth = { x: at.x - p.side * high * 0.03, y: at.y - high * 1.06 };
+    const { mouth, x, y } = over(at, high, p.side, lean);
     return {
-      x: mix(home.x, mouth.x - lipX, near),
-      y: mix(home.y, mouth.y + lipY, near) - Math.sin(near * Math.PI) * high * 0.05,
+      x: mix(home.x, x, near),
+      y: mix(home.y, y, near) - Math.sin(near * Math.PI) * high * 0.05,
       a: lean * p.side,
       stream: k > 0 && k < 1 ? { ...mouth, to: p.to, c: p.c, side: p.side, k } : null,
     };
@@ -362,10 +375,12 @@ export function createScene(canvas, { still, marks, light }) {
   }
   const splash = (x, y, c) => drops.push({ x, y, vx: (Math.random() - 0.5) * high * 0.35, vy: -high * (0.25 + Math.random() * 0.3), r: high * (0.004 + Math.random() * 0.005), c, life: 0.3 });
 
-  /** Solved: each jar empties through its foot into the channel under it, as a klepsydra does, and the channel runs off to the sea. */
+  /** Solved: each jar empties through its foot into the channel under it, as a klepsydra does, and the channel runs off to the sea: out of the picture, or over the shelf's end. */
   function drawFeast() {
     const thick = high * SHELF * 0.62;
     const full = jars.map((j, i) => ({ j, i, ...cells[i] })).filter(({ j }) => j.full);
+    const floor = canvas.height / dpr - room.y;
+    const edge = shelf.ends ? shelf.to : W + 20;
     full.forEach(({ j, i, x, y, row }, k) => {
       const now = feast - 0.55 - k * 0.07;
       if (now <= 0) return;
@@ -376,8 +391,9 @@ export function createScene(canvas, { still, marks, light }) {
       const h = (thick * 0.72) / Math.max(3, lanes.length);
       const top = shelves[row].y + thick * 0.18 + (thick * 0.72 - h * lanes.length) / 2 + lane * h;
       const L = LIQUIDS[j.of];
-      const head = x + W * 1.3 * ease(clamp(now / 1.9)); // the front, on its way to the sea
-      const tail = x + W * 1.3 * ease(clamp((now - 1.4) / 2)); // and the last drop behind it
+      const far = shelf.ends ? edge - x + floor - top : W;
+      const head = x + far * 1.3 * ease(clamp(now / 1.9)); // the front, on its way to the sea
+      const tail = x + far * 1.3 * ease(clamp((now - 1.4) / 2)); // and the last drop behind it
       g.fillStyle = L.color;
       if (empty < 1) { // out of the foot, and round the bend into its lane
         const [mid, bend] = [top + h / 2, h * 1.4];
@@ -391,23 +407,40 @@ export function createScene(canvas, { still, marks, light }) {
         g.stroke();
       }
       const from = tail > x + 1 ? tail : x + h * 1.4;
-      if (head <= from) return;
+      if (shelf.ends && head > edge) { // over the end: the top lane falls the furthest out, and an upper shelf's clear of a lower one's
+        const out = (shelves.length - 1 - row) * h * (lanes.length + 1.5) + (lanes.length - lane - 0.5) * h;
+        const [mid, bend] = [top + h / 2, top + h / 2 + out * 0.8];
+        g.beginPath();
+        if (tail <= edge) {
+          g.moveTo(edge - 1, mid);
+          g.quadraticCurveTo(edge + out, mid, edge + out, bend);
+        } else g.moveTo(edge + out, Math.min(floor, bend + tail - edge));
+        g.lineTo(edge + out, Math.min(floor, bend + head - edge));
+        g.lineCap = "butt";
+        for (const [color, width] of [[L.color, h], [L.lit, h * 0.2]]) {
+          g.strokeStyle = color;
+          g.lineWidth = width;
+          g.stroke();
+        }
+      }
+      const until = Math.min(head, edge);
+      if (until <= from) return;
       g.beginPath();
       for (let n = 0; n <= 60; n += 1) {
-        const px = mix(from, Math.min(head, W + 20), n / 60);
+        const px = mix(from, until, n / 60);
         g.lineTo(px, top + Math.sin(px / (high * 0.09) - feast * 7 + lane) * h * 0.16);
       }
-      g.lineTo(Math.min(head, W + 20), top + h);
+      g.lineTo(until, top + h);
       g.lineTo(from, top + h);
       g.closePath();
       g.fill();
       g.strokeStyle = L.lit;
       g.lineWidth = Math.max(1, h * 0.14);
       g.beginPath();
-      for (let px = from; px < Math.min(head, W); px += high * 0.24) {
-        const at = px + ((feast * high * 0.9) % (high * 0.24));
+      for (let px = from; px < until; px += high * 0.24) {
+        const at = Math.min(px + ((feast * high * 0.9) % (high * 0.24)), until);
         g.moveTo(at, top + h * 0.5);
-        g.lineTo(Math.min(at + high * 0.1, head), top + h * 0.5);
+        g.lineTo(Math.min(at + high * 0.1, until), top + h * 0.5);
       }
       g.stroke();
     });
@@ -531,7 +564,7 @@ export function createScene(canvas, { still, marks, light }) {
   }
 
   return {
-    place(n, space, scale) {
+    place(n, space, scale, ends = false) {
       const { w, h } = space;
       [W, dpr, room] = [w, scale, space];
       const best = grid(n, w, h);
@@ -545,9 +578,15 @@ export function createScene(canvas, { still, marks, light }) {
         const held = Math.min(per, n - r * per);
         return { x: w / 2 + ((i % per) - (held - 1) / 2) * pitch, y: shelves[r].y, row: r };
       });
+      const half = ((per - 1) / 2) * pitch + high * PAST;
+      shelf = ends ? { from: Math.max(0, w / 2 - half), to: Math.min(w, w / 2 + half), ends } : { from: 0, to: w, ends };
       backdrop();
       const wide = Math.min(pitch, high * 0.6);
       return cells.map((c) => ({ x: c.x - wide / 2, y: c.y - high * 1.04, w: wide, h: high * 1.08 }));
+    },
+    get block() {
+      const top = shelves[0].y - high;
+      return { x: room.x + shelf.from, y: room.y + top, w: shelf.to - shelf.from, h: shelves.at(-1).y - top };
     },
     /** How many jars stand in a row: an arrow down goes that far. */
     get perRow() {
