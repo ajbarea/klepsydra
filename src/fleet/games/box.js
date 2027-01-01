@@ -527,7 +527,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     if (!days.solved(day)) calendar.filled(day);
     const again = days.retraces(day, round.state); // the solve that is kept, taken back and made once more: a try of another kind still waits
     sure(days.keep(day, { ...game.solve, on: dayNumber() }), UNKEPT, day);
-    if (!again) days.leave(day, null);
+    days.finish(day, again);
   }
   /** Wait for the solve of `day`, or its board half played, to be `kept`; if no store took it, `words` say so, once. */
   async function sure(kept, words, day) {
@@ -674,7 +674,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     clearTimeout(due);
     owed = null;
     began = -1;
-    const at = board?.tab === "day" ? board.number : null;
+    const at = board?.tab === "day" && (round.solved || begun(round.state) || calendar.looked) ? board.number : null; // one that was only looked at leads back to its month on the same day alone
     own.tab = "day";
     pick.check("day");
     play.hidden = true;
@@ -775,7 +775,13 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     b.textContent = o.label;
   });
   pick.list(TABS.map((value) => ({ value, label: LABELS[value] })));
-  tabs.addEventListener("click", (e) => tabs.lastChild.contains(e.target) && calendar.shown && calendar.now(), true); // before the tab opens it: from another month or the year, back to this one
+  tabs.addEventListener("click", (e) => { // heard before the tab itself: from another month or the year back to this one, and a board on its way is let be
+    if (!tabs.lastChild.contains(e.target) || !calendar.shown) return;
+    ask();
+    loading = false;
+    pick.check("day");
+    calendar.now();
+  }, true);
   tabs.lastChild.addEventListener("click", () => (!board || board.tab === "day") && yearly() && !locked() && openCalendar()); // it is the chosen one already, and leads back to the calendar
 
   // ------------------------------------------------------------ the menu and the keys

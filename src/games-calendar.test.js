@@ -127,6 +127,15 @@ test("of two boards half played of one day the further one stays, unless one goe
   assert.equal((await three.further(20270110, board(2, { way: "0101" }))).pours, 5);
   await three.leave(20270110, board(2));
   assert.equal(stored(), 2, "but is replaced by one");
+  await three.finish(20270110, true);
+  assert.equal(stored(), 2, "the kept solve made once more takes no other try away");
+  await three.leave(20270110, null);
+  await three.leave(20270110, board(5, { way: "01".repeat(5) }));
+  await three.finish(20270110, true);
+  assert.equal(three.begun(20270110), false, "but the one that it finished");
+  await three.leave(20270110, board(2));
+  await three.finish(20270110, false);
+  assert.equal(three.begun(20270110), false, "and a new way takes any");
   kept.room = 5;
   assert.equal(await three.leave(20270111, board(3)), false, "one that no store takes is told");
   assert.equal((await three.half(20270111)).pours, 3, "and is there while the page is");

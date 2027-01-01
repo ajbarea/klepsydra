@@ -353,6 +353,11 @@ export function createDays(game, { changed = () => {}, wayTo = () => null, stora
         return beside; // a database that gives nothing stops nobody from playing; if it has one, the further of the two stays
       }
     },
+    /** `day` was solved: the board half played that waits for it goes. When that was the kept solve made `again`, one that goes another way stays. */
+    async finish(day, again) {
+      const was = again ? await this.half(day).catch(() => null) : null;
+      if (!again || (was && retraces(day, was))) await this.leave(day, null);
+    },
     /** What to go on with on `day`: `board`, the one the box has of it, or the one that waits here if that one stays. */
     async further(day, board) {
       if (board && !(halves.has(day) && retraces(day, board))) return board;

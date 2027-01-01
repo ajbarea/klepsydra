@@ -265,7 +265,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     const m = monthOf(d);
     const end = Math.min(today(), m * 100 + daysIn(m));
     for (let n = d + 1; n <= end; n += 1) if (!days.solved(n)) return n;
-    return newestOpen(days, d, m * 100 + 1) ?? d;
+    return newestOpen(days, Math.min(d, end), m * 100 + 1) ?? d;
   }
 
   // ------------------------------------------------------------ the picture
@@ -402,6 +402,10 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     get shown() {
       return !page.hidden;
     },
+    /** Whether it was opened today. */
+    get looked() {
+      return looked === today();
+    },
     /** Where the keys begin: the way on. */
     get home() {
       return one.hidden ? twelve.querySelector("[tabindex='0']") : go;
@@ -415,7 +419,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
       page.hidden = false;
       one.hidden = false;
       all.hidden = true;
-      const from = at ?? fresh;
+      const from = at !== null && may(at) ? at : fresh;
       if (from !== null) {
         month = monthOf(from);
         day = fresh === from ? nextTo(from) : from;

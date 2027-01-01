@@ -17,6 +17,7 @@ import pathlib
 import signal
 import sys
 import tempfile
+import time
 import threading
 
 from playwright.sync_api import sync_playwright
@@ -1962,6 +1963,37 @@ def calendar_clock(t):
             whole = wait_until(page, f"document.querySelector('.box-count').textContent === '{n - short} of {n}'", 5)
             t.check(whole and ("solved" in page.locator(last).get_attribute("aria-label")) == (not short), f"{month}: {n - short} of {n}", days(page)["count"])
         t.done(page, f"months {'a day short' if short else 'whole'}")
+
+    # A day goes by with the page open: what was only looked at, and another month, are yesterday's business.
+    for other in (False, True):
+        page = at_calendar(t, at="2026-12-31T12:00:00", reduced_motion="reduce")
+        if other:
+            page.get_by_role("button", name="Month before").click()
+        else:
+            play_day(page)
+        page.evaluate("document.getElementById('box').close()")
+        page.clock.fast_forward(24 * 3600 * 1000)
+        page.locator(POOL).click()
+        page.wait_for_timeout(500)
+        if other:  # shut over the calendar, it is there as it was; opened anew, it begins at the present day
+            play_day(page)
+            page.get_by_role("radio", name="Small").click()
+            wait_until(page, "!document.querySelector('.box-days').checkVisibility()", 10)
+            page.wait_for_timeout(300)
+            page.clock.fast_forward(24 * 3600 * 1000)
+        calendar(page) if not days(page) else None
+        want = "January 2" if other else "January 1"
+        t.check(days(page)["month"] == "January 2027" and days(page)["picked"] == want, f"the next day it begins at that day, whatever was looked at ({'another month' if other else 'a board'})", [days(page)["month"], days(page)["picked"]])
+        page.context.close()
+
+    # Today, pressed while another board is on its way: that one does not come after all.
+    page = at_calendar(t, at="2027-01-20T12:00:00", reduced_motion="reduce")
+    page.route("**/pour/small/*", lambda r: (time.sleep(.4), r.continue_()))
+    page.get_by_role("radio", name="Small").click()
+    page.locator(".box-tab").last.click()
+    page.wait_for_timeout(1200)
+    t.check(days(page) and page.locator(".box-tab").last.get_attribute("aria-checked") == "true", "the last of two quick taps counts: Today stays", state(page)["foot"])
+    page.context.close()
 
 
 SPILLS = """() => {
