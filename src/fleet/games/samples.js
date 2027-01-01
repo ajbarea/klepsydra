@@ -1,5 +1,5 @@
-// The water and the clay of the hidden box as samples (#1316): worked out at the moment they are asked for, never recorded, and
-// never the same twice. sound.js plays them. Both are made of rings, pitches that each die away by themselves, and of a
+// The water, the clay and the beats of the hidden box as samples (#1316, #1314): worked out at the moment they are asked for, never recorded, and
+// never the same twice. sound.js plays them. All are made of rings, pitches that each die away by themselves, and of a
 // little noise.
 
 const TAU = 2 * Math.PI;
@@ -122,5 +122,52 @@ export function clay({ kind, rate = 48000, random = Math.random }) {
     hit(0.004, 1);
     if (kind === "down") hit(near(0.062, 0.2), 0.25);
   }
+  return finished(out, rate);
+}
+
+/** The pitches of a clapper of hard wood, as shares of its lowest, and how loud each is. No measurement of one was found: these are chosen by hand, high and far from any chord. */
+const CLACK = [[1, 1], [1.62, 0.7], [2.43, 0.45], [3.71, 0.2]];
+/** Krotala, the clappers of Greek dancers, closed `hits` times `gap` s apart: two halves that meet, so each click is two a few ms apart. */
+export function krotala({ hits = 4, gap = 0.05, rate = 48000, random = Math.random } = {}) {
+  const out = new Float32Array(Math.ceil((hits * gap + 0.12) * rate));
+  const near = (v, by) => v * (1 + by * (2 * random() - 1));
+  for (let n = 0; n < hits; n += 1) {
+    const loud = n === hits - 1 ? 1 : 0.55 + 0.1 * n; // the last one closes it
+    for (const [late, share] of [[0, 1], [0.0035, 0.6]]) {
+      const at = n * gap + late + 0.002 * random();
+      for (const [ratio, part] of CLACK) ring(out, rate, { at, f: near(1180 * ratio, 0.03), damp: near(150, 0.15) * ratio ** 0.5, loud: loud * share * part, soft: 0.0004 });
+    }
+  }
+  return finished(out, rate);
+}
+
+/** A round skin's pitches as shares of its lowest (Bessel's zeros: Russell, Penn State), and how loud each is when it is struck near the middle. */
+const SKIN = [[1, 1], [1.593, 0.42], [2.135, 0.26], [2.295, 0.34], [2.917, 0.16], [3.598, 0.12]];
+/** One beat on a frame drum, with the flat of the hand: the skin is tightest when it is struck, so its pitch sinks a little. */
+export function drum({ rate = 24000, random = Math.random } = {}) {
+  const out = new Float32Array(Math.ceil(0.75 * rate));
+  const low = 98 * (1 + 0.03 * (2 * random() - 1));
+  for (const [ratio, loud] of SKIN) ring(out, rate, { at: 0.002, f: low * ratio, damp: 7.5 * ratio ** 1.1, loud, soft: 0.0015, rise: -0.16 });
+  const soft = pole(0.16, rate);
+  let hand = 0;
+  for (let i = 0; i < 0.03 * rate; i += 1) { // the hand on the skin
+    hand += soft * (2 * random() - 1 - hand);
+    out[i] += 0.9 * hand * Math.sin((Math.PI * i) / (0.03 * rate));
+  }
+  return finished(out, rate);
+}
+
+/** The chord of the water organ: the chimes' own, D major, so that it lies under them. */
+const PIPES = [146.83, 293.66, 440, 587.33];
+/** The hydraulis, the organ whose air was held steady by water: open pipes, so every harmonic, each a little less than the one under it, and all of them coming slowly. */
+export function organ({ rate = 24000, random = Math.random } = {}) {
+  const long = 2.6;
+  const out = new Float32Array(Math.ceil(long * rate));
+  for (const [n, f] of PIPES.entries()) {
+    const own = f * (1 + 0.0015 * (2 * random() - 1)); // no two pipes are quite in tune
+    for (let h = 1; h <= 6; h += 1) ring(out, rate, { at: 0.04 * n, f: own * h, damp: 0.25, loud: (n ? 1 : 0.8) / h ** 1.7, soft: 0.22 / h ** 0.3 });
+  }
+  const fall = 1.1 * rate;
+  for (let i = 0; i < out.length; i += 1) out[i] *= Math.min(1, (out.length - i) / fall) ** 2;
   return finished(out, rate);
 }

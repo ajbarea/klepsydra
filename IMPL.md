@@ -1,5 +1,22 @@
 # IMPL: klepsydra main
 
+## Branch feat/big-finish-1314 (#1314): medals with a clear price, a live count, and a finish worth a perfect solve
+- **Slice**: `medals.js` has the one list of marks (Olympian, Gold, Silver, Bronze); the bar, Goals, the words and both pictures ask it. `finish.js` has what the two shows share: when the medal lands, how much more each medal gets, the beats. The frame (`box.js`) owns the count, Goals, the row at the end, Try again and Show me; a game gives it `count`, `demo()`, `settle()` and, if the medal lands over its board, `medalAt`.
+- **Decided**: the first three boards have no medals, they teach. Goals stands in the strip under the board, so it covers nothing and can stay open; it is open on the first board with medals, once. Restart and Try again begin with no hints, undo brings them back with the board; a hint is never taken back with its move. An Olympian gets no Try again.
+- **Hints**: `hints.js`. What a hint showed is kept beside the count, so the same one costs once, whatever came between. A hint alone can be restarted. No medal is promised that the hints have put out of reach.
+- **Where the keys go**: `home()` in `box.js`, one rule: the way on at the end of a board, else the board's button, else the box itself, from which what comes next takes them.
+- **Finishes**: Pour, the quiet mock: its medal lands beside the word. The other laid it over the jars and hid what had to stay. Escape, the sea: it fills the basin, higher for a better medal, and an Olympian's dolphins leap out of it. Rings are kept under a tenth of white's light, so one that passes is no flash.
+- **Sounds**: krotala, drum and organ in `samples.js`, made while the page is idle. The organ is for an Olympian alone; #1313 may use it for a month and a year, whose shows must be larger than these.
+- **Daily boards**: `pour.rs` holds the shortest answer of each day of 2026 to 2030 against a search that tries every pour.
+- **Verify**: `node --test src/games-*.test.js src/guards.test.js src/ui-parts.test.js`; `cargo test -p klepsydra-fleet --lib pour::`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_games_browser.py --part K/4`. In the suite the board's picture is `.box-play > canvas`: a medal is a canvas too.
+- **r1** (`/code-review medium` and a fresh Opus reader, 952249bb): 0 Blocking, 4 Should-fix (S in the last move's flight, a medal promised after a hint, a hint alone without a restart, G on a cleared board), 7 Minor; fixed. The author's own check then found a splash after a skipped show.
+- **r2** (fresh Opus, 710ef5d3, the fixes): 2 Should-fix, both where the keys went after the fixes of r1, now one rule; 4 Minor; fixed.
+- **r3** (fresh Opus, 21b5aa3f, the fixes): 2 Should-fix, again the keys: after the last stream is sent once the end is shown, and R under Goals on a cleared board; 2 Minor; fixed in `relabel`, `standing` and `uncover`, which now ask `home()`.
+- **r4** (fresh Opus, 1c80958d, the fixes): 1 Should-fix (U or R lit a stream for a player with the mouse: `parked` now tells keys that wait for a button from a press beside one), 2 Minor (a held Enter after the pause, three fixes without a check); fixed.
+- **Play-tests** (three fresh agents, 1c80958d): thirteen points, nine fixed, four answered in the pull request. A turn of the phone goes on with Show me, Undo there only ends it, and Pour says what a hint cost.
+- **r5** (fresh Opus, 63d8ff69, the fixes and then the whole): clean; 2 Minor fixed: `parked` ends when the keys leave (`focusin`), and the smallest screens are tested with the widest words. Those words then broke 667 and 740 px wide, and a sweep of every width 908 to 944: one row on every low screen, and no hint count up to 780.
+- **Next**: the orchestrator's review of the pull request. Never merge from here.
+
 ## Branch ci/games-parts-1341 (#1341): the games' browser suite in parts, in CI jobs of its own
 - **Slice**: the phone job ran the phone suite and then the games, and was cut at its 30 minutes. `phone` is now the phone suite alone; the games go through `job` in `scripts/ci-gate-browser.sh` as four jobs, `games 1/4` to `4/4`. No case changed.
 - **Shared loop**: `browser_suite.run_cases` runs the cases of the wall, rooms and games (time, a raise, a case that checks nothing, pages closed), in place of two copies and none for the games, where one raise had ended the run.

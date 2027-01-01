@@ -1840,6 +1840,19 @@ opens a box of quiet games, for a break while the agents work. The name at the t
 | **Pour** | Tap a jar, then the jar to pour into, until each holds one liquid. When your board can no longer be solved, a hint says so, and one button leads back to the newest spot from which it can. |
 | **Escape** | Tap a stream and it runs out the way it points, if nothing is in its way. Free the gold one, the nymph Arethusa. On a Small board, rest on a stream to see its way out. |
 
+After the first three boards every solve earns a medal. The bar counts your moves beside the medal you are still on; press it for
+**Goals**, which shows what each one costs on this board. A hint counts as one move, and undo takes a move back.
+
+| Medal | Moves over the fewest there can be |
+| --- | --- |
+| **Olympian** | none: nobody can do it in fewer |
+| **Gold** | up to a tenth, at least 1 |
+| **Silver** | up to a quarter, at least 2 |
+| **Bronze** | any solve |
+
+At the end **Try again** opens the same board from its start and keeps the solve you have, and **Show me** plays a shortest way.
+The show never holds you up: every button works from its first moment, and a tap skips it. The menu can hide the medals and the count.
+
 Undo and restart are free, and there is no clock. Every board can be solved. Each game begins with three short boards; once they are solved, boards come in three sizes, and there is one for each day. When an agent
 needs you the game stops and keeps your board. Nothing of it loads until you open it,
 and your boards and records stay in this browser.

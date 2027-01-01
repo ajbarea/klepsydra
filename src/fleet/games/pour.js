@@ -5,12 +5,12 @@ import { castAccent, castFiles } from "../cast.js";
 import { showFace } from "../face.js";
 import { pourAnswer, pourBoard } from "./engine.js";
 import { LIQUIDS, symbolOf } from "./liquids.js";
+import { medalFor } from "./medals.js";
 import { Round, done, pours, solved, stuck } from "./rules.js";
 import { createScene } from "./scene.js";
 
 /** What a screen reader hears of a step that is no pour. */
 const SET = { undo: "Undone.", restart: "From the start.", back: "Back at a good spot: from here it can be solved." };
-const count = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /**
  * Pour for the frame `box`, which hands it its parts (`stage` for the board's buttons, `canvas`, `guests`) and what a move
@@ -18,11 +18,11 @@ const count = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
  */
 export function createPour(box) {
   const { el, button, line, guests, stage, cast, still, sound, say, tell, word, now } = box;
-  const scene = createScene(box.canvas, { still, marks: box.marks, light: () => document.documentElement.dataset.scheme === "light" });
+  const scene = createScene(box.canvas, { still, marks: box.marks, beat: box.beat, light: () => document.documentElement.dataset.scheme === "light" });
   let round = null;
   let jars = []; // the button over each jar
   let toFill = 0; // how many jars are full in the end: one for each liquid
-  let hinted = null; // the jars a hint was last given for: asked again, it is the same hint
+  let hinted = null; // the jars the hint on the board is for
   let aim = -1; // the jar that hint points at
   const lost = new WeakSet(); // the jars no way was found for: undo comes back to the same ones
   const pressed = new Map(); // by finger, the jar it went down on and is not up from
@@ -79,13 +79,14 @@ export function createPour(box) {
       b.setAttribute("aria-pressed", String(round.picked === i));
     });
   }
+  /** A hint counts as a pour. */
+  const counted = () => round.pours + round.hints;
   /** Whether this round is solved in the fewest pours, with no hint. */
-  const best = () => round.solved && round.pours <= box.board.length && !round.hints;
-  function score() {
-    const parts = [round.pours <= box.board.length ? `${count(round.pours, "pour")}, the fewest there can be${best() ? ", so the wreaths are gold" : ""}.` : `${count(round.pours, "pour")}, and the fewest is ${box.board.length}.`];
-    if (round.hints) parts.push(`With ${count(round.hints, "hint")}.`);
-    if (!best()) parts.push("Gold wreaths are for the fewest pours with no hint.");
-    return parts;
+  const best = () => round.solved && counted() <= box.board.length;
+  /** The picture of the player's own round, as it stands. */
+  function settle() {
+    scene.show(round, best());
+    serve();
   }
   const again = () => button("box-act", "Restart", () => now()?.restart());
   /** The board is lost: it says so, and offers what leads out of it for sure. One step back often does not, so Undo stays in the bar (#1315). */
@@ -97,7 +98,7 @@ export function createPour(box) {
 
   // ------------------------------------------------------------ the moves
   function heard(e) {
-    scene.event(e.solved ? { ...e, best: best() } : e);
+    scene.event(e.solved ? { ...e, best: best(), medal: box.graded() ? medalFor(counted(), box.board.length) : null } : e);
     if (!e.shown) {
       scene.ring(-1);
       hinted = null;
@@ -110,7 +111,7 @@ export function createPour(box) {
       sound.water(e.n, round.jars[e.to].length - e.n);
       if (e.full) sound.full(round.jars.filter(done).length, toFill);
       say(`${e.n} ${LIQUIDS[e.c].name} into jar ${e.to + 1}.${e.full ? ` Jar ${e.to + 1} is full.` : ""}`);
-      if (e.solved) box.won(best(), toFill);
+      if (e.solved) box.won(toFill);
       else if (stuck(round.jars)) box.owe("stuck");
     } else if (e.kind === "no") say(e.from >= 0 ? `It does not fit in jar ${e.at + 1}.` : done(round.jars[e.at]) ? `Jar ${e.at + 1} is full.` : `Jar ${e.at + 1} is empty.`);
     else sound.clay(e.kind === "pick" ? "lift" : "down");
@@ -152,7 +153,6 @@ export function createPour(box) {
       }
       const [a, b] = way[0];
       const what = `Pour the ${LIQUIDS[from[a].at(-1)].name}`;
-      if (hinted !== from) round.hints += 1;
       hinted = from;
       aim = b;
       round.pick(a);
@@ -160,12 +160,42 @@ export function createPour(box) {
       tell(line(`${what} where the arrow points.`));
       box.pass();
       say(`${what} from jar ${a + 1} into jar ${b + 1}.`);
+      round.hinted(); // after the words: what it costs is said behind them
       box.stepped(true);
     } catch (err) {
       if (!same()) return;
       word(`No hint came: ${err?.message ?? err}`);
       box.pass();
     }
+  }
+  /** The shortest way from the board's start, for Show me: pours of a round of its own, and not one of the player's. */
+  async function demo() {
+    const { jars: start } = box.board;
+    const way = await pourAnswer(start);
+    let at = 0;
+    const shown = new Round(start, (e) => {
+      scene.event({ ...e, solved: false });
+      if (e.kind === "pour") sound.water(e.n, shown.jars[e.to].length - e.n);
+      else sound.clay("lift");
+    });
+    return {
+      many: way.length,
+      get left() {
+        return way.length - at;
+      },
+      show() {
+        scene.show(shown);
+        serve();
+      },
+      step() {
+        const [a, b] = way[at];
+        const what = LIQUIDS[shown.jars[a].at(-1)].name;
+        at += 1;
+        shown.tap(a);
+        shown.tap(b);
+        return `the ${what} from jar ${a + 1} into jar ${b + 1}.`;
+      },
+    };
   }
   /** Back to the newest board of this round that can be solved, as one step that undo takes back: the first one, if none is kept that can. */
   async function goBack() {
@@ -218,8 +248,13 @@ export function createPour(box) {
     },
     seat,
     label,
-    score,
+    /** What the medals go by: the moves so far, the hints among them, the fewest there can be, and what one is called. */
+    get count() {
+      return { moves: counted(), hints: round.hints, best: box.board.length, one: "pour" };
+    },
     hint: showHint,
+    demo,
+    settle,
     /** Draw the moment `t`, in seconds; returns whether something still moves. */
     frame(t) {
       const more = scene.frame(t);

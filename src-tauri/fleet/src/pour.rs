@@ -649,3 +649,110 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod daily {
+    use super::*;
+
+    /// The numbers of the boards of year `y`, as the page has them: the date, 20270101.
+    fn days(y: u32) -> impl Iterator<Item = u32> {
+        let long = move |m: u32| match m {
+            2 if y.is_multiple_of(4) => 29,
+            2 => 28,
+            4 | 6 | 9 | 11 => 30,
+            _ => 31,
+        };
+        (1..=12).flat_map(move |m| (1..=long(m)).map(move |d| y * 10_000 + m * 100 + d))
+    }
+
+    /// Hashes a board's jars, which are numbers already: one multiplication.
+    #[derive(Default)]
+    struct Mix(u64);
+    impl std::hash::Hasher for Mix {
+        fn finish(&self) -> u64 {
+            self.0
+        }
+        fn write(&mut self, _: &[u8]) {
+            unreachable!("only a u128 is hashed");
+        }
+        fn write_u128(&mut self, v: u128) {
+            let x = (v as u64 ^ (v >> 64) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            self.0 = x ^ (x >> 29);
+        }
+    }
+
+    /// The fewest pours by trying every one there is, level by level: no
+    /// estimate, and none of the pours the real search leaves out.
+    fn by_trying(start: Jars, n: usize) -> Option<usize> {
+        let key = |mut jars: Jars| {
+            jars[..n].sort_unstable();
+            jars[..n]
+                .iter()
+                .fold(0u128, |k, &j| k << 16 | u128::from(j))
+        };
+        type Seen = HashSet<u128, std::hash::BuildHasherDefault<Mix>>;
+        let mut seen = Seen::from_iter([key(start)]);
+        let mut level = vec![start];
+        for far in 0.. {
+            let mut next = Vec::new();
+            for jars in level {
+                if solved(&jars) {
+                    return Some(far);
+                }
+                for a in 0..n {
+                    for b in 0..n {
+                        if a != b && fits(jars[a], jars[b]) > 0 {
+                            let to = poured(jars, a, b);
+                            if seen.insert(key(to)) {
+                                next.push(to);
+                            }
+                        }
+                    }
+                }
+            }
+            if next.is_empty() {
+                return None;
+            }
+            level = next;
+        }
+        unreachable!("the levels end")
+    }
+
+    /// The medals go by the fewest pours (#1314): were it wrong by one, a
+    /// perfect solve would be called gold, or the best medal could not be had.
+    fn year(y: u32) {
+        let mut many = 0;
+        for day in days(y) {
+            let board = board(Size::Middle, day);
+            let length = by_trying(pack(&board.jars).unwrap(), board.jars.len());
+            assert_eq!(length, Some(board.length), "the board of {day}");
+            many += 1;
+        }
+        assert_eq!(many, if y == 2028 { 366 } else { 365 });
+    }
+
+    #[test]
+    fn the_days_of_2026_have_no_shorter_answer() {
+        year(2026);
+    }
+
+    #[test]
+    fn the_days_of_2027_have_no_shorter_answer() {
+        year(2027);
+    }
+
+    #[test]
+    fn the_days_of_2028_have_no_shorter_answer() {
+        year(2028);
+    }
+
+    #[test]
+    fn the_days_of_2029_have_no_shorter_answer() {
+        year(2029);
+    }
+
+    #[test]
+    fn the_days_of_2030_have_no_shorter_answer() {
+        year(2030);
+    }
+}
