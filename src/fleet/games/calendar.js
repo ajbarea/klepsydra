@@ -13,9 +13,11 @@ const WEEK = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", 
 const monthName = (month) => MONTHS[(month % 100) - 1];
 const yearOf = (month) => Math.floor(month / 100);
 /** "January 5". */
-const nameOf = (day) => `${monthName(monthOf(day))} ${day % 100}`;
+export const nameOf = (day) => `${monthName(monthOf(day))} ${day % 100}`;
 /** "Jan 5": what the tab says of a board that is not today's. */
 export const shortName = (day) => `${monthName(monthOf(day)).slice(0, 3)} ${day % 100}`;
+/** In the place of what is said of a day, while the database gives nothing. */
+const UNREAD = "The days kept here could not be read. klepsydra looks for them again each time you come back.";
 const SWIPE = 48; // px to the side that turn the page
 /** Seconds: a solved day's drop falls, the liquid rises, and its surface comes to rest. */
 const FALL = 0.42;
@@ -30,8 +32,9 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
   let month = monthOf(FIRST);
   let day = FIRST; // the one picked
   let moved = false; // the player has picked it
-  let told = null; // { day, text }: said in the place of what there is to say of that day
-  let drawn = ""; // what the month on screen was drawn from
+  let told = null; // { day, text }: said in the place of what there is to say of that day, or of the next one seen
+  let drawn = ""; // what the month on screen was made from, and the shelf
+  let shelved = "";
   let fresh = null; // a day just solved, whose drop is still to fall
   let fall = null; // the one on screen: { day, t0 }
   let raf = 0;
@@ -53,9 +56,9 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
   const count = el("span", "box-count");
   const body = el("tbody");
   const names = WEEK.map((w) => {
-    const th = el("th", "", el("abbr", "", w[0]));
+    const th = el("th", "", w[0]);
     th.scope = "col";
-    th.firstChild.setAttribute("aria-label", w);
+    th.abbr = w;
     return th;
   });
   const grid = el("table", "box-grid", el("thead", "", el("tr", "", ...names)), body);
@@ -69,6 +72,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
   const use = el("p", "box-use");
   const date = el("strong");
   const detail = el("span");
+  detail.id = "box-detail";
   const year = button("box-act", "The year", () => shelf());
   const anew = button("box-act", "", () => start("anew"));
   const go = button("box-go", "", () => start());
@@ -98,6 +102,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
   /** What the strip says of the picked day. */
   function wordsOf(d) {
     const r = days.get(d);
+    if (!r && days.lost) return UNREAD;
     if (!r) return d > today() ? "Opens on its day." : begun(d) ? "Half played." : d === today() ? "Today" : "";
     const medal = medalOf(d);
     const hints = r.hints ? `, ${r.hints === 1 ? "a hint" : `${r.hints} hints`} among them` : "";
@@ -114,7 +119,10 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     const b = button("box-date-of", "", () => {
       if (swiped) return;
       if (d === day) start();
-      else choose(d);
+      else {
+        choose(d);
+        say(detail.textContent);
+      }
     });
     const mark = medal ? medalIcon(medal, 30) : el("span", `box-hole${solved ? " is-full" : begun(d) ? " is-half" : ""}`);
     b.append(el("span", "", String(d % 100)), mark);
@@ -122,7 +130,6 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     b.setAttribute("aria-label", `${nameOf(d)}${d === today() ? ", today" : ""}${solved ? `, solved${medal ? `, ${NAMES[medal]}` : ""}` : d > today() ? ", not open yet" : begun(d) ? ", half played" : ""}`);
     if (d === today()) b.setAttribute("aria-current", "date");
     b.classList.toggle("is-later", !may(d));
-    b.classList.toggle("is-new", fall?.day === d);
     const td = el("td", "", b);
     td.setAttribute("role", "gridcell");
     return td;
@@ -148,6 +155,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
       body.replaceChildren(...Array.from({ length: cells.length / 7 }, (_, i) => el("tr", "", ...cells.slice(i * 7, i * 7 + 7))));
       grid.style.setProperty("--weeks", cells.length / 7);
     }
+    for (const b of body.querySelectorAll("button")) b.classList.toggle("is-new", fall?.day === Number(b.dataset.day));
     mark();
     if (focus) body.querySelector("[tabindex='0']")?.focus();
     paint();
@@ -158,7 +166,10 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
       const on = Number(b.dataset.day) === day;
       b.parentNode.setAttribute("aria-selected", String(on));
       b.tabIndex = on ? 0 : -1;
+      if (on) b.setAttribute("aria-describedby", detail.id);
+      else b.removeAttribute("aria-describedby");
     }
+    if (told) told.day ??= day;
     const r = days.get(day);
     const half = begun(day);
     date.textContent = nameOf(day);
@@ -209,17 +220,19 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     number.textContent = String(y);
     setOff(earlier, y <= yearOf(monthOf(FIRST)));
     setOff(later, y >= yearOf(last()));
-    twelve.replaceChildren(...VESSELS.map((v, i) => {
+    const from = [y, last(), ...VESSELS.map((_, i) => days.count(y * 100 + i + 1))].join();
+    if (from !== shelved) twelve.replaceChildren(...VESSELS.map((v, i) => {
       const m = y * 100 + i + 1;
       const n = m <= last() ? days.count(m) : 0;
       const b = button("box-vessel", "", () => swiped || fromShelf(m));
       b.append(el("canvas"), el("strong", "", MONTHS[i]), el("span", "", n ? solvedIn(m) : v.name));
       b.dataset.month = m;
       b.setAttribute("aria-label", `${MONTHS[i]}, ${v.name}${n ? `, ${solvedIn(m)}` : ""}`);
-      b.tabIndex = m === month ? 0 : -1;
       setOff(b, m > last());
       return el("li", "", b);
     }));
+    shelved = from; // as the days of a month, they stay while nothing of them has changed
+    for (const b of twelve.querySelectorAll("button")) b.tabIndex = Number(b.dataset.month) === month ? 0 : -1;
     paintShelf();
     if (focus) twelve.querySelector("[tabindex='0']").focus({ preventScroll: true });
     if (!again) say(`The vessels of ${y}.`);
@@ -295,7 +308,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
   /** Look at the date and the solves again, now and at the next midnight. A page that slept through it looks when it is back (`look`). */
   function refresh() {
     clearTimeout(clock);
-    if (page.hidden) return;
+    if (!page.checkVisibility()) return; // the box may be shut over it
     const now = new Date();
     clock = setTimeout(refresh, Math.max(1000, new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1) - now + 200));
     if (!moved) aim();
@@ -385,21 +398,24 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     filled(d) {
       fresh = d;
     },
-    /** Show the month of `at`, with that day picked, or the newest day that is not solved. */
+    /** Show the month of `at`, with that day picked; or of the day just solved; or the newest day that is not solved. */
     show(at = null) {
       page.hidden = false;
       one.hidden = false;
       all.hidden = true;
-      moved = at !== null;
-      if (at !== null) {
-        month = monthOf(at);
-        day = fresh === at ? newestOpen(days, Math.min(today(), month * 100 + daysIn(month)), month * 100 + 1) ?? at : at;
+      const from = at ?? fresh;
+      moved = from !== null;
+      if (moved) {
+        month = monthOf(from);
+        day = fresh === from ? newestOpen(days, Math.min(today(), month * 100 + daysIn(month)), month * 100 + 1) ?? from : from;
+      } else aim();
+      if (page.checkVisibility()) { // else the box was shut meanwhile, and the drop waits for it to open
+        if (fresh !== null && monthOf(fresh) === month && !still()) {
+          fall = { day: fresh, t0: performance.now() };
+          sound.full(Math.ceil((days.count(month) / daysIn(month)) * 5), 5);
+        }
+        fresh = null;
       }
-      if (fresh !== null && monthOf(fresh) === month && !still()) {
-        fall = { day: fresh, t0: performance.now() };
-        sound.full(Math.ceil((days.count(month) / daysIn(month)) * 5), 5);
-      }
-      fresh = null;
       refresh();
       say(`${title.textContent}, ${count.textContent}. ${nameOf(day)}. ${detail.textContent}`);
       days.read();
@@ -421,8 +437,8 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     },
     /** `text` in the place of what is said of the day, until another one is picked. */
     tell(text) {
-      told = { day, text };
-      detail.textContent = text;
+      told = { day: one.hidden ? null : day, text }; // over the year, it waits for the month
+      if (!one.hidden) detail.textContent = text;
       say(text);
     },
   };

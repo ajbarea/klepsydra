@@ -123,8 +123,11 @@ async function use(name, mode, act) {
 export function createDays(game, { changed = () => {}, storage = () => globalThis.localStorage, log = createLog("fleet/games/days.js") } = {}) {
   const all = new Map(); // by day, its record
   const owed = new Set(); // days that are on this page alone
+  let known = false; // what is kept was asked for, whatever came
+  let lost = false; // and the database gave nothing
   const halves = new Map(); // by day, a board half played that gave its place to another; null while it is in the database
   const beside = `klepsydra.day.${game}.`;
+  const waiting = `klepsydra.half.${game}.`;
   const range = () => IDBKeyRange.bound([game], [game, []]);
 
   const add = (day, record) => {
@@ -144,40 +147,76 @@ export function createDays(game, { changed = () => {}, storage = () => globalThi
       return readDay(null);
     }
   }
-  async function safe(day) {
+  const LOGGED = { days: ["the box's database took no solve", "box_day_refused"], half: ["the box's database took no half-played board", "box_half_refused"] };
+  /**
+   * Keep what `text(was)` makes of what localStorage has under `name`, and then `put()` it in the database; the entry goes once it is there.
+   * localStorage is first, as it answers at once: a database may take seconds to say no. Returns whether one of them has it.
+   */
+  async function both(store, name, text, put) {
+    let here = null;
     try {
-      await write(day);
-      lasting ??= Promise.resolve(globalThis.navigator?.storage?.persist?.()).catch(() => false); // https://developer.mozilla.org/en-US/docs/Web/API/StorageManager/persist
-    } catch (err) {
-      log.warnRepeat("refused", "the box's database took no solve", undefined, { event: "box_day_refused", why: String(err?.name ?? err) });
-      try {
-        const was = storage().getItem(beside + day);
-        storage().setItem(beside + day, JSON.stringify(joined(was === null ? null : parsed(was), all.get(day))));
-      } catch (full) {
-        owed.add(day);
-        log.warn("a solve is on this page alone", undefined, { event: "box_day_unkept", why: String(full?.name ?? full) });
-        return false;
-      }
+      here = text(storage().getItem(name));
+      storage().setItem(name, here);
+    } catch (full) {
+      here = null;
+      log.warnRepeat("full", "localStorage took nothing of the box", undefined, { event: "box_store_full", why: String(full?.name ?? full) });
     }
-    owed.delete(day);
+    try {
+      await put();
+    } catch (err) {
+      const [words, event] = LOGGED[store];
+      log.warnRepeat(store, words, undefined, { event, why: String(err?.name ?? err) });
+      return here !== null;
+    }
+    if (here !== null && storage().getItem(name) === here) storage().removeItem(name);
     return true;
   }
+  async function safe(day) {
+    if (await both("days", beside + day, (was) => JSON.stringify(joined(was === null ? null : parsed(was), all.get(day))), () => write(day))) {
+      owed.delete(day);
+      lasting ??= Promise.resolve(globalThis.navigator?.storage?.persist?.()).catch(() => false); // https://developer.mozilla.org/en-US/docs/Web/API/StorageManager/persist
+      return true;
+    }
+    owed.add(day);
+    log.warn("a solve is on this page alone", undefined, { event: "box_day_unkept" });
+    return false;
+  }
+
+  // A board half played. Each that is kept has a stamp, `at`; `took` has the one this page knows, so that it may take its place.
+  const took = new Map();
+  /** Which of two stays: `mine`, if it goes on from `was` or is the further one. One that a solved board was taken back to (`replay`) never takes the place of one that was played. */
+  const stays = (was, mine) => !was || (Boolean(was.replay) >= Boolean(mine.replay) && (was.at === mine.from || !(was.pours > mine.pours) || (was.replay && !mine.replay)));
+  const putHalf = (day, mine) => use("half", "readwrite", (store) => {
+    const ask = store.get([game, day]);
+    ask.onsuccess = () => stays(ask.result, mine) && store.put({ ...mine, game, day });
+  });
+  function halfIn(text) {
+    try {
+      const v = JSON.parse(text);
+      return Array.isArray(v?.jars) ? v : null;
+    } catch {
+      return null;
+    }
+  }
+  /** The days that localStorage has under `start`. */
+  const namesOf = (start) => Object.keys(storage()).filter((k) => k.startsWith(start) && isDay(Number(k.slice(start.length)))).map((name) => [name, Number(name.slice(start.length))]);
   /** What localStorage took goes into the database, and leaves it once it is there. */
   async function tidy() {
     let names = [];
+    let left = [];
     try {
-      names = Object.keys(storage()).filter((k) => k.startsWith(beside) && isDay(Number(k.slice(beside.length))));
+      names = namesOf(beside);
+      left = namesOf(waiting);
     } catch {
       return; // denied: there is nothing in it
     }
-    for (const name of names) add(Number(name.slice(beside.length)), parsed(storage().getItem(name)));
-    for (const name of names) {
+    for (const [name, day] of names) add(day, parsed(storage().getItem(name)));
+    for (const [name, day] of left) if (halfIn(storage().getItem(name)) && !halves.has(day)) halves.set(day, null);
+    for (const [name, day, put] of [...names.map(([n, d]) => [n, d, (v) => (add(d, parsed(v)), write(d))]), ...left.map(([n, d]) => [n, d, (v) => halfIn(v) && putHalf(d, halfIn(v))])]) {
       const was = storage().getItem(name);
       if (was === null) continue;
-      const day = Number(name.slice(beside.length));
-      add(day, parsed(was));
       try {
-        await write(day);
+        await put(was, day);
       } catch {
         return; // it stays where it is
       }
@@ -187,20 +226,31 @@ export function createDays(game, { changed = () => {}, storage = () => globalThi
   /** Read what is kept, by another window too. */
   async function read() {
     const before = all.size;
+    const was = lost;
     let more = false;
     try {
       for (const v of await use("days", "readonly", (store) => store.getAll(range()))) if (isDay(v.day)) more = add(v.day, readDay(v)) || more;
       for (const [, day] of await use("half", "readonly", (store) => store.getAllKeys(range()))) if (!halves.has(day)) halves.set(day, null);
+      lost = false;
     } catch (err) {
+      lost = true;
       log.warnRepeat("unread", "the box's database was not read", undefined, { event: "box_days_unread", why: String(err?.name ?? err) });
     }
     await tidy();
     for (const day of [...owed]) await safe(day);
-    if (more || all.size !== before) changed();
+    known = true;
+    if (more || all.size !== before || lost !== was) changed();
   }
 
   return {
     read,
+    /** Whether `read` has looked, and whether the database gave nothing the last time. */
+    get known() {
+      return known;
+    },
+    get lost() {
+      return lost;
+    },
     get: (day) => all.get(day),
     solved: (day) => all.has(day),
     /** The last day that is solved: after today, for someone who has flown west. */
@@ -225,18 +275,45 @@ export function createDays(game, { changed = () => {}, storage = () => globalThi
       return kept;
     },
     begun: (day) => halves.has(day),
-    /** The board of `day` that was left half played, or null. */
+    /** The board of `day` that was left half played, or null. It throws when there is one and it does not come. */
     async half(day) {
       const mine = halves.get(day);
-      if (mine !== null) return mine ?? null;
-      return (await use("half", "readonly", (store) => store.get([game, day])).catch(() => null)) ?? null;
+      if (mine) return mine;
+      try {
+        const kept = halfIn(storage().getItem(waiting + day));
+        if (kept) return took.set(day, kept.at) && kept;
+      } catch {
+        // Denied: nothing is there.
+      }
+      try {
+        const kept = await use("half", "readonly", (store) => store.get([game, day]));
+        if (kept) took.set(day, kept.at);
+        return kept ?? null;
+      } catch (err) {
+        if (halves.has(day)) throw err;
+        return null; // a database that gives nothing stops nobody from playing; if there was one, the further of the two stays
+      }
     },
-    /** Keep `board` of `day` half played; null to let it go. */
+    /** Keep `board` of `day` half played, or null to let it go; the promise says whether it is safe. */
     async leave(day, board) {
-      if (board) halves.set(day, board);
-      else if (!halves.delete(day)) return;
-      await use("half", "readwrite", (store) => (board ? store.put({ ...board, game, day }) : store.delete([game, day])))
-        .catch((err) => log.warnRepeat("half", "a board half played is on this page alone", undefined, { event: "box_half_unkept", why: String(err?.name ?? err) }));
+      if (!board) {
+        if (!halves.delete(day)) return true;
+        try {
+          storage().removeItem(waiting + day);
+        } catch {
+          // Denied: nothing is there.
+        }
+        await use("half", "readwrite", (store) => store.delete([game, day])).catch(() => {}); // the day is solved: one that stays is only offered again
+        return true;
+      }
+      const was = halves.get(day);
+      const mine = { ...board, at: `${Date.now()}.${Math.random()}`, from: took.get(day) };
+      if (was && !stays(was, mine)) return true;
+      halves.set(day, mine);
+      took.set(day, mine.at);
+      const kept = await both("half", waiting + day, (text) => JSON.stringify(stays(halfIn(text), mine) ? mine : halfIn(text)), () => putHalf(day, mine));
+      if (kept && halves.get(day) === mine) halves.set(day, null); // the database has it, or a further one of another window
+      return kept;
     },
   };
 }

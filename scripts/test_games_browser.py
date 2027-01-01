@@ -920,7 +920,7 @@ def day_board(t):
     for i in go:
         page.mouse.click(*spot(page, b, i, 0))
     wait_until(page, "document.querySelector('.box-word')", 20)
-    t.check(state(page)["foot"].startswith("Olympian!") and "Another board" in state(page)["foot"] and state(page)["focus"] == "Close", "it ends there: Close has the focus, and not the place of Next board", state(page)["foot"])
+    t.check(state(page)["foot"].startswith("Olympian!") and "Another board Show me" in state(page)["foot"] and state(page)["foot"].endswith("Close") and state(page)["focus"] == "Close", "it ends there: Close has the focus, and not the place of Next board", state(page)["foot"])
     page.keyboard.press("s")
     wait_until(page, "document.activeElement.textContent === 'Stop'", 5)
     page.keyboard.press("Enter")
@@ -933,6 +933,10 @@ def day_board(t):
     page.get_by_role("button", name="Menu").click()
     page.get_by_role("menuitemcheckbox", name="Symbols").click()
     t.check(state(page)["kept"]["symbols"] is False, "a switch is kept")
+    page.keyboard.press("Escape")
+    page.get_by_role("button", name="Another board").click()
+    page.wait_for_timeout(400)
+    t.check(state(page)["tab"] == "Small" and "Olympian" not in state(page)["foot"], "and Another board is a small one", [state(page)["tab"], state(page)["foot"]])
     t.done(page, "day board")
 
 
@@ -1314,13 +1318,21 @@ PUT = """(rows) => new Promise((ok, no) => {
     work.oncomplete = () => { ask.result.close(); ok(); };
   };
 })"""
-# The stores of the browser that take nothing: the database ("base"), the page's own ("page"), or both.
+# The stores of the browser that take nothing: the database ("base"; "late", when it takes its time to say so), the page's own ("page"), or both.
 REFUSE = """(what) => {
   const no = () => { throw new DOMException('full', 'QuotaExceededError'); };
-  window.__put ??= [IDBObjectStore.prototype.put, Storage.prototype.setItem];
+  window.__put ??= [IDBObjectStore.prototype.put, Storage.prototype.setItem, IDBDatabase.prototype.transaction];
   IDBObjectStore.prototype.put = what.includes('base') ? function () { this.transaction.abort(); } : window.__put[0];
   Storage.prototype.setItem = what.includes('page') ? no : window.__put[1];
+  IDBDatabase.prototype.transaction = !what.includes('late') ? window.__put[2] : function (name, mode, more) {
+    if (mode !== 'readwrite') return window.__put[2].call(this, name, mode, more);
+    const work = { error: new DOMException('full', 'QuotaExceededError'), objectStore: () => ({ get: () => ({}), put() {}, delete() {} }) };
+    setTimeout(() => work.onabort(), 600);
+    return work;
+  };
 }"""
+# Keeps each picture of the month's vessel that is seen from here on. A page with a clock of its own (Playwright's) has its own frames too, which FRAMES cannot count.
+POTS = """() => { window.__pots = new Set(); const look = () => { const c = document.querySelector('.box-pot canvas'); if (c?.checkVisibility() && c.width) window.__pots.add(c.toDataURL()); setTimeout(look, 40); }; look(); }"""
 DAILY = {"lessons": 3, "tab": "day"}
 
 
@@ -1384,12 +1396,14 @@ def calendar_days(t):
     t.check(state(page)["kept"]["boards"]["day"]["pours"] == 3, "and goes on where it was")
     solve(page, go[3:])
     wait_until(page, "document.querySelector('.box-word')", 20)
+    page.evaluate(POTS)
     t.check(state(page)["foot"] == f"{PERFECT} Calendar Show me" and state(page)["focus"] == "Calendar", "solved, the calendar is the way on", state(page)["foot"])
     page.keyboard.press("Enter")
     page.wait_for_timeout(100)
     d = days(page)
+    t.check(page.locator(f".is-new[data-day='{day}']").count() == 1 and wait_until(page, "window.__pots.size > 5", 5), "its drop falls into the vessel", page.evaluate("window.__pots.size"))
     t.check(d["count"].startswith("1 of ") and ", solved, Olympian" in d["days"][str(day)] and page.locator(f"[data-day='{day}'] .box-medal[data-medal='olympian']").count() == 1, "the month counts it, and the day has its medal", d["days"][str(day)])
-    t.check(page.evaluate("window.__frames") > 0 and at_rest(page)[-1] <= 2, "its drop has fallen, and then nothing moves")
+    t.check(at_rest(page)[-1] <= 2, "and then nothing moves")
     got = page.evaluate(KEPT)[f"pour {day}"]
     t.check(got == {"game": "pour", "day": day, "moves": len(go), "fewest": len(go), "hints": 0, "way": "".join(f"{a}{b}" for a, b in go), "on": today}, "its pours are kept, the count, the hints and the day it was solved", got)
     choose(page, day)
@@ -1431,6 +1445,53 @@ def calendar_days(t):
     page.keyboard.press("Escape")
     t.check(not state(page)["open"], "and then shuts the box")
     t.done(page, "the calendar's days")
+
+    # What is solved is there from the first word on, and a press that brings the window back counts.
+    page = at_calendar(t, rows=solved_days(20261230, 20261231, 20270101), at="2027-01-01T12:00:00")
+    d = days(page)
+    t.check("December 2026, 2 of 31. December 29." in d["said"] and d["picked"] == "December 29", "a screen reader hears what is solved, at the first opening", d["said"])
+    press_back = """(sel) => { window.__clicked = 0; document.querySelector(sel).addEventListener('click', () => (window.__clicked += 1)); }"""
+    page.get_by_role("button", name="The year").click()
+    for sel in (".box-vessel[data-month='202603']", "[data-day='20260312']"):
+        page.evaluate(press_back, sel)
+        at = page.locator(sel).bounding_box()
+        page.mouse.move(at["x"] + at["width"] / 2, at["y"] + at["height"] / 2)
+        page.mouse.down()
+        page.evaluate("window.dispatchEvent(new Event('focus'))")
+        page.wait_for_timeout(300)
+        page.mouse.up()
+        t.check(page.evaluate("window.__clicked") == 1, f"a press that brings the window back reaches {sel}")
+    t.check(days(page)["picked"] == "March 12" and days(page)["year"] is None, "and does what it says", days(page)["picked"])
+    page.evaluate("""() => { const real = window.setTimeout; window.__long = 0; window.setTimeout = (f, ms, ...a) => { if (ms > 60000) window.__long += 1; return real(f, ms, ...a); }; window.dispatchEvent(new Event('focus')); document.getElementById('box').close(); }""")
+    page.wait_for_timeout(400)
+    t.check(page.evaluate("window.__long") == 0, "shut while it looks, it waits for no midnight", page.evaluate("window.__long"))
+    t.done(page, "the calendar at its first opening")
+
+    # A board that does not come, and one that takes its time: the keys stay, and the calendar is one press away.
+    page = at_calendar(t, service_workers="block")
+    page.route("**/pour/middle/*", lambda r: r.abort())
+    page.keyboard.press("Enter")
+    wait_until(page, "document.querySelector('.box-foot').checkVisibility() && document.querySelector('.box-foot').innerText.includes('No board came')", 5)
+    t.check(state(page)["foot"].endswith("Try again Calendar") and state(page)["focus"] == "Try again", "no board came: the keys are on Try again, and Calendar is beside it", [state(page)["foot"], state(page)["focus"]])
+    for how, act in (("its button", lambda: page.locator(".box-foot").get_by_role("button", name="Calendar").click()), ("C", lambda: page.keyboard.press("c")), ("the tab", lambda: page.locator(".box-tab").last.click())):
+        act()
+        t.check(wait_until(page, "document.querySelector('.box-days').checkVisibility()", 3), f"{how} leads back to it")
+        page.locator(".box-pick .box-go").click()
+        wait_until(page, "document.querySelector('.box-foot').checkVisibility() && document.querySelector('.box-foot').innerText.includes('No board came')", 5)
+    page.unroute("**/pour/middle/*")
+    calendar(page)
+    held = []
+    page.route("**/pour/middle/*", held.append)
+    page.locator(".box-pick .box-go").focus()
+    page.keyboard.press("Enter")
+    wait_until(page, "document.querySelector('.box-foot').innerText.includes('on its way')", 5)
+    t.check(page.evaluate("document.getElementById('box').contains(document.activeElement)"), "while a board is on its way the box keeps the keys")
+    held[0].continue_()
+    wait_until(page, "document.querySelectorAll('.box-jar').length === 8", 10)
+    page.wait_for_timeout(200)
+    t.check(page.evaluate("document.activeElement.matches('.box-jar')"), "and then the board has them", state(page)["focus"])
+    page.wrong = [w for w in page.wrong if "ERR_FAILED" not in w and "Failed to fetch" not in w]
+    t.done(page, "a board that does not come")
 
     # Only what is there can be turned to, and no day opens before it is there.
     page = at_calendar(t, at="2027-02-10T12:00:00")
@@ -1530,10 +1591,15 @@ def calendar_kept(t):
     two.wait_for_timeout(1500)
     got = one.evaluate(KEPT)["pour 20270201"]
     t.check(got["moves"] == len(go) and got["hints"] == 0, "both with one day: the better solve stays, whichever comes last", got)
-    one.evaluate("localStorage['klepsydra.box'] = JSON.stringify({ ...JSON.parse(localStorage['klepsydra.box']), lessons: 0 })")
-    two.keyboard.press("u")
-    t.check(two.evaluate("JSON.parse(localStorage['klepsydra.box']).lessons") == 3, "and a window with an older count locks nothing again")
     t.done(one, "two windows")
+    one = t.play(box={"lessons": 2})  # a window where the third is not solved yet, and another where it is
+    two = one.context.new_page()
+    two.goto(f"http://{t.addr}/")
+    two.evaluate("localStorage['klepsydra.box'] = JSON.stringify({ ...JSON.parse(localStorage['klepsydra.box']), lessons: 3 })")
+    one.wait_for_timeout(200)
+    solve(one, way(one, "lesson", 2)[:1])
+    t.check(one.evaluate("JSON.parse(localStorage['klepsydra.box']).lessons") == 3, "and a window with an older count locks nothing again")
+    t.done(one, "the lock in two windows")
 
     # Both stores refuse.
     page = at_calendar(t, at="2027-02-10T12:00:00")
@@ -1565,13 +1631,14 @@ def calendar_before(t):
     """What is broken costs its own day's details and no other day; a day from before the calendar is taken over; and half played ones wait (#1313)."""
     first = t.page()
     go = way(first, "middle", 20270102)
+    rows = [*solved_days(20270101, 20270103, 20270104), {"day": 20270105, "moves": "x", "way": [1], "on": {}}, {"day": "20270106"}, {"day": 20271350}, {"day": 20270107, "moves": 3, "fewest": 13, "hints": 0, "way": "".join(f"{a}{b}" for a, b in way(first, "middle", 20270107)[:3]), "on": 20270107}]
     first.context.close()
-    rows = [*solved_days(20270101, 20270103, 20270104), {"day": 20270105, "moves": "x", "way": [1], "on": {}}, {"day": "20270106"}, {"day": 20270199}, {"day": 20270107, "moves": 3, "fewest": 13, "hints": 0, "way": "010203", "on": 20270107}]
     old = {**DAILY, "boards": {"day": {"number": 20270102, "mine": "solved", "won": len(go) + 2, "jars": [[0], [0]], "pours": 0, "past": []}}}
     page = at_calendar(t, rows=rows, box=old, at="2027-01-20T12:00:00")
     t.check(wait_until(page, "document.querySelector('[data-day=\"20270102\"]').ariaLabel.includes('solved')", 5), "a day solved before there was a calendar is taken over", days(page)["days"]["20270102"])
     d = days(page)
     t.check([n for n in range(20270101, 20270121) if "solved" in d["days"][str(n)]] == [20270101, 20270102, 20270103, 20270104, 20270105, 20270107], "what is broken is solved all the same, and costs no other", d["count"])
+    t.check(page.get_by_role("button", name="Month after").get_attribute("aria-disabled") == "true", "nor does a day that there is not add a month")
     t.check(wait_until(page, "document.querySelector('[data-day=\"20270102\"] .box-medal')", 5), "its medal is found out")
     choose(page, 20270105)
     t.check(days(page)["row"] == ["The year", "Play anew"] and days(page)["says"] == "Solved.", "one whose pours are unknown can be played anew", days(page))
@@ -1586,7 +1653,7 @@ def calendar_before(t):
     page = t.page(box={**DAILY, "boards": {"day": mine}})
     page.evaluate(REFUSE, ["base", "page"])
     page.locator(POOL).click()
-    unsaved = "document.querySelector('.box-pick').innerText.includes('not saved')"
+    unsaved = "Boolean(document.querySelector('.box-pick')?.innerText.includes('not saved'))"
     t.check(wait_until(page, unsaved, 10), "one that no store takes is told, too")
     page.evaluate("window.dispatchEvent(new Event('focus'))")
     page.wait_for_timeout(300)
@@ -1597,7 +1664,56 @@ def calendar_before(t):
     page = at_calendar(t, box={**DAILY, "boards": {"day": mine}}, at="2027-01-20T12:00:00")
     wait_until(page, "document.querySelector('[data-day=\"20270108\"]').ariaLabel.includes('solved')", 5)
     t.check(page.evaluate(KEPT)["pour 20270108"]["way"] == "65", "the pours of the old one are kept with it", page.evaluate(KEPT))
+    # A window still open with a klepsydra from before the calendar keeps its solve in the one entry, which this window writes over.
+    old = page.context.new_page()
+    old.goto(f"http://{t.addr}/")
+    old.evaluate("(mine) => { const k = JSON.parse(localStorage['klepsydra.box']); k.boards.day = mine; localStorage['klepsydra.box'] = JSON.stringify(k); }", {**mine, "number": 20270109})
+    t.check(wait_until(page, "document.querySelector('[data-day=\"20270109\"]').ariaLabel.includes('solved')", 5), "a day solved in an older window is taken over at once")
+    choose(page, 20270111)
+    play_day(page)
+    solve(page, way(page, "middle", 20270111)[:1])
+    page.wait_for_timeout(300)
+    t.check("pour 20270109" in page.evaluate(KEPT), "and is there when its entry has gone", list(page.evaluate(KEPT)))
     t.done(page, "a day from before")
+
+    # The database is slow to say no, and the box is shut meanwhile: it is told when somebody is there to read it, and by the day's name.
+    page = at_calendar(t, at="2027-01-20T12:00:00", reduced_motion="reduce")
+    day = play_day(page)
+    page.evaluate(REFUSE, ["late", "page"])
+    solve_day(page, day)
+    page.evaluate("document.getElementById('box').close()")
+    page.wait_for_timeout(1500)
+    page.locator(POOL).click()
+    page.wait_for_timeout(300)
+    t.check("January 20 is solved but not saved" in days(page)["says"], "not saved while the box was shut: it is said when it opens", days(page)["says"])
+    page.context.close()
+
+    # A half-played board that the database refuses has an entry beside it, too.
+    page = at_calendar(t, at="2027-01-20T12:00:00")
+    page.evaluate(REFUSE, ["base"])
+    day = play_day(page)
+    solve(page, way(page, "middle", day)[:4])
+    calendar(page)
+    choose(page, 20270119)
+    play_day(page)
+    page.wait_for_timeout(300)
+    t.check(page.evaluate("JSON.parse(localStorage['klepsydra.half.pour.20270120']).pours") == 4, "the database refuses a half-played board: it is beside it")
+    page.reload()
+    wait_until(page, "document.querySelectorAll('.card').length > 0", 15)
+    page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
+    page.locator(POOL).click()
+    wait_until(page, "document.querySelector('.box-days')?.checkVisibility()", 10)
+    choose(page, day)
+    t.check(days(page)["row"][-1] == "Go on", "and is there on a page loaded again", days(page)["row"])
+    play_day(page)
+    t.check(state(page)["kept"]["boards"]["day"]["pours"] == 4, "with its pours")
+    page.evaluate(REFUSE, ["base", "page"])
+    calendar(page)
+    choose(page, 20270118)
+    play_day(page)
+    calendar(page)
+    t.check(wait_until(page, "document.querySelector('.box-pick').innerText.includes('January 20, half played, is not saved')", 3), "and is told when that refuses, too", days(page)["says"])
+    page.context.close()
 
     # Half played, a day waits while others are played.
     page = at_calendar(t, at="2027-01-20T12:00:00")
@@ -1716,7 +1832,7 @@ def calendar_sizes(t):
             got = page.evaluate(SPILLS)
             t.check(got == clear, f"the year at {w}x{h}: all of it is in its place", got)
         t.done(page, f"the calendar's sizes, {'touch' if touch else 'mouse'}")
-    words = FAINT.replace(".box-which, ", ".box-month, .box-count, .box-use, .box-pot-name, .box-date strong, .box-date span, .box-date-of, .box-grid abbr, .box-vessel strong, .box-vessel span, .box-which, ")
+    words = FAINT.replace(".box-which, ", ".box-month, .box-count, .box-use, .box-pot-name, .box-date strong, .box-date span, .box-date-of, .box-grid th, .box-vessel strong, .box-vessel span, .box-which, ")
     page = at_calendar(t, rows=rows, at="2027-01-15T12:00:00", reduced_motion="reduce")
     for scheme in ("dark", "light"):
         page.evaluate("(s) => { document.documentElement.dataset.scheme = s; }", scheme)
@@ -1728,11 +1844,10 @@ def calendar_sizes(t):
     choose(page, 20261231)
     day = play_day(page)
     solve_day(page, day)
+    page.evaluate(POTS)
     page.keyboard.press("Enter")
-    page.wait_for_timeout(50)
-    before = page.evaluate("window.__frames")
-    page.wait_for_timeout(500)
-    t.check(days(page)["count"] == "31 of 31" and page.evaluate("window.__frames") - before <= 2 and not page.evaluate("document.querySelector('.box-days').getAnimations({ subtree: true }).length"), "no motion: the day is in its month at once", [days(page)["count"], page.evaluate("window.__frames") - before])
+    page.wait_for_timeout(600)
+    t.check(days(page)["count"] == "31 of 31" and page.evaluate("window.__pots.size") == 1 and not page.evaluate("document.querySelector('.box-days').getAnimations({ subtree: true }).length"), "no motion: the day is in its month at once", [days(page)["count"], page.evaluate("window.__pots.size")])
     page.get_by_role("button", name="Menu").click()
     page.get_by_role("menuitemcheckbox", name="Medals and count").click()
     page.keyboard.press("Escape")
@@ -2916,8 +3031,8 @@ def in_the_app(t):
         edges = page.evaluate(EDGES)
         t.check(edges == [], f"{scheme}: every button of the box shows that it is one, at 3:1 or more", edges)
         solve(page, [[0, 2], [1, 0], [2, 1]])
-        wait_until(page, "document.querySelector('.box-go')", 8)
-        page.locator(".box-go").hover()
+        wait_until(page, "document.querySelector('.box-foot .box-go')", 8)
+        page.locator(".box-foot .box-go").hover()
         faint = page.evaluate(FAINT)
         t.check(faint == [], f"{scheme}: and so is the way on under a pointer", faint)
         if SHOT:
@@ -2953,11 +3068,11 @@ def in_the_app(t):
         page.keyboard.press("h")
         for _ in range(2):
             page.evaluate("[...document.querySelectorAll('.box-head-of')].find((b) => !b.hidden && b.ariaLabel.endsWith('Nothing in its way') && !b.ariaLabel.includes('row 5')).click()")
-        wait_until(page, "document.querySelector('.box-go')", 8)
+        wait_until(page, "document.querySelector('.box-foot .box-go')", 8)
         for fold in ("medal", "story"):
             if fold == "story":
                 page.get_by_role("button", name="Story").click()
-            page.locator(".box-go").hover()
+            page.locator(".box-foot .box-go").hover()
             page.wait_for_timeout(600)
             faint = page.evaluate(FAINT)
             t.check(faint == [], f"{scheme}: every word of Escape too, with the {fold}", faint)

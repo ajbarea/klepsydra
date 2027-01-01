@@ -94,6 +94,35 @@ test("where there is no database, each solve has an entry of its own beside it; 
   assert.equal(JSON.parse(kept.getItem("klepsydra.day.pour.20270102")).moves, 13);
 });
 
+test("of two boards half played of one day the further one stays, unless one goes on from the other, and a solved board taken back is no try at all", async () => {
+  const kept = store();
+  const window = () => createDays("pour", { storage: () => kept, log: quiet });
+  const board = (pours, more = {}) => ({ number: 20270110, jars: [[0]], pours, past: [], ...more });
+  const stored = () => JSON.parse(kept.getItem("klepsydra.half.pour.20270110")).pours;
+  const [one, two] = [window(), window()];
+  assert.equal(await two.leave(20270110, board(9)), true);
+  await one.leave(20270110, board(1));
+  assert.equal(stored(), 9, "an older window's board takes no further one's place");
+  assert.equal((await one.half(20270110)).pours, 9, "and its own page goes on with the further one, too");
+  const three = window();
+  await three.read();
+  assert.equal(three.begun(20270110), true);
+  assert.equal((await three.half(20270110)).pours, 9);
+  await three.leave(20270110, board(4));
+  assert.equal(stored(), 4, "who went on from it may have begun again");
+  await three.leave(20270110, board(12, { replay: true }));
+  assert.equal(stored(), 4, "a solved board taken back does not replace it");
+  await three.leave(20270110, null);
+  assert.equal(kept.getItem("klepsydra.half.pour.20270110"), null);
+  assert.equal(await three.half(20270110), null);
+  await three.leave(20270110, board(12, { replay: true }));
+  await three.leave(20270110, board(2));
+  assert.equal(stored(), 2, "but is replaced by one");
+  kept.room = 5;
+  assert.equal(await three.leave(20270111, board(3)), false, "one that no store takes is told");
+  assert.equal((await three.half(20270111)).pours, 3, "and is there while the page is");
+});
+
 test("a store that is denied stops nothing", async () => {
   const days = createDays("pour", { storage: () => { throw new DOMException("denied", "SecurityError"); }, log: quiet });
   await days.read();

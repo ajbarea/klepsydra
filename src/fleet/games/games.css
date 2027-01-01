@@ -140,7 +140,7 @@
 .box[data-still] .box-guest img { transition: none; }
 
 /* The calendar of the daily boards (#1313): the month's vessel, and beside it a tablet of clay with a hole for each day. */
-.box-days { --clay: #8a5534; /* raw-ok: painted clay, a picture and not a surface of the app */ --pit: #0b0908; /* raw-ok: the dark in a hole of the tablet */ flex: 1; min-height: 0; touch-action: pan-y; }
+.box-days { --clay: #8a5534; /* raw-ok: painted clay, a picture and not a surface of the app */ --pit: #0b0908; /* raw-ok: the dark in a hole of the tablet */ flex: 1; min-height: 0; touch-action: pan-y pinch-zoom; }
 .box-one { --day: clamp(66px, 4.4vw, 84px); --rim: var(--space-7); display: grid; grid: "vase tablet" auto "vase pick" auto / minmax(0, 560px) calc(7 * var(--day) + 2 * var(--rim)); align-content: center; justify-content: center; gap: var(--space-7) clamp(32px, 6vw, 120px); height: 100%; padding: 0 var(--space-7) var(--space-8); }
 .box-vase { grid-area: vase; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: var(--space-3); align-self: stretch; justify-items: center; text-align: center; }
 .box-pot { position: relative; width: 100%; min-height: 0; height: min(62vh, 620px); }
@@ -159,7 +159,6 @@
 .box-grid { --week: clamp(32px, (100dvh - 280px) / 6, 70px); --mark: clamp(18px, var(--week) - 28px, 30px); width: 100%; margin-top: var(--space-3) !important; border-collapse: collapse; table-layout: fixed; }
 .box-grid :is(th, td) { padding: 0; text-align: center; }
 .box-grid th { height: 24px; color: var(--text-dim); font: 500 13px/1 var(--font); }
-.box-grid abbr { text-decoration: none; }
 .box-date-of { position: relative; display: grid; grid-template-rows: auto 1fr; place-items: center; width: 100%; height: var(--week); padding: 6px 0 4px; border: 0; border-radius: 10px; background: none; color: var(--text); font: 600 17px/1 var(--font); font-variant-numeric: tabular-nums; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .box .box-date-of:hover { background: var(--button-hover); }
 td[aria-selected="true"] .box-date-of { box-shadow: inset 0 0 0 2px var(--text); }
@@ -171,6 +170,12 @@ td[aria-selected="true"] .box-date-of { box-shadow: inset 0 0 0 2px var(--text);
 /* Solved with no medal to show: the peg is in, with a tick. Half played: half full. */
 .box-hole.is-full { background: var(--text); box-shadow: none; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Cmask id='m'%3E%3Cpath d='M0 0h22v22H0z' fill='white'/%3E%3Cpath d='m6 11.5 3.5 3.5L16 7.5' fill='none' stroke='black' stroke-width='2.6'/%3E%3C/mask%3E%3Ccircle cx='11' cy='11' r='11' mask='url(%23m)'/%3E%3C/svg%3E") center / contain no-repeat; }
 .box-hole.is-half { background: linear-gradient(var(--pit) 50%, var(--text-dim) 50%); }
+/* High contrast takes shadows and plain backgrounds away, and with them the day picked and the peg. */
+@media (forced-colors: active) {
+  td[aria-selected="true"] .box-date-of { border: 2px solid Highlight; }
+  .box-hole.is-full, .box-hole.is-half { forced-color-adjust: none; background-color: CanvasText; }
+  .box-hole.is-half { background: linear-gradient(transparent 50%, CanvasText 50%); }
+}
 .box-date-of.is-new > :last-child { animation: box-lands 380ms 440ms cubic-bezier(.3, 1.4, .5, 1) backwards; }
 .box-pick { grid-area: pick; align-self: start; display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); min-height: 64px; }
 .box-date { flex: 1; display: grid; gap: 2px; min-height: 3em; align-content: center; text-align: left; }
