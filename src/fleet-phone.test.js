@@ -252,8 +252,8 @@ test("the phone draws the gauge's rows with the gauge's own code: one model, no 
   const main = read("src/main.js");
   assert.match(wall, /import \{ WAITING, toRows, usageRows \} from "\.\.\/gauge\.js";/);
   assert.match(wall, /import \{ readMode, readStops, syncEntries \} from "\.\.\/gaugeview\.js";/);
-  assert.match(wall, /const look = \{ compact: true, stops: readStops\(\), mode: readMode\(\) \};\s*if \(!usageSheet\) \{\s*syncEntries\(limitRows, rows, look, true\);/);
-  assert.match(wall, /syncEntries\(list, some, look, true\);/, "the phone's page and its Usage sheet too");
+  assert.match(wall, /const look = \{ compact: true, stops: readStops\(\), mode: readMode\(\) \};\s*if \(!usageSheet\) \{\s*syncEntries\(limitRows, restRows\(rows, rows, now\), look, true\);/);
+  assert.match(wall, /syncEntries\(list, restRows\(some, rows, now\), look, true\);/, "the phone's page and its Usage sheet too");
   // The desktop strip draws chips from the same rows: toRows, then toChips.
   assert.match(main, /import \{ readMode, readStops \} from "\.\/gaugeview\.js";/);
   assert.match(main, /const rows = toRows\(lastPayload, now\);/);

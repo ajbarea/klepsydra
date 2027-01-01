@@ -112,7 +112,7 @@ refused run, the allowance, or GitHub's quota API (docs/engines.md, Copilot's ro
 |---|---|
 | the percent and countdown of its usable lane's tightest window, the rest as pips | while any lane has room |
 | an underline and **route** | the account the fleet would use next |
-| **out** until the first lane comes back | every lane has a window at 100% |
+| only its mark and when it is back ("Wed 7 PM"), in a small group at the end; a name too when two there share a mark | every lane has a window at 100%: the account is **out** |
 | dimmed, with its age ("10h old") | the reading behind its number is over 3 hours old |
 | **?**, dimmed, never the route | Copilot's reading is over 3 hours old: its runs write none, so an old one says nothing of the room |
 | its age ("50m old") beside its name | stacked, from 30 minutes |
@@ -128,6 +128,15 @@ more, each wears the Claude mark and its name. Hover a chip for every
 window with its reset time and the reading's age; a window kept from an older
 reading names its own age there, and its pip greys once that age passes 3 hours.
 On the phone page, the same rule hides those rings (a session under a spent week).
+
+So the accounts that can take work now stand together, and the ones that are out rest
+after a thin line, the first back first. Nothing is lost: the hover keeps every window,
+and the faces of its agents move with the account. It glides there when it runs out and
+back to its place at its reset, with no new reading needed, and jumps with reduced motion.
+An account with no reading, an old one with room or an expired sign-in is not out and
+stays where it is. With every account out, the first back reads at full strength. The
+phone's Usage sheet rests them in the same order, in a list of their own (`restingLast`
+in `src/gauge.js` is the one rule).
 
 ## Two accounts at once
 

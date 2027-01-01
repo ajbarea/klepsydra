@@ -163,7 +163,7 @@ files belong to: the JS guards scan hooks and scripts too.
   contrast in both schemes, and a phone that writes nothing. Local only.
 - `uv run -q --no-project --with playwright python -I scripts/test_accounts_browser.py`:
   which accounts the meter shows (#555): every set of hidden accounts in Compact and Full, the word left
-  when all are, portraits, the right-click, the Settings rows with Reset and Undo, the link from the meter,
+  when all are, accounts that are out resting at the end until their reset (#1274), portraits, the right-click, the Settings rows with Reset and Undo, the link from the meter,
   and the phone's usage block from the real server. Local only.
 - `uv run -q --no-project --with playwright python -I scripts/test_signin_browser.py`:
   signing in from Settings' Accounts rows (#972), each state as the app sends it: words, buttons and what each asks for,

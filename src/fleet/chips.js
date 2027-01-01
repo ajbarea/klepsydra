@@ -6,9 +6,12 @@ import {
   ROUTE_ORDER,
   STALE_AFTER_MS,
   ageWords,
+  backOf,
   formatAgeShort,
   formatCountdownShort,
-  routeGroup,
+  laneGroups,
+  resetOf,
+  restingLast,
   routeLane,
   unknownRoom,
   windowLabel,
@@ -16,6 +19,8 @@ import {
 
 // Past this age a chip dims and names its age instead of looking live.
 export { STALE_AFTER_MS };
+// What the group of accounts that are out is called, to a screen reader.
+export const REST_NAME = "Out until reset";
 // From this age a reading's age is written out where there is room: the
 // stacked layout and the hover. The linear row names it only once stale.
 export const AGE_TEXT_AFTER_MS = 30 * 60 * 1000;
@@ -27,30 +32,7 @@ export function ageText(ms, harness) {
 
 // A window's place in the fleet's free-first order (gauge.js ROUTE_ORDER).
 const laneRank = (row) => ROUTE_ORDER.indexOf(routeLane(row));
-// An unknown reset time sorts last: such a window may not be back soon.
-const resetOf = (row) => (Number.isFinite(row.resetsAt) ? row.resetsAt : Number.POSITIVE_INFINITY);
 const tightest = (rows) => rows.reduce((a, b) => ((b.pct ?? 0) > (a.pct ?? 0) ? b : a));
-
-/**
- * An account's windows in routing's groups (gauge.js routeGroup): the
- * windows that must all have room for one lane to run, such as a Claude
- * account's session and week, agy's Gemini session and week, or one API
- * pool. A group with a spent window (routing's isCapped) is closed until the
- * spent window that resets last comes back (`back`).
- */
-function groupsOf(rows) {
-  const byGroup = new Map();
-  for (const r of rows) {
-    const key = routeGroup(r);
-    if (!byGroup.has(key)) byGroup.set(key, []);
-    byGroup.get(key).push(r);
-  }
-  return [...byGroup.values()].map((group) => {
-    const capped = group.filter((r) => r.isCapped);
-    const back = capped.length ? capped.reduce((a, b) => (resetOf(b) > resetOf(a) ? b : a)) : null;
-    return { rows: group, back, lead: back ?? tightest(group), rank: laneRank(group[0]) };
-  });
-}
 
 const HARNESS_ICON = { claude: "claude", agy: "agy", copilot: "copilot", api: "anthropic" };
 export const HARNESS_NAME = { claude: "Claude", agy: "Antigravity", copilot: "Copilot", api: "API" };
@@ -82,24 +64,30 @@ export function chipName(harness, label) {
   return text || HARNESS_NAME[harness] || harness;
 }
 
-/**
- * A reset time on the clock: "3:32 PM" today, else with its day,
- * "Wed 10:15 AM". Null without a time.
- */
 // Built once: a formatter per call costs ~30x the format itself, and the
 // strip formats every window's reset on every redraw.
 const TIME = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
+const HOUR = new Intl.DateTimeFormat("en-US", { hour: "numeric" });
 const WEEKDAY = new Intl.DateTimeFormat("en-US", { weekday: "short" });
+const DATE = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 
-export function clockAt(sec, nowMs = Date.now()) {
+/**
+ * A time of day: "3:32 PM" today, with its day this week, "Wed 10:15 AM", and
+ * with its date from a week on, "Jan 28, 7:00 PM", where a day's name would
+ * read as this week's. `brief` is for a small place: "Wed 10 AM" on the hour,
+ * and the date alone. Null without a time.
+ */
+export function clockAt(sec, nowMs = Date.now(), { brief = false } = {}) {
   if (typeof sec !== "number") return null; // new Date(null * 1000) is 1970, not "no time"
   const at = new Date(sec * 1000);
   // Intl throws on a time past Date's range (a reset in microseconds, 1e13 s).
   if (!Number.isFinite(at.getTime())) return null;
-  const time = TIME.format(at);
-  if (sameDay(at, new Date(nowMs))) return time;
-  return `${WEEKDAY.format(at)} ${time}`;
+  const now = new Date(nowMs);
+  const time = (brief && at.getMinutes() === 0 ? HOUR : TIME).format(at);
+  if (sameDay(at, now)) return time;
+  if (at < new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7)) return `${WEEKDAY.format(at)} ${time}`;
+  return brief ? DATE.format(at) : `${DATE.format(at)}, ${time}`;
 }
 
 /** "until 3:32 PM", or "until it resets" when the reading names no reset time. */
@@ -118,15 +106,14 @@ const untilReset = (row, nowMs) => {
  */
 export function leadOf(rows) {
   if (!rows.length) return { lead: null, out: false, hidden: [] };
-  const groups = groupsOf(rows);
   const hidden = [...hiddenRows(rows)];
-  const open = groups.filter((g) => !g.back).sort((a, b) => a.rank - b.rank || (a.lead.pct ?? 0) - (b.lead.pct ?? 0));
-  if (open.length) {
-    const route = open.find((g) => g.rows.some((r) => r.isBestRoute));
-    return { lead: (route ?? open[0]).lead, out: false, hidden };
-  }
-  const first = groups.reduce((a, b) => (resetOf(b.back) < resetOf(a.back) ? b : a));
-  return { lead: first.back, out: true, hidden };
+  const back = backOf(rows);
+  if (back) return { lead: back, out: true, hidden };
+  const open = laneGroups(rows).filter((g) => !g.back)
+    .map((g) => ({ rows: g.rows, lead: tightest(g.rows), rank: laneRank(g.rows[0]) }))
+    .sort((a, b) => a.rank - b.rank || (a.lead.pct ?? 0) - (b.lead.pct ?? 0));
+  const route = open.find((g) => g.rows.some((r) => r.isBestRoute));
+  return { lead: (route ?? open[0]).lead, out: false, hidden };
 }
 
 /** A window's time in a stacked cell: the countdown, or what its reset says. */
@@ -146,7 +133,7 @@ export const rowAge = (row, nowMs) => nowMs - (row.readAt ?? row.observedAt) * 1
  */
 function hiddenBy(rows) {
   const out = new Map();
-  for (const g of groupsOf(rows)) {
+  for (const g of laneGroups(rows)) {
     if (!g.back) continue;
     for (const r of g.rows) if (!r.isCapped && resetOf(r) < resetOf(g.back)) out.set(r, g.back);
   }
@@ -258,6 +245,8 @@ export function toChips(rows, nowMs = Date.now(), placeholders = ["copilot"]) {
       unknown: !out && unknownRoom(lead, nowMs),
       value: out ? "out" : unknownRoom(lead, nowMs) ? "?" : `${Math.floor(lead.pct ?? 0)}%`,
       when: cellWhen(lead, nowMs),
+      // While it is out: when it is back, as the resting group says it.
+      back: out ? (clockAt(lead.resetsAt, nowMs, { brief: true }) ?? "no reset time") : null,
       route: windows.find((r) => r.isBestRoute) ?? null,
       ageMs,
       stale: Number.isFinite(ageMs) ? ageMs > STALE_AFTER_MS : true,
@@ -279,7 +268,7 @@ export function toChips(rows, nowMs = Date.now(), placeholders = ["copilot"]) {
     chips.push({
       // The account its first reading will name (fleet accounts), so one hidden before it stays hidden.
       key: `${harness}:placeholder`, account: null, id: `${harness}-primary`, harness, label: "", name, mark: markOf(harness, null),
-      windows: [], pips: [], hidden: [], lead: null, out: false, value: "–", when: "no reading yet",
+      windows: [], pips: [], hidden: [], lead: null, out: false, back: null, value: "–", when: "no reading yet",
       route: null, ageMs: Number.NaN, stale: false, unknown: false, age: null, ageText: null, observedAt: Number.NaN, placeholder: true,
       detail: [name, "No reading yet"], spoken: `${name}: no reading yet`,
     });
@@ -329,22 +318,33 @@ function cutApart(names) {
 
 /**
  * The chips the meter shows: `chips` less the accounts whose id is in
- * `hidden`, in the same order. The route was worked out before, on every
+ * `hidden`, in the same order but for the accounts that are out, which rest
+ * last (gauge.js restingLast), marked `resting`. The route was worked out before, on every
  * account, so hiding one never moves it to another chip. Two Claude chips
  * side by side each wear the Claude mark and a name (`who`): the
  * organisation's first word, or its whole name when two start alike or it has
  * a number. The names are worked out on every Claude chip too, so none changes
- * as another is hidden. A long one is cut; the chip's hover has it whole.
+ * as another is hidden. A long one is cut; the chip's hover has it whole. A
+ * resting chip wears its own mark, and a name only when two of them share one.
  */
 export function shownChips(chips, hidden = []) {
   const off = new Set(hidden);
-  const shown = chips.filter((c) => !off.has(c.id));
-  if (shown.filter((c) => c.harness === "claude").length < 2) return shown;
+  const { open, resting } = restingLast(chips.filter((c) => !off.has(c.id)), (c) => c.windows);
+  const who = claudeNames(chips, [...open, ...resting.map((r) => r.item)]);
+  const named = open.map((c) => (who.has(c.id) ? { ...c, mark: { icon: HARNESS_ICON.claude }, who: who.get(c.id) } : c));
+  const markKey = (c) => c.mark.mono ?? `icon:${c.mark.icon}`;
+  const alike = resting.map((r) => r.item).filter((c, _, all) => all.some((o) => o !== c && markKey(o) === markKey(c)));
+  const others = cutApart(alike.filter((c) => !who.has(c.id)).map((c) => [c.id, c.label || c.name]));
+  return [...named, ...resting.map(({ item: c, next }) => ({ ...c, resting: true, next, ...(alike.includes(c) && { who: who.get(c.id) ?? others.get(c.id) }) }))];
+}
+
+/** The short name of each Claude account, by id, while two or more of `chips` are among `shown`; else none. */
+function claudeNames(chips, shown) {
+  if (shown.filter((c) => c.harness === "claude").length < 2) return new Map();
   const claude = chips.filter((c) => c.harness === "claude");
   const first = (c) => c.label.split(/[\s\-_·/.]+/).find(Boolean) ?? "Claude";
   const firsts = claude.map(first);
-  const who = cutApart(claude.map((c, i) => [c.id, (c.numbered || firsts.indexOf(firsts[i]) !== firsts.lastIndexOf(firsts[i])) && c.label ? c.label : firsts[i]]));
-  return shown.map((c) => (c.harness === "claude" ? { ...c, mark: { icon: HARNESS_ICON.claude }, who: who.get(c.id) } : c));
+  return cutApart(claude.map((c, i) => [c.id, (c.numbered || firsts.indexOf(firsts[i]) !== firsts.lastIndexOf(firsts[i])) && c.label ? c.label : firsts[i]]));
 }
 
 /**

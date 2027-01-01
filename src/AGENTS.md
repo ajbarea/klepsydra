@@ -22,6 +22,7 @@ This list comes from the code. Each part's own comment says how to call it.
 | Button off | `setOff` in `src/fleet/dom.js` | a button that cannot act now; it keeps the focus and can still say why | the `disabled` property, which drops the focus |
 | Button's answer | `press` in `src/fleet/dom.js` | a button that calls the app, waits, and says what came of it | a switch that shows its new state at once |
 | Face | `showFace` in `src/fleet/face.js` | a session's character in an `<img>`, sharp at any size | an account, which has a mark |
+| Groups of a live list | `syncGroups` in `src/fleet/groups.js` | lists whose rows move from one to another | a single list, which is a Live list |
 | Handle | `createGrip` in `src/fleet/grip.js` | the line between two panes, slid by a drag or the arrow keys | a slider that sets a value |
 | Live list | `syncChildren` in `src/fleet/dom.js` | a list repainted as its data changes, so a row keeps its focus | a list drawn once |
 | Maker's logo | `MAKER_ICONS` in `src/fleet/icons.js` | the logo of an engine, a model's maker or GitHub | an icon of the app's own |
