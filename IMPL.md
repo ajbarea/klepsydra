@@ -4,9 +4,10 @@
 - **Slice**: the phone job ran the phone suite and then the games, and was cut at its 30 minutes. `phone` is now the phone suite alone; the games go through `job` in `scripts/ci-gate-browser.sh` as four jobs, `games 1/4` to `4/4`. No case changed.
 - **Shared loop**: `browser_suite.run_cases` runs the cases of the wall, rooms and games (time, a raise, a case that checks nothing, pages closed), in place of two copies and none for the games, where one raise had ended the run.
 - **Order**: `someone_asks` leaves three sessions asking, and `every_size` came next and cleared them. In a part another case comes next, so `Table.calm` serves the calm fleet before each case.
-- **Decided**, from 14 jobs on GitHub's runner ([run](https://github.com/ajbarea/klepsydra/actions/runs/53134526997), the 26 cases at 72bd41a9, the same four parts alone, in pairs, all at once): one part a job. Alone: 8 of 8 green, processors 51 to 73 % busy. In pairs: each case 1.4 times as long, 1 of 4 jobs red. All four: 2 of 2 red. The times on file are from the eight jobs with one part.
+- **Decided**, from 14 jobs on GitHub's runner ([run](https://github.com/ajbarea/klepsydra/actions/runs/53134526997), the 26 cases at 72bd41a9, the same four parts alone, in pairs, all at once): one part a job. Alone: 8 of 8 green, processors 51 to 73 % busy. In pairs: the median case 1.5 times as long, 1 of 4 jobs red. All four: 2 of 2 red. The times on file are from the eight jobs with one part.
 - **Cache**: all jobs of `browser.yml` share one Rust cache key (it names the job id, not the matrix); the phone job alone saves it, on main.
 - **Verify**: `python3 -I scripts/test_browser_suite.py`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_games_browser.py no_motion menus`. 17 mutants of the script, the workflow, the loop and the list of cases are all caught.
+- **r1** (fresh Opus, f121e53b): 0 Blocking, 1 Should-fix (a games part that hangs no longer named its case: `run_cases` now prints a case's name as it begins, for the wall and rooms too), 1 Minor (1.4 was the sum, not the case); both fixed.
 - **Next**: CI on the pull request, then the orchestrator's review. Never merge from here.
 
 ## Branch fix/card-cut-1307-b (#1307, #1309): a cut message on a card ends in "…", and Answer stays readable

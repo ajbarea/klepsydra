@@ -387,10 +387,11 @@ def ringed(page):
 
 
 def run_cases(run, cases, before=None):
-    """Run each of `cases` (its name: a call with no arguments) and print how long it took, for `seconds`. `before` comes
-    ahead of each. One that raises, or that checks nothing, is a failed check, and those after it still run."""
+    """Run each of `cases` (its name: a call with no arguments). Its name is printed first, so the log of a run that hangs
+    ends in the case it was in, and then how long it took, for `seconds`. `before` comes ahead of each. One that raises, or that checks nothing, is a failed check, and those after it still run."""
     for name, case in cases.items():
         checked, began = run.passed + run.failed, time.monotonic()
+        print(f"case {name} begins", flush=True)
         forget_misses()
         try:
             if before:

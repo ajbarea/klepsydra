@@ -318,7 +318,7 @@ esac
                 p = subprocess.run(["bash", f"{tmp}/scripts/ci-gate-browser.sh", "wall 2/8"], capture_output=True, text=True, timeout=30,
                                    env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "KLEPSYDRA_PART_LIMIT": "1s"})
                 self.assertNotEqual(p.returncode, 0)
-                said = f"exit {hangs}" if hangs == 5 else "still running after 1s, so it was stopped; its last case is above"
+                said = f"exit {hangs}" if hangs == 5 else "still running after 1s, so it was stopped; the last case that begins above is the one it was in"
                 self.assertIn(f"== wall, part 3/16\ncase first took 1.0 s\n::error::wall, part 3/16: {said}\n== wall, part 4/16\nFAIL the other part's own check\n",
                               re.sub(r".*: line \d+: +\d+ Killed .*\n", "", p.stdout), p.stderr)  # bash's own word for the last
         script_text = (HERE / "ci-gate-browser.sh").read_text()
@@ -401,6 +401,13 @@ esac
             browser_suite.run_cases(run, {"a": lambda: check(True, "a"), "b": raises, "c": lambda: None}, before=lambda: said.append("calm"))
         self.assertEqual(said, ["calm", (True, "a"), "closed", "calm", (False, "b raised ValueError"), "closed", "calm", (False, "c checks something"), "closed"])
         self.assertEqual(re.findall(r"^case (\w) took [\d.]+ s$", out.getvalue(), re.M), ["a", "b", "c"], "the lines `seconds` reads")
+
+        def hangs():
+            said.append(out.getvalue().splitlines()[-1])
+            raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt), contextlib.redirect_stdout(out):
+            browser_suite.run_cases(run, {"hangs": hangs})
+        self.assertIn("case hangs begins", said, "its name is out before it runs, so a part that is stopped names it")
         games = f"games 1/{sum(s.startswith('games ') for s in json.loads(script('--plan').stdout))}"
         self.assertEqual(ci_job(games, "calm"), (1, []), "the games' fleet is made calm before each case")
 
