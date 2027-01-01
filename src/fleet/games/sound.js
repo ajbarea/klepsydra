@@ -40,7 +40,8 @@ export function createSound({ listed = false, changed = () => {}, log = createLo
   let settling = 0;
   let beat = 0;
   let checking = null; // the context whose start is being watched
-  let looks = 0; // the last look at the list: an older one that comes late says nothing
+  let asking = null; // the question to the browser that has no answer yet
+  let slow = false; // someone stopped waiting for it
   let turn = 0; // counts the times the box let go of its audio: a look from before plays nothing
 
   const ready = () => {
@@ -116,6 +117,9 @@ export function createSound({ listed = false, changed = () => {}, log = createLo
     audio = null;
     there = !listed;
     why = reason;
+    again();
+  }
+  function again() {
     clearTimeout(beat);
     if (on && awake && listed) beat = setTimeout(prepare, BEAT);
   }
@@ -127,7 +131,6 @@ export function createSound({ listed = false, changed = () => {}, log = createLo
     if (!there) await find();
     if (mine !== turn || !on) return;
     if (there) ready();
-    else beat = setTimeout(prepare, BEAT);
   }
   function settle() {
     clearTimeout(settling);
@@ -139,37 +142,51 @@ export function createSound({ listed = false, changed = () => {}, log = createLo
       }
     }, SETTLE);
   }
-  /** Is there an output? Null when the list cannot say, "late" when it takes too long: what it says then still counts. Names and numbers are neither given nor asked for. */
-  async function look() {
-    const mine = (looks += 1);
-    const list = (async () => (await navigator.mediaDevices?.enumerateDevices())?.some((d) => d.kind === "audiooutput") ?? null)().catch(() => null);
-    const found = await Promise.race([list, new Promise((ok) => setTimeout(ok, LOOK, "late"))]);
-    if (found === "late") list.then((said) => mine === looks && there && on && awake && late(said));
-    return found;
-  }
+  /** Is there an output? Null when the list cannot say. One question at a time, whoever asks; names and numbers are neither given nor asked for. */
+  const ask = () => (asking ??= (async () => (await navigator.mediaDevices?.enumerateDevices())?.some((d) => d.kind === "audiooutput") ?? null)()
+    .catch(() => null)
+    .then((said) => {
+      asking = null;
+      if (slow && on && awake) late(said);
+      slow = false;
+      return said;
+    }));
+  /** The same, or "late" when it takes too long: the sound goes on, and `late` hears what it says then. */
+  const look = () => {
+    const mine = ask();
+    return Promise.race([mine, new Promise((ok) => setTimeout(() => {
+      if (asking === mine) slow = true;
+      ok("late");
+    }, LOOK))]);
+  };
   function late(said) {
-    if (said) seen = true;
-    if (said !== false) return; // what plays may play on
+    if (said === false) none();
+    else if (said && lack === "no speaker") {
+      came();
+      ready();
+    } else if (said) seen = true; // what plays may play on
+  }
+  /** There is an output. A context made while there was none is deaf. */
+  function came() {
+    if (audio || lack === "no speaker") forget("a speaker came");
+    return (there = seen = true);
+  }
+  /** There is none: let go of a context that lost it, and look again in a while. False when that is sure. */
+  function none() {
     there = false;
+    if (audio && seen) forget("no speaker");
     tell("no speaker");
-    clearTimeout(beat);
-    beat = setTimeout(prepare, BEAT);
+    again();
+    return !seen;
   }
   /** Look for an output, and let go of a context that cannot reach it. False when there is none for sure. */
   async function find() {
     const mine = turn;
     const found = await look();
     if (!on || mine !== turn) return false;
+    if (found === false) return none();
     if (there) return true;
-    if (found === null || found === "late") return (there = true); // not known: as if there were one, and no more looking
-    if (found) {
-      if (audio || lack === "no speaker") forget("a speaker came"); // a context made while there was none is deaf
-      there = seen = true;
-      return true;
-    }
-    if (audio && seen) forget("no speaker");
-    tell("no speaker");
-    return !seen;
+    return found === true ? came() : (there = true); // not known: as if there were one, and no more looking
   }
   /** Play `sound` now, or not at all. */
   async function play(sound) {

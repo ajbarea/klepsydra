@@ -330,3 +330,113 @@ test("a browser that gives no audio at all: said once, and nothing is thrown", a
   await soon(t, BEAT);
   assert.equal(await tap(sound), true);
 });
+
+test("a speaker that comes while the list is slow is heard, though the context before it was deaf", async (t) => {
+  outputs = 0;
+  const { sound } = made();
+  sound.on = true;
+  assert.equal(await tap(sound), false);
+  await soon(t);
+  assert.equal(sound.lack, "no speaker");
+  outputs = 1;
+  hangs = true;
+  await soon(t, BEAT);
+  await soon(t, LOOK);
+  for (const { ok } of answers.splice(0)) ok([{ kind: "audiooutput" }]);
+  await rest();
+  hangs = false;
+  assert.equal(await tap(sound), true);
+  await soon(t);
+  assert.equal(sound.lack, null);
+});
+
+test("two looks at once are one question, and its late answer counts", async (t) => {
+  outputs = 0;
+  hangs = true;
+  const { sound } = made();
+  sound.on = true;
+  await soon(t, LOOK - 50);
+  sound.clay();
+  await soon(t, 50);
+  assert.equal(asked, 1);
+  for (const { ok } of answers.splice(0)) ok([]);
+  await rest();
+  assert.equal(sound.lack, "no speaker");
+  hangs = false;
+  outputs = 1;
+  await soon(t, BEAT);
+  assert.equal(await tap(sound), true, "it goes on looking, and a speaker that comes is heard");
+});
+
+test("a late answer to a box that is shut, or has its sound off, changes nothing", async (t) => {
+  for (const leave of [(sound) => sound.rest(), (sound) => (sound.on = false)]) {
+    hangs = true;
+    const { sound, lines } = made();
+    sound.on = true;
+    await soon(t, LOOK);
+    leave(sound);
+    const [n, looks] = [contexts.length, asked];
+    for (const { ok } of answers.splice(0)) ok([]);
+    await rest();
+    await soon(t, BEAT);
+    assert.deepEqual([sound.lack, lines.length, contexts.length, asked], [null, 0, n, looks]);
+  }
+});
+
+test("one seen late is one seen: when it goes, no context is made without it", async (t) => {
+  hangs = true;
+  const { sound } = made();
+  sound.on = true;
+  await soon(t, LOOK);
+  for (const { ok } of answers.splice(0)) ok([{ kind: "audiooutput" }]);
+  await rest();
+  hangs = false;
+  outputs = 0;
+  for (const f of hears) f();
+  await soon(t, SETTLE);
+  await soon(t, BEAT);
+  const n = contexts.length;
+  assert.equal(await tap(sound), false);
+  assert.equal(contexts.length, n);
+  assert.equal(sound.lack, "no speaker");
+});
+
+test("two taps before the first answer are both heard, on one context", async () => {
+  const { sound } = made();
+  sound.on = true;
+  sound.clay();
+  const before = heard;
+  sound.clay();
+  await rest();
+  assert.ok(heard - before >= 4, "two notes each");
+  assert.deepEqual(contexts.map((c) => c.state), ["running"]);
+});
+
+test("a slow list that says there is none after all: what was made meanwhile is let go", async (t) => {
+  const { sound } = made();
+  sound.on = true;
+  await soon(t);
+  hangs = true;
+  outputs = 0;
+  for (const f of hears) f();
+  await soon(t, SETTLE);
+  await soon(t, BEAT);
+  await soon(t, LOOK);
+  assert.equal(contexts.at(-1).state, "running");
+  for (const { ok } of answers.splice(0)) ok([]);
+  await rest();
+  assert.ok(contexts.every((c) => c.state === "closed"), "one that lost its output keeps later ones silent");
+  assert.equal(sound.lack, "no speaker");
+});
+
+test("one look gives up, and the one beside it still hears yes: what was made stays", async (t) => {
+  hangs = true;
+  const { sound } = made();
+  sound.on = true;
+  await soon(t, LOOK - 50);
+  sound.clay();
+  await soon(t, 50);
+  for (const { ok } of answers.splice(0)) ok([{ kind: "audiooutput" }]);
+  await rest();
+  assert.deepEqual(contexts.map((c) => c.state), ["running"]);
+});
