@@ -679,7 +679,7 @@ test("cut mark shows outside markdown at every cut point, and vanishes once whol
 
 test("a reply read whole (>300 chars) keeps no cut mark when carried into history", async () => {
   const whole = `${"More words to read here. ".repeat(20)}THE END.`;
-  const h = setupHarness([], { ...baseCard, message: whole.slice(0, 300), messageCut: true, messageAt: 101 });
+  const h = setupHarness([], { ...baseCard, message: whole.slice(0, 600), messageCut: true, messageAt: 101 });
   h.chat.open(h.c);
   await new Promise((r) => setTimeout(r, 0));
   h.chat.follow(h.c, (told) => fillTold(h.view, told, whole));
