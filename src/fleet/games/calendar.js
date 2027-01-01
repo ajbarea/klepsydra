@@ -32,6 +32,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
   let month = monthOf(FIRST);
   let day = FIRST; // the one picked
   let moved = false; // the player has picked it
+  let looked = 0; // the day it was opened last
   let told = null; // { day, text, holds }: said in the place of what there is to say of that day, or of the next one seen
   let drawn = ""; // what the month on screen was made from, and the shelf
   let shelved = "";
@@ -106,9 +107,10 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     if (!r) return d > today() ? "Opens on its day." : begun(d) ? "Half played." : d === today() ? "Today" : "";
     const medal = medalOf(d);
     const hints = r.hints ? `, ${r.hints === 1 ? "a hint" : `${r.hints} hints`} among them` : "";
-    const how = r.moves ? `${medal ? `${NAMES[medal]}: ` : "Solved in "}${many(r.moves, "pour")}${hints}.` : "Solved.";
+    const then = r.on && r.on !== d;
+    const how = r.moves ? `${medal ? `${NAMES[medal]}: ` : then ? "" : "Solved in "}${many(r.moves, "pour")}${hints}.` : "Solved.";
     const perfect = r.moves > r.fewest && r.fewest ? ` ${r.fewest} is perfect.` : "";
-    const on = r.on && r.on !== d ? ` Solved ${nameOf(r.on)}${partsOf(r.on)[0] === partsOf(d)[0] ? "" : `, ${partsOf(r.on)[0]}`}.` : "";
+    const on = begun(d) ? " Half played anew." : then ? ` Solved ${nameOf(r.on).replace(" ", "\u00a0")}${partsOf(r.on)[0] === partsOf(d)[0] ? "" : `, ${partsOf(r.on)[0]}`}.` : "";
     return how + perfect + on + (days.owes(d, "solve") ? " Not saved yet." : "");
   }
 
@@ -127,7 +129,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     const mark = medal ? medalIcon(medal, 30) : el("span", `box-hole${solved ? " is-full" : begun(d) ? " is-half" : ""}`);
     b.append(el("span", "", String(d % 100)), mark);
     b.dataset.day = d;
-    b.setAttribute("aria-label", `${nameOf(d)}${d === today() ? ", today" : ""}${solved ? `, solved${medal ? `, ${NAMES[medal]}` : ""}` : d > today() ? ", not open yet" : begun(d) ? ", half played" : ""}`);
+    b.setAttribute("aria-label", `${nameOf(d)}${d === today() ? ", today" : ""}${solved ? `, solved${medal ? `, ${NAMES[medal]}` : ""}${begun(d) ? ", half played anew" : ""}` : d > today() ? ", not open yet" : begun(d) ? ", half played" : ""}`);
     if (d === today()) b.setAttribute("aria-current", "date");
     b.classList.toggle("is-later", !may(d));
     const td = el("td", "", b);
@@ -258,6 +260,14 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
   /** The day to begin with in `m`: the newest that is not solved, else the last there is. */
   const dayFor = (m) => newestOpen(days, Math.min(today(), m * 100 + daysIn(m)), m * 100 + 1) ?? Math.min(Math.max(today(), days.last), m * 100 + daysIn(m));
 
+  /** The day after `d` in its month that is not solved yet, else the nearest one before it; `d` itself when its month has none. */
+  function nextTo(d) {
+    const m = monthOf(d);
+    const end = Math.min(today(), m * 100 + daysIn(m));
+    for (let n = d + 1; n <= end; n += 1) if (!days.solved(n)) return n;
+    return newestOpen(days, d, m * 100 + 1) ?? d;
+  }
+
   // ------------------------------------------------------------ the picture
   function ready(c, w, h) {
     const dpr = Math.min(devicePixelRatio || 1, 2);
@@ -333,6 +343,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
   function aim() {
     month = monthOf(today());
     day = dayFor(month);
+    moved = false;
   }
 
   // ------------------------------------------------------------ the keys and the finger
@@ -399,17 +410,18 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     filled(d) {
       fresh = d;
     },
-    /** Show the month of `at`, with that day picked; or of the day just solved; or the newest day that is not solved. */
+    /** Show the month of `at`, with that day picked; or of the day just solved, with the next one to play; or the month that was looked at last today; or this one. */
     show(at = null) {
       page.hidden = false;
       one.hidden = false;
       all.hidden = true;
       const from = at ?? fresh;
-      moved = from !== null;
-      if (moved) {
+      if (from !== null) {
         month = monthOf(from);
-        day = fresh === from ? newestOpen(days, Math.min(today(), month * 100 + daysIn(month)), month * 100 + 1) ?? from : from;
-      } else aim();
+        day = fresh === from ? nextTo(from) : from;
+        moved = true;
+      } else if (!moved || looked !== today()) aim();
+      looked = today();
       if (page.checkVisibility()) { // else the box was shut meanwhile, and the drop waits for it to open
         if (fresh !== null && monthOf(fresh) === month && !still()) {
           fall = { day: fresh, t0: performance.now() };
@@ -420,6 +432,15 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
       refresh();
       say(`${title.textContent}, ${count.textContent}. ${nameOf(day)}. ${detail.textContent}`);
       days.read();
+    },
+    /** Back to this month, from wherever it is. */
+    now() {
+      fall = null;
+      one.hidden = false;
+      all.hidden = true;
+      aim();
+      refresh();
+      say(`${title.textContent}, ${count.textContent}. ${nameOf(day)}. ${detail.textContent}`);
     },
     hide() {
       page.hidden = true;

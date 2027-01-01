@@ -674,7 +674,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     clearTimeout(due);
     owed = null;
     began = -1;
-    const at = board?.tab === "day" && (round.solved || begun(round.state)) ? board.number : null;
+    const at = board?.tab === "day" ? board.number : null;
     own.tab = "day";
     pick.check("day");
     play.hidden = true;
@@ -775,6 +775,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     b.textContent = o.label;
   });
   pick.list(TABS.map((value) => ({ value, label: LABELS[value] })));
+  tabs.addEventListener("click", (e) => tabs.lastChild.contains(e.target) && calendar.shown && calendar.now(), true); // before the tab opens it: from another month or the year, back to this one
   tabs.lastChild.addEventListener("click", () => (!board || board.tab === "day") && yearly() && !locked() && openCalendar()); // it is the chosen one already, and leads back to the calendar
 
   // ------------------------------------------------------------ the menu and the keys

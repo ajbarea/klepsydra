@@ -140,7 +140,8 @@
 .box[data-still] .box-guest img { transition: none; }
 
 /* The calendar of the daily boards (#1313): the month's vessel, and beside it a tablet of clay with a hole for each day. */
-.box-days { --clay: #8a5534; /* raw-ok: painted clay, a picture and not a surface of the app */ --pit: #0b0908; /* raw-ok: the dark in a hole of the tablet */ flex: 1; min-height: 0; touch-action: pan-y pinch-zoom; }
+.box-days { --clay: #8a5534; /* raw-ok: painted clay, a picture and not a surface of the app */ --pit: #0b0908; --shade: #000; /* raw-ok: the dark in a hole of the tablet */ flex: 1; min-height: 0; touch-action: pan-y pinch-zoom; }
+:root[data-scheme="light"] .box-days { --pit: #a07257; --shade: #5e3b26; /* raw-ok: a hole in pale clay: a day to come back to, no louder than a solved one */ }
 .box-one { --day: clamp(66px, 4.4vw, 84px); --rim: var(--space-7); display: grid; grid: "vase tablet" auto "vase pick" auto / minmax(0, 560px) calc(7 * var(--day) + 2 * var(--rim)); align-content: center; justify-content: center; gap: var(--space-7) clamp(32px, 6vw, 120px); height: 100%; padding: 0 var(--space-7) var(--space-8); }
 .box-vase { grid-area: vase; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: var(--space-3); align-self: stretch; justify-items: center; text-align: center; }
 .box-pot { position: relative; width: 100%; min-height: 0; height: min(62vh, 620px); }
@@ -152,11 +153,11 @@
 .box-page .box-month { white-space: nowrap; }
 .box-count { margin-left: auto; color: var(--text-dim); font-size: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .box-turn { flex: none; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; cursor: pointer; }
-.box .box-turn:hover { background: var(--button-hover); }
+@media (hover: hover) { .box .box-turn:hover { background: var(--button-hover); } } /* a finger's stays where it tapped */
 .box-turn::before { content: ""; width: 9px; height: 9px; border: solid currentColor; border-width: 0 0 2px 2px; rotate: 45deg; translate: 2px; }
 .box-turn.is-after::before { rotate: 225deg; translate: -2px; }
 .box .box-turn[aria-disabled="true"] { background: none; color: var(--text-faint); opacity: .5; cursor: default; }
-.box-grid { --week: clamp(32px, (100dvh - 280px) / 6, 70px); --mark: clamp(18px, var(--week) - 28px, 30px); width: 100%; margin-top: var(--space-3) !important; border-collapse: collapse; table-layout: fixed; }
+.box-grid { --week: clamp(32px, (100dvh - 280px) / 6, 70px); --mark: clamp(18px, var(--week) - 28px, 30px); width: 100%; margin-top: var(--space-3) !important; margin-bottom: calc((6 - var(--weeks, 6)) * var(--week)); /* each month as high as the longest: what turns it stays under the pointer */ border-collapse: collapse; table-layout: fixed; }
 .box-grid :is(th, td) { padding: 0; text-align: center; }
 .box-grid th { height: 24px; color: var(--text-dim); font: 500 13px/1 var(--font); }
 .box-date-of { position: relative; display: grid; grid-template-rows: auto 1fr; place-items: center; width: 100%; height: var(--week); padding: 6px 0 4px; border: 0; border-radius: 10px; background: none; color: var(--text); font: 600 17px/1 var(--font); font-variant-numeric: tabular-nums; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
@@ -166,7 +167,7 @@ td[aria-selected="true"] .box-date-of { box-shadow: inset 0 0 0 2px var(--text);
 .box .box-date-of.is-later { background: none; color: var(--text-dim); font-weight: 400; }
 .box-date-of.is-later .box-hole { opacity: .4; }
 .box-date-of .box-medal { --px: var(--mark) !important; }
-.box-hole { width: calc(var(--mark) * .74); height: calc(var(--mark) * .74); border-radius: 50%; background: var(--pit); box-shadow: inset 0 2px 3px #000, 0 1px 0 color-mix(in oklab, var(--clay) 60%, transparent); /* raw-ok: the shade in a hole */ }
+.box-hole { width: calc(var(--mark) * .74); height: calc(var(--mark) * .74); border-radius: 50%; background: var(--pit); box-shadow: inset 0 2px 3px var(--shade), 0 1px 0 color-mix(in oklab, var(--clay) 60%, transparent); }
 /* Solved with no medal to show: the peg is in, with a tick. Half played: half full. */
 .box-hole.is-full { background: var(--text); box-shadow: none; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Cmask id='m'%3E%3Cpath d='M0 0h22v22H0z' fill='white'/%3E%3Cpath d='m6 11.5 3.5 3.5L16 7.5' fill='none' stroke='black' stroke-width='2.6'/%3E%3C/mask%3E%3Ccircle cx='11' cy='11' r='11' mask='url(%23m)'/%3E%3C/svg%3E") center / contain no-repeat; }
 .box-hole.is-half { background: linear-gradient(var(--pit) 50%, var(--text-dim) 50%); }
@@ -454,7 +455,7 @@ td[aria-selected="true"] .box-date-of { box-shadow: inset 0 0 0 2px var(--text);
   .box-month { font-size: 17px; }
   .box-turn { width: 44px; height: 36px; }
   .box-count { font-size: 13px; }
-  .box-grid { --week: calc((100dvh - var(--cap-top, 0px) - 114px) / var(--weeks, 6)); margin-top: 0 !important; }
+  .box-grid { --week: calc((100dvh - var(--cap-top, 0px) - 114px) / var(--weeks, 6)); margin-block: 0 !important; }
   .box-grid th { height: 16px; font-size: 12px; }
   .box-pick { align-self: center; min-width: 0; }
   .box-pick .box-row { flex-direction: column; align-items: stretch; }
