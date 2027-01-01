@@ -82,6 +82,10 @@ pub struct HelperPlace {
 pub struct Said {
     pub text: String,
     pub at: i64,
+    /// Its record holds more of it (`whole`) than `text`. The wall sees a cut by
+    /// the length of `text`; only this tells of one a hook with a shorter limit made.
+    #[serde(skip_deserializing, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -375,8 +379,18 @@ pub fn parse(text: &str, stem: &str, modified: i64) -> Result<SessionFile, Rejec
         None => return Err(Rejected::Version("missing".into())),
     }
     let reply_mark = crate::reply::mark_in(&value);
+    let goes_on = |of: &str| {
+        let len = |key: &str| Some(value.get(of)?.get(key)?.as_str()?.len());
+        len("whole") > len("text")
+    };
+    let (said_cut, reply_cut) = (goes_on("said"), goes_on("reply"));
     let mut file: SessionFile =
         serde_json::from_value(value).map_err(|e| Rejected::Malformed(e.to_string()))?;
+    for (said, cut) in [(&mut file.said, said_cut), (&mut file.reply, reply_cut)] {
+        if let Some(said) = said {
+            said.cut = cut;
+        }
+    }
     if file.session_id != stem {
         return Err(Rejected::WrongId);
     }
@@ -562,6 +576,42 @@ mod tests {
         assert_eq!(with(r#","turns":3,"turns_at":1800000050"#), None);
         assert_eq!(with(r#","turns":3"#), None);
         assert_eq!(with(""), None);
+    }
+
+    #[test]
+    fn a_message_whose_record_holds_more_of_it_is_cut() {
+        let cuts = |fields: &str| {
+            let text = format!(
+                r#"{{"v":1,"session_id":"{ID}","state":"done","state_at":1800000100,{fields}}}"#
+            );
+            let f = parse(&text, ID).unwrap();
+            [f.said, f.reply].map(|s| s.map(|s| s.cut))
+        };
+        let (old, whole) = ("x".repeat(300), "x".repeat(900));
+        for (fields, want) in [
+            // As the hook wrote one until 2027: 300 characters, and beside them the whole.
+            (
+                format!(r#""reply":{{"text":"{old}","whole":"{whole}","at":1800000099}}"#),
+                [None, Some(true)],
+            ),
+            (
+                format!(r#""reply":{{"text":"{old}","whole":"{old}","at":1800000099}}"#),
+                [None, Some(false)],
+            ),
+            (
+                format!(
+                    r#""said":{{"text":"{old}","whole":"{whole}","at":1800000099}},"reply":{{"text":"r","at":1800000098}}"#
+                ),
+                [Some(true), Some(false)],
+            ),
+            (
+                r#""reply":{"text":"r","whole":7,"cut":"x","at":1800000099}"#.into(),
+                [None, Some(false)],
+            ),
+            (r#""reply":null"#.into(), [None, None]),
+        ] {
+            assert_eq!(cuts(&fields), want, "{fields}");
+        }
     }
 
     #[test]

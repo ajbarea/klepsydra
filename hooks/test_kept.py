@@ -215,7 +215,8 @@ def begun(w, sid=A, at=T):
 
 STOP = {"last_assistant_message": "All done."}
 BASH = {"tool_name": "Bash", "tool_input": {"command": f"echo {SECRET}"}, "tool_response": {"stdout": SECRET, "interrupted": False}}
-LONG = "a word " * 60  # past the 300 letters a card holds of a prompt
+CHARS = int(re.search(r"^PROMPT_CHARS=(\d+)$", HOOK.read_text(), re.M)[1])  # as many letters as a card's file holds of a prompt
+LONG = "a word " * (CHARS // 5)  # past them
 OVER = f"<task-notification><task-id>b1</task-id><summary>{SECRET}</summary></task-notification>"
 SHELL = BASH | {"tool_input": {"command": "sleep 9", "run_in_background": True}, "tool_response": {"backgroundTaskId": "b1"}}
 AT = "2027-01-15T08:00:50Z"  # within T + 60
@@ -253,13 +254,13 @@ EVENTS = {
     "a prompt's narration": ([], "UserPromptSubmit", {"prompt": "go", "transcript": [CLAUDE_LINE, REMOTE_LINE]}),
     "long prompt": ([], "UserPromptSubmit", {"prompt": LONG + SECRET}),
     "long prompt in lines": ([], "UserPromptSubmit", {"prompt": LONG + "\n" + SECRET}),
-    "long heading": ([], "UserPromptSubmit", {"prompt": "\n ## Task: " + "é" * 295 + "x" * 40 + SECRET + "\r\n \r\n" + SECRET}),
-    "long heading, no gap": ([], "UserPromptSubmit", {"prompt": "# " + "y" * 400 + SECRET + "\n  " + SECRET}),
-    "heading of 300": ([], "UserPromptSubmit", {"prompt": "# " + "y" * 298 + "\nmore " + SECRET}),
+    "long heading": ([], "UserPromptSubmit", {"prompt": "\n ## Task: " + "é" * (CHARS - 5) + "x" * 40 + SECRET + "\r\n \r\n" + SECRET}),
+    "long heading, no gap": ([], "UserPromptSubmit", {"prompt": "# " + "y" * (CHARS + 100) + SECRET + "\n  " + SECRET}),
+    "heading as long as the cut": ([], "UserPromptSubmit", {"prompt": "# " + "y" * (CHARS - 2) + "\nmore " + SECRET}),
     "heading, then a long text": ([], "UserPromptSubmit", {"prompt": "# Fix it\n\n" + LONG + SECRET}),
-    "heading cut at a space": ([], "UserPromptSubmit", {"prompt": "# " + "y" * 299 + " " + "z" * 40 + SECRET}),
-    "long heading, a lone CR": ([], "UserPromptSubmit", {"prompt": "# " + "y" * 400 + "\r" + SECRET}),
-    "heading, a lone CR after spaces": ([], "UserPromptSubmit", {"prompt": "# " + "y" * 299 + "\n  \r" + SECRET}),
+    "heading cut at a space": ([], "UserPromptSubmit", {"prompt": "# " + "y" * (CHARS - 1) + " " + "z" * 40 + SECRET}),
+    "long heading, a lone CR": ([], "UserPromptSubmit", {"prompt": "# " + "y" * (CHARS + 100) + "\r" + SECRET}),
+    "heading, a lone CR after spaces": ([], "UserPromptSubmit", {"prompt": "# " + "y" * (CHARS - 1) + "\n  \r" + SECRET}),
     "a task not over": ([("PostToolUse", SHELL)], "UserPromptSubmit", {"prompt": "see <task-notification><task-id>b1</task-id> " + LONG + SECRET}),
     "late brief": ([], "UserPromptSubmit", {"prompt": LONG + SECRET + " Read your brief at /W/brief.md. " + SECRET}),
     "early brief": ([], "UserPromptSubmit", {"prompt": "  Read your brief at `/W/brief.md`\n" + LONG + SECRET}),
@@ -268,7 +269,7 @@ EVENTS = {
     "agy goes on": ([("UserPromptSubmit", {"prompt": LONG, "engine": "agy"})], "UserPromptSubmit", {"prompt": LONG + SECRET, "engine": "agy"}),
     "long reply": ([], "Stop", {"last_assistant_message": "é" * 8000 + SECRET}),
     "subagent's words": ([("SubagentStart", {"agent_id": "a1"})], "SubagentStop", {"agent_id": "a1", "last_assistant_message": SECRET}),
-    "long failure": ([], "StopFailure", {"error": "server_error", "error_details": "z" * 300 + SECRET, "last_assistant_message": ""}),
+    "long failure": ([], "StopFailure", {"error": "server_error", "error_details": "z" * CHARS + SECRET, "last_assistant_message": ""}),
     "text for an object": ([("PermissionRequest", BASH)], "PostToolUse", {"tool_name": "Bash", "tool_input": "text", "tool_response": "text"}),
 }  # fmt: skip
 

@@ -788,7 +788,7 @@ test("plainText: a table keeps its words, not its marks (#1062)", () => {
   assert.equal(plainText("| A | B |\n|---|---|\n| 1 | 2 |\n```a|b\nx\n```"), "A: B; 1: 2. x", "a code block right under a table");
   // Cut at the hook's length, anywhere in or before the rule.
   const cut = (end) => { const tail = `\n| Lane | Open |${end}`; return `${"x".repeat(KEPT_CHARS - tail.length)}${tail}`; };
-  for (const end of ["", "\n", "\n|", "\n|:", "\n|--", "\n|:--|", "\n|:--|:", "\n|---|---|"]) assert.match(plainText(cut(end)), /^x+ Lane: Open$/, `cut after ${JSON.stringify(end)}`);
+  for (const end of ["", "\n", "\n|", "\n|:", "\n|--", "\n|:--|", "\n|:--|:", "\n|---|---|"]) assert.match(plainText(cut(end), true), /^x+ Lane: Open$/, `cut after ${JSON.stringify(end)}`);
   assert.equal(plainText("Counts:\n| Lane | Open |"), "Counts: | Lane | Open |", "a whole message with no rule has no table");
 });
 
@@ -802,11 +802,11 @@ test("plainText: a pipe that is no table stays", () => {
 });
 
 test("plainText: a marker whose other half was cut off goes", () => {
-  assert.match(readFileSync(new URL("../hooks/klepsydra-fleet.sh", import.meta.url), "utf8"), new RegExp(`^PROMPT_CHARS=${KEPT_CHARS}$`, "m"), "the hook's own length");
-  const cut = (s) => plainText(`${"x".repeat(KEPT_CHARS - s.length)}${s}`).replace(/^x+/, "");
+  assert.match(readFileSync(new URL("../hooks/klepsydra-fleet.sh", import.meta.url), "utf8"), new RegExp(`^PROMPT_CHARS=${KEPT_CHARS + 1}$`, "m"), "the hook's own length, one more");
+  const cut = (s) => plainText(`${"x".repeat(KEPT_CHARS - s.length)}${s}`, true).replace(/^x+/, "");
   for (const shell of ["\ncat a | grep b", "\n|| exit 1 || true"]) assert.equal(cut(shell), shell.replace("\n", " "), "no table to guess at");
-  const emoji = `${"\u2705".repeat(8)}${"\ud83d\ude80".repeat(150)}\n| a | b |`;
-  assert.ok(emoji.length > KEPT_CHARS && plainText(emoji).endsWith("| a | b |"), "the hook counts characters, not UTF-16 halves");
+  const emoji = `${"\u2705".repeat(8)}${"\ud83d\ude80".repeat(KEPT_CHARS / 2)}\n| a | b |`;
+  assert.ok(emoji.length > KEPT_CHARS && card({ session_id: "s", status: "working", status_at: 1, reply: { text: emoji, at: 1 } }, { characters: {}, voices: {} }, 2000).reply.endsWith("| a | b |"), "the hook counts characters, not UTF-16 halves");
   assert.equal(cut(" Merged. **What is left for yo"), " Merged. What is left for yo");
   for (const kept of [" 2**3", " f(**kwargs)", " a ** b", " open **/*.ts then"]) assert.equal(cut(kept), kept);
   for (const s of ["2**3", "a ** b", "open **/*.ts", "f(*args, **kwargs)"]) assert.equal(plainText(s), s, "a whole message lost nothing");

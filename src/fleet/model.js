@@ -551,8 +551,30 @@ export function tally(sessions) {
   return t;
 }
 
-/** Where the hook cuts a message (PROMPT_CHARS in klepsydra-fleet.sh): only one this long may have lost its end. */
-export const KEPT_CHARS = 300;
+/** The most of a message a card shows. The hook keeps one character more (PROMPT_CHARS in klepsydra-fleet.sh): where that one is, the message goes on. */
+export const KEPT_CHARS = 600;
+/** A word longer than this, such as an address, is cut inside: a card that left it out would hide most of what it holds. */
+const LONG_WORD = 40;
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** Whether the message in `said`, as a snapshot has it, goes on past its text. The reader says so (`cut`) of one that an older hook cut shorter. */
+const goesOn = (said) => said?.cut === true || (said?.text?.length > KEPT_CHARS && [...said.text].length > KEPT_CHARS);
+
+/**
+ * `text`, which the hook cut, up to the end of its last whole word. Its last sign only says that more follows, and may itself be
+ * half of one (an emoji is several characters), so it goes first; the space after a word stays, for plainText to read a mark by.
+ */
+export function wholeWords(text) {
+  const end = graphemes.segment(text).containing(text.length - 1)?.index ?? 0;
+  const kept = text.slice(0, end);
+  return /^\s/.test(text.slice(end)) ? kept : kept.replace(new RegExp(`(?<=\\s)\\S{1,${LONG_WORD}}$`, "u"), "");
+}
+
+/** What a card shows of a message: its words, and "\u2026" after them where it goes on. */
+function preview(said) {
+  if (!goesOn(said)) return plainText(said?.text ?? null);
+  return `${plainText(wholeWords(said.text), true).replace(/[\s\u2026]+$/, "")}\u2026`;
+}
 
 /** Whether `line` is the row under a table's headings, all dashes (GFM), `cut` when the text may end inside it. */
 function isRule(line, cut) {
@@ -574,9 +596,9 @@ function rowText(line) {
 // double marker is stripped even with a space inside, as `** x**` is still noise
 // in a preview. A "- " after "label: " is a list item the agent's reply had
 // flattened onto one line, so it goes too; a spaced dash elsewhere is prose.
-// A table keeps its words, "; " between its rows. The kept text is cut at a length,
-// so a marker may have lost its other half: an opening `**` left alone goes as well.
-export function plainText(md) {
+// A table keeps its words, "; " between its rows. A text that is `cut` may have lost
+// a marker's other half: an opening `**` left alone goes as well.
+export function plainText(md, cut = false) {
   if (md == null) return md;
   const codes = [];
   const hold = (t) => `\u0000${codes.push(t) - 1}\u0000`;
@@ -591,7 +613,6 @@ export function plainText(md) {
     table = null;
   };
   const all = String(md).split(/\r?\n/);
-  const cut = [...String(md)].length >= KEPT_CHARS;
   for (const [i, raw] of all.entries()) {
     if (!fenced && raw.includes("|") && !/^\s*(```|~~~)/.test(raw)) {
       if (table && !blank) { table.push(rowText(raw)); continue; }
@@ -705,9 +726,6 @@ export function engineInfo(engine, model) {
   };
 }
 
-/** Whether the hook cut `text` at its 300 characters (PROMPT_CHARS): the rest is one question away. */
-const hookCut = (text) => [...(text ?? "")].length >= 300;
-
 /** One card on the wall; `request` is the snapshot's wrap-up, when one is shown, and `native` its flag for a native Linux app, which reaches tmux itself. */
 export function card(s, cast, nowMs, request = null, native = false) {
   const who = identity(s, cast);
@@ -727,7 +745,7 @@ export function card(s, cast, nowMs, request = null, native = false) {
   const delegate = s.delegate?.engine || s.delegate || s.background?.delegate?.engine || s.background?.delegate || null;
   const saidAt = typeof s.said?.at === "number" ? s.said.at : -Infinity;
   const replyAt = typeof s.reply?.at === "number" ? s.reply.at : -Infinity;
-  const nowReply = s.said?.text && saidAt > replyAt ? s.said.text : (s.reply?.text ?? s.said?.text ?? null);
+  const nowReply = s.said?.text && saidAt > replyAt ? s.said : (s.reply?.text != null ? s.reply : s.said);
   // keryx speaks replies, never what is said on the way: the button is the reply's, so it goes with its words.
   const showsReply = Boolean(s.reply?.text) && !(s.said?.text && saidAt > replyAt);
   const clip = showsReply && Number.isInteger(s.reply_at) ? s.reply_at : null;
@@ -783,13 +801,14 @@ export function card(s, cast, nowMs, request = null, native = false) {
     status: s.status,
     quiet: isQuiet(s),
     badge: badgeSvg(s.status, isQuiet(s)),
-    prompt: plainText(s.prompt?.text ?? null),
-    reply: plainText(nowReply),
+    prompt: preview(s.prompt),
+    reply: preview(nowReply),
     said: plainText(s.said?.text ?? null),
-    message: nowReply, // as the hook sent it, for the session view (sessionview.js)
+    message: nowReply?.text ?? null, // as the hook sent it, for the session view (sessionview.js)
     messageAt: Math.max(saidAt, replyAt),
-    messageCut: hookCut(nowReply),
-    promptCut: hookCut(s.prompt?.text),
+    messageCut: goesOn(nowReply),
+    asked: s.prompt?.text ?? null, // the prompt as the hook sent it, for the conversation (chat.js)
+    askedCut: goesOn(s.prompt),
     error: s.status === "error" ? s.error ?? null : null,
     ledger: ledgerLine(s.ledger, s.ledger_partial === true, s.call_tokens),
     updated: s.status === "ended" ? null : updatedText(s, nowMs), // the pill's age says it
