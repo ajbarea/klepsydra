@@ -2,7 +2,11 @@
 // storage, never on the PC's disk by the app. Read with care: a board from an older version is dropped, not trusted.
 
 const NAME = "klepsydra.box";
-const FIRST = { lessons: 0, tab: null, boards: {}, left: {}, tally: {}, sound: false, motion: true, symbols: true };
+/** What is kept of one game. */
+const OWN = { lessons: 0, tab: null, boards: {}, left: {}, tally: {} };
+/** The whole entry. Pour's own stands at its top, as it did when Pour was the only game. */
+const FIRST = { ...OWN, escape: OWN, game: "pour", sound: false, motion: true, symbols: true };
+const GAMES = ["pour", "escape"];
 
 /** The boards one can turn to: three sizes and the day's. */
 export const TABS = ["small", "middle", "large", "day"];
@@ -17,10 +21,18 @@ export function readBox(storage) {
   } catch {
     // Blocked, empty or broken: the box begins anew.
   }
-  const kind = (v) => (v === null ? "string" : typeof v);
-  const good = (k, first) => plain(was) && Object.hasOwn(was, k) && kind(was[k]) === kind(first) && plain(was[k]) === plain(first) && (k !== "tab" || TABS.includes(was[k]));
-  return Object.fromEntries(Object.entries(FIRST).map(([k, first]) => [k, good(k, first) ? was[k] : structuredClone(first)]));
+  const all = whole(was, FIRST);
+  return { ...all, escape: whole(all.escape, OWN) };
 }
+const kind = (v) => (v === null ? "string" : typeof v);
+const known = { tab: TABS, game: GAMES };
+/** `was` with the keys of `first`, each its own if it is of the same kind. */
+function whole(was, first) {
+  const good = (k, v) => plain(was) && Object.hasOwn(was, k) && kind(was[k]) === kind(v) && plain(was[k]) === plain(v) && (!known[k] || known[k].includes(was[k]));
+  return Object.fromEntries(Object.entries(first).map(([k, v]) => [k, good(k, v) ? was[k] : structuredClone(v)]));
+}
+/** The part of `state` that is the game `name`'s own. */
+export const ownOf = (state, name) => (name === "pour" ? state : state[name]);
 export function writeBox(state, storage) {
   try {
     (storage ?? globalThis.localStorage).setItem(NAME, JSON.stringify(state));

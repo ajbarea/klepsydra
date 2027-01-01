@@ -13,6 +13,15 @@
 
 .box-head { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-7); padding: var(--space-3) var(--space-7); }
 .box-title { font: 600 26px/1.2 var(--title); letter-spacing: .02em; }
+/* The game's name is the way to the others. */
+.box-which { display: flex; align-items: center; gap: var(--space-3); min-height: 36px; margin-left: calc(-1 * var(--space-4)); padding: 0 var(--space-4); border: 0; border-radius: 999px; background: none; color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer; }
+.box-which::after { content: ""; width: 7px; height: 7px; margin-top: -3px; border: solid var(--text-dim); border-width: 0 2px 2px 0; rotate: 45deg; }
+.box-which:is(:hover, [aria-expanded="true"]) { background: var(--button-hover); }
+.box-games { right: auto; width: max-content; min-width: 230px; }
+.box-games [role="menuitemradio"] { display: grid; gap: 2px; }
+.box-games strong { font: 600 18px/1.2 var(--title); letter-spacing: .02em; }
+.box-games span { color: var(--text-dim); }
+.box-games [aria-checked="true"] { box-shadow: inset 3px 0 0 var(--text); }
 .box-acts { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; }
 .box-act, .box-go, .box-asked {
   min-height: 36px; padding: 0 var(--space-6); border: 1px solid transparent; border-radius: 999px; background: none; color: var(--text);
@@ -28,7 +37,7 @@
 .box-menu { position: absolute; top: calc(100% - 4px); right: var(--space-7); left: auto; min-width: 210px; }
 .box-menu [role="menuitemcheckbox"] { display: flex; justify-content: space-between; gap: var(--space-7); }
 .box-menu [role="menuitemcheckbox"]::after { content: "Off"; color: var(--text-dim); }
-.box-menu [aria-checked="true"]::after { content: "On"; color: var(--text); }
+.box-menu [role="menuitemcheckbox"][aria-checked="true"]::after { content: "On"; color: var(--text); }
 
 .box-tabs { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--card-quiet); box-shadow: inset 0 0 0 1px var(--card-line); }
 .box-tab { min-height: 32px; padding: 0 var(--space-6); border: 0; border-radius: 999px; background: none; color: var(--text-dim); font: 600 13.5px/1 var(--font); cursor: pointer; }
@@ -60,12 +69,23 @@
 .box .box-jar:hover { background: none; } /* over the wall's own button:hover */
 .box-jar:focus-visible { outline-offset: -2px; }
 
+/* Escape: the bed over the board takes the pointer, for a stream is one target from end to end; each head has a button for the keys. */
+.box-bed { position: absolute; inset: 0; touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.box-bed.is-on { cursor: pointer; }
+.box-head-of { position: absolute; padding: 0; border: 0; border-radius: 50%; background: none; pointer-events: none; }
+.box .box-head-of:focus-visible { outline: none; } /* the picture rings the whole stream */
+
 .box-foot { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; align-content: center; gap: var(--space-2) var(--space-8); height: 104px; padding: var(--space-3) var(--space-7) max(var(--space-5), env(safe-area-inset-bottom)); text-align: center; }
 .box-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-3); }
 .box-word { font: 600 40px/1.1 var(--title); letter-spacing: .03em; animation: box-rise 500ms ease-out; }
 .box-say { font-size: 16px; }
 #box-score { flex-basis: 100%; }
 #box-score:not(.is-on) { visibility: hidden; }
+/* Escape's words are longer: they have their room before they are asked for, so no button moves under a finger. */
+.box[data-game="escape"] .box-foot { height: 128px; align-content: start; padding-block: var(--space-3) var(--space-4); }
+.box[data-game="escape"] .box-foot:has(#box-score) { display: grid; grid-template-columns: minmax(276px, 1fr) auto minmax(0, 1fr); } /* the longest word has its room in each: the buttons stay, whichever it is */
+.box[data-game="escape"] .box-word { justify-self: end; font-size: clamp(22px, 2.6vw, 40px); white-space: nowrap; }
+.box[data-game="escape"] #box-score { grid-column: 1 / -1; justify-self: center; max-width: 74ch; text-wrap: balance; }
 /* Motion off in the box's own menu; the system's setting is the wall's own rule. */
 .box[data-still] :is(.box-guest, .box-word) { animation: none; }
 .box[data-still] .box-guest img { transition: none; }
@@ -82,25 +102,49 @@
 
 @media (max-width: 700px) {
   .box-head { gap: var(--space-2); padding: max(var(--space-2), env(safe-area-inset-top)) var(--space-4) var(--space-2); }
-  .box-title { font-size: 22px; }
+  .box-title { font-size: 20px; letter-spacing: 0; }
+  .box-which { gap: 6px; margin-left: calc(-1 * var(--space-2)); padding: 0 var(--space-2); }
+  .box-which::after { width: 6px; height: 6px; }
   .box-name { display: none; }
   .box-guests { gap: 9px; padding-bottom: 6px; }
   .box-guest.is-served img { box-shadow: 0 0 0 1px var(--wall-bg), 0 0 0 3px var(--liquid); }
   .box-acts { gap: 0; }
   .box-head { flex-wrap: wrap; }
   .box-head .box-acts { margin-left: auto; }
-  .box-head .box-act { padding: 0 var(--space-3); }
-  .box :is(.box-act, .box-go, .box-tab, .box-asked) { min-height: 44px; }
+  .box-head .box-act { min-width: 44px; padding: 0 var(--space-2); font-size: 13.5px; }
+  .box :is(.box-act, .box-go, .box-tab, .box-asked, .box-which) { min-height: 44px; }
   .box-tabs { order: 3; flex: 1 1 200px; }
   .box-tab { flex: 1; padding: 0; }
   .box-asked { order: 4; margin: 0; padding: 0 var(--space-4); }
   .box-foot { height: 148px; }
   .box-word { font-size: 32px; }
+  .box[data-game="escape"] .box-foot { height: 184px; }
+  .box[data-game="escape"] .box-foot:has(#box-score) { grid-template-columns: auto; justify-content: center; }
+  .box[data-game="escape"] #box-score { font-size: 14px; }
+  .box[data-game="escape"] .box-word { justify-self: center; font-size: 28px; }
+  .box[data-game="escape"] .box-guest { width: clamp(56px, 9vh, 84px); }
+  .box[data-game="escape"] .box-guests { padding-block: 14px 10px; }
+  .box-foot :is(.box-act, .box-go) { padding: 0 var(--space-4); }
+  .box-row { gap: 0 var(--space-2); }
+}
+/* The narrowest: the bar keeps to one row. */
+@media (max-width: 380px) {
+  .box-title { font-size: 18px; }
+  .box-head .box-act { padding: 0 2px; font-size: 13px; }
+}
+/* A short phone gives the board what it can. */
+@media (max-width: 700px) and (max-height: 720px) {
+  .box[data-game="escape"] .box-foot { height: 134px; padding-block: 2px 4px; row-gap: 2px; }
+  .box[data-game="escape"] .box-guest { width: 38px; }
+  .box[data-game="escape"] .box-guests { padding-block: 6px; }
+  .box[data-game="escape"] .box-word { font-size: 24px; }
+  .box[data-game="escape"] #box-score { font-size: 13px; line-height: 1.3; }
 }
 /* A phone on its side has no height to spare: the guests stand beside the board. */
 @media (max-height: 480px) {
   .box-head { flex-wrap: nowrap; gap: var(--space-3); padding: 2px var(--space-4); }
   .box-head .box-acts { gap: 0; }
+  .box-head .box-which { min-height: 44px; }
   .box-head :is(.box-act, .box-tab, .box-asked) { min-height: 44px; padding: 0 var(--space-4); }
   .box-title { font-size: 20px; }
   .box-tabs { order: 0; flex: 0 1 auto; }
@@ -109,9 +153,28 @@
   .box-guest { width: 34px; }
   .box-name { display: none; }
   .box-foot { height: 56px; padding-block: 2px; flex-wrap: nowrap; }
+  .box-foot :is(.box-act, .box-go) { min-height: 44px; }
   .box-say { font-size: 14px; }
-  #box-score { flex-basis: auto; }
+  .box[data-game="escape"] .box-guests { margin-left: 12px; } /* the dolphins round the guest stay on the screen */
+  .box[data-game="escape"] .box-foot { height: 56px; align-content: center; padding-block: 2px; }
+  .box[data-game] .box-foot:has(#box-score) { display: grid; grid-template-columns: minmax(0, 340px) auto; justify-content: center; gap: 0 var(--space-4); } /* the words unfold in the word's own place */
+  .box[data-game] .box-foot :is(#box-score, .box-word) { grid-area: 1 / 1; }
+  .box[data-game] .box-foot #box-score { font-size: 12.5px; line-height: 1.25; }
+  .box-foot:has(#box-score.is-on) .box-word { visibility: hidden; }
   .box-word { font-size: 26px; }
+}
+/* A small phone on its side: the bar's words draw closer, so that Close is on the screen, and so does Escape's row of four buttons. */
+@media (max-height: 480px) and (max-width: 780px) {
+  .box-head { gap: 2px; padding: 2px var(--space-3); }
+  .box-title { font-size: 17px; }
+  .box-head .box-which { gap: var(--space-2); margin-left: 0; padding: 0 var(--space-2); }
+  .box-head .box-tab { padding: 0 6px; font-size: 12.5px; }
+  .box-head :is(.box-act, .box-asked) { min-width: 44px; padding: 0 6px; font-size: 12.5px; }
+  .box[data-game="escape"] .box-foot:has(#box-score) { grid-template-columns: minmax(0, 340px) max-content; padding: 0 var(--space-3); gap: 0 var(--space-2); }
+  .box[data-game="escape"] .box-row { flex-wrap: nowrap; gap: 0; }
+  .box[data-game="escape"] .box-foot :is(.box-act, .box-go) { padding: 0 var(--space-3); font-size: 13px; }
+  .box[data-game="escape"] .box-word { font-size: 20px; line-height: 1.05; text-align: right; white-space: normal; }
+  .box[data-game="escape"] .box-foot #box-score { font-size: 12px; line-height: 1.15; }
 }
 @media (prefers-reduced-motion: reduce) {
   .box-guest.is-served, .box-word { animation: none; }

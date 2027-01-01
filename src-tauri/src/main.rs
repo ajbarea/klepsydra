@@ -1202,6 +1202,7 @@ fn main() {
             fleet::day_subscribe,
             games::pour_board,
             games::pour_answer,
+            games::escape_board,
             whatsnew::whatsnew_subscribe,
             whatsnew::whatsnew_seen,
             whatsnew::whatsnew_open,

@@ -198,6 +198,7 @@ export function createPour(box) {
   return {
     name: "pour",
     title: "Pour",
+    does: "Sort the liquids",
     pieces: "Jars",
     word: "Solved",
     /** Board `number` of `size`, from the engine. */
@@ -209,6 +210,7 @@ export function createPour(box) {
         Object.assign(jars[i].style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
       });
       scene.show(round, best());
+      serve();
       if (hinted) scene.ring(aim);
     },
     seat,
@@ -235,6 +237,10 @@ export function createPour(box) {
     /** A hint is on the board: its words stand. */
     get hinting() {
       return hinted !== null;
+    },
+    /** Nothing is left to do: no hint. */
+    get over() {
+      return round.solved;
     },
     /** Whether what is kept of a board is one not solved yet. */
     unsolved: (kept) => Array.isArray(kept.jars) && !solved(kept.jars),

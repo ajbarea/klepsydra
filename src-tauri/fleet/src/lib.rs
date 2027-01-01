@@ -8,6 +8,8 @@ pub mod ci;
 pub mod clear;
 pub mod coalesce;
 pub mod cue;
+mod dice;
+pub mod escape;
 pub mod faces;
 pub mod health;
 pub mod hidden;

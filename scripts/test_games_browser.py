@@ -1,5 +1,5 @@
-"""The hidden box and Pour in a real browser (#1000), played by real clicks and keys on the real phone wall server, whose
-engine deals the boards and gives the hints.
+"""The hidden box and its games, Pour and Escape, in a real browser (#1000), played by real clicks and keys on the real phone wall server, whose
+engine deals the boards and gives Pour's hints.
 
     uv run -q --no-project --with playwright python -I scripts/test_games_browser.py [CASE...]
 
@@ -27,13 +27,22 @@ from test_phone_browser import wait_until  # noqa: E402
 LARGE = {"lessons": 3, "tab": "large", "boards": {"large": {"number": 300}}}
 SHOT = os.environ.get("KLEPSYDRA_GAMES_SHOT")  # a path stem: the box in the app, in both schemes
 SMALL = {"lessons": 3, "tab": "small", "boards": {"small": {"number": 12}}}
-# Counts the frames the page asks for, and notes how soon after a press the next one is drawn.
+# Counts the frames the page asks for, and after how many of them a press has changed the picture: a count is the same on a slow machine.
 FRAMES = """(() => {
   const ask = requestAnimationFrame;
   window.__frames = 0; window.__waits = [];
   window.requestAnimationFrame = (f) => ask((t) => { window.__frames += 1; f(t); });
-  addEventListener('pointerdown', () => { const at = performance.now(); ask(() => window.__waits.push(performance.now() - at)); }, true);
+  // The picture is read small, from the canvas itself.
+  const eye = Object.assign(document.createElement('canvas'), { width: 160, height: 90 }).getContext('2d', { willReadFrequently: true });
+  const see = () => { const c = document.querySelector('#box canvas'); eye.clearRect(0, 0, 160, 90); if (c?.width) eye.drawImage(c, 0, 0, 160, 90); return eye.getImageData(0, 0, 160, 90).data.join(); };
+  addEventListener('pointerdown', () => {
+    if (!document.getElementById('box').open) return; // the pool's own press: there is no picture yet
+    const was = see();
+    const look = (n) => ask(() => (see() !== was || n > 12 ? window.__waits.push(n) : look(n + 1)));
+    look(1);
+  }, true);
 })()"""
+ESCAPE = {"game": "escape", "escape": {"lessons": 3, "tab": "small", "boards": {"small": {"number": 12}}}}
 STATE = """() => {
   const box = document.getElementById('box'), foot = box.querySelector('.box-foot');
   const shown = (e) => e.checkVisibility();
@@ -82,18 +91,22 @@ class Table(phone.Run):
         page.on("pageerror", lambda e: page.wrong.append(str(e)))
         page.on("console", lambda m: page.wrong.append(m.text) if m.type == "error" else None)
         page.on("request", lambda r: page.asked_for.append(r.url))
-        page.goto(f"http://{self.addr}/")
-        wait_until(page, "document.querySelectorAll('.card').length > 0", 15)
+        phone.opened(page, f"http://{self.addr}/")
+        if not wait_until(page, "document.querySelectorAll('.card').length > 0", 15) and any("ERR_NETWORK_CHANGED" in m for m in page.wrong):
+            print("  the network changed under an open, loaded again", file=sys.stderr)  # the PC's, not the page: Chromium drops what it was loading (#1233)
+            page.wrong.clear()
+            page.reload()
+            wait_until(page, "document.querySelectorAll('.card').length > 0", 15)
         wait_until(page, "document.querySelector('[data-view=\"day\"]')?.checkVisibility()", 5)
         page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
-        wait_until(page, "document.querySelector('.still-pool').checkVisibility()", 5)
+        wait_until(page, "document.querySelector('.still-pool')?.checkVisibility()", 5)
         return page
 
     def play(self, *size, **more):
         """A page with the box open and a board on it."""
         page = self.page(*size, **more)
         page.locator(".still-pool").click()
-        wait_until(page, "document.querySelectorAll('.box-jar').length > 0", 10)
+        wait_until(page, "document.querySelectorAll('.box-jar, .box-head-of').length > 0", 10)
         return page
 
     def done(self, page, what):
@@ -103,6 +116,16 @@ class Table(phone.Run):
 
 def state(page):
     return page.evaluate(STATE)
+
+
+def at_rest(page):
+    """The frames the page asked for in each second, until one with hardly any: what still moves takes longer on a slow machine. At most 20."""
+    asked = []
+    while len(asked) < 20 and (not asked or asked[-1] > 2):
+        before = page.evaluate("window.__frames")
+        page.wait_for_timeout(1000)
+        asked.append(page.evaluate("window.__frames") - before)
+    return asked
 
 
 def told(page, words):
@@ -168,15 +191,13 @@ def fast_hands(t):
     t.check(wait_until(page, "document.querySelector('.box-word')", 30), "the picture catches up")
     t.check(state(page)["served"] == 8, "every guest has their drink", state(page)["served"])
     waits = page.evaluate("window.__waits")
-    t.check(sorted(waits)[len(waits) * 9 // 10] < 100, "something moves within 100 ms of a tap", [round(max(waits)), len(waits)])
+    t.check(waits and max(waits) <= 4, "something moves within four frames of a tap, 67 ms at 60 a second", waits)
     at = page.get_by_text("Next board").bounding_box()
     page.get_by_text("Score", exact=True).click()
     t.check(f"{len(pours)} pours, the fewest there can be, so the wreaths are gold." in state(page)["foot"], "the score", state(page)["foot"])
     t.check(page.get_by_text("Next board").bounding_box() == at, "nothing moves for it")
-    page.wait_for_timeout(5000)
-    before = page.evaluate("window.__frames")
-    page.wait_for_timeout(1000)
-    t.check(page.evaluate("window.__frames") - before <= 2, "a still board asks for no frame, nor does the wall behind it", page.evaluate("window.__frames") - before)
+    asked = at_rest(page)
+    t.check(asked[-1] <= 2, "a still board asks for no frame, nor does the wall behind it", asked)
     t.done(page, "fast hands")
 
 
@@ -369,7 +390,7 @@ FIT = """() => {
 def every_size(t):
     """Nothing scrolls, leaves the screen, meets another target or covers a jar, from a small phone to a wide screen."""
     t.fleet(2)
-    for w, h in ((1920, 1080), (1280, 720), (960, 600), (390, 844), (360, 640), (844, 390)):
+    for w, h in ((1920, 1080), (1280, 720), (960, 600), (390, 844), (360, 640), (844, 390), (640, 360)):
         touch = w < 900 or h < 480
         page = t.play(w, h, box=LARGE, has_touch=touch)
         page.get_by_role("button", name="Hint").click()
@@ -409,7 +430,7 @@ def day_board(t):
     t.check(number == page.evaluate("(() => { const d = new Date(); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); })()"), "its number is the date", number)
     solve(page, way(page, "middle", number))
     wait_until(page, "document.querySelector('.box-word')", 20)
-    t.check(state(page)["foot"] == "Solved Close Another board Score", "it ends there", state(page)["foot"])
+    t.check(state(page)["foot"] == "Solved Another board Score Close" and state(page)["focus"] == "Close", "it ends there: Close has the focus, and not the place of Next board", state(page)["foot"])
     page.get_by_role("radio", name="Small").click()
     page.wait_for_timeout(400)
     page.get_by_role("radio", name="Today").click()
@@ -516,7 +537,7 @@ def nothing_lost(t):
     page.keyboard.press("Escape")
     page.locator(".still-pool").click()
     page.wait_for_timeout(300)
-    t.check(state(page)["foot"].startswith("Solved Close Another board Score"), "solved and shut at once, it says so when it opens again", state(page)["foot"])
+    t.check(state(page)["foot"].startswith("Solved Another board Score Close"), "solved and shut at once, it says so when it opens again", state(page)["foot"])
     page.get_by_text("Another board").click()
     page.wait_for_timeout(600)
     s = state(page)
@@ -786,13 +807,481 @@ def bad_days(t):
     t.done(page, "bad days")
 
 
+# Escape as a person has it: each stream by its place in the page, what is said of it, and where its squares are.
+STREAMS = """() => {
+  const box = document.getElementById('box'), heads = [...box.querySelectorAll('.box-head-of')], c = heads[0]?.offsetWidth;
+  return {
+    heads: heads.map((b) => { const r = b.getBoundingClientRect(); return { name: b.getAttribute('aria-label'), gone: b.hidden, x: r.x + r.width / 2, y: r.y + r.height / 2 }; }),
+    free: heads.findIndex((b) => !b.hidden && b.getAttribute('aria-label').endsWith('Nothing in its way')),
+    marked: heads.findIndex((b) => b.getAttribute('aria-label').startsWith('Arethusa')),
+    left: heads.filter((b) => !b.hidden).length, side: c,
+    kept: JSON.parse(localStorage.getItem('klepsydra.box') ?? 'null')?.escape,
+  };
+}"""
+
+
+# Where the buttons under the board are: a finger on its way to one finds it.
+PLACES = """() => [...document.querySelectorAll('.box-foot button')].map((b) => { const r = b.getBoundingClientRect(); return [b.textContent, Math.round(r.x), Math.round(r.y)]; })"""
+
+
+def streams(page):
+    return page.evaluate(STREAMS)
+
+
+def order(page, size, number):
+    """The streams that have to go before the marked one, and that one, in an order that works: from the board alone, by plain walking."""
+    b = page.evaluate("([z, n]) => fetch(`/escape/${z}/${n}`).then((r) => r.json())", [size, number])
+    side, all_ = b["side"], b["streams"]
+
+    def blocks(i):
+        (hx, hy), (nx, ny) = ((at % side, at // side) for at in all_[i][:2])
+        x, y, found = hx, hy, []
+        while True:
+            x, y = x + hx - nx, y + hy - ny
+            if not (0 <= x < side and 0 <= y < side):
+                return found
+            found += [j for j, s in enumerate(all_) if y * side + x in s and j not in found]
+
+    done = []
+
+    def go(i):
+        for j in blocks(i):
+            if j not in done:
+                go(j)
+        if i not in done:
+            done.append(i)
+
+    go(b["marked"])
+    return b, done
+
+
+def spot(page, b, i, k):
+    """Where square `k` of stream `i` of board `b` is on the screen: a stream is one target from end to end."""
+    s = streams(page)
+    heads = sorted(range(len(b["streams"])), key=lambda j: b["streams"][j][0])
+    at, c = s["heads"][heads.index(i)], s["side"]
+    head, sq, side = b["streams"][i][0], b["streams"][i][k], b["side"]
+    return at["x"] + (sq % side - head % side) * c, at["y"] + (sq // side - head // side) * c
+
+
+def escape_board(t):
+    """Escape by the pointer: any part of a stream sends it, a blocked one stays, the fewest are gold, and all that are left go at one press."""
+    page = t.play(1920, 1080, box={"game": "escape", "escape": {"lessons": 3, "tab": "large", "boards": {"large": {"number": 7}}}})
+    b, way = order(page, "large", 7)
+    t.check(len(way) == b["first"] + 1, "the engine's count of what must go first is that of a plain walk", [len(way), b["first"]])
+    # The buttons lie over the picture but take no pointer: with the marked one gone nowhere, a tap on its tail only bumps.
+    before = streams(page)
+    page.mouse.click(*spot(page, b, b["marked"], len(b["streams"][b["marked"]]) - 1))
+    s = streams(page)
+    t.check(s["left"] == before["left"] and told(page, "is in its way."), "a blocked one stays, and says what is in its way", state(page)["said"])
+    page.wait_for_timeout(500)
+    page.evaluate("window.__waits.length = 0")
+    for i in way[:-1]:
+        page.mouse.click(*spot(page, b, i, len(b["streams"][i]) - 1))  # by its tail
+    s = streams(page)
+    t.check(len(s["kept"]["boards"]["large"]["gone"]) == len(way) - 1, "as fast as it goes no tap is lost", [len(s["kept"]["boards"]["large"]["gone"]), len(way) - 1])
+    page.mouse.click(*spot(page, b, way[-1], 0))
+    wait_until(page, f"window.__waits.length >= {len(way)}", 3)
+    waits = page.evaluate("window.__waits")
+    t.check(len(waits) == len(way) and max(waits) <= 4, "something moves within four frames of a tap, 67 ms at 60 a second", waits)
+    t.check(streams(page)["kept"]["tally"] == {"large": {"solved": 1, "fewest": 1}}, "the marked one is free, after the fewest", streams(page)["kept"]["tally"])
+    t.check(wait_until(page, "document.querySelector('.box-word')", 8), "the picture catches up")
+    t.check(state(page)["foot"] == "Free in the fewest Next board Score Story Let all go", "the word stands alone, and says that there is a best way", state(page)["foot"])
+    t.check(state(page)["served"] == 1, "who waits has met her")
+    page.wait_for_timeout(600)  # the word has risen
+    at = page.evaluate(PLACES)
+    page.get_by_role("button", name="Story").click()
+    t.check("Sicily" in state(page)["foot"] and page.evaluate(PLACES) == at, "her story folds open and nothing moves for it", state(page)["foot"])
+    page.get_by_role("button", name="Score").click()
+    foot = state(page)["foot"]
+    t.check("the fewest there can be, so the dolphins are gold" in foot and "Sicily" not in foot, "the score takes its place", foot)
+    page.keyboard.press("Escape")
+    t.check(state(page)["open"] and "dolphins" not in state(page)["foot"], "Escape folds it", state(page)["foot"])
+    left = streams(page)["left"]
+    page.keyboard.press("h")
+    t.check(streams(page)["kept"]["boards"]["large"]["hints"] == 0 and state(page)["foot"].startswith("Free in the fewest"), "there is no hint to ask for once she is free", state(page)["foot"])
+    page.keyboard.press("ArrowDown")
+    t.check("row" in state(page)["focus"], "an arrow goes back to the streams that are left", state(page)["focus"])
+    page.get_by_role("button", name="Let all go").click()
+    t.check(left > 0 and streams(page)["left"] == 0, "the others go at one press", [left, streams(page)["left"]])
+    t.check(told(page, "All are free."), "and it is said")
+    all_off = "[...document.querySelectorAll('.box-foot button')].at(-1).getAttribute('aria-disabled') === 'true'"
+    t.check(wait_until(page, all_off, 8) and page.wait_for_timeout(600) is None and page.evaluate(PLACES) == at, "then there is none to let go, and every button is where it was", [at, page.evaluate(PLACES)])
+    page.get_by_role("button", name="Undo").click()
+    t.check(streams(page)["left"] == left and state(page)["foot"].startswith("Free in the fewest Next") and not page.evaluate(all_off), "as one step, which undo takes back", [streams(page)["left"], state(page)["foot"]])
+    asked = at_rest(page)
+    t.check(asked[-1] <= 2, "a still board asks for no frame", asked)
+    t.done(page, "Escape by the pointer")
+
+    page = t.play(box={"game": "escape", "escape": {"lessons": 3, "tab": "small", "boards": {"small": {"number": 3}}}})
+    b, way = order(page, "small", 3)
+    for i in [i for i in range(len(b["streams"])) if i not in way]:  # those that need not go, if they can
+        page.mouse.click(*spot(page, b, i, 0))
+    extra = len(streams(page)["kept"]["boards"]["small"]["gone"])
+    for i in way:
+        page.mouse.click(*spot(page, b, i, 0))
+    wait_until(page, "document.querySelector('.box-word')", 8)
+    page.get_by_role("button", name="Score").click()
+    foot = state(page)["foot"]
+    t.check(extra > 0 and foot.startswith("Free Next") and f"Free after {extra + len(way)} streams, and the fewest is {len(way)}." in foot, "one that need not have gone is told apart from the fewest", [extra, foot])
+    t.done(page, "Escape, not the fewest")
+
+
+def escape_keys(t):
+    """Escape with no pointer: arrows to the stream beside, Tab to every one, Enter sends, and what is said is true."""
+    for game in ("pour", "escape"):
+        page = t.play(box={**SMALL, **ESCAPE, "game": game})
+        page.get_by_role("button", name="Menu").click()
+        page.wait_for_timeout(300)
+        seen = []
+        for _ in range(3):
+            seen.append(page.evaluate("document.querySelector('#box canvas').toDataURL()"))
+            page.get_by_role("menuitemcheckbox", name="Symbols").click()
+            page.wait_for_timeout(300)
+        t.check(seen[0] != seen[1] and seen[0] == seen[2], f"{game}: the symbols go and come at the switch", [hash(x) for x in seen])
+        t.done(page, f"{game}: symbols")
+    page = t.play(box=ESCAPE)
+    b, way = order(page, "small", 12)
+    s = streams(page)
+    t.check(state(page)["focus"].startswith("Arethusa, the marked stream: row "), "the marked one has the focus", state(page)["focus"])
+    t.check(b["chain"] > 0 and "In its way: Stream " in state(page)["focus"], "it says what is in its way", state(page)["focus"])
+    at = streams(page)["heads"][s["marked"]]
+    page.keyboard.press("ArrowRight")
+    t.check(state(page)["focus"] != at["name"], "an arrow goes to another", state(page)["focus"])
+    page.wait_for_timeout(300)
+    was = page.locator("#box canvas").screenshot()
+    for width in (1000, 1280):
+        page.set_viewport_size({"width": width, "height": 800})
+        page.wait_for_timeout(300)
+    t.check(page.locator("#box canvas").screenshot() == was, "a window that changes its size leaves the way out of the one the keys are on")
+    now = state(page)["focus"]
+    page.mouse.move(*spot(page, b, next(i for i in way if s["heads"][sorted(range(len(b["streams"])), key=lambda j: b["streams"][j][0]).index(i)]["name"] != now), 1))
+    page.wait_for_timeout(200)
+    over = page.locator("#box canvas").screenshot()
+    page.mouse.move(5, 700)
+    page.wait_for_timeout(200)
+    t.check(over != was and page.locator("#box canvas").screenshot() == was, "a mouse that passes over another leaves it too")
+    page.evaluate("document.activeElement.blur()")
+    page.wait_for_timeout(200)
+    clear = page.locator("#box canvas").screenshot()
+    page.evaluate("document.querySelector('[data-first]').focus()")
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("ArrowUp")
+    page.evaluate("document.querySelector('[data-first]').focus()")
+    page.mouse.move(*spot(page, b, way[0], 1))
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(900)
+    page.evaluate("document.activeElement.blur()")  # the mouse rests on another all the while
+    page.wait_for_timeout(200)
+    t.check(page.locator("#box canvas").screenshot() == clear, "what a key marked goes with the focus")
+    # Each arrow from each head: to a stream that lies straight that way from some square of this one, the least way off.
+    order_, wrong, far = sorted(range(len(b["streams"])), key=lambda i: b["streams"][i][0]), [], 0
+    on = {sq: i for i, all_ in enumerate(b["streams"]) for sq in all_}
+    for n, i in enumerate(order_):
+        for key, dx, dy in (("ArrowRight", 1, 0), ("ArrowLeft", -1, 0), ("ArrowDown", 0, 1), ("ArrowUp", 0, -1)):
+            met = {}
+            for sq in b["streams"][i]:
+                x, y, d = sq % b["side"] + dx, sq // b["side"] + dy, 1
+                while 0 <= x < b["side"] and 0 <= y < b["side"]:
+                    if on.get(y * b["side"] + x, i) != i:
+                        met.setdefault(d, set()).add(on[y * b["side"] + x])
+                        break
+                    x, y, d = x + dx, y + dy, d + 1
+            page.evaluate("(n) => document.querySelectorAll('.box-head-of')[n].focus()", n)
+            page.keyboard.press(key)
+            got = order_[next(k for k, h in enumerate(s["heads"]) if h["name"] == state(page)["focus"])]
+            if met:
+                far += 1
+                if got not in met[min(met)]:
+                    wrong.append([i, key, got, sorted(met[min(met)])])
+    t.check(far > 10 and not wrong, "an arrow goes to the stream that lies beside this one", wrong[:4])
+    page.evaluate("document.querySelector('.box-head-of').focus()")
+    seen = set()
+    for _ in s["heads"]:
+        seen.add(state(page)["focus"])
+        page.keyboard.press("Tab")
+    t.check(seen == {h["name"] for h in s["heads"]}, "and Tab comes to every one", len(seen))
+    page.evaluate("document.querySelector('.box-head-of').focus()")
+    handed = []
+    for n in range(len(way)):
+        page.keyboard.press("h")
+        held = streams(page)
+        ringed = state(page)["said"]
+        name = ringed.split(". ")[1].split(",")[0]
+        page.evaluate("(n) => [...document.querySelectorAll('.box-head-of')].find((b) => b.ariaLabel.startsWith(n + ':') || b.ariaLabel.startsWith(n + ',')).focus()", name)
+        page.keyboard.press("Enter")
+        freed = [h["name"].split(":")[0] for h in held["heads"] if not h["gone"] and h["name"].endswith(f"In its way: {name}")]
+        if freed and n < len(way) - 1:
+            handed.append(state(page)["focus"].split(":")[0] in freed)
+    t.check(len(handed) > 1 and all(handed), "one that ran off hands the focus to one that it alone held back", handed)
+    t.check(streams(page)["kept"]["boards"]["small"]["freed"] is True, "each hint named one that could go, and the last was the marked one")
+    wait_until(page, "document.querySelector('.box-word')", 8)
+    t.check(state(page)["focus"] == "Next board" and state(page)["said"] == "Free with a hint", "free by keys, the next board is one press away", [state(page)["focus"], state(page)["said"]])
+    page.keyboard.press("u")
+    t.check(state(page)["foot"] == "" and streams(page)["left"] == len(s["heads"]) - len(way) + 1, "U takes the last one back", state(page)["foot"])
+    page.evaluate("[...document.querySelectorAll('.box-head-of')].find((b) => !b.hidden && b.ariaLabel.endsWith('Nothing in its way')).focus()")
+    sent = state(page)["focus"].split(":")[0]
+    page.keyboard.press("Enter")
+    page.keyboard.press("u")
+    t.check(state(page)["focus"].split(":")[0] == sent, "undo puts the focus on the one it brings back", [sent, state(page)["focus"]])
+    page.keyboard.press("r")
+    page.keyboard.press("Control+z")
+    t.check(streams(page)["left"] == len(s["heads"]) - len(way) + 1, "and a restart")
+    page.keyboard.press("Escape")
+    t.check(not state(page)["open"], "Escape shuts the box")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    t.check(streams(page)["left"] == len(s["heads"]) - len(way) + 1, "the board is as it was left")
+    t.done(page, "Escape by keys")
+    page = t.play(box={"game": "escape", "escape": {"lessons": 0}})
+    for n in (1, 2):  # the marked one is the last there: no stream is left for the focus
+        for _ in range(n):
+            page.keyboard.press("h")
+            name = state(page)["said"].split(". ")[1].split(",")[0]
+            page.evaluate("(n) => [...document.querySelectorAll('.box-head-of')].find((b) => b.ariaLabel.startsWith(n + ':') || b.ariaLabel.startsWith(n + ',')).focus()", name)
+            page.keyboard.press("Enter")
+        wait_until(page, "document.querySelector('.box-word')", 8)
+        t.check(streams(page)["left"] == 0 and state(page)["focus"] == "Next board", f"first board {n}: with no stream left the next board has the focus", state(page)["focus"])
+        page.keyboard.press("Enter")
+        wait_until(page, "!document.querySelector('.box-word')", 5)
+    t.done(page, "the first boards by keys")
+
+
+def escape_touch(t):
+    """A finger that rests on a stream only looks where it would run; one that slides off it lets it be."""
+    page = t.page(1280, 800, box=ESCAPE, has_touch=True)
+    page.locator(".still-pool").focus()
+    page.keyboard.press("Enter")
+    wait_until(page, "document.querySelector('.box-head-of')", 10)
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("ArrowDown")
+    page.evaluate("document.querySelector('[data-first]').focus()")
+    b, _ = order(page, "small", 12)
+    marks = []
+    for _ in range(2):
+        page.touchscreen.tap(*spot(page, b, b["marked"], 0))
+        page.wait_for_timeout(900)
+        marks.append(page.locator("#box canvas").screenshot())
+    t.check(marks[0] == marks[1], "a finger's first tap on the one the keys are on leaves its mark too")
+    t.done(page, "keys, then a finger")
+    page = t.play(390, 844, box=ESCAPE, has_touch=True, is_mobile=True)
+    b, way = order(page, "small", 12)
+    x, y = spot(page, b, way[0], 1)
+    touch = page.context.new_cdp_session(page)
+
+    def finger(kind, *at):
+        touch.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": u, "y": v} for u, v in at]})
+
+    def shot():
+        return page.locator("#box canvas").screenshot()
+
+    marked = spot(page, b, b["marked"], 0)
+    clear, shots = shot(), []
+    for _ in range(2):  # the first tap takes the focus from the head it was on: what it shows has to stay all the same
+        page.touchscreen.tap(*marked)
+        page.wait_for_timeout(900)
+        shots.append(shot())
+    t.check(shots[0] == shots[1], "the first tap on a blocked one marks what is in its way, as the second does")
+    page.touchscreen.tap(*page.evaluate("(() => { const r = document.querySelector('.box-bed').getBoundingClientRect(); return [r.x + r.width / 2, r.y + 3]; })()"))
+    page.wait_for_timeout(300)
+    t.check(shots[0] != clear and shot() == clear, "and it is a mark, which goes, all of it")
+    rest, all_ = shot(), streams(page)["left"]
+    finger("touchStart", (x, y))
+    page.wait_for_timeout(200)
+    t.check(shot() != rest, "a press shows its way out at once")
+    page.wait_for_timeout(500)
+    finger("touchEnd")
+    page.wait_for_timeout(200)
+    t.check(streams(page)["left"] == all_ and shot() == rest, "a long press only looks", streams(page)["left"])
+    edge = page.evaluate("(() => { const r = document.querySelector('.box-bed').getBoundingClientRect(); return [r.x + r.width / 2, r.y + 3]; })()")
+    page.evaluate("window.__ends = 0; for (const k of ['pointerup', 'pointercancel']) addEventListener(k, () => { window.__ends += 1; }, true)")
+    finger("touchStart", edge)
+    for k in range(1, 6):
+        finger("touchMove", (edge[0] + (x - edge[0]) * k / 5, edge[1] + (y - edge[1]) * k / 5))
+    finger("touchEnd")
+    page.wait_for_timeout(300)
+    t.check(page.evaluate("window.__ends") == 1 and shot() == rest, "a finger that came down beside the streams leaves nothing shown", page.evaluate("window.__ends"))
+    page.mouse.move(*edge)
+    page.mouse.down()
+    page.mouse.move(edge[0], 5)
+    page.mouse.up()
+    page.mouse.move(x, y)
+    page.wait_for_timeout(200)
+    t.check(shot() != rest, "a mouse that was pressed beside the streams still shows a way out under it")
+    page.mouse.down()
+    page.keyboard.press("Escape")
+    page.mouse.up()
+    t.check(not state(page)["open"] and not state(page)["kept"]["escape"]["boards"]["small"].get("gone"), "a press held as the box is shut sends nothing", state(page)["kept"]["escape"]["boards"]["small"])
+    t.fleet(1)
+    for way_out in ("Close", "1 needs you"):
+        page.evaluate("document.querySelector('.still-pool').click()")
+        t.check(wait_until(page, "document.getElementById('box').open && !document.querySelector('.box-asked').hidden", 10), f"{way_out}: open again")
+        page.wait_for_timeout(300)
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.evaluate("(w) => [...document.querySelectorAll('.box-head button')].find((b) => b.textContent === w).focus()", way_out)
+        page.keyboard.press("Enter")
+        page.mouse.up()
+        t.check(not state(page)["open"] and not state(page)["kept"]["escape"]["boards"]["small"].get("gone"), f"nor does one held as {way_out} shuts it", state(page)["kept"]["escape"]["boards"]["small"])
+        page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
+    t.fleet(0)
+    page.evaluate("document.querySelector('.still-pool').focus()")
+    page.keyboard.press("Enter")
+    wait_until(page, "document.getElementById('box').open", 5)
+    page.wait_for_timeout(300)
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(100)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    page.mouse.up()
+    t.check(state(page)["open"] and streams(page)["left"] == all_, "nor does one held until the box is open again", streams(page)["left"])
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x, 5, steps=4)
+    page.mouse.move(x, y, steps=4)
+    page.mouse.up()
+    t.check(streams(page)["left"] == all_, "a press that slid off sends nothing, though it comes back", streams(page)["left"])
+    page.mouse.move(x, y)
+    page.mouse.down()
+    t.fleet(1)
+    t.check(wait_until(page, "!document.querySelector('.box-pause').hidden", 10), "someone asks while it is held")
+    page.mouse.up()
+    t.check(streams(page)["left"] == all_, "a press held as the card comes sends nothing behind it", streams(page)["left"])
+    t.fleet(0)
+    t.check(wait_until(page, "document.querySelector('.box-pause').hidden", 10), "the card goes once it is answered")
+    two = [i for i in way[1:] if i != b["marked"]]
+    finger("touchStart", (x, y))
+    finger("touchEnd")
+    page.wait_for_timeout(50)
+    t.check(streams(page)["left"] == all_ - 1, "a tap sends it", [streams(page)["left"], len(two)])
+    t.done(page, "Escape by touch")
+
+
+def escape_first(t):
+    """Three small boards teach it without a word; the way from one game to the other keeps each one's board."""
+    page = t.play(box=SMALL)
+    solve(page, way(page, "small", 12)[:1])
+    poured = state(page)["jars"]
+    page.locator(".box-which").click()
+    items = page.evaluate("[...document.querySelectorAll('#box-games [role=menuitemradio]')].map((b) => [b.innerText.replace(/\\s+/g, ' '), b.getAttribute('aria-checked')])")
+    t.check(items == [["Pour Sort the liquids", "true"], ["Escape Free the marked stream", "false"]], "the name of the game opens the list of games", items)
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("Enter")
+    wait_until(page, "document.querySelector('.box-head-of')", 5)
+    count = []
+    for n in range(3):
+        s = state(page)
+        count.append(streams(page)["left"])
+        t.check(s["foot"] == "" and s["tab"] is None, f"board {n + 1} explains itself with no words", s["foot"])
+        b, go = order(page, "lesson", n)
+        for i in go:
+            page.mouse.click(*spot(page, b, i, 0))
+        t.check(wait_until(page, "document.querySelector('.box-word')", 8), f"board {n + 1} is solved")
+        page.get_by_text("Next board").click()
+        page.wait_for_timeout(400)
+    s = state(page)
+    t.check(count == [1, 2, 5] and s["tab"] == "Small" and s["kept"]["escape"]["lessons"] == 3 and s["kept"]["game"] == "escape", "then the first small board", [count, s["tab"]])
+    left = streams(page)
+    page.mouse.click(left["heads"][left["free"]]["x"], left["heads"][left["free"]]["y"])
+    left = [h["name"] for h in streams(page)["heads"] if not h["gone"]]
+    page.reload()
+    wait_until(page, "document.querySelectorAll('.card').length > 0", 15)
+    page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
+    page.locator(".still-pool").click()
+    wait_until(page, "document.querySelector('.box-head-of')", 10)
+    t.check([h["name"] for h in streams(page)["heads"] if not h["gone"]] == left, "a reload opens the game played last, as it was left")
+    page.locator(".box-which").click()
+    page.get_by_role("menuitemradio", name="Pour").click()
+    wait_until(page, "document.querySelector('.box-jar')", 5)
+    s = state(page)
+    t.check(s["jars"] == poured and s["tab"] == "Small" and s["focus"].startswith("Jar 1"), "and Pour has its board still, and the focus", [s["tab"], s["focus"]])
+    held = []
+    page.route("**/escape/*/*", held.append)
+    page.locator(".box-which").click()
+    page.get_by_role("menuitemradio", name="Escape").click()
+    page.wait_for_timeout(300)
+    for key in ("h", "u", "1"):
+        page.keyboard.press(key)
+    page.locator(".box-which").click()
+    page.get_by_role("menuitemradio", name="Pour").click()
+    wait_until(page, "document.querySelector('.box-jar')", 5)
+    for route in held:
+        route.continue_()
+    page.wait_for_timeout(500)
+    t.check(state(page)["jars"] == poured and page.locator(".box-head-of").count() == 0, "a board that comes after its game was left changes nothing", state(page)["foot"])
+    t.done(page, "two games")
+    page = t.play(box={"game": "chess", "escape": {"lessons": "x", "tab": "huge", "boards": []}})
+    t.check(len(state(page)["jars"]) == 2, "a game there is not opens the first one's first board", state(page)["foot"])
+    t.done(page, "what is kept of another version")
+
+
+def escape_sizes(t):
+    """Escape too fits every screen, with less motion nothing travels, and both schemes can be read."""
+    for game, what in (("escape", ".box-head-of"), ("pour", ".box-jar")):
+        page = t.page(390, 844, box={**SMALL, **ESCAPE, "game": game})
+        page.evaluate(
+            """(what) => {
+              const read = () => [...document.querySelectorAll(what)].map((b) => { const r = b.getBoundingClientRect(); return [r.x, r.y, r.width].map(Math.round); });
+              const eye = new MutationObserver(() => { const at = read(); if (at.length) { eye.disconnect(); window.__first = at; window.__again = read; } });
+              eye.observe(document.getElementById('box'), { subtree: true, childList: true });
+            }""",
+            what,
+        )
+        page.locator(".still-pool").click()
+        t.check(wait_until(page, "window.__first", 10), f"{game}: a board comes")
+        page.wait_for_timeout(400)
+        t.check(page.evaluate("JSON.stringify(window.__first) === JSON.stringify(window.__again())"), f"{game}: a board is laid out in its place at once", page.evaluate("[window.__first[0], window.__again()[0]]"))
+        t.done(page, f"{game} laid out")
+    t.fleet(2)
+    large = {"lessons": 3, "tab": "large", "boards": {"large": {"number": 7}}}
+    for w, h, tab in ((1920, 1080, "large"), (960, 600, "large"), (800, 900, "large"), (701, 900, "large"), (390, 844, "large"), (360, 640, "large"), (844, 390, "large"), (703, 412, "large"), (640, 360, "large"), (640, 360, "day"), (390, 844, "day"), (360, 640, "day")):
+        touch, name = w <= 700 or h <= 480, f"{w}x{h} {tab}"
+        page = t.play(w, h, box={"game": "escape", "escape": {**large, "tab": tab}}, has_touch=touch)
+        size, number = [u for u in page.asked_for if "/escape/" in u][-1].split("/")[-2:]
+        b, go = order(page, size, int(number))
+        for step in ("on the board", "at the end"):
+            got = page.evaluate(FIT.replace("filter((b) => b.checkVisibility())", "filter((b) => b.checkVisibility() && !b.matches('.box-head-of'))").replace("'.box-jar'", "'.box-bed'"))
+            t.check(not got["out"] and not got["meet"] and not got["covered"] and got["scroll"] <= 0, f"{name} {step}: all in its place", got)
+            t.check(got["least"] >= (43.5 if touch else 24), f"{name} {step}: every button is large enough", got["least"])
+            if step == "on the board":
+                t.check(streams(page)["side"] >= (24 if w < h else 17), f"{name}: a stream's square", streams(page)["side"])
+                for i in go:
+                    page.mouse.click(*spot(page, b, i, 0))
+                t.check(wait_until(page, "document.querySelector('.box-word')", 8), f"{name}: every tap counts", [streams(page)["left"], len(b["streams"]) - len(go), state(page)["foot"]])
+                page.wait_for_timeout(600)
+                at = page.evaluate(PLACES)
+                words = page.evaluate("(places) => { const w = document.querySelector('.box-word'), was = w.textContent, all = ['Free', 'Free with a hint', 'Free in the fewest'].map((s) => { w.textContent = s; return JSON.stringify(eval(places)()); }); w.textContent = was; return new Set(all).size; }", PLACES)
+                t.check(words == 1, f"{name}: no word at the end moves a button", words)
+                for fold in ("Score", "Story"):
+                    page.get_by_role("button", name=fold).click()
+                    t.check(page.evaluate(PLACES) == at, f"{name}: {fold} moves no button", [at, page.evaluate(PLACES)])
+        low = page.evaluate("(() => { const r = document.getElementById('box-score').getBoundingClientRect(); return innerHeight - r.bottom; })()")
+        t.check(low >= 0, f"{name}: the whole story is on the screen", low)
+        if SHOT:
+            page.screenshot(path=f"{SHOT}-escape-{w}-{tab}.png")
+        t.done(page, f"Escape {name}")
+    t.fleet(0)
+    page = t.play(box=ESCAPE, reduced_motion="reduce")
+    b, go = order(page, "small", 12)
+    for i in go:
+        page.mouse.click(*spot(page, b, i, 0))
+    t.check(wait_until(page, "document.querySelector('.box-word')", 1) and state(page)["served"] == 1, "reduced motion: free at once")
+    page.wait_for_timeout(100)
+    before = page.evaluate("window.__frames")
+    page.wait_for_timeout(500)
+    t.check(page.evaluate("window.__frames") - before <= 2, "reduced motion: no frame after it", page.evaluate("window.__frames") - before)
+    t.done(page, "Escape, reduced motion")
+
+
 # The words on screen under 4.5:1, by WCAG 2's formula; colors through a canvas, which reads every notation.
 FAINT = """() => {
   const g = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
   const over = (colors) => { g.clearRect(0, 0, 1, 1); for (const c of colors) { g.fillStyle = c; g.fillRect(0, 0, 1, 1); } return [...g.getImageData(0, 0, 1, 1).data].slice(0, 3); };
   const light = (rgb) => rgb.map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
   const box = document.getElementById('box'), faint = [];
-  for (const e of box.querySelectorAll('.box-title, .box-tab, .box-act, .box-go, .box-name, .box-say, .box-acts button')) {
+  for (const e of box.querySelectorAll('.box-which, .box-games span, .box-games strong, .box-word, .box-tab, .box-act, .box-go, .box-name, .box-say, .box-acts button')) {
     if (!e.checkVisibility() || !e.textContent || e.getAttribute('aria-disabled') === 'true') continue;
     const grounds = [];
     for (let up = e; up && up !== box.parentElement; up = up.parentElement) grounds.unshift(getComputedStyle(up).backgroundColor);
@@ -805,15 +1294,16 @@ FAINT = """() => {
 
 
 def in_the_app(t):
-    """In the app the boards come by command, "?" lists the keys of Pour alone, and a wall's key does nothing behind it."""
+    """In the app the boards come by command, "?" lists the keys of the game on screen alone, and a wall's key does nothing behind it."""
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(wall_suite.Quiet, directory=str(phone.ROOT)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     lesson = {"jars": [[0, 0, 1, 1], [1, 1, 0, 0], []], "length": 3}
-    answers = f"window.__answers = {{ pour_board: () => ({json.dumps(lesson)}), pour_answer: () => [[0, 2], [1, 0], [2, 1]] }};"
+    bed = {"side": 5, "streams": [[12, 17, 16], [8, 7, 6, 5], [20, 21, 22]], "marked": 0, "chain": 1, "first": 1}
+    answers = f"window.__answers = {{ pour_board: () => ({json.dumps(lesson)}), pour_answer: () => [[0, 2], [1, 0], [2, 1]], escape_board: () => ({json.dumps(bed)}) }};"
     for scheme in ("dark", "light"):
         page = wall_suite.open_app(wall_suite.Wall(t.browser, server.server_address[1]), 1920, 1080, scheme=scheme, init=answers)
         page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
-        wait_until(page, "document.querySelector('.still-pool').checkVisibility()", 5)
+        wait_until(page, "document.querySelector('.still-pool')?.checkVisibility()", 5)
         page.locator(".still-pool").click()
         wait_until(page, "document.querySelectorAll('.box-jar').length > 0", 10)
         t.check(page.evaluate("window.__calls.find(([c]) => c === 'pour_board')")[1] == {"size": "lesson", "number": 0}, "the app is asked for the first lesson")
@@ -826,7 +1316,7 @@ def in_the_app(t):
         t.check(state(page)["open"] and not page.evaluate("document.getElementById('keys-sheet').open"), "it closes, and the box stays")
         page.keyboard.press("a")
         page.keyboard.press("t")
-        t.check(state(page)["open"] and page.evaluate("document.querySelector('.still-pool').checkVisibility()"), "the wall's own keys do nothing behind it")
+        t.check(state(page)["open"] and page.evaluate("document.querySelector('.still-pool')?.checkVisibility()"), "the wall's own keys do nothing behind it")
         page.keyboard.press("h")
         wait_until(page, "document.querySelector('.box-foot').innerText", 5)
         t.check(page.evaluate("window.__calls.find(([c]) => c === 'pour_answer')")[1] == {"jars": "0011-1100-"}, "a hint asks with the jars as they stand")
@@ -839,11 +1329,51 @@ def in_the_app(t):
         t.check(faint == [], f"{scheme}: and so is the way on under a pointer", faint)
         if SHOT:
             page.screenshot(path=f"{SHOT}-{scheme}.png")
+        page.locator(".box-which").click()
+        faint = page.evaluate(FAINT)
+        t.check(faint == [], f"{scheme}: and the list of games", faint)
+        page.get_by_role("menuitemradio", name="Escape").click()
+        wait_until(page, "document.querySelector('.box-head-of')", 5)
+        t.check(page.evaluate("window.__calls.find(([c]) => c === 'escape_board')")[1] == {"size": "lesson", "number": 0}, "the app is asked for Escape's first lesson too")
+        page.keyboard.press("?")
+        page.wait_for_timeout(200)
+        sheet = page.evaluate("[...document.querySelectorAll('#keys-sheet :is(h3, dd, li, .keys-row)')].map((h) => h.textContent).join(' ')")
+        t.check(sheet.startswith("Escape on screen now") and "the stream beside" in sheet and "jar" not in sheet, "the list of keys is Escape's alone", sheet[:200])
+        page.keyboard.press("?")
+        free = page.evaluate("(() => { const r = [...document.querySelectorAll('.box-head-of')].find((b) => b.ariaLabel.endsWith('Nothing in its way')).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()")
+        picture = "document.querySelector('#box canvas').toDataURL()"
+        page.evaluate("document.activeElement.blur()")
+        page.wait_for_timeout(300)
+        clear = page.evaluate(picture)
+        page.mouse.move(*free)
+        page.mouse.down()
+        page.wait_for_timeout(200)
+        held = page.evaluate(picture)
+        page.keyboard.press("?")
+        page.mouse.up()
+        page.wait_for_timeout(200)
+        t.check(held != clear and page.evaluate(picture) == clear, "its way out goes as the list comes")
+        t.check(page.evaluate("document.getElementById('keys-sheet').open") and streams(page)["left"] == 3, "a press held as the list comes sends nothing behind it", streams(page)["left"])
+        page.keyboard.press("?")
+        page.evaluate("document.querySelector('[data-first]').focus()")
+        page.keyboard.press("Enter")  # the marked one: something is in its way
+        page.keyboard.press("h")
+        for _ in range(2):
+            page.evaluate("[...document.querySelectorAll('.box-head-of')].find((b) => !b.hidden && b.ariaLabel.endsWith('Nothing in its way') && !b.ariaLabel.includes('row 5')).click()")
+        wait_until(page, "document.querySelector('.box-go')", 8)
+        for fold in ("Score", "Story"):
+            page.get_by_role("button", name=fold).click()
+            page.locator(".box-go").hover()
+            page.wait_for_timeout(600)
+            faint = page.evaluate(FAINT)
+            t.check(faint == [], f"{scheme}: every word of Escape too, with its {fold}", faint)
+        if SHOT:
+            page.screenshot(path=f"{SHOT}-escape-{scheme}.png")
         page.close()
     server.shutdown()
 
 
-CASES = [first_time, fast_hands, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app]
+CASES = [first_time, fast_hands, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_keys, escape_touch, escape_first, escape_sizes]
 
 
 def main() -> int:
