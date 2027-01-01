@@ -1749,7 +1749,7 @@ def calendar_before(t):
 
     # Two windows: one that is put away untouched, or plays the other game, writes its own state over the board of the first.
     for game in ("Pour", "Escape"):
-        page = at_calendar(t, rows=solved_days(20270120), at="2027-01-20T12:00:00")
+        page = at_calendar(t, rows=solved_days(20270120, *([20270112] if game == "Escape" else [])), at="2027-01-20T12:00:00")  # the second time the day was solved before
         choose(page, 20270112)
         play_day(page)
         other = page.context.new_page()
@@ -1776,6 +1776,12 @@ def calendar_before(t):
         wait_until(page, "document.querySelectorAll('.card').length > 0", 15)
         page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
         page.locator(POOL).click()
+        if game == "Escape":  # the last game played, in any window, is the one that opens
+            wait_until(page, "document.querySelector('.box-head-of')", 10)
+            page.locator(".box-which").click()
+            page.get_by_role("menuitemradio", name="Pour").click()
+            page.wait_for_timeout(500)
+            calendar(page) if not days(page) else None
         wait_until(page, "document.querySelector('.box-days')?.checkVisibility()", 10)
         choose(page, 20270112)
         t.check(days(page)["row"][-1] == "Go on", f"a window in {game} takes no pours from another's board when it writes", days(page)["row"])

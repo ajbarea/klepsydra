@@ -94,9 +94,9 @@ test("where there is no database, each solve has an entry of its own beside it; 
   assert.equal(JSON.parse(kept.getItem("klepsydra.day.pour.20270102")).moves, 13);
 });
 
-test("of two boards half played of one day the further one stays, unless one goes on from the other, and a solved board taken back is no try at all", async () => {
+test("of two boards half played of one day the further one stays, unless one goes on from the other, and one that retraces the solve takes no other's place", async () => {
   const kept = store();
-  const window = () => createDays("pour", { storage: () => kept, log: quiet });
+  const window = () => createDays("pour", { storage: () => kept, wayTo: (b) => b.way ?? null, log: quiet });
   const board = (pours, more = {}) => ({ number: 20270110, jars: [[0]], pours, past: [], ...more });
   const stored = () => JSON.parse(kept.getItem("klepsydra.half.pour.20270110")).pours;
   const [one, two] = [window(), window()];
@@ -111,12 +111,20 @@ test("of two boards half played of one day the further one stays, unless one goe
   assert.equal(nine.pours, 9);
   await window().leave(20270110, board(4, { from: nine.at })); // the page was loaded again in between
   assert.equal(stored(), 4, "who went on from it may have begun again");
-  await three.leave(20270110, board(12, { replay: true }));
+  three.keep(20270110, { moves: 14, way: "01".repeat(14) });
+  const back = board(12, { way: "01".repeat(12) });
+  await three.leave(20270110, back);
   assert.equal(stored(), 4, "a solved board taken back does not replace it");
+  assert.equal((await three.further(20270110, back)).pours, 4, "nor does one go on with it");
+  const own = board(3, { way: "020304" });
+  assert.equal(await three.further(20270110, own), own, "a try of its own goes on as it is");
   await one.leave(20270110, null); // a window that knows of none
   assert.equal(kept.getItem("klepsydra.half.pour.20270110"), null);
   assert.equal(await window().half(20270110), null);
-  await three.leave(20270110, board(12, { replay: true }));
+  await three.leave(20270110, board(5, { way: "01".repeat(5) }));
+  const again = await three.further(20270110, board(6, { way: "01".repeat(6) }));
+  assert.deepEqual([again.pours, again.from === (await three.half(20270110)).at], [6, true], "the same pours made once more are gone on with, the further ones");
+  assert.equal((await three.further(20270110, board(2, { way: "0101" }))).pours, 5);
   await three.leave(20270110, board(2));
   assert.equal(stored(), 2, "but is replaced by one");
   kept.room = 5;
@@ -307,10 +315,19 @@ test("what both stores refused is tried again, until one takes it", async () => 
   assert.equal(await days.keep(20270107, { moves: 14 }), false);
   assert.equal(await days.leave(20270108, { number: 20270108, jars: [[0]], pours: 3, past: [] }), false);
   await settled();
-  assert.deepEqual([days.owes(20270107), all.days.size, heard], [true, 0, 0]);
+  assert.deepEqual([days.owes(20270107), days.owes(20270107, "solve"), days.owes(20270108), days.owes(20270108, "solve"), all.days.size, heard], [true, true, true, false, 0, 0]);
   all.refuses = false;
   await settled();
   assert.deepEqual([days.owes(20270107), all.days.size, all.half.size, heard], [false, 1, 1, 1]);
+  all.refuses = true;
+  await days.leave(20270109, { number: 20270109, jars: [[0]], pours: 3, past: [] });
+  all.refuses = false;
+  await days.read(); // the window is looked at again
+  await new Promise((ok) => setTimeout(ok, 1));
+  await settled();
+  assert.deepEqual([days.owes(20270109), heard], [false, 2], "a half-played one is heard of, too");
+  await days.leave(undefined, { jars: [[0]], pours: 3, past: [] });
+  assert.equal(all.half.size, 2, "a board of no day is not kept");
 });
 
 test("nobody waits for a slow database, and what changes meanwhile is left alone", async () => {

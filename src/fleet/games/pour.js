@@ -172,6 +172,8 @@ export function createPour(box) {
       box.pass();
     }
   }
+  /** The player's own pours that led to `kept`, a board saved by the box; null when its steps do not say. */
+  const wayTo = ({ jars, pours: n, past }) => ([past, jars].every(Array.isArray) && jars.every(Array.isArray) && past.every((p) => Array.isArray(p?.jars) && p.jars.length === jars.length && p.jars.every(Array.isArray)) ? written(wayOf({ jars, pours: n, past })) : null);
   /** A way from the board's start, played by a round of its own and not the player's: the pours `kept` of a solve, or the shortest. */
   async function demo(kept = null) {
     const { jars: start } = box.board;
@@ -292,9 +294,9 @@ export function createPour(box) {
       if (!Array.isArray(kept?.jars) || !kept.jars.every(Array.isArray) || !Array.isArray(kept.past)) return kept?.mine ? { moves: kept.won } : null;
       if (!solved(kept.jars)) return kept.mine ? { moves: kept.won } : null;
       const { pours: n, hints = 0 } = kept;
-      const way = kept.past.every((p) => Array.isArray(p?.jars) && p.jars.length === kept.jars.length && p.jars.every(Array.isArray)) ? wayOf(kept) : null;
-      return kept.won < n + hints ? { moves: kept.won } : { moves: n + hints, hints, way: written(way) };
+      return kept.won < n + hints ? { moves: kept.won } : { moves: n + hints, hints, way: wayTo(kept) };
     },
+    wayTo,
     /** The board `start` as the solve `kept` left it, to lay out again; null when its pours are not known or do not solve it. */
     replayed({ jars: start }, { way, hints }) {
       const state = way && played(start, read(way));

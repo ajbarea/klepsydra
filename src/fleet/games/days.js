@@ -121,7 +121,7 @@ const RETRY_MS = 20_000; // what both stores refused is tried again after this
  * The days of `game`. What is on this page is always whole: `get`, `solved` and `count` ask it alone. `changed()` hears that a read found more.
  * `keep(day, record)` keeps a solve and says whether it is safe; one that is not is tried again with the next, at each `read`, and every `retry` ms.
  */
-export function createDays(game, { changed = () => {}, storage = () => globalThis.localStorage, retry = RETRY_MS, log = createLog("fleet/games/days.js") } = {}) {
+export function createDays(game, { changed = () => {}, wayTo = () => null, storage = () => globalThis.localStorage, retry = RETRY_MS, log = createLog("fleet/games/days.js") } = {}) {
   const all = new Map(); // by day, its record
   const owed = new Set(); // days that are on this page alone
   let trying = null; // the timer of the next try for them, and for the boards half played that are, too
@@ -199,15 +199,20 @@ export function createDays(game, { changed = () => {}, storage = () => globalThi
   }
 
   // A board half played. Each that is kept has a stamp, `at`, and who goes on with it says so in `from`, which the box saves with the board.
-  /** Which of two stays: `mine`, if it goes on from `was` or is no less far. One that a solved board was taken back to (`replay`) never takes the place of one that was played. */
-  const stays = (was, mine) => {
-    if (!was || was.at === mine.at) return true;
-    if (Boolean(was.replay) !== Boolean(mine.replay)) return Boolean(was.replay);
-    return was.at === mine.from || !(was.pours > mine.pours);
+  /** Whether `board` of `day` only goes the way of the solve that is kept, as a solved board does that was taken back: there is nothing new in it. */
+  const retraces = (day, board) => {
+    const way = wayTo(board);
+    return way !== null && Boolean(all.get(day)?.way?.startsWith(way));
+  };
+  /** Which of two of `day` stays: `mine`, if it goes on from `was` or is no less far. One that retraces the solve never takes the place of one that does not. */
+  const stays = (day, was, mine) => {
+    if (!was || was.at === mine.at || was.at === mine.from) return true;
+    const old = retraces(day, was);
+    return old === retraces(day, mine) ? !(was.pours > mine.pours) : old;
   };
   const putHalf = (day, mine) => use("half", "readwrite", (store) => {
     const ask = store.get([game, day]);
-    ask.onsuccess = () => stays(ask.result, mine) && store.put({ ...mine, game, day });
+    ask.onsuccess = () => stays(day, ask.result, mine) && store.put({ ...mine, game, day });
   });
   function halfIn(text) {
     try {
@@ -221,7 +226,7 @@ export function createDays(game, { changed = () => {}, storage = () => globalThi
   async function safeHalf(day, here) {
     let mine = here;
     const joins = (was) => {
-      if (!stays(halfIn(was), mine)) mine = halfIn(was);
+      if (!stays(day, halfIn(was), mine)) mine = halfIn(was);
       return mine;
     };
     const kept = await both("half", waiting + day, joins, () => putHalf(day, mine));
@@ -229,16 +234,21 @@ export function createDays(game, { changed = () => {}, storage = () => globalThi
     else if (halves.get(day) === here) halves.set(day, null);
     return kept;
   }
+  /** How much is on this page alone. */
+  const left = () => owed.size + [...halves.values()].filter(Boolean).length;
+  /** Try that again; `changed` hears when some of it was taken. */
+  async function settle() {
+    const many = left();
+    for (const day of [...owed]) await safe(day);
+    for (const [day, board] of [...halves]) if (board && halves.get(day) === board) await safeHalf(day, board);
+    if (left() < many) changed();
+  }
   /** What no store took is tried again every so often, for as long as there is some. */
   function later() {
     trying ??= setTimeout(async () => {
-      const left = () => owed.size + [...halves.values()].filter(Boolean).length;
-      const many = left();
-      for (const day of [...owed]) await safe(day);
-      for (const [day, board] of [...halves]) if (board && halves.get(day) === board) await safeHalf(day, board);
+      await settle();
       trying = null;
       if (left()) later();
-      if (left() < many) changed();
     }, retry);
     trying.unref?.(); // node's: a test does not wait for it
   }
@@ -268,7 +278,7 @@ export function createDays(game, { changed = () => {}, storage = () => globalThi
     } catch {
       // The database refuses: the rest stays where it is.
     }
-    for (const day of [...owed]) await safe(day);
+    await settle();
   }
   /** Read what is kept, by another window too. */
   async function read() {
@@ -336,14 +346,23 @@ export function createDays(game, { changed = () => {}, storage = () => globalThi
       }
       try {
         const kept = await use("half", "readonly", (store) => store.get([game, day]));
-        return kept && !(beside && stays(kept, beside)) ? kept : beside;
+        return kept && !(beside && stays(day, kept, beside)) ? kept : beside;
       } catch (err) {
         if (!beside && halves.has(day)) throw err;
         return beside; // a database that gives nothing stops nobody from playing; if it has one, the further of the two stays
       }
     },
+    /** What to go on with on `day`: `board`, the one the box has of it, or the one that waits here if that one stays. */
+    async further(day, board) {
+      if (board && !(halves.has(day) && retraces(day, board))) return board;
+      const was = await this.half(day).catch((err) => {
+        if (!board) throw err;
+      });
+      return board && stays(day, was, board) ? { ...board, from: was?.at ?? board.from } : was;
+    },
     /** Keep `board` of `day` half played, or null to let it go; the promise says whether it is safe. `board.from` is the `at` of the one it goes on from. */
     async leave(day, board) {
+      if (!isDay(day)) return true; // of no day there is: nobody could open it again
       if (!board) {
         halves.delete(day);
         try {
@@ -355,7 +374,7 @@ export function createDays(game, { changed = () => {}, storage = () => globalThi
         return true;
       }
       const here = { ...board, at: `${Date.now()}.${Math.random()}` };
-      if (!stays(halves.get(day), here)) return true;
+      if (!stays(day, halves.get(day), here)) return true;
       halves.set(day, here);
       return safeHalf(day, here);
     },
