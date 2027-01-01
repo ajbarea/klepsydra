@@ -7,7 +7,7 @@ Reads each session's JSONL (Claude Code transcript) and, from every assistant
 message's usage (input, cache writes, cache reads, output), prints:
   - cost per step (one API call) and per turn (one prompt to its stop), by context size;
   - the one-off cost of a rotation: the old orchestrator writing its handover (from the
-    turn that writes START HERE or the orch-*.src brief to the end of the
+    turn that writes START HERE or his successor's orch-*.src brief to the end of the
     session) and the new one's bootstrap (its first call to the one that says
     "ORCHESTRATOR READY", or "HEPH READY" and "ATHENA READY" before #451);
   - the break-even context: a step costs a + b*C at context C, which grows g a

@@ -8902,7 +8902,7 @@ check "#1176 review 2: --check says when keryx gives no answer" \
   "$(fvk "$work/kxfail" --check; echo "rc=$?")" $'applied orchestrator; keryx did not say whether it is on now\nrc=0'
 check "#1176 review 2: and when no keryx is installed any more, which Settings is told too" \
   "$(FLEET_KERYX="$work/no-keryx" bash "$here/fleet" voices --if-changed 2>&1; jq -c .missing "$KLEPSYDRA_DIR/keryx-paths.json"; FLEET_KERYX="$work/no-keryx" bash "$here/fleet" voices --check; fv --if-changed; jq -c .missing "$KLEPSYDRA_DIR/keryx-paths.json")" \
-  $'true\napplied heph; keryx is not installed now\nnull'
+  $'true\napplied orchestrator; keryx is not installed now\nnull'
 "$work/kx/bin/keryx" off; : >"$work/kx/daemon"
 lives="keryx is set to off, but still runs and may speak (keryx off stops it)"
 check "#1176 review 2: --check says when keryx, turned off by hand, still runs" "$(fv --check; echo "rc=$?")" "applied orchestrator; $lives"$'\nrc=1'
@@ -8915,9 +8915,9 @@ check "#1176 review 2: Off over a setting keryx cannot read is off all the same"
 vreset; fv heph >/dev/null; printf '{"enabled": tr' >"$kc"
 check "#1176 review: a mode set again that fails is no longer applied, and nobody speaks meanwhile" \
   "$(fvk "$work/kxmute" heph; echo "rc=$? [$(cat "$FLEET_STATE/voices.applied" 2>/dev/null)] $("$work/kxmute/bin/keryx" status | jq -nc 'input | .enabled')"; fv --check; echo "rc=$?")" \
-  $'rc=1 [] false\nheph not applied (last applied: none): keryx is still off, so nobody speaks: unreadable\nrc=1'
+  $'rc=1 [] false\norchestrator not applied (last applied: none): keryx is still off, so nobody speaks: unreadable\nrc=1'
 sed -i 's/^heph [0-9]* other /heph 1000 other /' "$FLEET_STATE/voices.failed"
-check "#1176 review: and the service sets it later" "$(fv --if-changed; fv --check)" $'voices: orchestrator (changed: speak_only enabled)\napplied heph'
+check "#1176 review: and the service sets it later" "$(fv --if-changed; fv --check)" $'voices: orchestrator (changed: speak_only enabled)\napplied orchestrator'
 killed_run() { # MODE: a run killed, with all it started, inside its first change
   : >"$kcalls"; rm -f "$work/kxstuck/pid" # never the number of an earlier call's
   FLEET_KERYX="$work/kxstuck/bin/keryx" setsid bash "$here/fleet" voices "$1" >/dev/null 2>&1 &
@@ -8929,7 +8929,7 @@ killed_run() { # MODE: a run killed, with all it started, inside its first chang
 vreset; fv heph >/dev/null; printf '{"enabled": tr' >"$kc"; killed_run heph
 check "#1176 review: a run killed over a broken config leaves nothing applied, and nobody but the orchestrator speaking" \
   "$(fv --check; echo "rc=$?") $(jq -c '[.enabled, .speak_only]' "$kc")" $'orchestrator not applied (last applied: none): fleet voices applies it\nrc=1 '"[false,[\"$orch_rec\"]]"
-check "#1176 review: and the service's next pass sets it" "$(fv --if-changed; fv --check)" $'voices: orchestrator (changed: enabled)\napplied heph'
+check "#1176 review: and the service's next pass sets it" "$(fv --if-changed; fv --check)" $'voices: orchestrator (changed: enabled)\napplied orchestrator'
 vreset; echo '{}' >"$kc"; killed_run off
 check "#1176 review 2: an Off killed is not shown as off" "$(jq -c .enabled "$kc") $(off_failed)" "false fleet voices has not finished turning it off"
 check "#1176 review 2: until the service's next pass finds it is" "$(fv --if-changed; off_failed)" $'voices: off (keryx already matches)\nnone'

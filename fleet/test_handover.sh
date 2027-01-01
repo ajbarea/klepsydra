@@ -88,7 +88,7 @@ M = [
     ("handover", "done: a kept report counted as lost", "$got == queued || $got == kept ]]; then", "$got == queued ]]; then", "done.sh"),
     ("handover", "doctor: a kept report counted as undelivered", ' && $rresult != kept', "", "doctor.sh"),
     ("worker", "relaunch: the undecided successor open to senders", "FLEET_KEEP_MARK=$([[ -n $mark ]] && echo 1 || echo 0) MOVE_NEW=$mark fresh", "MOVE_NEW=$mark fresh", "relaunch-fresh.sh"),
-    ("file", "state file: a save of the old name between the two steps is lost", 'mv -nT -- "$link" "$ORCH_FILE_OLD" 2>/dev/null', 'mv -fT -- "$link" "$ORCH_FILE_OLD" 2>/dev/null', "lib.sh"),
+    ("file", "state file: a save of the old name between the two steps is lost", 'mv -nT -- "$link" "$ORCH_FILE_OLD"', 'mv -fT -- "$link" "$ORCH_FILE_OLD"', "lib.sh"),
     ("file", "state file: two files, and one is moved over the other", '  [[ $(orch_file_state) != unmoved ]] || mv -nT', '  [[ $(orch_file_state) != @(unmoved|both) ]] || mv -fT', "lib.sh"),
     ("file", "state file: a move stopped halfway is not gone on with", '  elif [[ -f $new ]]; then echo unlinked', '  elif [[ -f $new ]]; then echo none', "lib.sh"),
     ("file", "state file: the link's own time is the move's", ' && touch -h -r "$ORCH_FILE" -- "$link"', "", "lib.sh"),
@@ -102,9 +102,10 @@ M = [
     ("file", "doctor: two state files pass", '  both) report FAIL "state file"', '  both) report ok "state file"', "doctor.sh"),
     ("file", "doctor: a file not moved yet passes", '  unmoved) report warn "state file"', '  unmoved) report ok "state file"', "doctor.sh"),
     ("file", "doctor: a link with no file passes", '  gone) report FAIL "state file"', '  gone) report ok "state file"', "doctor.sh"),
-    ("file", "install: the file is not moved", "elif orch_file_move; then", "elif true; then", "install.sh"),
+    ("file", "install: the file is not moved", "elif orch_why=$(orch_file_move 2>&1); then", "elif true; then", "install.sh"),
+    ("file", "install: a move that failed says no cause", "${orch_why:+ ($orch_why)}", "", "install.sh"),
     ("file", "install: a dry run moves it", "if (( dry )); then\n  case $orch_was in", "orch_file_move; if (( dry )); then\n  case $orch_was in", "install.sh"),
-    ("file", "install: two files go unsaid", '  err "$(orch_file_said "$orch_now")"\n', "", "install.sh"),
+    ("file", "install: two files go unsaid", '  err "$(orch_file_said "$orch_now")${orch_why:+ ($orch_why)}"\n', "", "install.sh"),
     ("file", "python: the old name is not read before the move", "return [old if old.is_file() else new]", "return [new]", "orch_file.py"),
     ("file", "python: one of two files is chosen", "else [new, old]", "else [new]", "orch_file.py"),
     ("face", "note: the voice's kept value for a name", 'then face=$(orch_face_name "$note_voice"); else', 'then face=$(orch_face_of "$note_voice"); else', "resume-at-reset.sh"),
@@ -114,6 +115,8 @@ M = [
     ("face", "note: the installed cast is not read", '|| cast=$FLEET_HOOK_DIR/klepsydra-cast.json', "|| :", "lib.sh"),
     ("face", "record: the theme's name kept as the face", '  face=$(orch_face_of "$note_voice")\n', '  face=$(orch_face_name "$note_voice")\n', "resume-at-reset.sh"),
     ("face", "record: a card's voice kept as the face", '  face=${worn:-$face}\n', "", "resume-at-reset.sh"),
+    ("face", "wake: who took it, by the kept value", 'if . == "heph" then "the orchestrator" else . end', ".", "watch-panes.sh"),
+    ("face", "panes: the launch name for the role", '[[ $cmd != "the agent $FLEET_ORCH_NAME" ]] || ', "true || ", "lib.sh"),
     ("face", "wake: the alert's kept value for a name", 'if . == "heph" then "orchestrator" else . end | ', "", "watch-panes.sh"),
     ("face", "state: written by a face", 'return f"the orchestrator {sid[:8]}".strip()', "return f\"{by.get('face')} {sid[:8]}\".strip()", "handoff.py"),
     ("face", "state: the face's kept value for a name", 'orch_face_name "$(orch_voice_of "$oface")"', 'printf %s "$oface"', "handoff.sh"),
@@ -959,6 +962,12 @@ mkdir -p "$FLEET_HOOK_DIR"
 sf; old_file; a=$(doc); inst --dry-run; b=$(there)
 check "not moved yet: the doctor warns, and a dry run says what the install would do and does not" \
   "$(grep -c "^warn.*$d/HEPH.md is not yet ORCHESTRATOR.md: fleet install moves it" <<<"$a") $(grep -c "^would: move $d/HEPH.md to $d/ORCHESTRATOR.md and leave a link to it" "$work/inst.out") $b" "1 1 HEPH.md:f:"
+mkdir -p "$work/nomv"
+# shellcheck disable=SC2016 # the stand-in mv expands it
+printf '#!/usr/bin/env bash\n[[ ${*: -1} != */ORCHESTRATOR.md ]] || { echo "mv: no room" >&2; exit 1; }\nexec %q "$@"\n' "$(command -v mv)" >"$work/nomv/mv"
+chmod +x "$work/nomv/mv"
+PATH="$work/nomv:$PATH" inst
+check "a move that fails says why, and leaves the file" "$(there | cut -d: -f1,2) $([[ -e $d/ORCHESTRATOR.md ]] || echo "no new one") $(grep -c "is not yet ORCHESTRATOR.md.*(mv: no room)" "$work/inst.err")" "HEPH.md:f no new one 1"
 inst; b=$(there | grep -o "$MOVED")
 check "fleet install moves it, and the doctor is content" "$b $(stat -L -c %Y "$d/HEPH.md") $(jq -r 'select(.event == "fleet.install.state_file_moved") | .was' "$work/inst.log") $(doc | grep -c "^ok")" "$MOVED $(when '2026-12-30 09:00') unmoved 1"
 : >"$work/inst.log"; inst
@@ -1025,9 +1034,12 @@ check "the handoff state is from the orchestrator, and his face has the theme's 
 jq -c 'del(.orchestrator.face_name)' "$FLEET_STATE/handoff.json" >"$work/ho" && cp "$work/ho" "$FLEET_STATE/handoff.json"; shown=$(bash "$here/handoff.sh" --show)
 check "...one that an older script wrote reads too, without the face" "$(grep -c "session ${S1:0:8}, config" <<<"$shown") $(grep -iE 'heph|athena' <<<"$shown")" "1 "
 mkdir -p "$FLEET_STATE/ci"; : >"$FLEET_STATE/ci/alerts.jsonl"; rm -f -- "$FLEET_STATE/ci/alerts.seen"
-printf '%s\n' '{"wake": true, "kind": "heph", "repo": "klepsydra", "branch": "main", "text": "red", "run_id": 1}' >"$work/alert"
+printf '%s\n' '{"wake": true, "kind": "heph", "repo": "klepsydra", "branch": "main", "text": "red", "run_id": 1, "taken_by": "heph"}' >"$work/alert"
 echo 0 >"$FLEET_STATE/ci/alerts.seen"; cat "$work/alert" >>"$FLEET_STATE/ci/alerts.jsonl"
-check "a CI wake for him says so" "$(timeout 30 bash "$here/watch-panes.sh" "$o" 2>/dev/null)" "CI ORCHESTRATOR klepsydra main: red"
+check "a CI wake for him says so" "$(timeout 30 bash "$here/watch-panes.sh" "$o" 2>/dev/null)" "CI ORCHESTRATOR klepsydra main: red Taken by the orchestrator."
+printf '%s\t7\t%%1\t8\t/d\tthe agent %s\n' "$(date +%s)" heph "$(date +%s)" klep >"$FLEET_STATE/tmux-panes"
+check "the panes a server that ended had opened: his by the role, a worker's by its name" \
+  "$(d=$FLEET_STATE lib last_panes 7 0 | sed -E 's/[0-9:]{8} //g')" "%1 in /d: the orchestrator; %1 in /d: the agent klep"
 }
 
 part_old() {

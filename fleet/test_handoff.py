@@ -520,6 +520,7 @@ class Cli(unittest.TestCase):
         d = self.dir / "faulty"
         d.mkdir(exist_ok=True)
         shutil.copy(SRC, d / "handoff.py")
+        shutil.copy(HERE / "plain_text.py", d)
         (d / "schedule.py").write_text(
             "import os, sys\n"
             "a = sys.argv[1:]\n"
@@ -811,11 +812,17 @@ class Cli(unittest.TestCase):
 
     def test_import_crons_adds_once_per_content_and_names_refusals(self):
         f = self.dir / "cron-prompts-1205.json"
+        # A cron has no year: a day just gone is one 11 months off, past what schedule.py takes.
+        ahead, gone = (
+            f"19 19 {d.day} {d.month} *"
+            for d in (dt.date.today() + dt.timedelta(days=n) for n in (30, -30))
+        )
         f.write_text(
             json.dumps(
                 [
                     {"cron": "18 7,10 * * *", "prompt": "VIP mail watch"},
-                    {"cron": "19 19 6 12 *", "prompt": "One-shot: LDQIS cap"},
+                    {"cron": ahead, "prompt": "One-shot: LDQIS cap"},
+                    {"cron": gone, "prompt": "One-shot: last month"},
                     {"cron": "@hourly", "prompt": "mail"},
                 ]
             )
@@ -824,10 +831,9 @@ class Cli(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         vip = handoff.cron_id("18 7,10 * * *", "VIP mail watch")
         self.assertIn(f"added: {vip} (18 7,10 * * *, recurring)", r.stdout)
-        self.assertRegex(
-            r.stdout,
-            r"(added: cron-\w+ \(19 19 6 12 \*, once\)|refused: cron-\w+ \(19 19 6 12 \*\): a one-shot)",
-        )
+        once = handoff.cron_id(ahead, "One-shot: LDQIS cap")
+        self.assertIn(f"added: {once} ({ahead}, once)", r.stdout)
+        self.assertIn(f"({gone}): its time has passed: One-shot: last month", r.stdout)
         self.assertIn("refused: ", r.stdout)
         self.assertIn("a cron expression has 5 fields", r.stdout)
         jobs = json.loads(

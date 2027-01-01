@@ -497,12 +497,12 @@ if (( dry )); then
     unlinked) printf 'would: link %s to %s\n' "$ORCH_FILE_OLD" "$ORCH_FILE" ;;
     both | odd | gone) printf 'would leave as it is: %s\n' "$(orch_file_said "$orch_was")" ;;
   esac
-elif orch_file_move; then
+elif orch_why=$(orch_file_move 2>&1); then
   [[ $orch_was != @(unmoved|unlinked) ]] || flog INFO "the orchestrator's state file has its new name, and the old one is a link to it" event=fleet.install.state_file_moved file="$ORCH_FILE" link="$ORCH_FILE_OLD" was="$orch_was"
 else
   orch_now=$(orch_file_state)
-  flog ERROR "the orchestrator's state file is not one file with a link to it; left as it is" event=fleet.install.state_file_left state="$orch_now" file="$ORCH_FILE" old="$ORCH_FILE_OLD"
-  err "$(orch_file_said "$orch_now")"
+  flog ERROR "the orchestrator's state file is not one file with a link to it; left as it is" event=fleet.install.state_file_left state="$orch_now" file="$ORCH_FILE" old="$ORCH_FILE_OLD" why="$orch_why"
+  err "$(orch_file_said "$orch_now")${orch_why:+ ($orch_why)}"
 fi
 (( dry )) || flog INFO "fleet installed" event=fleet.install.installed from="$here" state="$FLEET_STATE" archive="$archive"
 # The commit now in place, for the wall's What's new (#950). A failed install records nothing.

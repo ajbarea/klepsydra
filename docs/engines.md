@@ -16,7 +16,7 @@ Everything an engine writes is an unverified lead. Claude checks what it uses.
 
 Evidence is from 2026-11-09 to 11-11. Run ids (`1110-...`, `1111-...`) are
 folders under `$FLEET_STATE/delegate/`; "friction" and "HEPH" are the dated
-lines in `friction.md` and `HEPH.md` there. The per-engine scorecard stays in
+lines in `friction.md` and `ORCHESTRATOR.md` (`HEPH.md` until #451) there. The per-engine scorecard stays in
 klepsydra#346 and grows as runs accrue. Both engines run read-only in a snapshot
 of committed files, so uncommitted work reaches them only inside the task file.
 

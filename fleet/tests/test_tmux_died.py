@@ -376,7 +376,7 @@ class Known(Case):
         self.run_fleet("tmux-watch.sh")
         (line,) = self.log("fleet.tmux.ended")
         self.assertEqual((line["pid"], line["level"], line["memory_kills"]), (str(pid), "WARN", "none"))
-        self.assertRegex(line["agents"], r"^guard-core \(its session ended at [\d:]{8}\), test-leftovers \(its session ended at [\d:]{8}\), heph, the orchestrator$")
+        self.assertRegex(line["agents"], r"^guard-core \(its session ended at [\d:]{8}\), test-leftovers \(its session ended at [\d:]{8}\), the orchestrator$")
         self.assertRegex(line["last_panes"], rf"; [\d:]{{8}} %\d+ in {re.escape(str(self.top))}/a b_c: sleep \.\.\.$")
         self.assertEqual(line["last_panes"].count("; "), 4)
         self.assertRegex(line["last_seen"], r"^\d{4}-\d\d-\d\d [\d:]{8}$")
@@ -420,13 +420,13 @@ class Known(Case):
                     self.assertIn(f"(process {pid}) ended after ", text)
                     self.assertIn("so what ended it is not known", text)
                     self.assertIn("holds no kill for want of memory", text)
-                    self.assertRegex(text, r"Agents that ran at that moment: guard-core \(.*\), test-leftovers \(.*\), heph, the orchestrator\. The last panes")
+                    self.assertRegex(text, r"Agents that ran at that moment: guard-core \(.*\), test-leftovers \(.*\), the orchestrator\. The last panes")
                     self.assertIn("a b_c: sleep ...", text)
                     self.assertNotIn("shutdown", text)
                     self.assertEqual(text.count("Find out what ended it"), int(name == "heph"), "each agent told to look into it")
                 self.assertTrue(briefs["guard-core"].endswith("brief of guard-core\n"))
                 self.run_fleet("tmux-watch.sh")
-                self.assertRegex(self.log("fleet.tmux.ended")[0]["agents"], r"^guard-core \(.*\), test-leftovers \(.*\), heph, the orchestrator$")
+                self.assertRegex(self.log("fleet.tmux.ended")[0]["agents"], r"^guard-core \(.*\), test-leftovers \(.*\), the orchestrator$")
 
     def test_a_restart_a_lost_record_and_a_lone_end_are_told_apart(self):
         self.fleet()
@@ -654,7 +654,7 @@ class Known(Case):
         self.kill(pid)
         self.clock(1)
         self.run_fleet("tmux-watch.sh", FLEET_NOW=str(now + 5060))
-        self.assertRegex(self.log("fleet.tmux.ended")[0]["agents"], r"^test-leftovers \([^)]*\), heph")
+        self.assertRegex(self.log("fleet.tmux.ended")[0]["agents"], r"^test-leftovers \([^)]*\), the orchestrator$")
         self.assertIn("alone: the fleet's tmux server ended only later", self.briefs()["guard-core"])
 
     def test_a_crash_is_told_by_a_recover_that_is_first(self):

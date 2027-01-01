@@ -1736,14 +1736,15 @@ orch_file_name() { local f; read -r f < <(orch_files); printf '%s' "${f##*/}"; }
 # The one place the file moves, for `fleet install`. Each step stands on what is there now and replaces
 # nothing, so a run after one that was stopped goes on with it, and a second run does nothing. Fails on
 # two files, or on anything else it does not know: those stay as they are (orch_file_said says what).
+# A step that fails says why on stderr.
 # The link gets the file's own time before it has its name: a script from before the move reads the
 # time of the link itself, and a later one would hide the user's messages since the last save.
 orch_file_move() (
   link=$FLEET_STATE/.HEPH.md.link
-  exec 9<"$FLEET_STATE" && flock -w 30 9 || exit 1
-  [[ $(orch_file_state) != unmoved ]] || mv -nT -- "$ORCH_FILE_OLD" "$ORCH_FILE" 2>/dev/null
+  exec 9<"$FLEET_STATE" && flock -w 30 9 || { echo "another install holds $FLEET_STATE" >&2; exit 1; }
+  [[ $(orch_file_state) != unmoved ]] || mv -nT -- "$ORCH_FILE_OLD" "$ORCH_FILE"
   if [[ $(orch_file_state) == unlinked ]]; then
-    ln -sfn -- "${ORCH_FILE##*/}" "$link" && touch -h -r "$ORCH_FILE" -- "$link" && mv -nT -- "$link" "$ORCH_FILE_OLD" 2>/dev/null
+    ln -sfn -- "${ORCH_FILE##*/}" "$link" && touch -h -r "$ORCH_FILE" -- "$link" && mv -nT -- "$link" "$ORCH_FILE_OLD"
     rm -f -- "${link:?}"
   fi
   [[ $(orch_file_state) == @(moved|none|set) ]]
@@ -4082,7 +4083,7 @@ agents_at_end() { # START BOOT FROM
     [[ $reason == gone ]] && at=- # when it was found gone, not when it ended
     [[ $at == - ]] || printf -v at ' (its session ended at %(%H:%M:%S)T)' "$at"
     out+="${out:+, }$name${at#-}"
-  done < <(cut -f2,4 "$REGISTRY" 2>/dev/null; { read -r sid <"$FLEET_STATE/orchestrator.session"; } 2>/dev/null && printf '%s, the orchestrator\t%s\n' "$FLEET_ORCH_NAME" "$sid")
+  done < <(cut -f2,4 "$REGISTRY" 2>/dev/null; { read -r sid <"$FLEET_STATE/orchestrator.session"; } 2>/dev/null && printf 'the orchestrator\t%s\n' "$sid")
   printf '%s' "$out"
 }
 
@@ -4092,6 +4093,7 @@ last_panes() { # PID SINCE
   local at pid pane dir cmd out=""
   while IFS=$'\t' read -r at pid pane _ dir cmd; do
     printf -v at '%(%H:%M:%S)T' "$at"
+    [[ $cmd != "the agent $FLEET_ORCH_NAME" ]] || cmd="the orchestrator" # the hook notes the name he is launched under
     out+="${out:+; }$at $pane in $dir: ${cmd:-a shell}"
   done < <(awk -F'\t' -v p="$1" -v s="$2" '$1 ~ /^[0-9]+$/ && $1 >= s - 3600 && $2 == p' "$FLEET_STATE/tmux-panes" 2>/dev/null | tail -n 5)
   printf '%s' "$out"

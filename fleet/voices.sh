@@ -204,7 +204,6 @@ fi
 exec 8>>"$FLEET_STATE/voices.lock"
 flock -w $((KERYX_WAIT_S * 2 + 30)) 8 || { err "another fleet voices run holds the lock"; exit 1; }
 if [[ -n ${1:-} && $run == apply ]]; then
-  mode=$1
   # As the app writes it: a file that is not one JSON object is left as it is.
   prefs_get voices >/dev/null
   case $? in
