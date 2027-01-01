@@ -1828,7 +1828,7 @@ opens a box of quiet games, for a break while the agents work. The name at the t
 
 | Game | What you do |
 | --- | --- |
-| **Pour** | Tap a jar, then the jar to pour into, until each holds one liquid. When your board can no longer be solved, a hint offers the way back. |
+| **Pour** | Tap a jar, then the jar to pour into, until each holds one liquid. When your board can no longer be solved, a hint says so, and one button leads back to the newest spot from which it can. |
 | **Escape** | Tap a stream and it runs out the way it points, if nothing is in its way. Free the gold one, the nymph Arethusa. Rest on a stream to see its way out. |
 
 Undo and restart are free, and there is no clock. Every board can be solved. Boards come in three sizes, and there is one for each day. When an agent

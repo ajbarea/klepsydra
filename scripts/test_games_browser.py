@@ -201,6 +201,85 @@ def fast_hands(t):
     t.done(page, "fast hands")
 
 
+ROWS = """() => {
+  const box = document.getElementById('box'), r = (e) => e.getBoundingClientRect(), jars = [...box.querySelectorAll('.box-jar')].map(r), guests = [...box.querySelectorAll('.box-guest')];
+  const tops = [...new Set(jars.map((j) => Math.round(j.top)))], [left, right] = [Math.min(...jars.map((j) => j.left)), Math.max(...jars.map((j) => j.right))];
+  const wide = (e) => { const range = document.createRange(); range.selectNodeContents(e); return e.childElementCount ? [r(e)] : [r(e), r(range)]; };
+  const all = guests.map((g) => [g, ...g.querySelectorAll('*')].filter((e) => e.checkVisibility() && !e.closest('.visually-hidden')).flatMap(wide).filter((b) => b.width)).map((b) => ({ left: Math.min(...b.map((x) => x.left)), right: Math.max(...b.map((x) => x.right)), top: Math.min(...b.map((x) => x.top)), bottom: Math.max(...b.map((x) => x.bottom)) }));
+  return {
+    rows: tops.map((y) => jars.filter((j) => Math.round(j.top) === y).length), high: Math.round(jars[0].height), off: Math.round((left + right) / 2 - innerWidth / 2), wide: Math.round(right - left),
+    beside: all.filter((g) => g.right < left || g.left > right).length, sides: [all.filter((g) => g.right < left).length, all.filter((g) => g.left > right).length],
+    above: all.filter((g) => g.bottom <= Math.min(...jars.map((j) => j.top)) + 1).length, out: all.filter((g) => g.left < 0 || g.right > innerWidth || g.top < r(box.querySelector('.box-head')).bottom - 1 || g.bottom > innerHeight).length,
+    meet: all.filter((a, i) => all.some((b, k) => k > i && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)).length,
+    wants: guests.map((g) => g.getAttribute('aria-label') ?? g.textContent).filter(Boolean).length, names: [...box.querySelectorAll('.box-name')].filter((e) => e.checkVisibility()).length, guests: guests.length,
+  };
+}"""
+
+
+def two_rows(t):
+    """Never more than five jars in a row: on a wide screen the guests stand beside them, and a pour to the lower row loses no tap (#1315)."""
+    boards = {"small": (12, [3, 3], 4), "middle": (5, [4, 4], 6), "large": (300, [5, 5], 8)}
+    for size, (number, rows, guests) in boards.items():
+        box = {"lessons": 3, "tab": size, "boards": {size: {"number": number}}}
+        for w, h in ((1910, 873), (1280, 720), (960, 1030), (390, 844)):
+            page = t.play(w, h, box=box, has_touch=w < 900)
+            got = page.evaluate(ROWS)
+            wide, name = w > 1000, f"{size} at {w}x{h}"
+            t.check(got["rows"] == rows or (w < 900 and len(got["rows"]) > 1), f"{name}: rows of {rows[0]}", got["rows"])
+            t.check(abs(got["off"]) <= 1, f"{name}: in the middle", got["off"])
+            t.check(got["guests"] == guests and not got["out"] and not got["meet"] and got["wants"] == guests, f"{name}: every guest is there, and says what for", got)
+            t.check(got["sides"] == [guests // 2] * 2 and got["names"] == guests if wide else got["above"] == guests, f"{name}: the guests are {'beside' if wide else 'above'} the jars", got)
+            t.done(page, name)
+    page = t.play(1910, 873, box=LARGE)
+    pours = way(page, "large", 300)
+    low = [b for _, b in pours if b > 4]
+    solve(page, pours)
+    t.check(low and state(page)["kept"]["boards"]["large"]["pours"] == len(pours), f"{len(pours) * 2} taps at once, {len(low)} pours into the lower row: none is lost", state(page)["kept"]["boards"]["large"]["pours"])
+    t.check(wait_until(page, "document.querySelector('.box-word')", 40), "and the picture catches up")
+    t.done(page, "taps into the lower row")
+
+
+MENU = """([button, menu]) => {
+  const [b, m] = [button, menu].map((s) => document.querySelector(s).getBoundingClientRect());
+  return { wide: Math.round(m.width), under: Math.round(m.top - b.bottom), left: Math.round(m.left - b.left), right: Math.round(m.right - b.right), inside: m.left >= 0 && m.top >= 0 && m.right <= innerWidth && m.bottom <= innerHeight };
+}"""
+
+
+def menus(t):
+    """Both lists of the bar are as wide as their words and stand right under their buttons, in both games, also under the app's own title bar."""
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(wall_suite.Quiet, directory=str(phone.ROOT)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    bed = {"side": 5, "streams": [[12, 17, 16], [8, 7, 6, 5], [20, 21, 22]], "marked": 0, "chain": 1, "first": 1}
+    answers = f"window.__answers = {{ pour_board: () => ({json.dumps({'jars': [[0, 0, 1, 1], [1, 1, 0, 0], []], 'length': 3})}), escape_board: () => ({json.dumps(bed)}) }};"
+    for w, h in ((1920, 1000), (955, 1000), (390, 844)):
+        if w > 600:
+            page = wall_suite.open_app(wall_suite.Wall(t.browser, server.server_address[1]), w, h, init=answers)
+            page.add_style_tag(content="#box { --cap-top: 32px; }")  # the app's title bar
+            page.evaluate("document.querySelector('.still-pool').click()")
+            wait_until(page, "document.querySelectorAll('.box-jar').length > 0", 10)
+            page.set_viewport_size({"width": 2875 - w, "height": h})  # opened in the window's other size first: it once kept that place, and was stretched from there
+            for opens in (".box-more", ".box-which"):
+                page.locator(opens).click()
+                page.keyboard.press("Escape")
+            page.set_viewport_size({"width": w, "height": h})
+        else:
+            page = t.play(w, h, box=SMALL, has_touch=True)
+        for game in ("Pour", "Escape"):
+            name = f"{game} at {w}x{h}"
+            page.locator(".box-more").click()
+            got = page.evaluate(MENU, [".box-more", "#box-menu"])
+            t.check(200 <= got["wide"] <= 270 and 0 <= got["under"] <= 8 and got["inside"], f"{name}: the menu is as wide as its words, right under its button", got)
+            t.check(got["right"] == 0 or w < 600, f"{name}: its right edge in line with the button's", got)
+            page.keyboard.press("Escape")
+            page.locator(".box-which").click()
+            got = page.evaluate(MENU, [".box-which", "#box-games"])
+            t.check(0 <= got["under"] <= 8 and got["left"] in range(9) and got["inside"], f"{name}: and the list of games is under the title", got)
+            page.get_by_role("menuitemradio", name="Escape").click()
+            wait_until(page, "document.querySelector('.box-head-of')", 5)
+        page.close()
+    server.shutdown()
+
+
 def keys_only(t):
     """The whole game with no pointer; Escape puts the jar down before it shuts the box, and the board is kept."""
     page = t.page(box=SMALL)
@@ -272,12 +351,12 @@ def lost_board(t):
     page.wait_for_timeout(200)
     t.check(state(page)["foot"] == "", "one lost with much left to pour says nothing by itself", state(page)["foot"])
     page.get_by_role("button", name="Hint").click()
-    wait_until(page, "document.querySelector('.box-foot').innerText.includes('cannot be solved')", 5)
+    wait_until(page, "document.querySelector('.box-foot').innerText.includes('no longer be solved')", 5)
     page.keyboard.press("Escape")
     page.locator(".still-pool").click()
     page.wait_for_timeout(300)
-    t.check(state(page)["foot"].startswith("From here it cannot be solved. Back to where it can"), "and it still says so when the box opens again", state(page)["foot"])
-    words = "From here it cannot be solved."
+    t.check(state(page)["foot"] == "From here it can no longer be solved. Back to a good spot Restart", "and it still says so when the box opens again", state(page)["foot"])
+    words = "From here it can no longer be solved."
     careless(page)
     page.get_by_role("button", name="Hint").click()
     wait_until(page, f"document.querySelector('.box-foot').innerText.startsWith('{words}')", 5)
@@ -287,7 +366,7 @@ def lost_board(t):
     careless(page)
     page.get_by_role("button", name="Hint").click()
     wait_until(page, f"document.querySelector('.box-foot').innerText.startsWith('{words}')", 5)
-    page.get_by_text("Back to where it can").click()
+    page.get_by_role("button", name="Back to a good spot").click()
     page.wait_for_timeout(600)
     for _ in range(2):  # the way back, then the last pour
         page.get_by_role("button", name="Undo").first.click()
@@ -304,18 +383,19 @@ def lost_board(t):
         careless(page)
     t.check(lost is not None, "a careless hand loses the board")
     page.get_by_role("button", name="Hint").click()
-    t.check(wait_until(page, "document.querySelector('.box-foot').innerText.includes('cannot be solved')", 5), "the hint says it", state(page)["foot"])
-    page.get_by_text("Back to where it can").click()
+    t.check(wait_until(page, "document.querySelector('.box-foot').innerText.includes('no longer be solved')", 5), "the hint says it", state(page)["foot"])
+    page.get_by_role("button", name="Back to a good spot").click()
     page.wait_for_timeout(600)
     back = state(page)["kept"]["boards"]["large"]["jars"]
     t.check(back != lost and way(page, jars=back) is not None, "and leads back to a board that can be")
     page.get_by_role("button", name="Undo").click()
     t.check(state(page)["kept"]["boards"]["large"]["jars"] == lost, "undo takes the way back")
     page.get_by_role("button", name="Hint").click()
-    wait_until(page, "document.querySelector('.box-foot').innerText.includes('cannot be solved')", 5)
+    wait_until(page, "document.querySelector('.box-foot').innerText.includes('no longer be solved')", 5)
     page.route("**/pour/answer/*", lambda r: r.abort())
-    page.get_by_text("Back to where it can").click()
+    page.get_by_role("button", name="Back to a good spot").click()
     t.check(wait_until(page, "document.querySelector('.box-foot').innerText.includes('did not come')", 5), "a way back that does not come says so", state(page)["foot"])
+    t.check(state(page)["foot"].endswith("Try again Restart"), "and offers what is left: again, or from the start", state(page)["foot"])
     page.unroute("**/pour/answer/*")
     page.get_by_text("Try again").click()
     page.wait_for_timeout(600)
@@ -491,7 +571,7 @@ def quick_changes(t):
     # No top meets its like where there is room: the three full jars end in one liquid, the others each in another.
     dead = {"number": 12, "jars": [[0, 1, 2, 3], [0, 1, 2, 3], [0, 1, 2, 3], [3, 0], [1], [2]], "pours": 3, "hints": 0, "past": []}
     page = t.play(box={**SMALL, "boards": {"small": dead}})
-    t.check(state(page)["foot"].startswith("Nothing is left to pour here."), "a dead board says so when it is opened again", state(page)["foot"])
+    t.check(state(page)["foot"] == "Nothing is left to pour here. Back to a good spot Restart", "a dead board says so when it is opened again", state(page)["foot"])
     tap(page, 0)
     s = state(page)
     t.check(s["picked"] == 0 and s["foot"].startswith("Nothing is left to pour here."), "and goes on saying it", s["foot"])
@@ -1293,6 +1373,20 @@ FAINT = """() => {
 }"""
 
 
+# Buttons of the box whose shape shows at less than 3:1 on what is round them: by their edge, or by their ground (WCAG 1.4.11).
+EDGES = FAINT.split("  const box =")[0] + """  const box = document.getElementById('box'), faint = [];
+  const ratio = (a, b) => { const [x, y] = [light(a), light(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  for (const e of box.querySelectorAll('.box-act, .box-go, .box-asked')) {
+    if (!e.checkVisibility() || e.getAttribute('aria-disabled') === 'true') continue;
+    const round = [];
+    for (let up = e.parentElement; up && up !== box.parentElement; up = up.parentElement) round.unshift(getComputedStyle(up).backgroundColor);
+    const s = getComputedStyle(e), ground = over(round), best = Math.max(parseFloat(s.borderTopWidth) >= 1 ? ratio(over([...round, s.borderTopColor]), ground) : 0, ratio(over([...round, s.backgroundColor]), ground));
+    if (best < 3) faint.push([e.textContent, best.toFixed(2)]);
+  }
+  return faint;
+}"""
+
+
 def in_the_app(t):
     """In the app the boards come by command, "?" lists the keys of the game on screen alone, and a wall's key does nothing behind it."""
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(wall_suite.Quiet, directory=str(phone.ROOT)))
@@ -1322,6 +1416,8 @@ def in_the_app(t):
         t.check(page.evaluate("window.__calls.find(([c]) => c === 'pour_answer')")[1] == {"jars": "0011-1100-"}, "a hint asks with the jars as they stand")
         faint = page.evaluate(FAINT)
         t.check(faint == [], f"{scheme}: every word of the box is 4.5:1 or more on its ground", faint)
+        edges = page.evaluate(EDGES)
+        t.check(edges == [], f"{scheme}: every button of the box shows that it is one, at 3:1 or more", edges)
         solve(page, [[0, 2], [1, 0], [2, 1]])
         wait_until(page, "document.querySelector('.box-go')", 8)
         page.locator(".box-go").hover()
@@ -1367,13 +1463,15 @@ def in_the_app(t):
             page.wait_for_timeout(600)
             faint = page.evaluate(FAINT)
             t.check(faint == [], f"{scheme}: every word of Escape too, with its {fold}", faint)
+            edges = page.evaluate(EDGES)
+            t.check(edges == [], f"{scheme}: and every button of it", edges)
         if SHOT:
             page.screenshot(path=f"{SHOT}-escape-{scheme}.png")
         page.close()
     server.shutdown()
 
 
-CASES = [first_time, fast_hands, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_keys, escape_touch, escape_first, escape_sizes]
+CASES = [first_time, fast_hands, two_rows, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_keys, escape_touch, escape_first, escape_sizes]
 
 
 def main() -> int:

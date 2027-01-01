@@ -9,7 +9,7 @@ import { Round, done, pours, solved, stuck } from "./rules.js";
 import { createScene } from "./scene.js";
 
 /** What a screen reader hears of a step that is no pour. */
-const SET = { undo: "Undone.", restart: "From the start.", back: "Back to where it can be solved." };
+const SET = { undo: "Undone.", restart: "From the start.", back: "Back at a good spot: from here it can be solved." };
 const count = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /**
@@ -86,15 +86,13 @@ export function createPour(box) {
     if (!best()) parts.push("Gold wreaths are for the fewest pours with no hint.");
     return parts;
   }
-  const undo = () => now()?.undo();
-  /** The board is lost, and next to nothing is left to try. */
+  const again = () => button("box-act", "Restart", () => now()?.restart());
+  /** The board is lost: it says so, and offers what leads out of it for sure. One step back often does not, so Undo stays in the bar (#1315). */
   function atEnd() {
     const words = pours(round.jars) ? "From here it can no longer be solved." : "Nothing is left to pour here.";
-    tell(line(words), button("box-go", "Undo", undo), button("box-act", "Back to where it can be solved", goBack), button("box-act", "Restart", () => now()?.restart()));
-    say(`${words} Undo, or restart.`);
+    tell(line(words), button("box-go", "Back to a good spot", goBack), again());
+    say(`${words} Go back to a good spot, or restart.`);
   }
-  /** A hint found no way from here. */
-  const noWay = () => word("From here it cannot be solved.", button("box-go", "Back to where it can", goBack), button("box-act", "Undo", undo));
 
   // ------------------------------------------------------------ the moves
   function heard(e) {
@@ -147,7 +145,7 @@ export function createPour(box) {
       if (!same()) return;
       if (!way) {
         lost.add(from);
-        noWay();
+        atEnd();
         return;
       }
       const [a, b] = way[0];
@@ -167,7 +165,7 @@ export function createPour(box) {
       box.pass();
     }
   }
-  /** Back to the newest board of this round that can be solved, as one step that undo takes back. */
+  /** Back to the newest board of this round that can be solved, as one step that undo takes back: the first one, if none is kept that can. */
   async function goBack() {
     if (!now()) return;
     const newest = box.ask();
@@ -182,9 +180,10 @@ export function createPour(box) {
         }
         lost.add(past[i].jars);
       }
+      round.restart();
     } catch (err) {
       if (!newest() || round.past !== past) return;
-      word(`The way back did not come: ${err?.message ?? err}`, button("box-go", "Try again", goBack), button("box-act", "Undo", undo));
+      word(`The way back did not come: ${err?.message ?? err}`, button("box-go", "Try again", goBack), again());
       box.pass();
     }
   }
@@ -206,9 +205,11 @@ export function createPour(box) {
     begin,
     /** The jars' places in `space`, and over them their buttons. */
     place(space, dpr) {
-      scene.place(jars.length, space, dpr).forEach((r, i) => {
+      const beside = getComputedStyle(guests).position === "absolute"; // games.css says where there is room for the guests beside the jars
+      scene.place(jars.length, space, dpr, beside).forEach((r, i) => {
         Object.assign(jars[i].style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
       });
+      if (beside) for (const [k, v] of Object.entries(scene.block)) guests.style.setProperty(`--jars-${k}`, `${v}px`);
       scene.show(round, best());
       serve();
       if (hinted) scene.ring(aim);
@@ -229,9 +230,8 @@ export function createPour(box) {
     ending: atEnd,
     /** Put into the strip what stands of an unsolved board; false when there is nothing. */
     standing() {
-      if (stuck(round.jars)) atEnd();
-      else if (lost.has(round.jars)) noWay();
-      else return false;
+      if (!stuck(round.jars) && !lost.has(round.jars)) return false;
+      atEnd();
       return true;
     },
     /** A hint is on the board: its words stand. */

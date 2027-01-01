@@ -1,5 +1,15 @@
 # IMPL: klepsydra main
 
+## Branch feat/pour-rows-1315 (#1315, #1318, #1319): two rows of jars, buttons that look like buttons, sound that plays
+- **Slice**: the owner played Pour full screen. Never more than five jars in a row (2 by 3, 2 by 4, 2 by 5), the guests beside them on a wide screen, one look for the box's buttons, a lost board that offers the way back and Restart, a pool in Agents too, and sound that follows the speaker. One commit each for #1318 and #1319.
+- **Rows** (`scene.js` `grid`, `ACROSS`): a phone on its side keeps the largest jars. Wide (1000 px or more, 3:2 or wider, `games.css`): the guests stand in two columns; `pour.js` gives them the place of the jars (`--jars-*`), the shelves end beside them, and at the end the water falls over the shelf's end.
+- **Menu**: `menu.js` places a menu in window coordinates, and the box's style pinned the same menu inside the header, so it was stretched from its left to the window's right and stood too low by the title bar. `menu.js` alone places it now; `end` puts right edge to right edge.
+- **Pool** (`stillpool.js` `places`): in Agents first in the bar. After the size buttons it would move with every count, so that spot was dropped.
+- **Sound** (`sound.js`), reproduced in Chromium on Linux with a private PulseAudio: a context made with no output says `running`, its clock runs, and it stays silent after an output comes; no `devicechange` came. While one that lost its output lives, later ones are silent too. So once an output was seen there is no context without one, and the list of outputs is looked at every 2 s while the box is open, sound is on and there is none. Not reproduced on Windows, where the app runs.
+- **Verify**: `node --test src/games-sound.test.js src/games-pour.test.js src/guards.test.js`; `scripts/test_games_browser.py two_rows both_pools menus lost_board in_the_app`.
+- **Next**: whole box suite, phone suite, wall bar cases, pictures, review rounds (at most 3), `make pre-push`, the pull request. Never merge.
+- Left to others: loudness and music #1316, the finish and hover of Escape #1325, medal and pour count #1314, calendar #1313.
+
 ## Branch feat/escape-1000 (#1000, game 2): Escape
 - **Slice**: a second game in the box. Streams lie on a square board, each a line of squares with a head; a tap sends one off the way its head points if nothing is in its way. The marked one, Arethusa, has to get out.
 - **Engine** (`src-tauri/fleet/src/escape.rs`): the same number gives the same board. A stream is laid only if it does not close a ring of "in the way of", so every board can be solved and no search is needed: what has to go first is what is in the way, and in the way of that. Of 12 tries the most tangled is kept. The marked one has the longest chain among those that leave a third of the others alone; when nearly all had to go, there was nothing to find.

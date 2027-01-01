@@ -88,3 +88,12 @@ export const LIP = [INSIDE.at(-1)[1], 1];
 const lipAt = (a) => LIP[1] * Math.cos(a) - LIP[0] * Math.sin(a);
 /** The angle at which `units` just reach the lip: at less they stay in, at more they run out. */
 export const tipFor = keep(40, (units) => bisect(0, 2.2, 16, (a) => level(turned(CAVITY, a), Math.max(units, 0.02)) < lipAt(a)));
+/**
+ * Where a jar stands that leans by `lean` over the one whose foot is at `at`, both `high` px: its foot, so that its lip is a
+ * little above the other's `mouth`. `side`: 1 when it comes from the left.
+ */
+export function over(at, high, side, lean) {
+  const mouth = { x: at.x - side * high * 0.03, y: at.y - high * 1.06 };
+  const lip = [LIP[0] * Math.cos(lean) + LIP[1] * Math.sin(lean), LIP[1] * Math.cos(lean) - LIP[0] * Math.sin(lean)];
+  return { mouth, x: mouth.x - lip[0] * side * high, y: mouth.y + lip[1] * high };
+}

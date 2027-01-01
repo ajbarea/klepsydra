@@ -344,6 +344,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   const drop = createMenuButton({
     button: more,
     menu,
+    end: true,
     draw() {
       const item = (act, words, on = null) => {
         const b = button("", words);
