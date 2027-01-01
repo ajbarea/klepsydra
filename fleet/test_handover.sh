@@ -89,6 +89,7 @@ M = [
     ("handover", "doctor: a kept report counted as undelivered", ' && $rresult != kept', "", "doctor.sh"),
     ("worker", "relaunch: the undecided successor open to senders", "FLEET_KEEP_MARK=$([[ -n $mark ]] && echo 1 || echo 0) MOVE_NEW=$mark fresh", "MOVE_NEW=$mark fresh", "relaunch-fresh.sh"),
     ("file", "state file: a save of the old name between the two steps is lost", 'mv -nT -- "$link" "$ORCH_FILE_OLD"', 'mv -fT -- "$link" "$ORCH_FILE_OLD"', "lib.sh"),
+    ("file", "state file: what to do of two files is cut off", ": none is chosen, merged or deleted. Put", ", where the second should be a link to the first: none is chosen, merged or deleted. Put", "lib.sh"),
     ("file", "state file: moved with no lock", '" >&2\n    [[ $(orch_file_state) == @(moved|none|set) ]]\n    exit\n', '" >&2\n', "lib.sh"),
     ("file", "state file: two files, and one is moved over the other", '  [[ $(orch_file_state) != unmoved ]] || mv -nT', '  [[ $(orch_file_state) != @(unmoved|both) ]] || mv -fT', "lib.sh"),
     ("file", "state file: a move stopped halfway is not gone on with", '  elif [[ -f $new ]]; then echo unlinked', '  elif [[ -f $new ]]; then echo none', "lib.sh"),
@@ -980,6 +981,9 @@ check "fleet install moves it, and the doctor is content" "$b $(stat -L -c %Y "$
 : >"$work/inst.log"; inst
 check "...and the next install has nothing to do" "$(jq -r 'select(.event == "fleet.install.state_file_moved") | .was' "$work/inst.log") $(doc | grep -c "^ok")" " 1"
 sed -i 's/START/BEGIN/' "$d/HEPH.md"; before=$(cksum "$d"/HEPH.md "$d"/ORCHESTRATOR.md); inst
+said=$(lib orch_file_said both) home_state=/home/a-user-name/.local/state/fleet-orchestrator
+check "...in words the doctor can tell him whole: its last step is not cut off" \
+  "$(( ${#said} + 2 * (${#home_state} - ${#d}) <= $(sed -nE 's/^WIDTH = ([0-9]+).*/\1/p' "$here/doctor_tell.py") )) ${said##*, }" "1 then run fleet install"
 check "two files: the install says so and leaves them" "$(grep -c "two state files, $d/ORCHESTRATOR.md .*and $d/HEPH.md .*none is chosen, merged or deleted" "$work/inst.err") $([[ $(cksum "$d"/HEPH.md "$d"/ORCHESTRATOR.md) == "$before" ]] && echo left)" "1 left"
 check "...and the doctor fails with both paths" "$(doc | grep -c "^FAIL.*$d/ORCHESTRATOR.md .*$d/HEPH.md ")" "1"
 sf; old_file; lib orch_file_move; rm -- "$d/ORCHESTRATOR.md"

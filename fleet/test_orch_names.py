@@ -9,10 +9,15 @@ Run: python3 -I fleet/test_orch_names.py"""
 
 import json
 import re
+import sys
 import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.append(str(HERE / "tests"))
+import isolate  # noqa: E402
+
+isolate.here()
 ROOT = HERE.parent
 VOICES = ("am_michael", "bf_emma")  # the two the orchestrator speaks in (hooks/klepsydra-fleet.sh)
 SHIPPED = {"", ".sh", ".py", ".md", ".jq", ".json"}

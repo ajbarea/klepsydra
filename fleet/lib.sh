@@ -1757,7 +1757,7 @@ orch_file_move() (
 # What STATE (orch_file_state's) means, for the doctor and the install.
 orch_file_said() { # STATE
   case $1 in
-    both) printf 'the orchestrator has two state files, %s (saved %s) and %s (saved %s), where the second should be a link to the first: none is chosen, merged or deleted. Put what the first lacks into it, move the second out of that folder, then run fleet install' \
+    both) printf 'the orchestrator has two state files, %s (saved %s) and %s (saved %s): none is chosen, merged or deleted. Put what the first lacks into it, move the second away, then run fleet install' \
       "$ORCH_FILE" "$(date -r "$ORCH_FILE" '+%m-%d %H:%M')" "$ORCH_FILE_OLD" "$(date -r "$ORCH_FILE_OLD" '+%m-%d %H:%M')" ;;
     odd) printf '%s is %s and %s is %s: the first should be a file and the second a link to it; both are left as they are' \
       "$ORCH_FILE" "$(what_is "$ORCH_FILE")" "$ORCH_FILE_OLD" "$(what_is "$ORCH_FILE_OLD")" ;;
