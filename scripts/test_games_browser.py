@@ -99,13 +99,13 @@ class Table(phone.Run):
             wait_until(page, "document.querySelectorAll('.card').length > 0", 15)
         wait_until(page, "document.querySelector('[data-view=\"day\"]')?.checkVisibility()", 5)
         page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
-        wait_until(page, "document.querySelector('.still-pool')?.checkVisibility()", 5)
+        wait_until(page, "document.querySelector('#water-clock .still-pool')?.checkVisibility()", 5)
         return page
 
     def play(self, *size, **more):
         """A page with the box open and a board on it."""
         page = self.page(*size, **more)
-        page.locator(".still-pool").click()
+        page.locator("#water-clock .still-pool").click()
         wait_until(page, "document.querySelectorAll('.box-jar, .box-head-of').length > 0", 10)
         return page
 
@@ -160,7 +160,7 @@ def first_time(t):
     """Nothing of it is loaded before; three small boards teach without a word, then the first Small one comes."""
     page = t.page()
     t.check(not [u for u in page.asked_for if "/games/" in u], "the wall asked for nothing of the box")
-    page.locator(".still-pool").click()
+    page.locator("#water-clock .still-pool").click()
     wait_until(page, "document.querySelectorAll('.box-jar').length > 0", 10)
     sizes = []
     for n in range(3):
@@ -239,6 +239,63 @@ def two_rows(t):
     t.done(page, "taps into the lower row")
 
 
+def both_pools(t):
+    """One box behind a pool in each view: the board goes on, and the focus returns to the pool that was pressed (#1318)."""
+    shown = "[...document.querySelectorAll('.still-pool')].filter((p) => p.checkVisibility()).map((p) => p.dataset.in)"
+    view = lambda page, v: page.evaluate(f"document.querySelector('[data-view=\"{v}\"]').click()")  # noqa: E731
+    focused = "document.activeElement.dataset.in"
+
+    def through(page, tag):
+        t.check(page.evaluate(shown) == ["day"], f"{tag}: the Timeline has its own pool alone", page.evaluate(shown))
+        view(page, "agents")
+        wait_until(page, "document.querySelector('.still-pool[data-in=agents]').checkVisibility()", 5)
+        t.check(page.evaluate(shown) == ["agents"], f"{tag}: Agents has one too", page.evaluate(shown))
+        pool = page.locator(".still-pool[data-in=agents]")
+        pool.scroll_into_view_if_needed()
+        over = page.evaluate("(() => { const p = document.querySelector('.still-pool[data-in=agents]'), b = p.getBoundingClientRect(); return [b.width, b.height, document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2) === p]; })()")
+        pool.click()
+        wait_until(page, "document.querySelectorAll('.box-jar').length > 0", 10)
+        tap(page, 0)
+        jars = state(page)["jars"]
+        page.keyboard.press("Escape")
+        page.keyboard.press("Escape")
+        t.check(not state(page)["open"] and page.evaluate(focused) == "agents", f"{tag}: the focus returns to the pool in Agents", page.evaluate(focused))
+        view(page, "day")
+        wait_until(page, "document.querySelector('.still-pool[data-in=day]').checkVisibility()", 5)
+        page.locator(".still-pool[data-in=day]").click()
+        page.wait_for_timeout(300)
+        t.check(state(page)["open"] and len(state(page)["jars"]) == len(jars), f"{tag}: the same board is behind the other", state(page)["jars"])
+        page.keyboard.press("Escape")
+        t.check(page.evaluate(focused) == "day", f"{tag}: and the focus returns to that one", page.evaluate(focused))
+        return over
+
+    page = t.page(390, 844, box=SMALL, has_touch=True)
+    w, h, free = through(page, "phone")
+    t.check(w >= 44 and h >= 44 and free, "phone: a target for a finger, under nothing", [w, h, free])
+    view(page, "agents")
+    last = page.evaluate("(() => { const p = document.querySelector('.still-pool[data-in=agents]').getBoundingClientRect(); return [...document.querySelectorAll('#main > *')].filter((e) => !e.matches('.still-pool') && e.checkVisibility()).every((e) => e.getBoundingClientRect().bottom <= p.top + 1); })()")
+    t.check(last, "phone: it is last on the page")
+    t.done(page, "the pools on a phone")
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(wall_suite.Quiet, directory=str(phone.ROOT)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    answers = f"window.__answers = {{ pour_board: () => ({json.dumps({'jars': [[0, 0, 1, 1], [1, 1, 0, 0], []], 'length': 3})}) }};"
+    for w, h in ((1920, 1000), (700, 600)):
+        page = wall_suite.open_app(wall_suite.Wall(t.browser, server.server_address[1]), w, h, init=answers)
+        at = "(() => { const b = document.querySelector('.still-pool[data-in=agents]').getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(Math.round); })()"
+        was = page.evaluate(at)
+        page.evaluate("document.querySelector('.tally').append(' and a good many more words than before')")
+        page.wait_for_timeout(200)
+        t.check(page.evaluate(at)[0] == was[0] and was[0] < 24 and was[1] < 60, f"app, {w} wide: near the top left, and no count moves it", [was, page.evaluate(at)])
+        page.evaluate("document.querySelector('.tally').lastChild.remove()")
+        view(page, "day")
+        wait_until(page, "document.querySelector('.still-pool[data-in=day]')?.checkVisibility()", 5)
+        pw, ph, free = through(page, f"app, {w} wide")
+        t.check(pw >= 24 and ph >= 24 and free, f"app, {w} wide: 24 px or more, under nothing", [pw, ph, free])
+        page.close()
+    server.shutdown()
+
+
 MENU = """([button, menu]) => {
   const [b, m] = [button, menu].map((s) => document.querySelector(s).getBoundingClientRect());
   return { wide: Math.round(m.width), under: Math.round(m.top - b.bottom), left: Math.round(m.left - b.left), right: Math.round(m.right - b.right), inside: m.left >= 0 && m.top >= 0 && m.right <= innerWidth && m.bottom <= innerHeight };
@@ -255,7 +312,7 @@ def menus(t):
         if w > 600:
             page = wall_suite.open_app(wall_suite.Wall(t.browser, server.server_address[1]), w, h, init=answers)
             page.add_style_tag(content="#box { --cap-top: 32px; }")  # the app's title bar
-            page.evaluate("document.querySelector('.still-pool').click()")
+            page.evaluate("document.querySelector('.still-pool[data-in=agents]').click()")
             wait_until(page, "document.querySelectorAll('.box-jar').length > 0", 10)
             page.set_viewport_size({"width": 2875 - w, "height": h})  # opened in the window's other size first: it once kept that place, and was stretched from there
             for opens in (".box-more", ".box-which"):
@@ -283,7 +340,7 @@ def menus(t):
 def keys_only(t):
     """The whole game with no pointer; Escape puts the jar down before it shuts the box, and the board is kept."""
     page = t.page(box=SMALL)
-    page.locator(".still-pool").focus()
+    page.locator("#water-clock .still-pool").focus()
     page.keyboard.press("Enter")
     wait_until(page, "document.querySelectorAll('.box-jar').length > 0", 10)
     page.wait_for_timeout(200)
@@ -319,8 +376,8 @@ def keys_only(t):
     page.wait_for_timeout(200)
     t.check(state(page)["jars"] == after, "the board is as it was left")
     page.reload()
-    wait_until(page, "document.querySelector('.still-pool')", 10)
-    page.evaluate("document.querySelector('.still-pool').click()")
+    wait_until(page, "document.querySelector('#water-clock .still-pool')", 10)
+    page.evaluate("document.querySelector('#water-clock .still-pool').click()")
     wait_until(page, "document.querySelectorAll('.box-jar').length > 0", 10)
     t.check(state(page)["jars"] == after, "after a restart of the page too")
     for a, b in pours[1:]:
@@ -353,7 +410,7 @@ def lost_board(t):
     page.get_by_role("button", name="Hint").click()
     wait_until(page, "document.querySelector('.box-foot').innerText.includes('no longer be solved')", 5)
     page.keyboard.press("Escape")
-    page.locator(".still-pool").click()
+    page.locator("#water-clock .still-pool").click()
     page.wait_for_timeout(300)
     t.check(state(page)["foot"] == "From here it can no longer be solved. Back to a good spot Restart", "and it still says so when the box opens again", state(page)["foot"])
     words = "From here it can no longer be solved."
@@ -438,7 +495,7 @@ def someone_asks(t):
     page.wait_for_timeout(500)
     t.check(not state(page)["open"] and "card" in page.evaluate("document.activeElement.closest('.card')?.className ?? ''"), "Go to shows that agent's card", page.evaluate("document.activeElement.className"))
     page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
-    page.locator(".still-pool").click()
+    page.locator("#water-clock .still-pool").click()
     page.wait_for_timeout(400)
     s = state(page)
     t.check(s["pause"] is None and s["asked"] == "3 need you" and page.evaluate("!document.querySelector('.box-head').inert"), "opened again, one who still waits is only counted", [s["pause"], s["asked"]])
@@ -447,7 +504,7 @@ def someone_asks(t):
     t.fleet(0)
     phone.served_when(t.addr, "/fleet.json", lambda f: not [s for s in f["sessions"] if s["status"] == "needs_you"])
     page.wait_for_timeout(500)
-    page.locator(".still-pool").click()
+    page.locator("#water-clock .still-pool").click()
     page.wait_for_timeout(400)
     s = state(page)
     t.check(s["pause"] is None and page.evaluate("!document.querySelector('.box-head').inert"), "and one answered while it was shut leaves no card", s["pause"])
@@ -610,12 +667,12 @@ def nothing_lost(t):
     page.reload()
     wait_until(page, "document.querySelectorAll('.card').length > 0", 15)
     page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
-    page.locator(".still-pool").click()
+    page.locator("#water-clock .still-pool").click()
     wait_until(page, "document.querySelectorAll('.box-jar').length > 0", 10)
     solve(page, [(last + 1, last)])
     page.wait_for_timeout(150)
     page.keyboard.press("Escape")
-    page.locator(".still-pool").click()
+    page.locator("#water-clock .still-pool").click()
     page.wait_for_timeout(300)
     t.check(state(page)["foot"].startswith("Solved Another board Score Close"), "solved and shut at once, it says so when it opens again", state(page)["foot"])
     page.get_by_text("Another board").click()
@@ -775,7 +832,7 @@ def late_boards(t):
     t.check(s["tab"] == "Small" and len(s["jars"]) == 6 and s["foot"].startswith("Solved Next board"), "one kept stays, though the other comes after all", [s["tab"], s["foot"]])
     for _ in range(2):
         page.keyboard.press("Escape")
-        page.locator(".still-pool").click()
+        page.locator("#water-clock .still-pool").click()
         page.wait_for_timeout(200)
         t.check(state(page)["focus"] == "Next board", "a solved board opened again has the focus on what comes next", state(page)["focus"])
     kept_tab = state(page)["kept"]["tab"]  # read once the box has been shut, which saves
@@ -798,13 +855,13 @@ def late_boards(t):
 
     page = t.page(box={**LARGE, "boards": {"large": {"number": 300}, "middle": {"number": 5}}})
     page.route("**/pour/*/*", lambda r: r.abort())
-    page.locator(".still-pool").click()
+    page.locator("#water-clock .still-pool").click()
     wait_until(page, "document.querySelector('.box-foot')?.innerText.startsWith('No board came')", 5)
     page.get_by_role("radio", name="Middle").click()
     wait_until(page, f"{foot}.startsWith('No board came')", 5)
     page.keyboard.press("Escape")
     page.unroute("**/pour/*/*")
-    page.locator(".still-pool").click()
+    page.locator("#water-clock .still-pool").click()
     wait_until(page, "document.querySelectorAll('.box-jar').length > 0", 10)
     s = state(page)
     t.check(s["tab"] == "Middle", "a size chosen before any board came is the one that opens next", s["tab"])
@@ -819,7 +876,7 @@ def late_boards(t):
     page.reload()
     wait_until(page, "document.querySelectorAll('.card').length > 0", 15)
     page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
-    page.locator(".still-pool").click()
+    page.locator("#water-clock .still-pool").click()
     wait_until(page, "document.querySelectorAll('.box-jar').length > 0", 10)
     s = state(page)
     t.check(s["tab"] == "Small" and kept()["jars"] == first, "after a board that failed, a reload opens the one played on", s["tab"])
@@ -831,7 +888,7 @@ def late_boards(t):
     page.keyboard.press("Escape")  # shut, which saves
     t.check(not state(page)["open"] and state(page)["kept"]["tab"] == "small", "one kept over a board still on its way is the one to open next", state(page)["kept"]["tab"])
     late.pop().abort()
-    page.locator(".still-pool").click()
+    page.locator("#water-clock .still-pool").click()
     page.get_by_role("radio", name="Middle").click()
     wait_until(page, f"{foot}.startsWith('No board came')", 5)
     page.unroute("**/pour/middle/*")
@@ -856,7 +913,7 @@ def bad_days(t):
     page.goto(f"http://{t.addr}/")
     wait_until(page, "document.querySelectorAll('.card').length > 0", 15)
     page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
-    page.locator(".still-pool").click()
+    page.locator("#water-clock .still-pool").click()
     t.check(wait_until(page, "document.querySelectorAll('.box-jar').length === 2", 10), "with storage denied the box opens at its first board")
     ctx.close()
     page = t.play(box=SMALL)
@@ -1130,7 +1187,7 @@ def escape_keys(t):
 def escape_touch(t):
     """A finger that rests on a stream only looks where it would run; one that slides off it lets it be."""
     page = t.page(1280, 800, box=ESCAPE, has_touch=True)
-    page.locator(".still-pool").focus()
+    page.locator("#water-clock .still-pool").focus()
     page.keyboard.press("Enter")
     wait_until(page, "document.querySelector('.box-head-of')", 10)
     page.keyboard.press("ArrowDown")
@@ -1194,7 +1251,7 @@ def escape_touch(t):
     t.check(not state(page)["open"] and not state(page)["kept"]["escape"]["boards"]["small"].get("gone"), "a press held as the box is shut sends nothing", state(page)["kept"]["escape"]["boards"]["small"])
     t.fleet(1)
     for way_out in ("Close", "1 needs you"):
-        page.evaluate("document.querySelector('.still-pool').click()")
+        page.evaluate("document.querySelector('#water-clock .still-pool').click()")
         t.check(wait_until(page, "document.getElementById('box').open && !document.querySelector('.box-asked').hidden", 10), f"{way_out}: open again")
         page.wait_for_timeout(300)
         page.mouse.move(x, y)
@@ -1205,7 +1262,7 @@ def escape_touch(t):
         t.check(not state(page)["open"] and not state(page)["kept"]["escape"]["boards"]["small"].get("gone"), f"nor does one held as {way_out} shuts it", state(page)["kept"]["escape"]["boards"]["small"])
         page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
     t.fleet(0)
-    page.evaluate("document.querySelector('.still-pool').focus()")
+    page.evaluate("document.querySelector('#water-clock .still-pool').focus()")
     page.keyboard.press("Enter")
     wait_until(page, "document.getElementById('box').open", 5)
     page.wait_for_timeout(300)
@@ -1269,7 +1326,7 @@ def escape_first(t):
     page.reload()
     wait_until(page, "document.querySelectorAll('.card').length > 0", 15)
     page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
-    page.locator(".still-pool").click()
+    page.locator("#water-clock .still-pool").click()
     wait_until(page, "document.querySelector('.box-head-of')", 10)
     t.check([h["name"] for h in streams(page)["heads"] if not h["gone"]] == left, "a reload opens the game played last, as it was left")
     page.locator(".box-which").click()
@@ -1309,7 +1366,7 @@ def escape_sizes(t):
             }""",
             what,
         )
-        page.locator(".still-pool").click()
+        page.locator("#water-clock .still-pool").click()
         t.check(wait_until(page, "window.__first", 10), f"{game}: a board comes")
         page.wait_for_timeout(400)
         t.check(page.evaluate("JSON.stringify(window.__first) === JSON.stringify(window.__again())"), f"{game}: a board is laid out in its place at once", page.evaluate("[window.__first[0], window.__again()[0]]"))
@@ -1397,8 +1454,8 @@ def in_the_app(t):
     for scheme in ("dark", "light"):
         page = wall_suite.open_app(wall_suite.Wall(t.browser, server.server_address[1]), 1920, 1080, scheme=scheme, init=answers)
         page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
-        wait_until(page, "document.querySelector('.still-pool')?.checkVisibility()", 5)
-        page.locator(".still-pool").click()
+        wait_until(page, "document.querySelector('#water-clock .still-pool')?.checkVisibility()", 5)
+        page.locator("#water-clock .still-pool").click()
         wait_until(page, "document.querySelectorAll('.box-jar').length > 0", 10)
         t.check(page.evaluate("window.__calls.find(([c]) => c === 'pour_board')")[1] == {"size": "lesson", "number": 0}, "the app is asked for the first lesson")
         page.keyboard.press("?")
@@ -1410,7 +1467,7 @@ def in_the_app(t):
         t.check(state(page)["open"] and not page.evaluate("document.getElementById('keys-sheet').open"), "it closes, and the box stays")
         page.keyboard.press("a")
         page.keyboard.press("t")
-        t.check(state(page)["open"] and page.evaluate("document.querySelector('.still-pool')?.checkVisibility()"), "the wall's own keys do nothing behind it")
+        t.check(state(page)["open"] and page.evaluate("document.querySelector('#water-clock .still-pool')?.checkVisibility()"), "the wall's own keys do nothing behind it")
         page.keyboard.press("h")
         wait_until(page, "document.querySelector('.box-foot').innerText", 5)
         t.check(page.evaluate("window.__calls.find(([c]) => c === 'pour_answer')")[1] == {"jars": "0011-1100-"}, "a hint asks with the jars as they stand")
@@ -1471,7 +1528,7 @@ def in_the_app(t):
     server.shutdown()
 
 
-CASES = [first_time, fast_hands, two_rows, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_keys, escape_touch, escape_first, escape_sizes]
+CASES = [first_time, fast_hands, two_rows, both_pools, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_keys, escape_touch, escape_first, escape_sizes]
 
 
 def main() -> int:
