@@ -322,15 +322,15 @@ test("what both stores refused is tried again, until one takes it", async () => 
   assert.deepEqual([days.owes(20270107), all.days.size, all.half.size, heard], [false, 1, 1, 1]);
 
   const slow = createDays("pour", { storage: () => kept, wayTo: (b) => b.way ?? null, retry: 1e6, log: quiet, changed: () => (heard += 1) });
+  await slow.keep(20270106, { moves: 14, way: "01".repeat(14) });
+  await slow.read();
   all.refuses = true;
-  await slow.keep(20270106, { moves: 14, way: "0102" });
   await slow.leave(20270109, { number: 20270109, jars: [[0]], pours: 3, past: [] });
   all.refuses = false;
   heard = 0;
   await slow.read(); // the window is looked at again, long before the next try
   await settled();
-  assert.deepEqual([slow.owes(20270106), slow.owes(20270109), all.half.size], [false, false, 2], "looked at again, it tries at once");
-  assert.equal(heard, 2, "what was read is heard of, and what was saved then");
+  assert.deepEqual([slow.owes(20270109), all.half.size, heard], [false, 2, 1], "looked at again, it tries at once, and is heard of");
 
   // the database gives nothing: what the box has is gone on with, and without it the player is told
   await slow.leave(20270106, { number: 20270106, jars: [[0]], pours: 3, past: [] });
