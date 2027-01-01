@@ -70,6 +70,10 @@ M = [
     ("callers", "recover: the orchestrator's not recorded", '{ orch_rec_here && pane_moved "$orch" "${new%% *}"; }', ":", "recover.sh"),
     ("callers", "recover: his record's old pane not recorded", '    orch_rec_here && pane_moved "$orch" "$heph_pane"\n', "", "recover.sh"),
     ("callers", "handoff: not recorded", '    [[ -z $got ]] || pane_moved "$got" "$me"', "    :", "handoff.sh"),
+    ("unread", "handoff: a refused report not named", "  unread_reports\n", "", "handoff.sh"),
+    ("unread", "handoff: a report's lines stand as steps", '[] | "    " + .', "[]", "handoff.sh"),
+    ("unread", "handoff: a report with no name is not told how", "any(.[]; .name == \"\")", "false", "handoff.sh"),
+    ("unread", "handoff: a record that does not read passes for none", 'RC=1; failed "the reports not delivered', ': "the reports not delivered', "handoff.sh"),
     ("kept", "keep: the orchestrator by number", '  [[ -n $TAKEN_PANE && $TAKEN_PANE != "$(pane_of orchestrator)" ]] || to=orchestrator\n', "", "send.sh"),
     ("handover", "kept: left after it arrived", '  *) unkeep; kept="" ;;', '  *) kept="" ;;', "send.sh"),
     ("user", "kept: dropped when it could not go in", '  not-pasted | limited) ;;', '  not-pasted | limited) unkeep; kept="" ;;', "send.sh"),
@@ -130,7 +134,7 @@ sys.exit(1 if survived else 0)
 PY
 fi
 
-PARTS=(storm callers handover failed user kept files worker writers clear tick restart same_pane moved)
+PARTS=(storm callers handover failed user kept files worker writers clear tick restart same_pane moved unread)
 ONE=${1:-}
 [[ -z $ONE || " ${PARTS[*]} " == *" $ONE "* ]] || { echo "test_handover: no part $ONE (${PARTS[*]})" >&2; exit 2; }
 work=$(mktemp -d)
@@ -754,6 +758,52 @@ for i in $(seq 520); do printf '%s\t%%9\t%%8\t1\n' "$srv"; done >"$FLEET_STATE/m
 pane_moved %1000 %1001
 check "it does not grow without end, and other servers' lines go" "$(wc -l <"$FLEET_STATE/moved.tsv") $(pane_of %1000)" "500 %1001"
 check "a pane that is gone, with nobody after it, is refused as before" "$(fsend %99999 "x"; echo $?) $(fsend fleet:1 "x"; echo $?)" "2 2"
+}
+
+part_unread() {
+echo "a report the old pane refused is named to the successor (#1317)"
+by_hand() { TMUX="/tmp/tmux-1/$FLEET_SOCK,1,0" TMUX_PANE=$n CLAUDE_CODE_SESSION_ID=$S2 bash "$here/handoff.sh" --resume >"$work/ho.out" 2>"$work/ho.err"; }
+# What resume said of the reports: from its line to the next step, each time cut to WHEN.
+named() { awk '/^unread: / { on = 1; print; next } /^[a-z]+: / { on = 0 } on' "$work/ho.out" | sed -E 's/, [0-9]{4}-[0-9-]+T[0-9:]+[+-][0-9]{4}, /, WHEN, /'; }
+reset; orch; no_rotation
+printf '%%77\tw9\t%s\t%s-x\t%s\t%s\n' "$work/brief.src" "$S1" "$work" "$work/cfg-a" >"$REGISTRY"
+typed() { [[ $(screen "$o") == *"half a line"* ]]; }
+t send-keys -t "$o" -l "half a line of his"; until_ok 10 typed
+bash "$here/done.sh" w9 "PR #9 open, CI green" >/dev/null 2>&1
+check "the old pane refuses it" "$(cut -f2,4 "$FLEET_STATE/done-reports.tsv")" "w9	not-pasted"
+n=$(pane new "$IDLE"); up "$n"; card "$S2" "$n"; t kill-pane -t "$o"
+jq -c '.orchestrator = true' "$KLEPSYDRA_DIR/fleet/$S2.json" >"$work/c" && cp "$work/c" "$KLEPSYDRA_DIR/fleet/$S2.json"
+by_hand
+one="unread: 1 report never reached an orchestrator. Read it, then mark it read: fleet inbox ack NAME
+  w9 (%77, WHEN, not-pasted):
+    PR #9 open, CI green"
+check "its successor's resume names it, with its text and how to mark it read" "$(named)" "$one"
+by_hand
+check "...and again until it is marked" "$(named)" "$one"
+check "...and sends nothing" "$(subs new 'PR #9 open')" "0"
+at=$(( $(date +%s) - 900 ))
+dr_append "$at" w8 %78 limited $'first line\n\tindented, C:\\new\nfailed: no step of resume'
+dr_append "$at" w7 %79 sent "arrived"; dr_append "$at" w6 %80 acked "read"; dr_append "$at" w5 %81 kept "on its way"; dr_append "$(date +%s)" w4 %82 pending "being sent"
+printf '%s\tw3\t%%83\tnot-pasted\n' "$at" >>"$FLEET_STATE/done-reports.tsv"
+bash "$here/inbox.sh" ack w9 >/dev/null
+by_hand
+check "one with line breaks and a tab stays whole; one marked, delivered or on its way is not named" "$(named)" "unread: 2 reports never reached an orchestrator. Read each, then mark it read: fleet inbox ack NAME
+  w8 (%78, WHEN, limited):
+    first line
+    	indented, C:\\new
+    failed: no step of resume
+  w3 (%83, WHEN, not-pasted):
+    (no text was kept: see $FLEET_QUEUE_MD)"
+bash "$here/inbox.sh" ack --all >/dev/null
+dr_append "$at" "" %84 refused "no name"; by_hand
+check "one with no name says what marks it" "$(named)" "unread: 1 report never reached an orchestrator. Read it, then mark it read: fleet inbox ack NAME (with no name: ack --all, which marks every one)
+  %84 (%84, WHEN, refused):
+    no name"
+bash "$here/inbox.sh" ack --all >/dev/null; by_hand
+check "with none left it says nothing of reports" "$(grep -cE '^unread|never reached' "$work/ho.out") $(grep -c '^ok: records already name' "$work/ho.out")" "0 1"
+rm -f -- "${FLEET_STATE:?}/done-reports.tsv"; mkdir "$FLEET_STATE/done-reports.tsv"; : >"$FLEET_STATE/done-reports.tsv/x"; by_hand
+check "a record that does not read is a failed step, never no report" "$(grep -c '^failed: the reports not delivered could not be read' "$work/ho.out")" "1"
+rm -r -- "${FLEET_STATE:?}/done-reports.tsv"
 }
 
 [[ -n $ONE ]] || { echo "test_handover: no part named" >&2; exit 2; }
