@@ -317,7 +317,7 @@ def both_pools(t):
     page.set_viewport_size({"width": 1910, "height": 1000})
     wall_suite.laid(page)
     page.keyboard.press("Escape")
-    wait_until(page, "!document.getElementById('box').open", 5)
+    wait_until(page, f"!document.getElementById('box').open && {focused} === 'agents'", 5)  # the dialog says that it shut a moment after it has
     t.check(page.evaluate(focused) == "agents", "shut in another window than it was opened in, the focus is on the pool in sight", page.evaluate(focused))
     page.close()
     # Put out by a passing line, it stays out in that window; once the window has been another width it is measured again.
