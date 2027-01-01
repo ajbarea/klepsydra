@@ -78,6 +78,64 @@ export const routeGroup = (row) => {
   return `${row.account}\u0000${model}`;
 };
 
+/** When a window resets (s). An unknown time sorts last: such a window may not be back soon. */
+export const resetOf = (row) => (Number.isFinite(row.resetsAt) ? row.resetsAt : Number.POSITIVE_INFINITY);
+
+/**
+ * An account's windows in routing's groups (routeGroup): the windows that must
+ * all have room for one lane to run, such as a Claude account's session and
+ * week, agy's Gemini session and week, or one API pool. A group with a spent
+ * window (isCapped) is closed until the spent window that resets last comes
+ * back (`back`).
+ */
+export function laneGroups(rows) {
+  const byGroup = new Map();
+  for (const r of rows) {
+    const key = routeGroup(r);
+    if (!byGroup.has(key)) byGroup.set(key, []);
+    byGroup.get(key).push(r);
+  }
+  return [...byGroup.values()].map((group) => {
+    const capped = group.filter((r) => r.isCapped);
+    return { rows: group, back: capped.length ? capped.reduce((a, b) => (resetOf(b) > resetOf(a) ? b : a)) : null };
+  });
+}
+
+/**
+ * The one rule for an account that is out: every lane it has is closed. Gives
+ * the spent window whose lane is back first, or null while a lane is open. An
+ * account with no reading, an old one with room or an expired login is not
+ * out: nobody knows its room. At its reset a window is no longer spent (evaluate), so the
+ * account is back without a new reading.
+ */
+export function backOf(rows) {
+  const groups = laneGroups(rows);
+  if (!groups.length || groups.some((g) => !g.back)) return null;
+  return groups.reduce((a, b) => (resetOf(b.back) < resetOf(a.back) ? b : a)).back;
+}
+
+/**
+ * `items` (accounts, in today's order; `rowsOf` gives each one's windows) as
+ * `open`, in that order, and `resting`: those that are out, soonest back
+ * first. Every form of the meter draws this split (#1274). Each of `resting` is
+ * { item, back, next }; `next` marks the first to return when no account has
+ * room, so that one reads at full strength. Resets are compared by the minute
+ * and ties keep today's order: two readings of one window can name its reset a
+ * second apart, and an ordinary reading must not move an account.
+ */
+export function restingLast(items, rowsOf) {
+  const open = [];
+  const resting = [];
+  for (const item of items) {
+    const back = backOf(rowsOf(item));
+    if (back) resting.push({ item, back, minute: Math.round(resetOf(back) / 60) });
+    else open.push(item);
+  }
+  resting.sort((a, b) => a.minute - b.minute); // two unknown resets give NaN, which sort takes as a tie
+  const nobody = !open.some((item) => rowsOf(item).length > 0); // an engine with no reading yet can take no work we know of
+  return { open, resting: resting.map(({ item, back, minute }) => ({ item, back, next: nobody && minute === resting[0].minute })) };
+}
+
 const hasRoom = (row) => {
   if (!Number.isFinite(row.pct)) return false;
   const remaining = Math.floor(100 - row.pct);
@@ -250,13 +308,13 @@ export function evaluate(payload, key, nowMs = Date.now()) {
 
   const age = nowMs - readAtOf(payload, win) * 1000;
   let sub = countdown;
-  let short = formatCountdownShort(resetsAt, nowMs);
+  let aged = ""; // the short form's age, which a time of day in the countdown's place keeps
   if (!Number.isFinite(age)) {
     sub += " \u00b7 age unknown";
-    short += " \u00b7 age unknown";
+    aged = " \u00b7 age unknown";
   } else if (age > SHOW_AGE_AFTER_MS) {
     sub += ` \u00b7 updated ${formatAge(age)}`;
-    short += ` \u00b7 ${ageWords(age, payload.harness)}`;
+    aged = ` \u00b7 ${ageWords(age, payload.harness)}`;
   }
 
   return {
@@ -264,7 +322,8 @@ export function evaluate(payload, key, nowMs = Date.now()) {
     label: windowLabel(key),
     pct: num(win.used_percentage),
     sub,
-    short,
+    short: `${formatCountdownShort(resetsAt, nowMs)}${aged}`,
+    aged,
   };
 }
 

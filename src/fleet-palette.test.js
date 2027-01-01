@@ -341,3 +341,24 @@ test("a window the app sends no palette wears the default, and the log says why"
   await new Promise((done) => setTimeout(done));
   assert.deepEqual([got, said.length, said[0]?.[1]], [[null], 1, "no such command"]);
 });
+
+test("an account that is out is dimmed by ink, which holds 4.5:1 for its words and 3:1 for its mark in every palette (#1274)", () => {
+  const bodies = (file, sel) => [...read(file).replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^}]*)\}/g)].filter(([, s]) => s.includes(sel)).map(([, , b]) => b);
+  const house = Object.fromEntries(["--text-dim", "--card-bg", "--wall-bg", "--ring-track"].map((n) => [n, token(n)]));
+  const chip = bodies("src/style.css", ".resting");
+  const rows = bodies("src/fleet/wall.css", ".resting");
+  assert.ok(chip.some((b) => /(?<![-\w])color: var\(--text-dim\)/.test(b)) && rows.some((b) => /stroke: var\(--text-dim\)/.test(b)));
+  for (const b of [...chip, ...rows]) assert.doesNotMatch(b, /opacity|filter/, "never faded");
+  const faintOn = (id, ink, grounds) => { for (const [on, g, min] of grounds) assert.ok(contrast(ink, g) >= min, `${id} on ${on}: ${contrast(ink, g).toFixed(2)}`); };
+  for (const id of ["gray", ...EVERY, "paper", ...LIGHT_EVERY]) {
+    const root = { dataset: {}, style: { setProperty: (k, v) => set.set(k, v), removeProperty: (k) => set.delete(k) } };
+    const set = new Map();
+    wear(root, id);
+    const { light } = paletteOf(id);
+    const page = { ...house, ...(light ? LIGHT_CSS : {}), ...tokensOf(id) };
+    faintOn(id, page["--text-dim"], [["the sheet", page["--card-bg"], 4.5], ["the phone's page", page["--wall-bg"], 4.5], ["the ring's track", page["--ring-track"], 3]]);
+    const meter = Object.fromEntries([...read("src/style.css").matchAll(light ? /:root\[data-scheme="light"\] \{([^}]*)\}/g : /^:root \{([^}]*)\}/gm)].flatMap(([, b]) => [...b.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map(([, k, v]) => [k, v])));
+    const panel = `#${(set.get("--panel-rgb") ?? meter["--panel-rgb"]).split(" ").map((n) => Number(n).toString(16).padStart(2, "0")).join("")}`;
+    faintOn(id, set.get("--text-dim") ?? meter["--text-dim"], [["the meter", panel, 4.5]]);
+  }
+});

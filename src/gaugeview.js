@@ -2,6 +2,8 @@
 // which the desktop gauge (main.js) reads too; it draws chips instead
 // (fleet/chipview.js).
 import { entryText, rampColor, ringCap, ringStyle } from "./gauge.js";
+import { REST_NAME } from "./fleet/chips.js";
+import { syncGroups } from "./fleet/groups.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -55,7 +57,7 @@ export function makeEntry(key, spoken = false) {
 }
 
 /** Draw `row` on `entry`: its words, the bar's and the ring's fill, the ramp's colour. */
-export function paintEntry(entry, row, { compact, stops, mode }) {
+export function paintEntry(entry, row, { compact, stops, mode, old }) {
   const text = entryText(row, compact);
   const label = entry.querySelector(".label");
   label.textContent = text.label;
@@ -68,6 +70,8 @@ export function paintEntry(entry, row, { compact, stops, mode }) {
   const spoken = entry.querySelector(".spoken");
   if (spoken) spoken.textContent = text.spoken;
   entry.dataset.state = row.state;
+  entry.toggleAttribute("data-old", Boolean(old?.(row)));
+  entry.toggleAttribute("data-next", Boolean(row.next));
   if (row.harness) entry.dataset.harness = row.harness;
   if (row.isCapped) entry.dataset.capped = "true";
   else delete entry.dataset.capped;
@@ -89,20 +93,20 @@ export function paintEntry(entry, row, { compact, stops, mode }) {
 }
 
 /**
- * Make `container`'s entries `rows`, in order. An entry is reused by its
- * row's key, so an unchanged one keeps its transition state. Each is painted
- * once in place: a detached ring has no computed stroke width to measure.
+ * Make `list`'s entries `open`, in order, and after it a list of `resting`,
+ * the rows of accounts that are out, there only while one is. An entry is
+ * reused by its row's key in either list, so an unchanged one keeps its
+ * transition state. Each is painted once in place: a detached ring has no
+ * computed stroke width to measure. `opts.old` says whether a row's reading is old.
  */
-export function syncEntries(container, rows, opts, spoken = false) {
-  const existing = new Map([...container.children].map((el) => [el.dataset.key, el]));
-  const wanted = rows.map((row) => {
-    const entry = existing.get(row.key) ?? makeEntry(row.key, spoken);
-    existing.delete(row.key);
-    return entry;
-  });
-  for (const dead of existing.values()) dead.remove();
-  wanted.forEach((el, i) => {
-    if (container.children[i] !== el) container.insertBefore(el, container.children[i] ?? null);
-  });
-  wanted.forEach((el, i) => paintEntry(el, rows[i], opts));
+export function syncEntries(list, { open, resting }, opts, spoken = false) {
+  let rest = list.nextElementSibling;
+  if (!rest?.classList.contains("resting")) rest = null;
+  if (!rest && resting.length) {
+    rest = Object.assign(document.createElement(list.localName), { className: `${list.className} resting` });
+    rest.setAttribute("aria-label", REST_NAME);
+    list.after(rest);
+  }
+  syncGroups(rest ? [[list, open], [rest, resting]] : [[list, open]], (row) => row.key, (row) => makeEntry(row.key, spoken), (entry, row) => paintEntry(entry, row, opts));
+  if (!resting.length) rest?.remove();
 }

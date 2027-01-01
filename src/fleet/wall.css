@@ -2050,6 +2050,15 @@ a.remote:focus-visible { outline: 2px solid var(--card-focus); outline-offset: 2
 }
 .limits .entry[data-capped="true"] .label,
 .limits .entry[data-capped="true"] .sub { color: var(--text-dim); }
+/* Accounts that are out rest in a list of their own at the end, after a line, until their reset (#1274): smaller and in
+   the faint ink, never faded, so the words hold 4.5:1 and the ring 3:1. With none left to work, the first one back reads whole. */
+.limit-rows:not(:empty) + .limit-rows.resting { margin-top: var(--space-5); padding-top: var(--space-5); border-top: 1px solid var(--text-dim); }
+.limit-rows:empty:has(+ .resting) { display: none; }
+.limits .resting .ring { width: 24px; height: 24px; }
+.limits .resting .ring-fill { stroke: var(--text-dim) !important; } /* over the ramp gaugeview.js sets */
+.limits .resting .pct { font-size: 14px; font-weight: 500; color: var(--text-dim); }
+.limits .resting [data-next] .pct { font-weight: 600; color: var(--text); }
+.limits .resting [data-next] .sub { color: var(--text); font-weight: 600; }
 .limits .route-badge {
   display: inline-block;
   font-size: 9px;
