@@ -83,7 +83,7 @@ M = [
     ("files", "kept: one whose pane is gone waits for ever", 'if (( take == 1 && again )) && ! orch_target "$target"; then', "if false; then", "send.sh"),
     ("files", "kept: another server's pane id used", '  if [[ $target == %* && $server != "$now_server" ]]; then', "  if false; then", "send.sh"),
     ("kept", "kept: not delivered as the move ends", '    kept_flush # what outwaited this move goes', "    : # what outwaited this move goes", "resume-at-reset.sh"),
-    ("user", "kept: not delivered by the resume service", "  FLEET_SEND_WAIT=5 kept_flush\n", "", "resume-at-reset.sh"),
+    ("user", "kept: not delivered by the resume service", "  fleet_stopped || FLEET_SEND_WAIT=5 kept_flush\n", "", "resume-at-reset.sh"),
     ("files", "kept: a later one overtakes", '      [[ -z ${stuck[$target]:-} ]] || continue\n', "", "lib.sh"),
     ("handover", "done: a kept report counted as lost", "$got == queued || $got == kept ]]; then", "$got == queued ]]; then", "done.sh"),
     ("handover", "doctor: a kept report counted as undelivered", ' && $rresult != kept', "", "doctor.sh"),
