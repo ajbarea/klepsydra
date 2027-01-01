@@ -232,6 +232,7 @@ run_job() { # NAME
   : >"$dir/stream.jsonl"; : >"$dir/stderr.log"
   while :; do
     (( stopping )) && { outcome=stopped; break; }
+    if stop_refuses "headless job $name does not go on"; then rc=1 outcome=stopped; break; fi
     now_cs; left_cs=$((deadline_cs - NOW_CS))
     (( left_cs > 0 )) || { rc=124; outcome="timeout"; break; }
     printf -v left '%d.%02d' "$((left_cs / 100))" "$((left_cs % 100))"
@@ -415,6 +416,7 @@ esac
 
 name=$1 brief=${2:-}
 fleet_guard_positional "usage: fleet headless NAME BRIEF [OPTIONS]" 0 "$name"
+! stop_refuses "headless job $name refused" || exit 2
 [[ -n $brief ]] && fleet_guard_positional "usage: fleet headless NAME BRIEF [OPTIONS]" 1 "$brief"
 shift 2 2>/dev/null || usage
 budget=10 model=claude-opus-5-5 repo="" wait=0

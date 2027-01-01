@@ -9,6 +9,10 @@
 set -u
 WT=$(cd "$(dirname "$0")/.." && pwd) # the checkout under test
 D=${DEMO_DIR:?set DEMO_DIR to a scratch folder}
+# It starts a real claude, so it asks the live fleet's stop file, before the scratch state takes its name.
+# shellcheck source=fleet/stopped.sh
+. "$WT/fleet/stopped.sh"
+! fleet_stopped || { echo "error: $STOPPED_SAID" >&2; exit 1; }
 export FLEET_SOCK=handoff-demo FLEET_SESSION=fleet FLEET_STATE=$D/state KLEPSYDRA_DIR=$D/k
 export FLEET_BRIEFING=$D/briefing FLEET_CAP_CONF=$D/state/cap.conf FLEET_LOG=$D/fleet.log
 export FLEET_SYSTEMCTL=$D/systemctl FLEET_HANDOFF_PY=$WT/fleet/handoff.py

@@ -1050,7 +1050,7 @@ def mutate() -> int:
         with tempfile.TemporaryDirectory() as d:
             m = Path(d) / "handoff.py"
             m.write_text(code)
-            for beside in ("schedule.py", "plain_text.py"):
+            for beside in ("schedule.py", "stopped.py", "plain_text.py"):
                 shutil.copy(HERE / beside, d)
             return bool(
                 subprocess.run(

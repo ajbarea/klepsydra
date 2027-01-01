@@ -61,7 +61,7 @@ M = [
     ("send: a parked worker woken over the cap", '  cap_take "$1" "$2" "$3" || { CAP_WHY=full; return 1; }', '  :', "cap.sh"),
     ("wake: a worker still at its limit woken", '  if (( CAP_DUE > ${FLEET_NOW:-$(date +%s)} )); then CAP_WHY=limit; return 1; fi', '  :', "cap.sh"),
     ("fresh-now: a parked worker cleared over the cap", '  if ! cap_wake "$account" "$name" "$p"; then', '  if false; then', "fresh-now.sh"),
-    ("resume: tmux's order, not priority", '  # shellcheck disable=SC2086 # one pane id a word\n  for p in $(by_priority $panes); do one "$p"; done', '  for p in $panes; do one "$p"; done', "resume-at-reset.sh"),
+    ("resume: tmux's order, not priority", '  # shellcheck disable=SC2086 # one pane id a word\n  for p in $(by_priority $panes); do fleet_stopped && break; one "$p"; done', '  for p in $panes; do fleet_stopped && break; one "$p"; done', "resume-at-reset.sh"),
     ("back: asked into no slot", "&& ! back_held \"$pref_id\" && (( pref_slot )); then", "&& ! back_held \"$pref_id\"; then", "resume-at-reset.sh"),
     ("back: a stopped worker refused for a slot never carries on", "back_held \"$pref_id\" || (( !pref_slot )); }", "back_held \"$pref_id\"; }", "resume-at-reset.sh"),
     ("res: pruned outside the lock", "  cap_reservations prune >/dev/null\n", "", "cap.sh"),
@@ -88,7 +88,8 @@ bad = [(n, f) for n, a, _, f in M if open(os.path.join(here, f), encoding="utf-8
 for n, f in bad:
     print(f"  BAD       {n}: its text is not in {f} exactly once")
 if bad:
-    sys.exit("mutant texts out of date")
+    # All in the last line, the one a failed check shows.
+    sys.exit("mutant texts out of date: " + "; ".join(f"{n} (in {f})" for n, f in bad))
 if os.environ.get("CAP_MUTANT_TEXTS_ONLY"):
     print(f"{len(M)} mutant texts current")
     sys.exit(0)

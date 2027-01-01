@@ -1093,7 +1093,7 @@ def mutate() -> int:
 
     def suite(broken: str) -> int:
         with tempfile.TemporaryDirectory(prefix="fleet-pr-wait-mutant-") as d:
-            for n in ("applog.py", "ci_watch.py", "fleet_version.py"):
+            for n in ("applog.py", "ci_watch.py", "fleet_version.py", "stopped.py"):
                 shutil.copy(HERE / n, d)
             (Path(d) / "pr_wait.py").write_text(broken, encoding="utf-8")
             return subprocess.run(

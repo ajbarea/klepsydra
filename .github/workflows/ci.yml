@@ -27,7 +27,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The suites that are not the fleet engine's, in six jobs that each end within about ten minutes, by the
+  # The suites that are not the fleet engine's, in seven jobs that each end within about ten minutes, by the
   # step times of 12-31 (#547, #1281): one job of the first four's steps took 16 to 24. `forks` takes 8 to 15 since
   # it tests the box too (#1182). Each timeout is about twice its job's time. All but the first are skipped
   # when a pull request changes only documents, and leave them out of their checkout, so a test in them that
@@ -287,6 +287,60 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: logs-forks
+          path: ${{ runner.temp }}/suite-logs
+          include-hidden-files: true
+          retention-days: 14
+          overwrite: true
+          if-no-files-found: ignore
+
+  # `fleet stop --all`, each of its checks broken in turn: 6 to 9 minutes, which took `forks` past its limit.
+  stop:
+    name: Fleet stop
+    needs: shards
+    if: ${{ needs.shards.outputs.docs != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Each step in a box: one that leaves a file or a process behind fails (fleet/tests/box.sh).
+    # The steps before the checkout have no box yet, and name bash.
+    defaults:
+      run:
+        shell: bash fleet/tests/box.sh {0}
+    steps:
+      - name: Set Git's default branch name
+        shell: bash
+        run: git config --global init.defaultBranch main
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Leave out the documents
+        run: bash scripts/ci-gate-docs.sh --hide
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      # They end processes and tmux servers, so each run is in a sandbox of its own. Ubuntu lets no
+      # plain user make one while its AppArmor limit is on.
+      - name: Set up the test box's sandbox
+        run: |
+          { command -v bwrap && command -v tmux; } >/dev/null || bash scripts/ci-apt.sh apt-get install -y bubblewrap tmux
+          # One test makes a second mount namespace inside the sandbox. Ubuntu's own profile for bwrap lets bwrap make one
+          # and takes that right from what runs in it; with the limit off, a loaded profile may still hold.
+          # research(2027-01): https://discourse.ubuntu.com/t/understanding-apparmor-user-namespace-restriction/58007
+          inside() { bwrap --dev-bind / / --unshare-pid --proc /proc unshare --user --map-current-user --mount true; }
+          inside || {
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            profile=/etc/apparmor.d/bwrap-userns-restrict
+            [[ ! -f $profile ]] || sudo apparmor_parser -R "$profile"
+            inside
+          }
+      - name: Fleet stop tests
+        run: python3 -I fleet/tests/test_stop.py && python3 -I fleet/tests/test_stop.py --mutate
+      - name: Keep the logs of a failed suite
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-stop
           path: ${{ runner.temp }}/suite-logs
           include-hidden-files: true
           retention-days: 14
@@ -802,7 +856,7 @@ jobs:
   # always(), not !cancelled(): a skipped job reports success, even as a required check.
   gate:
     name: Gauge logic + statusLine hook
-    needs: [test, tools, kept, forks, lint, lanes, pool, guard, fleet, shards, fleet-shard, idle-loops, root-helpers]
+    needs: [test, tools, kept, forks, stop, lint, lanes, pool, guard, fleet, shards, fleet-shard, idle-loops, root-helpers]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -813,6 +867,7 @@ jobs:
           TOOLS: ${{ needs.tools.result }}
           KEPT: ${{ needs.kept.result }}
           FORKS: ${{ needs.forks.result }}
+          STOP: ${{ needs.stop.result }}
           LINT: ${{ needs.lint.result }}
           LANES: ${{ needs.lanes.result }}
           POOL: ${{ needs.pool.result }}
@@ -831,8 +886,8 @@ jobs:
           want_fleet=success; [[ $IS_PR == true && $FULL != true ]] && want_fleet=skipped
           # One that changes only documents skips the jobs that never see them.
           want_code=success; [[ $DOCS == true ]] && want_code=skipped
-          if [[ $SUITES != success || $TOOLS != "$want_code" || $KEPT != "$want_code" || $FORKS != "$want_code" || $LINT != "$want_code" || $LANES != "$want_code" || $POOL != "$want_code" || $GUARD != success || $FLEET != "$want_fleet" || $PICK != success || $SHARDS != success || $IDLE != success || $ROOT != success ]]; then
-            echo "::error::other suites: $SUITES; helpers: $TOOLS; kept events: $KEPT; fork budgets and keepalive: $FORKS; shell lint: $LINT; lanes: $LANES; allowances and pool: $POOL; fleet guard: $GUARD; whole fleet suite: $FLEET (want $want_fleet); helpers to pool want $want_code; shard pick: $PICK; fleet shards: $SHARDS; idle loops: $IDLE; root helpers: $ROOT"
+          if [[ $SUITES != success || $TOOLS != "$want_code" || $KEPT != "$want_code" || $FORKS != "$want_code" || $STOP != "$want_code" || $LINT != "$want_code" || $LANES != "$want_code" || $POOL != "$want_code" || $GUARD != success || $FLEET != "$want_fleet" || $PICK != success || $SHARDS != success || $IDLE != success || $ROOT != success ]]; then
+            echo "::error::other suites: $SUITES; helpers: $TOOLS; kept events: $KEPT; fork budgets and keepalive: $FORKS; fleet stop: $STOP; shell lint: $LINT; lanes: $LANES; allowances and pool: $POOL; fleet guard: $GUARD; whole fleet suite: $FLEET (want $want_fleet); helpers to pool want $want_code; shard pick: $PICK; fleet shards: $SHARDS; idle loops: $IDLE; root helpers: $ROOT"
             exit 1
           fi
       # A job near its limit is told before the limit stops it (#1281). It only tells: nothing here fails the

@@ -83,7 +83,7 @@ M = [
     ("files", "kept: one whose pane is gone waits for ever", 'if (( take == 1 && again )) && ! orch_target "$target"; then', "if false; then", "send.sh"),
     ("files", "kept: another server's pane id used", '  if [[ $target == %* && $server != "$now_server" ]]; then', "  if false; then", "send.sh"),
     ("kept", "kept: not delivered as the move ends", '    kept_flush # what outwaited this move goes', "    : # what outwaited this move goes", "resume-at-reset.sh"),
-    ("user", "kept: not delivered by the resume service", "  FLEET_SEND_WAIT=5 kept_flush\n", "", "resume-at-reset.sh"),
+    ("user", "kept: not delivered by the resume service", "  fleet_stopped || FLEET_SEND_WAIT=5 kept_flush\n", "", "resume-at-reset.sh"),
     ("files", "kept: a later one overtakes", '      [[ -z ${stuck[$target]:-} ]] || continue\n', "", "lib.sh"),
     ("handover", "done: a kept report counted as lost", "$got == queued || $got == kept ]]; then", "$got == queued ]]; then", "done.sh"),
     ("handover", "doctor: a kept report counted as undelivered", ' && $rresult != kept', "", "doctor.sh"),
@@ -128,7 +128,8 @@ bad = [(n, f) for _, n, a, _, f in M if open(os.path.join(here, f), encoding="ut
 for n, f in bad:
     print(f"  BAD       {n}: its text is not in {f} exactly once")
 if bad:
-    sys.exit("mutant texts out of date")
+    # All in the last line, the one a failed check shows.
+    sys.exit("mutant texts out of date: " + "; ".join(f"{n} (in {f})" for n, f in bad))
 if os.environ.get("HANDOVER_MUTANT_TEXTS_ONLY"):
     print(f"{len(M)} mutant texts current")
     sys.exit(0)

@@ -24,7 +24,7 @@ def contain(script, is_main, root, *shown, hidden=(), read_only=()):
         os.environ["SANDBOX_AGAIN"] = "1"
     if not is_main or not shutil.which("bwrap"):
         sys.exit(f"{Path(script).name}: run it as a program, with bwrap installed: outside a sandbox it could reach live processes")
-    own = ["--unshare-pid", "--proc", "/proc", "--die-with-parent"]
+    own = ["--unshare-pid", "--unshare-cgroup-try", "--proc", "/proc", "--die-with-parent"]
     for folder in read_only:
         own += ["--ro-bind", str(folder), str(folder)]
     # /run/user has the user's systemd, which tmux asks to move each new pane by its number: here a

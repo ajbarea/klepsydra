@@ -213,7 +213,7 @@ make install-hooks   # from the main checkout
 
 It copies the files `HOOK_COPIES` lists into `~/.claude`: the status line, the fleet, engine,
 wrap-up, pane-died, pane-opened, browser, orchestrator, agent card, PR gate, engine guards and Copilot error hooks, the
-card itself, the sign-in script, the launcher and its tmux settings, the agy settings (two files) and rules, the
+card itself, the sign-in script, the reader of the fleet's stop file, the launcher and its tmux settings, the agy settings (two files) and rules, the
 wrap-up skill and the cast (as
 `klepsydra-cast.json`), and archives a copy it replaces. When `~/.gemini`
 exists, it also merges `klepsydra-agy.json` into `~/.gemini/config/hooks.json`,
@@ -2015,6 +2015,8 @@ JSON line in `log/fleet.log`, in the app log's shape.
 | `fleet prs [--json]` | The review queue per engine label: open PRs, median age, Opus review rounds. `--cap` is the free-engine PR cap (#618): agy's and Copilot's hooks deny a free engine's `gh pr create` and `fleet delegate --kind draft` refuses at 10 open agy and Copilot PRs. |
 | `fleet pr-wait N --repo OWNER/REPO` | Waits for a pull request's CI, a required check that is not listed yet included. One line; exit 0 ready, 1 a check failed (required or not), 3 cannot finish, 8 time limit. |
 | `fleet accounts [--json]` | Every allowance the fleet routes on: each config folder's account and room, agy, Copilot's AI credits and room (spent after a refused run until the 1st), Duet's promo credit as last read, and the API credit: whether it answers a one-token request, and its spend per workspace cap. `accounts sync` makes the second folder behave like `~/.claude`; with `--headless` it gives the headless jobs' folder its rules. |
+| `fleet stop --all [WHY]` | One command stops every agent the fleet started and keeps them stopped: nothing starts or wakes one until `fleet start`. Your own Claude windows stay. `--dry-run` lists what would end. |
+| `fleet start` | Ends the stop, in a terminal of your own. `fleet recover` then brings the agents back. |
 | `fleet recover` | Relaunches every agent whose session is gone, and the orchestrator: recovered, or fresh when none is on record. The wall's **Start the orchestrator** runs it. |
 | `fleet pause NAME WHY` / `unpause NAME` | Sets an agent aside, or puts it back. |
 | `fleet brief NAME BODY-FILE` | Writes `task-NAME.src`: BODY-FILE's text alone. Workers receive `fleet/brief-tail.md` via `--append-system-prompt-file` at launch; `--check` and `--refresh` flag and strip old rules. |

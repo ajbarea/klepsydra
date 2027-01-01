@@ -98,6 +98,7 @@ HOOK_COPIES=(
   "hooks/klepsydra-pr-gate.sh klepsydra-pr-gate.sh"
   "hooks/klepsydra-guards.sh klepsydra-guards.sh"
   "hooks/klepsydra-copilot-error.sh klepsydra-copilot-error.sh"
+  "fleet/stopped.sh klepsydra-stopped.sh"
   "hooks/klepsydra-launch.sh klepsydra-launch.sh"
   "hooks/klepsydra-signin.sh klepsydra-signin.sh"
   "hooks/klepsydra-agy.json klepsydra-agy.json"
@@ -125,9 +126,22 @@ fresh_preamble() { # WHY
 # the names of the agent whose shell runs it (docs/faces.md): a command that starts
 # the server would copy them into every later pane. The subshell's fork is the one
 # the command made anyway (exec).
-t() { (unset TRACEPARENT FLEET_RUN_ID KLEPSYDRA_AGENT KLEPSYDRA_SESSION KLEPSYDRA_SUCCEEDS KERYX_VOICE; exec tmux -L "$FLEET_SOCK" "$@"); }
+t() { (unset TRACEPARENT FLEET_RUN_ID CLAUDECODE KLEPSYDRA_AGENT KLEPSYDRA_SESSION KLEPSYDRA_SUCCEEDS KLEPSYDRA_HEADLESS KERYX_VOICE; exec tmux -L "$FLEET_SOCK" "$@"); }
 
 err() { printf 'error: %s\n' "$*" >&2; }
+
+# Whether `fleet stop --all` stopped the fleet: fleet_stopped, from the one reader. Without it nobody can tell,
+# and that means stopped.
+STOPPED_SAID="" STOPPED_AT="an unknown time" STOPPED_BY=unknown
+fleet_stopped() { STOPPED_SAID="whether the fleet is stopped cannot be read ($FLEET_LIB_DIR/stopped.sh is missing), so nothing starts."; }
+# shellcheck source=fleet/stopped.sh
+[[ ! -r $FLEET_LIB_DIR/stopped.sh ]] || . "$FLEET_LIB_DIR/stopped.sh"
+# For a command that starts or wakes an agent: succeeds while the fleet is stopped, having said so and logged it.
+stop_refuses() { # WHAT
+  fleet_stopped || return 1
+  err "$1: $STOPPED_SAID"
+  flog WARN "not started: the fleet is stopped" event=fleet.stop.refused what="$1" since="$STOPPED_AT" by="$STOPPED_BY" 2>/dev/null
+}
 
 # VAR's whole number, or DEFAULT when VAR is unset or empty, from MIN to MAX:
 # decimal digits only (0900 is 900, never octal). Any other value is refused,
@@ -3536,6 +3550,7 @@ fresh_held() { # PANE NAME BRIEF WHY ACCOUNT NOTE STAMP: fresh, the pane held (p
     flog INFO "fresh session put off: the pane changed before it was held" event=fleet.fresh.put_off pane="$p" name="$name"
     return 1
   fi
+  ! stop_refuses "no fresh session for $name" || return 1
   box=$(input_text "$(screen "$p")")
   txt="$FLEET_STATE/fresh-$name-$(date +%Y%m%d-%H%M).src"
   {
@@ -4211,11 +4226,17 @@ server_end_said() {
 # session outside the fleet's tmux did not stop with its server.
 # shellcheck disable=SC2034 # STOP_WHY and STOP_FACTS are read by recover.sh
 session_stop() { # SID NOW_START
-  local boot start reason at began sock now_boot="" when="" ended="ended with its work open" since="" alone="" booted
+  local stop_end stop_at stop_why boot start reason at began sock now_boot="" when="" ended="ended with its work open" since="" alone="" booted
   STOP_WHY="is gone, and the fleet has no record of why" STOP_FACTS=""
   { read -r now_boot <"${FLEET_BOOT_ID:-/proc/sys/kernel/random/boot_id}"; } 2>/dev/null
   IFS=$'\t' read -r boot start reason at began sock < <(session_times "$1")
   [[ $boot != - && -n $now_boot && $start != - ]] || return 0
+  # `fleet stop --all` ended it: fleet start keeps what the stop file said, and when it was ended.
+  if [[ $at != - ]] && { IFS=$'\t' read -r stop_end stop_at _ stop_why <"$FLEET_STATE/stopped.last"; } 2>/dev/null &&
+    [[ $stop_at =~ ^[0-9]{1,12}$ && $stop_end =~ ^[0-9]{1,12}$ ]] && (( at >= stop_at && at <= stop_end )); then
+    printf -v STOP_WHY 'was ended by fleet stop --all at %(%H:%M on %m-%d)T (%s), and the fleet runs again' "$stop_at" "${stop_why:-no reason on record}"
+    return 0
+  fi
   case $reason in
     clear | resume) at=- ;; # it went on under another id
     gone)
