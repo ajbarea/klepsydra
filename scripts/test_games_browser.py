@@ -17,7 +17,6 @@ import pathlib
 import signal
 import sys
 import tempfile
-import time
 import threading
 
 from playwright.sync_api import sync_playwright
@@ -1989,10 +1988,13 @@ def calendar_clock(t):
 
     # Today, pressed while another board is on its way: that one does not come after all.
     page = at_calendar(t, at="2027-01-20T12:00:00", reduced_motion="reduce")
-    page.route("**/pour/small/*", lambda r: (time.sleep(.4), r.continue_()))
+    held = []
+    page.route("**/pour/small/*", held.append)
     page.get_by_role("radio", name="Small").click()
+    page.wait_for_timeout(100)
     page.locator(".box-tab").last.click()
-    page.wait_for_timeout(1200)
+    held[0].continue_()
+    page.wait_for_timeout(800)
     t.check(days(page) and page.locator(".box-tab").last.get_attribute("aria-checked") == "true", "the last of two quick taps counts: Today stays", state(page)["foot"])
     page.context.close()
 

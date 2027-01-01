@@ -674,7 +674,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     clearTimeout(due);
     owed = null;
     began = -1;
-    const at = board?.tab === "day" && (round.solved || begun(round.state) || calendar.looked) ? board.number : null; // one that was only looked at leads back to its month on the same day alone
+    const at = board?.tab === "day" && (round.solved || begun(round.state)) ? board.number : null; // from one that was only looked at, the calendar goes on where it was
     own.tab = "day";
     pick.check("day");
     play.hidden = true;

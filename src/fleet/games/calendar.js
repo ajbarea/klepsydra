@@ -402,10 +402,6 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     get shown() {
       return !page.hidden;
     },
-    /** Whether it was opened today. */
-    get looked() {
-      return looked === today();
-    },
     /** Where the keys begin: the way on. */
     get home() {
       return one.hidden ? twelve.querySelector("[tabindex='0']") : go;
