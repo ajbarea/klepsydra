@@ -101,11 +101,12 @@ export function paintEntry(entry, row, { compact, stops, mode, old }) {
  */
 export function syncEntries(list, { open, resting }, opts, spoken = false) {
   let rest = list.nextElementSibling;
-  if (!rest?.classList.contains("resting")) {
+  if (!rest?.classList.contains("resting")) rest = null;
+  if (!rest && resting.length) {
     rest = Object.assign(document.createElement(list.localName), { className: `${list.className} resting` });
     rest.setAttribute("aria-label", REST_NAME);
-    if (resting.length) list.after(rest);
+    list.after(rest);
   }
-  syncGroups([[list, open], [rest, resting]], (row) => row.key, (row) => makeEntry(row.key, spoken), (entry, row) => paintEntry(entry, row, opts));
-  if (!resting.length) rest.remove();
+  syncGroups(rest ? [[list, open], [rest, resting]] : [[list, open]], (row) => row.key, (row) => makeEntry(row.key, spoken), (entry, row) => paintEntry(entry, row, opts));
+  if (!resting.length) rest?.remove();
 }

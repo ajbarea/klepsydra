@@ -80,7 +80,7 @@ export function usageSplit(rows, holder, nowMs) {
 /**
  * One list's rows (`some` of `all`) with the accounts that are out apart, as the meter has them (gauge.js restingLast):
  * `open` as they came, and `resting`, soonest back first. Who is out, and whether anyone has room, is asked of `all`.
- * A phone has no hover, so a resting account keeps every row, the one it waits for first, and a spent one says when it
+ * A phone has no hover, so a resting account keeps the rows it had, the one it waits for first, and a spent one says when it
  * is back in place of its countdown. Accounts back in one minute stand by id, as these rows come by their last reading.
  */
 export function restRows(some, all, nowMs) {

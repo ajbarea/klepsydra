@@ -112,7 +112,7 @@ refused run, the allowance, or GitHub's quota API (docs/engines.md, Copilot's ro
 |---|---|
 | the percent and countdown of its usable lane's tightest window, the rest as pips | while any lane has room |
 | an underline and **route** | the account the fleet would use next |
-| only its mark and when it is back ("Wed 7 PM"), in a small group at the end | every lane has a window at 100%: the account is **out** |
+| only its mark and when it is back ("Wed 7 PM"), in a small group at the end; a name too when two there share a mark | every lane has a window at 100%: the account is **out** |
 | dimmed, with its age ("10h old") | the reading behind its number is over 3 hours old |
 | **?**, dimmed, never the route | Copilot's reading is over 3 hours old: its runs write none, so an old one says nothing of the room |
 | its age ("50m old") beside its name | stacked, from 30 minutes |

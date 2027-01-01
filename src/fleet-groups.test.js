@@ -6,7 +6,7 @@ import { syncGroups } from "./fleet/groups.js";
 let measured = 0;
 class El {
   constructor(key) { this.children = []; this.parent = null; this.dataset = key === undefined ? {} : { key }; this.running = []; this.at = 0; }
-  get isConnected() { return true; }
+  get isConnected() { return this.home || Boolean(this.parent); }
   insertBefore(kid, ref) {
     kid.remove();
     kid.parent = this;
@@ -31,6 +31,7 @@ globalThis.document = { documentElement: { dataset: {} } };
 const setup = (...start) => {
   const [a, b] = [new El(), new El()];
   b.at = 100;
+  a.home = b.home = true; // on the page
   const made = [];
   const sync = (one, two, opts) => syncGroups([[a, one], [b, two]], (k) => k, (k) => (made.push(k), new El(k)), (el) => { el.updated = (el.updated ?? 0) + 1; }, opts);
   sync(...start);
@@ -61,6 +62,13 @@ test("no row that changes lists: nothing is measured and nothing glides, a new o
   assert.equal(a.children[0].updated, 2, "each draw updates each row once");
 });
 
+test("at rest a draw writes nothing: an element's key is set when it is made, and never again", () => {
+  const { a, b, sync } = setup(["x"], ["y"]);
+  for (const el of [a.children[0], b.children[0]]) Object.freeze(el.dataset);
+  sync(["x"], ["y"]);
+  assert.throws(() => { "use strict"; a.children[0].dataset.key = "z"; }, TypeError, "a write would have thrown");
+});
+
 test("reduced motion, a still page or glide: false jumps", () => {
   const jumps = (opts) => {
     const { a, b, sync, keys } = setup(["x", "y"], []);
@@ -86,11 +94,11 @@ test("a row that is not drawn, as in a closed sheet, does not glide; one that le
   assert.deepEqual(shifts(b), [[]]);
 });
 
-test("a row moves with moveBefore where the browser has it, so the focus in it stays; within one list it is put in as before", () => {
+test("every row on the page moves with moveBefore where the browser has it, so the focus stays in it and in each row it passes", () => {
   const { a, b, sync } = setup(["x", "y"], []);
   const moved = [];
   for (const l of [a, b]) l.moveBefore = (el, next) => { moved.push(el.dataset.key); l.insertBefore(el, next); };
   sync(["y"], ["x"]);
   sync(["n", "y"], ["x"]);
-  assert.deepEqual(moved, ["x"]);
+  assert.deepEqual(moved, ["y", "x"], "y makes room for x, and a new row n is put in");
 });

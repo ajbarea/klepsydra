@@ -104,8 +104,8 @@ export function laneGroups(rows) {
 /**
  * The one rule for an account that is out: every lane it has is closed. Gives
  * the spent window whose lane is back first, or null while a lane is open. An
- * account with no reading, an old one or an expired login is not out: nobody
- * knows its room. At its reset a window is no longer spent (evaluate), so the
+ * account with no reading, an old one with room or an expired login is not
+ * out: nobody knows its room. At its reset a window is no longer spent (evaluate), so the
  * account is back without a new reading.
  */
 export function backOf(rows) {

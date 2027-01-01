@@ -177,3 +177,23 @@ test("the stacked form keeps no column for a resting account's windows (#1274)",
   syncChips(box, shownChips(toChips(toRows([agy, PERSONAL], NOW), NOW, [])), { ...OPTS, layout: "stacked" });
   assert.equal(box.style["--cells"], "2");
 });
+
+test("a resting chip reads whole the moment no shown account has room, though nothing else about it changed (#1274)", () => {
+  const box = new El("div");
+  const all = toChips(toRows([reading("me", "Personal", { five_hour: win(100, 3600) }), reading("rit", "RIT", { five_hour: win(5, 9000) })], NOW), NOW, []);
+  const at = (hidden) => { syncChips(box, shownChips(all, hidden), { ...OPTS, layout: "linear" }); return "next" in box.children.at(-1).children[0].dataset; };
+  assert.deepEqual([at([]), at(["rit"]), at([])], [false, true, false]);
+});
+
+test("a change of layout jumps, even when an account runs out in the same draw (#1274)", () => {
+  globalThis.matchMedia = () => ({ matches: false });
+  let measured = 0;
+  El.prototype.getBoundingClientRect = () => (measured++, { left: 0, top: 0, width: 10 });
+  El.prototype.getAnimations = () => [];
+  const box = new El("div");
+  const at = (pct, layout) => { measured = 0; syncChips(box, shownChips(toChips(toRows([reading("me", "Personal", { five_hour: win(pct, 3600) }), PERSONAL_2], NOW), NOW, [])), { ...OPTS, layout }); return measured > 0; };
+  const PERSONAL_2 = reading("rit", "RIT", { five_hour: win(5, 9000) });
+  at(40, "linear");
+  assert.deepEqual([at(100, "stacked"), at(40, "stacked")], [false, true]);
+  globalThis.matchMedia = () => ({ matches: true });
+});

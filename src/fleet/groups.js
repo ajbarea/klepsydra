@@ -5,9 +5,9 @@ const GLIDE = { id: "glide", duration: GLIDE_MS, easing: "cubic-bezier(0.2, 0.8,
 
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches || "still" in document.documentElement.dataset;
 
-/** Put `el` into `parent` before `next`. From another list it keeps its state, such as the focus on a face in it, where the browser can (Chrome 133). */
-function place(parent, el, next, from) {
-  if (from && from !== parent && parent.moveBefore && parent.isConnected && el.isConnected) parent.moveBefore(el, next);
+/** Put `el` into `parent` before `next`. One that is on the page keeps its state, such as the focus on a face in it, where the browser can (Chrome 133): one row that leaves moves each row after it. */
+function place(parent, el, next) {
+  if (parent.moveBefore && parent.isConnected && el.isConnected) parent.moveBefore(el, next);
   else parent.insertBefore(el, next);
 }
 
@@ -29,9 +29,12 @@ export function syncGroups(lists, key, make, update, { glide = true } = {}) {
       const k = String(key(item));
       const had = was.get(k);
       was.delete(k);
-      const el = had?.el ?? make(item);
-      el.dataset.key = k;
-      if (parent.children[i] !== el) place(parent, el, parent.children[i] ?? null, had?.parent);
+      let el = had?.el;
+      if (!el) {
+        el = make(item);
+        el.dataset.key = k; // only once: at rest a draw writes nothing
+      }
+      if (parent.children[i] !== el) place(parent, el, parent.children[i] ?? null);
       drawn.push([el, item]);
     });
   }

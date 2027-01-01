@@ -152,13 +152,10 @@ export function syncChips(container, chips, opts) {
     container.style.setProperty("--cells", cells);
   }
   let group = [...container.children].find((c) => c.dataset.key === RESTING);
-  if (!group) {
-    group = makeGroup();
-    if (resting.length) container.append(group);
-  }
+  if (!group && resting.length) group = makeGroup(); // put in place below with the chips, so it has no earlier place to glide from
   syncGroups(
-    [[container, resting.length ? [...open, { key: RESTING }] : open], [group, resting]],
-    (chip) => chip.key, make, (c, chip) => chip.key !== RESTING && paint(c, chip, opts), { glide: !relaid },
+    group ? [[container, resting.length ? [...open, { key: RESTING }] : open], [group, resting]] : [[container, open]],
+    (chip) => chip.key, (chip) => (chip.key === RESTING ? group : make(chip)), (c, chip) => chip.key !== RESTING && paint(c, chip, opts), { glide: !relaid },
   );
 }
 

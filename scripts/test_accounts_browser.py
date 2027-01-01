@@ -566,7 +566,7 @@ REST = """() => {
   return { open: ids('#chips > .chip'), rest: ids('#chips > .resting > .chip'), last: !group || group === document.getElementById('chips').lastElementChild,
     name: group && [group.getAttribute('role'), group.getAttribute('aria-label')], text: group?.innerText.replace(/\\s+/g, ' ') ?? '', box: group && box(group), frame: box(document.getElementById('panel')), faces, panel,
     inks: group ? [...group.querySelectorAll('.when, .who, .mono, .mark svg')].map((e) => getComputedStyle(e).color) : [],
-    titles: group ? [...group.querySelectorAll('.chip')].map((c) => c.title) : [], sliding: document.getAnimations().filter((a) => a.id === 'glide').length,
+    titles: group ? [...group.querySelectorAll('.chip')].map((c) => c.title) : [], sliding: document.getAnimations().filter((a) => a.id === 'glide').map((a) => a.effect.target.dataset.key),
     size: window.__calls.filter(([c]) => c === 'set_size').at(-1)?.[1] ?? null };
 }"""
 
@@ -609,9 +609,8 @@ def out_rests_at_the_end(wall):
         m = page.evaluate(REST)
         alone = page.evaluate("getComputedStyle(document.querySelector('#chips > .resting'), '::before').content + getComputedStyle(document.querySelector('#chips > .resting')).borderTopWidth")
         wall.check(m["open"] == [] and m["rest"] == ORDER[::-1] and alone == "none0px", f"{layout}: all out: the group stands alone, with no divider", [m, alone])
-        full_ink = page.evaluate("getComputedStyle(document.getElementById('panel')).getPropertyValue('--text').trim()")
-        strong = page.evaluate("[...document.querySelectorAll('.resting .chip')].map((c) => 'next' in c.dataset)")
-        wall.check(strong == [True, False, False, False], f"{layout}: and the first back reads at full strength", [strong, full_ink])
+        drawn = page.evaluate("[...document.querySelectorAll('.resting .when')].map((w) => [getComputedStyle(w).color === getComputedStyle(document.getElementById('panel')).color, Number(getComputedStyle(w).fontWeight) >= 700])")
+        wall.check(drawn == [[True, True]] + [[False, False]] * 3, f"{layout}: and the first back reads at full strength, in the panel's own ink", drawn)
         page.close()
 
 
@@ -649,17 +648,45 @@ def out_glides(wall):
         m = page.evaluate(REST)
         wall.check(bool(m["sliding"]) == want, f"{what}: {'glides' if want else 'moves nothing'}", m["sliding"])
         page.wait_for_timeout(450)
-        wall.check(page.evaluate(REST)["sliding"] == 0, f"{what}: and is at rest after it", None)
-    page.focus(f'.chip[data-key="{HOME}"] .face')
-    was = page.evaluate("document.activeElement.dataset.id")
-    reads(page, {HOME: 9_000})
-    wall.check(page.evaluate("document.activeElement.dataset.id ?? null") == was, "the focus stays on a portrait that moves", was)
+        wall.check("resting" not in m["sliding"], f"{what}: a group that has just come has no earlier place, so its line does not sweep in", m["sliding"])
+        wall.check(page.evaluate(REST)["sliding"] == [], f"{what}: and is at rest after it", None)
+    for held, before, after, what in (
+        (HOME, {}, {HOME: 9_000}, "on a portrait that moves"),
+        (TEAM, {}, {HOME: 9_000}, "on one after it in the row"),
+        (HOME, {HOME: 9_000}, {HOME: 9_000, AGY: 7_000}, "on one in the group, when another comes in before it"),
+        (TEAM, {HOME: 9_000}, {}, "on one in the row, when an account comes back before it"),
+    ):
+        reads(page, before)
+        page.focus(f'.chip[data-key="{held}"] .face')
+        was = page.evaluate("document.activeElement.dataset.id")
+        reads(page, after)
+        wall.check(was and page.evaluate("document.activeElement.dataset.id ?? null") == was, f"the focus stays {what}", was)
     page.wait_for_timeout(450)
     page.emulate_media(reduced_motion="reduce")
-    reads(page, {})
+    reads(page, {HOME: 9_000})
     m = page.evaluate(REST)
-    wall.check(m["sliding"] == 0 and m["rest"] == [], "reduced motion: it jumps", m)
+    wall.check(m["sliding"] == [] and m["rest"] == [HOME], "reduced motion: it jumps", m)
     page.close()
+
+
+def no_account_portrait_stays(wall):
+    """An agent that names no account stands with the first of its engine's accounts in the route's order, whichever of them is out."""
+    global usage
+    keep = usage
+    second = "agy-second"
+    usage = lambda: [*keep(), {**next(r for r in keep() if r["account"] == AGY), "account": second, "label": "Second", "session": "s-2"}]  # noqa: E731
+    snapshot = fleet()
+    next(s for s in snapshot["sessions"] if s["engine"] == "agy")["account"] = None
+    try:
+        page = resting(wall, sessions=snapshot)
+        was = page.evaluate(REST)
+        reads(page, {AGY: 9_000})
+        page.wait_for_timeout(400)
+        now = page.evaluate(REST)
+        wall.check(now["rest"] == [AGY] and second in now["open"] and now["faces"] == was["faces"] and AGY in was["faces"].values(), "a portrait with no account of its own stays with its chip", [was["faces"], now["faces"]])
+        page.close()
+    finally:
+        usage = keep
 
 
 def out_reads_in_every_palette(wall):
@@ -685,6 +712,7 @@ CASES = (
     out_rests_at_the_end,
     out_comes_back_at_its_reset,
     out_glides,
+    no_account_portrait_stays,
     out_reads_in_every_palette,
     portraits_leave_with_their_account,
     two_claude_accounts_are_named,
