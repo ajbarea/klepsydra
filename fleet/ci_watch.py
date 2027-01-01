@@ -51,6 +51,7 @@ from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parent))  # -I leaves it out; last, as this folder has a trace.py too
 import applog  # noqa: E402
 from fleet_version import fleet_version  # noqa: E402
+from stopped import stopped  # noqa: E402
 
 API = "https://api.github.com"
 RED = ("failure", "timed_out", "startup_failure")
@@ -565,6 +566,9 @@ def triage(user: str, repo: str, run_id: int) -> dict:
         else:
             env.pop("CLAUDE_CONFIG_DIR", None)
         account = account_name(folder)
+        if halted := stopped():  # fleet stop --all: looked at again once fleet start ended it
+            now = int(time.time())
+            return {"state": "waiting", "why": halted[:300], "at": now, "since": now}
         # A reply left from the last try must not stand for this one; a linked
         # folder is left for report.sh to refuse.
         if not out.is_symlink():
@@ -1086,11 +1090,13 @@ def retriage(user: str, repo: str, run_id: int, k: dict, save_known) -> None:
     held = k.get("triage", {})
     if held.get("state") != "waiting" or time.time() - held.get("at", 0) < RETRIAGE_S:
         return
+    if stopped():
+        return
     since = held.get("since", held.get("at", time.time()))
     if time.time() - since >= WAIT_MAX_S:
         k["triage"] = {
             "state": "failed",
-            "why": "no account had room to triage it for a day",
+            "why": "not triaged for a day: no account had room, or the fleet was stopped",
         }
     else:
         k["triage"] = triage(user, repo, run_id)

@@ -433,6 +433,7 @@ case ${1:-} in
     write_state "$(<"$2")" && echo "wrote $HANDOFF" ;;
   --resume)
     (( $# == 1 )) || { err "$USAGE"; exit 2; }
+    ! stop_refuses "no handoff taken" || exit 1
     resume ;;
   --check)
     (( $# <= 2 )) || { err "$USAGE"; exit 2; }

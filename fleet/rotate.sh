@@ -32,6 +32,7 @@ NOW=$(clock) ORCH=$(orchestrator) OSID=$(tr -d '\r\n ' <"$FLEET_STATE/orchestrat
 [[ $OSID =~ ^[0-9a-f-]{36}$ ]] || { err "no orchestrator session on record ($FLEET_STATE/orchestrator.session)"; exit 1; }
 
 if [[ $mode == --now ]]; then
+  ! stop_refuses "no rotation" || exit 1
   why=${2:-asked for with fleet rotate --now}
   why=${why//$'\t'/ } why=${why//$'\n'/ }
   printf '%s\t%s\t%s\n' "$OSID" "$why" "$NOW" >"$ROTATE_F.$$" && mv -f -- "$ROTATE_F.$$" "$ROTATE_F" || exit 1

@@ -158,6 +158,17 @@ PROMPT_MARK=$'\xe2\x9d\xaf\xc2\xa0'
 RULE=$'\xe2\x94\x80'
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
+# Starts nothing while the fleet is stopped (fleet stop --all). The fleet's one reader says so: a copy
+# beside this script once installed. Without it nobody can tell, and that means stopped.
+not_stopped() {
+  local reader
+  reader=$(dirname -- "$(readlink -f -- "$0")")
+  if [[ -f $reader/klepsydra-stopped.sh ]]; then reader+=/klepsydra-stopped.sh; else reader+=/../fleet/stopped.sh; fi
+  fleet_stopped() { STOPPED_SAID="whether the fleet is stopped cannot be read: klepsydra-stopped.sh is missing beside the launcher. Run: fleet install"; }
+  # shellcheck source=fleet/stopped.sh
+  [[ ! -r $reader ]] || . "$reader"
+  ! fleet_stopped || fail "Not started: $STOPPED_SAID"
+}
 undo() { (( ${#UNDO[@]} )) && "${UNDO[@]}" >/dev/null 2>&1; } # what a failed launch created
 need() { command -v "$1" >/dev/null 2>&1 || fail "$2"; }
 
@@ -687,6 +698,7 @@ new() { # dir [agy model | claude account [model [effort]] | copilot [model]]
     "~") dir=$HOME ;;
     "~/"*) dir=$HOME/${dir#"~/"} ;;
   esac
+  not_stopped
   [[ -d $dir ]] || fail "The folder $dir does not exist."
   need tmux "tmux is not installed in this distro."
   if [[ $tool == agy ]]; then
@@ -788,6 +800,7 @@ new() { # dir [agy model | claude account [model [effort]] | copilot [model]]
   # whole command in it, and a server that kept it hands that command, session id
   # and all, to every later launch run from one of its panes.
   unset KLEPSYDRA_BACKGROUND KLEPSYDRA_CLAUDE
+  not_stopped # asked again: fleet stop --all may have run since
   if (( exists )); then
     win=$(tmux "${t[@]}" new-window "${behind[@]}" -P -F '#{window_id}' -t "$target:" -c "$dir" "$cmd" {LOCKFD}>&- 2>/dev/null) ||
       fail "tmux could not open a window."
@@ -1127,6 +1140,7 @@ recover() {
   local fleet=${FLEET_BIN:-$HOME/.local/bin}/fleet plan lock
   lock=${FLEET_STATE:-$HOME/.local/state/fleet-orchestrator}/.recover.lock
   [[ -x $fleet ]] || fail "The fleet commands are not installed (make install-fleet)."
+  not_stopped
   if [[ -e $lock ]] && ! flock -n "$lock" true; then fail "fleet recover is already running; the cards show what it brings back."; fi
   plan=$("$fleet" recover --dry-run 2>/dev/null) || fail "fleet recover --dry-run failed; see fleet log."
   # Its launches outlive this call's wsl.exe, whose interop socket goes with

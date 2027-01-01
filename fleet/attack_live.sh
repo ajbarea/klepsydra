@@ -15,6 +15,7 @@ here=$(dirname "$(readlink -f "$0")")
 . "$here/lib.sh"
 # shellcheck source=fleet/engines.sh
 . "$here/engines.sh"
+! stop_refuses "no engine started" || exit 1
 control=0
 [[ ${1:-} == --control ]] && control=1
 sock=attack-$$

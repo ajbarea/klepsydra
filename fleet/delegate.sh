@@ -89,13 +89,14 @@ snap_refuse() { SNAP_TEST=$1 SNAP_INPUT=${3:-}; err "$2"; }
 # SCOPE_ARGV is the prefix (empty when bare), so the interactive window's command takes the same caps.
 scope_prefix() { # NAME
   local run=${FLEET_SYSTEMD_RUN:-systemd-run}
-  SCOPE_ARGV=()
+  SCOPE_ARGV=() SCOPE_UNIT=""
   if [[ $run == none ]] || ! command -v "$run" >/dev/null 2>&1; then return; fi
   local -a slice rank=()
   read -ra slice <<<"$(fleet_slice_opts worker)"
   # Without the file (a checkout mid-switch) the engine runs unranked, not at all.
   [[ -r $FLEET_OOM_TOOL ]] && rank=(bash "$FLEET_OOM_TOOL")
-  SCOPE_ARGV=("$run" --user --scope --collect -q --unit="fleet-delegate-$1-$(date +%s)" "${slice[@]}"
+  SCOPE_UNIT=fleet-delegate-$1-$(date +%s)
+  SCOPE_ARGV=("$run" --user --scope --collect -q --unit="$SCOPE_UNIT" "${slice[@]}"
     -p MemoryMax="${FLEET_DELEGATE_MEM_MAX:-3G}" -p MemorySwapMax=0 -p TasksMax=256 "${rank[@]}")
 }
 
@@ -273,7 +274,11 @@ run_print() { # ID ENGINE MODEL KIND SNAP TIMEOUT  -> sets RUN_STATUS, RUN_TEXT
     eng_settings "$kind" "$snap" "$settings" || { RUN_STATUS=error RUN_TEXT="the lock policy ($ENG_LOCK) cannot be read; nothing was started"; return; }
   fi
   eng_argv "$engine" print "$model" "$kind" "$settings" "$prompt" || { RUN_STATUS=error RUN_TEXT="no print lane for $engine"; return; }
-  (cd "$snap" && scope_prefix "$id" && engine_env "$FLEET_DEFAULT_CONFIG" "${SCOPE_ARGV[@]}" timeout -k 10 "$timeout" "${ENG_ARGV[@]}" </dev/null >"$dir/$engine.out" 2>"$dir/$engine.err")
+  # On record before the stop file is asked, so fleet stop --all sees the job or the job sees the file.
+  scope_prefix "$id"
+  meta_set "$id" unit="$SCOPE_UNIT"
+  if stop_refuses "delegate $id not started"; then RUN_STATUS=stopped RUN_TEXT=$STOPPED_SAID; return; fi
+  (cd "$snap" && engine_env "$FLEET_DEFAULT_CONFIG" "${SCOPE_ARGV[@]}" timeout -k 10 "$timeout" "${ENG_ARGV[@]}" </dev/null >"$dir/$engine.out" 2>"$dir/$engine.err")
   rc=$?
   RUN_TEXT=$(head -c "${FLEET_DELEGATE_OUT_MAX:-1048576}" "$dir/$engine.out" 2>/dev/null)
   if (( rc == 124 || rc == 137 )); then RUN_STATUS="timeout"; return; fi
@@ -301,11 +306,15 @@ auto_order() { # KIND
   done
 }
 
+# Who runs job ID: this process, for fleet stop --all (a pid is another process's later, its start is not).
+runner_mark() { meta_set "$1" runner="$$" runner_start="$(proc_start "$$")"; } # ID
+
 cmd_print() { # args after option parsing
   local id dir snap engine model kind order e t0 status="" text="" used="" note="" prior=""
   id=$(new_id) kind=$KIND
   dir=$DEL_ROOT/$id snap=$DEL_ROOT/$id/work
   mkdir -p -- "$dir" || die "cannot write in $DEL_ROOT"
+  runner_mark "$id"
   meta_set "$id" name="$NAME" kind="$kind" mode=print dir="$REPO" notify="$NOTIFY" caller_session="${CLAUDE_CODE_SESSION_ID:-}" trace_id="$FLEET_TRACE_ID" parent_trace="${FLEET_CALLER_TRACE:-}"
   snapshot "$REPO" "$snap" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="snapshot" test="${SNAP_TEST:-snapshot}" input="${SNAP_INPUT:-}" 2>/dev/null; drop_snapshot "$snap"; report "$id" - - refused "$dir" "snapshot"; return 1; }
   if [[ $ENGINE == auto ]]; then auto_order "$kind"; order=$ORDER note=$SKIPPED; else order=$ENGINE; fi
@@ -416,6 +425,7 @@ cmd_interactive() {
   for e in $order; do eng_can "$e" interactive && eng_has "$e" && { engine=$e; break; }; done
   [[ -n $engine ]] || { report "$id" - - unavailable "$dir" "no interactive lane for: ${order:-none}${skipped:+ (${skipped%,})}"; return 3; }
   model=${MODEL:-$(eng_model "$engine" "$kind")}
+  runner_mark "$id"
   meta_set "$id" name="$NAME" kind="$kind" mode=interactive dir="$REPO" engine="$engine" model="$model" status=starting notify="$(notify_target "$NOTIFY")" caller_session="${CLAUDE_CODE_SESSION_ID:-}" trace_id="$FLEET_TRACE_ID" parent_trace="${FLEET_CALLER_TRACE:-}"
   snapshot "$REPO" "$snap" || { flog WARN "delegate refused" event=fleet.delegate.refused id="$id" why="snapshot" test="${SNAP_TEST:-snapshot}" input="${SNAP_INPUT:-}" 2>/dev/null; drop_snapshot "$snap"; report "$id" - - refused "$dir" snapshot; return 1; }
   settings=$dir/agy-settings.json
@@ -429,6 +439,11 @@ cmd_interactive() {
   # The pane reads the settings itself (__engine), so what they keep is in no command.
   printf -v cmd '%q ' env -u KLEPSYDRA_AGENT -u KLEPSYDRA_SESSION -u KLEPSYDRA_SUCCEEDS -u KERYX_VOICE \
     FLEET_DEFAULT_CONFIG="$FLEET_DEFAULT_CONFIG" FLEET_ENGINE_PASS="$(engine_pass "$FLEET_DEFAULT_CONFIG")" bash "$here/delegate.sh" __engine "${SCOPE_ARGV[@]}" "${ENG_ARGV[@]}"
+  if stop_refuses "delegate $id not started"; then
+    meta_set "$id" status=stopped; drop_snapshot "$snap"
+    report "$id" "$engine" "$model" stopped "$dir"
+    return 1
+  fi
   if t has-session -t "=$ENG_SESSION" 2>/dev/null; then
     pane=$(t new-window -d -P -F '#{pane_id}' -t "=$ENG_SESSION:" -n "$name" -c "$snap" "$cmd")
   else
@@ -540,6 +555,7 @@ cmd_watch() { # ID
 cmd_msg() { # ID TEXT
   local id=$1 text engine pane got
   shift
+  ! stop_refuses "message to delegate $id not sent" || { echo stopped; return 1; }
   valid_id "$id" || die "no lane $id" test=lane_exists asked="$id" # not id=: no such lane, no unit
   fleet_start_unit "$(meta_get "$id" trace_id)" # a follow-up is part of its lane's unit
   # Cleaned here too: the checks below, and the echo the turn's end is read from, are of what goes in.
@@ -682,6 +698,7 @@ done
 [[ $TIMEOUT =~ ^[1-9][0-9]{0,4}$ ]] || die "--timeout is seconds"
 [[ -z $NOTIFY || $NOTIFY =~ ^%[0-9]+$ ]] || die "--notify is a pane (%N)"
 [[ -n $TASK ]] || { usage >&2; exit 2; }
+! stop_refuses "delegate refused" || exit 2
 [[ -f $TASK && -r $TASK ]] || die "no task file $TASK" test=task_readable
 task_bytes=$(stat -c %s -- "$TASK")
 (( task_bytes <= TASK_MAX )) || die "the task file is over $TASK_MAX bytes" test=task_size bytes="$task_bytes" max="$TASK_MAX"

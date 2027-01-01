@@ -43,6 +43,7 @@ for a in "$@"; do
   esac
 done
 if (( ! dry )); then
+  ! stop_refuses "nothing recovered" || exit 1
   exec 9>"$FLEET_STATE/.recover.lock"
   flock -n 9 || { err "another fleet recover is running"; exit 1; }
   wait_runtime_dir # under the lock, so a second recover is refused at once
@@ -139,7 +140,12 @@ fi
 
 launched=0 failed=0
 # Wait out the stagger before every launch but the first.
-stagger() { (( launched++ )) && sleep "$STAGGER"; return 0; }
+# Stopped meanwhile (fleet stop --all), it ends here: the rest keep their rows for the next recover.
+stagger() {
+  (( launched++ )) && sleep "$STAGGER"
+  ! stop_refuses "recover ended early" || exit 1
+  return 0
+}
 # The recovered orchestrator comes forward only when recover started the fleet's
 # session itself and the window in view is still the one its first launch
 # opened: a session already running, or a move since, means AJ is working in

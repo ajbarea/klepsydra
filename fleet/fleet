@@ -27,6 +27,11 @@
 #   fleet accounts sync   make the second config folder behave like ~/.claude (--headless: give the
 #                         headless jobs' folder its CLAUDE.md and deny rules)
 #   fleet recover         relaunch every agent whose session is gone, and the orchestrator (fresh when none is on record)
+#   fleet stop --all [WHY] [--dry-run]  end every agent the fleet started (workers, headless and delegate jobs,
+#                         the orchestrator last) and keep them stopped: nothing starts or wakes one until fleet
+#                         start. Your own Claude windows stay, and nothing is deleted. Slurm jobs and GitHub runs
+#                         are outside it. --dry-run only lists what would end
+#   fleet start           end the stop, from a terminal of your own; fleet recover then brings the agents back
 #   fleet keepalive [on | off | status]  one keepalive pass (the timer's, every 10 min): nudge the
 #                         orchestrator while room and work sit idle, recover a gone one (#661)
 #   fleet schedule add ID (--cron EXPR [--once] | --at TIME | --in N[m|h|d]) (--prompt TEXT | --prompt-file F)
@@ -78,6 +83,7 @@ case $cmd in
   pr-wait) exec python3 -I "$here/pr_wait.py" "$@" ;;
   brief) exec bash "$here/brief.sh" "$@" ;;
   install) exec bash "$here/install.sh" "$@" ;;
+  stop | start) exec bash "$here/stop.sh" "$cmd" "$@" ;;
   recover) exec bash "$here/recover.sh" "$@" ;;
   done) exec bash "$here/done.sh" "$@" ;;
   inbox) exec bash "$here/inbox.sh" "$@" ;;

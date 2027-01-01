@@ -470,6 +470,10 @@ if (( prune )); then
   exit 0
 fi
 
+# fleet stop --all: while it holds, agents that are gone and work that waits are as they should be.
+if fleet_stopped; then
+  report warn "fleet stop" "stopped since $STOPPED_AT, by $STOPPED_BY: $STOPPED_WHY (fleet start ends it)" about="$STOPPED_AT" do="fleet start"
+fi
 if $SYSTEMCTL --user is-active --quiet fleet-resume-at-reset.service 2>/dev/null; then
   report ok "resume service" "active"
 else
