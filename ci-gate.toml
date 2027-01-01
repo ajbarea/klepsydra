@@ -155,6 +155,15 @@ fast = "python3 -I fleet/tests/test_tmux_died.py"
 requires = ["bwrap", "tmux", "jq"] # it ends tmux servers: here only in a sandbox of its own
 
 [[check]]
+id = "stop"
+class = "tests"
+ci = ["ci.yml/forks/Fleet stop tests"]
+paths = ["**"]
+run = "python3 -I fleet/tests/test_stop.py && python3 -I fleet/tests/test_stop.py --mutate"
+fast = "python3 -I fleet/tests/test_stop.py"
+requires = ["bwrap", "tmux", "jq", "script"] # it ends agents: here only in a sandbox of its own
+
+[[check]]
 id = "orchestrator-hooks"
 class = "tests"
 ci = ["ci.yml/test/Orchestrator hook tests"]

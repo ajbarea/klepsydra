@@ -1,5 +1,14 @@
 # IMPL: klepsydra main
 
+## Branch headless-stop-all: one command stops every agent and keeps them stopped
+- **Slice**: `fleet stop --all [WHY] [--dry-run]` and `fleet start` (`fleet/stop.sh`); the stop file `$FLEET_STATE/stopped`; one reader a language (`fleet/stopped.sh`, which `fleet install` also copies beside the launcher, and `fleet/stopped.py`); a check in every program that starts or wakes an agent; one doctor line.
+- **Rule**: the file counts by being there. A record goes before the check in a starter, and the file goes before the look in stop, so one sees the other. `launch.sh` asks again under `.launch.lock`, which stop takes once. No reader, or a folder that cannot be looked into, means stopped.
+- **An agent** is what the fleet has a record of, compared with what runs now: a pane by its own start command (`KLEPSYDRA_AGENT=… KLEPSYDRA_SESSION=…`) or a row whose session runs there; a headless runner or its scope; a delegate's runner (`runner`, `runner_start`, `unit` in its meta.json, new here) or lane. Only scopes of that agent's own name are stopped.
+- **Who**: the caller is read from the processes above it, not from its environment. The orchestrator's call goes on in a scope of its own (`on_its_own`), since it ends him.
+- **Kept**: `stopped.last`, for the reason in `fleet recover`'s briefs. klepsydra#907 (`fleet hold`, services) is untouched: no service is stopped or held here.
+- **Verify**: `python3 -I fleet/tests/test_stop.py [--mutate]` (sandbox), `bash fleet/test_keepalive.sh`, `make test-headless`, `make test-launch`, `make test-delegate`. Never run `fleet stop` on the live fleet. Proven by hand on real systemd scopes with a scratch state and server.
+- **Next**: review round 1, its fixes, round 2, `make pre-push`, the pull request, CI. Never merge from here.
+
 ## Branch ci/games-parts-1341 (#1341): the games' browser suite in parts, in CI jobs of its own
 - **Slice**: the phone job ran the phone suite and then the games, and was cut at its 30 minutes. `phone` is now the phone suite alone; the games go through `job` in `scripts/ci-gate-browser.sh` as four jobs, `games 1/4` to `4/4`. No case changed.
 - **Shared loop**: `browser_suite.run_cases` runs the cases of the wall, rooms and games (time, a raise, a case that checks nothing, pages closed), in place of two copies and none for the games, where one raise had ended the run.

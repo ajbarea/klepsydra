@@ -282,6 +282,8 @@ jobs:
         run: python3 -I fleet/tests/test_box.py && python3 -I fleet/tests/test_box.py --mutate
       - name: Ended tmux server tests
         run: python3 -I fleet/tests/test_tmux_died.py && python3 -I fleet/tests/test_tmux_died.py --mutate
+      - name: Fleet stop tests
+        run: python3 -I fleet/tests/test_stop.py && python3 -I fleet/tests/test_stop.py --mutate
       - name: Keep the logs of a failed suite
         if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

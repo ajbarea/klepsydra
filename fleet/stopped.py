@@ -47,7 +47,7 @@ def _stopped(path: str) -> str | None:
     at, by, why = (line.split("\t", 2) + ["", "", ""])[:3]
     when = "an unknown time"
     try:
-        stamp = int(at) if re.fullmatch(r"[0-9]{1,12}", at) else os.stat(path).st_mtime
+        stamp = int(at) if re.fullmatch(r"[0-9]{1,12}", at) else os.lstat(path).st_mtime
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(stamp))
     except (OSError, ValueError, OverflowError):
         pass

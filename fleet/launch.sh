@@ -46,7 +46,7 @@ name=$1 txt=$2
 shift 2
 stopped_out() { # the fleet is stopped: nothing starts
   stop_refuses "launch of $name refused" || return 0
-  echo "launch refused: the fleet is stopped" # logcheck: ignore[stderr-for-errors] # the result line callers read
+  echo "launch refused: the fleet is stopped since $STOPPED_AT, by $STOPPED_BY" # logcheck: ignore[stderr-for-errors] # the result line callers read
   exit 2
 }
 stopped_out
