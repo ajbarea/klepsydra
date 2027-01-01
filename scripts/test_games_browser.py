@@ -440,8 +440,9 @@ def lost_board(t):
             break
         careless(page)
     t.check(lost is not None, "a careless hand loses the board")
+    lasts = "/(no longer be solved|Nothing is left to pour here)\\.\\s+Back to a good spot\\s+Restart$/.test(document.querySelector('.box-foot').innerText.trim())"  # with no pour left at all it says that
     page.get_by_role("button", name="Hint").click()
-    t.check(wait_until(page, "document.querySelector('.box-foot').innerText.includes('no longer be solved')", 5), "the hint says it", state(page)["foot"])
+    t.check(wait_until(page, lasts, 5), "the hint says it, and offers the way back and Restart alone", state(page)["foot"])
     page.get_by_role("button", name="Back to a good spot").click()
     page.wait_for_timeout(600)
     back = state(page)["kept"]["boards"]["large"]["jars"]
@@ -449,7 +450,7 @@ def lost_board(t):
     page.get_by_role("button", name="Undo").click()
     t.check(state(page)["kept"]["boards"]["large"]["jars"] == lost, "undo takes the way back")
     page.get_by_role("button", name="Hint").click()
-    wait_until(page, "document.querySelector('.box-foot').innerText.includes('no longer be solved')", 5)
+    wait_until(page, lasts, 5)
     page.route("**/pour/answer/*", lambda r: r.abort())
     page.get_by_role("button", name="Back to a good spot").click()
     t.check(wait_until(page, "document.querySelector('.box-foot').innerText.includes('did not come')", 5), "a way back that does not come says so", state(page)["foot"])
