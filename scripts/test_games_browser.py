@@ -1805,7 +1805,7 @@ def calendar_before(t):
     t.check(f"Your {len(go)} pours are still this day's best." in state(page)["foot"], "a worse one says that the better one stays", state(page)["foot"])
     page.clock.fast_forward(13 * 3600 * 1000)
     page.keyboard.press("r")
-    t.check(page.locator(".box-tab").last.inner_text() == "January 20", "after midnight the tab says whose board it is", page.locator(".box-tab").last.inner_text())
+    t.check(page.locator(".box-tab").last.inner_text() == "Jan 20", "after midnight the tab says whose board it is", page.locator(".box-tab").last.inner_text())
     t.done(page, "refused, then saved")
 
     # A board half played that was refused, and is saved before anybody could be told of it: nothing is said.
