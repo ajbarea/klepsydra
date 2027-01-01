@@ -3,7 +3,7 @@
 # one reading.
 #   fleet accounts [--json]
 # One line per source: each config folder in FLEET_ACCOUNTS with its Claude
-# account and room (* where a new worker starts; workers prefer the first, Heph
+# account and room (* where a new worker starts; workers prefer the first, the orchestrator
 # the last), each other account klepsydra holds a reading of (agy's statusLine),
 # Duet's promo credit as its usage page was last read, Copilot's AI credits this month,
 # and the API credit of the ant profile FLEET_HEADLESS_PROFILE (ldqis): whether it answers
@@ -399,7 +399,7 @@ def when: .[0:10] + " " + .[11:16] + " UTC";
 if .source == "claude" and .login_expired == true then "  \(.dir): login expired (\(.hint))"
 elif .source == "claude" and .logged_in == false then "  \(.dir): not logged in (\(.hint))"
 elif .source == "claude" then
-  "\(if .best then "*" else " " end) \(.dir): \(.label), five-hour room \(.five_hour_room)%, weekly room \(.weekly_room)%\(if .workers_prefer then " (workers prefer)" else "" end)\(if .heph_prefers then " (Heph prefers)" else "" end)"
+  "\(if .best then "*" else " " end) \(.dir): \(.label), five-hour room \(.five_hour_room)%, weekly room \(.weekly_room)%\(if .workers_prefer then " (workers prefer)" else "" end)\(if .heph_prefers then " (the orchestrator prefers)" else "" end)"
 elif .source == "reading" then
   "  \(.account): \(.label), \(.windows | to_entries | map("\(.key) room \(.value)%") | join(", "))"
 elif .source == "duet" then "  \(.name): \(.text)"

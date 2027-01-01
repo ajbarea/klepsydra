@@ -11,7 +11,7 @@ subscription. Code: `fleet/headless.sh`; tests: `make test-headless`.
 
 | Session | Runs on |
 |---|---|
-| Heph, workers, anything in a tmux pane (`fleet/launch.sh`) | the claude.ai subscription only |
+| The orchestrator, workers, anything in a tmux pane (`fleet/launch.sh`) | the claude.ai subscription only |
 | `fleet headless` jobs | the API credit, through an `apiKeyHelper` |
 
 Promotional API credit does not cover interactive Claude Code: on 11-01 an

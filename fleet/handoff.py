@@ -191,12 +191,10 @@ def units(s: str) -> int:
 
 
 def writer(by: dict, o: dict) -> str:
-    """Who wrote the state: his face, the orchestrator, another session, or no session."""
+    """Who wrote the state: the orchestrator, another session, or no session."""
     sid = str(by.get("session") or "")
-    if by.get("face"):
-        return f"{by['face']} {sid[:8]}".strip()
-    if sid and sid == o.get("session"):
-        return f"the orchestrator {sid[:8]}"
+    if by.get("face") or (sid and sid == o.get("session")):
+        return f"the orchestrator {sid[:8]}".strip()
     return (
         f"session {sid[:8]} (not the orchestrator)"
         if sid
@@ -227,7 +225,9 @@ def render(d: dict, now: float, cap: int | None = RENDER_MAX) -> str:
         f"Fleet handoff state (klepsydra#582), written {hm(d['written_at'])} by {writer(by, o)}"
         + (f" in pane {by['pane']}." if by.get("pane") else "."),
         f"On record: orchestrator pane {o.get('pane') or 'none'}, session {str(o.get('session'))[:8]}, "
-        f"face {o.get('face') or 'unknown'}, config {o.get('config') or 'unknown'}.",
+        # The name the theme worn gives his face; the value orchestrator.face keeps is no name to show (#451).
+        + (f"face {one_line(o['face_name'], 40)}, " if o.get("face_name") else "")
+        + f"config {o.get('config') or 'unknown'}.",
         "`fleet handoff --resume` is a new orchestrator session's first step: it records this session "
         "as the orchestrator, adds the last session's crons to fleet schedule, starts the pane watcher "
         "unit (fleet-watch) and closes the last orchestrator's pane. It is safe to run again.",
@@ -296,7 +296,7 @@ def render(d: dict, now: float, cap: int | None = RENDER_MAX) -> str:
     if d["notes"].strip():
         out += [
             "",
-            f"Notes from {by.get('face') or 'the last orchestrator'} (judgment calls, not checked):",
+            "Notes from the last orchestrator (judgment calls, not checked):",
             d["notes"].strip(),
         ]
     asks = d["asks"]

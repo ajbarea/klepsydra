@@ -1118,7 +1118,7 @@ voices() {
 }
 
 # The wall's Start the orchestrator: `fleet recover` recovers what a restart
-# stopped, or starts a fresh Heph when there is nothing to bring back. Its
+# stopped, or starts a fresh orchestrator when there is nothing to bring back. Its
 # launches are a minute apart, so it runs on its own after this answers with
 # its plan (a dry run); the cards show each launch as it lands.
 # The plan comes back as one line, its lines joined by tabs, since the app

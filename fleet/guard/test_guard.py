@@ -1713,6 +1713,8 @@ REFUSED += [
 ALLOWED = [
     # The folder bash stands in at that point, and descriptors are no files.
     (f"cd {ST} && cp task-w1.src t.bak && python3 - <<EOF\nopen('HEPH.md','w').write('x')\nEOF", "ajsoftworks/klepsydra"),
+    (f"cd {ST} && cp task-w1.src t.bak && python3 - <<EOF\nopen('ORCHESTRATOR.md','w').write('x')\nEOF", "ajsoftworks/klepsydra"),
+    (f"cd {ST} && printf x >> ORCHESTRATOR.md && grep -n x ORCHESTRATOR.md", "ajsoftworks"),
     ("gh issue edit 773 --body x 2>&1 | tail -1", "ajsoftworks/klepsydra"),
     ("cd ~/ajsoftworks/klepsydra && gh issue list --limit 10 2>&1; grep -n x -r fleet/*.sh 2>/dev/null", "ajsoftworks"),
     ("ls >&2; ls 1>&2; ls 2>&-; cat <&3; ls >&2-; ls 3>&1 1>&2 2>&3; ls {fd}>&-; ls >&\"2\"", "ajsoftworks/klepsydra"),
@@ -3689,6 +3691,7 @@ REFUSED += [
     ("kill ${PID:--1}", "", "send"),
     ("python3 -c 'import os; os.kill(0, 15)'", "", "send"),
     ("echo '- Reply: should tonight's batch wait until Monday' >> " + NY, "", "needs-you"),
+    ("echo '- Reply: should the orchestrator take the docs first' >> " + NY, "", "needs-you"),
 ]
 ALLOWED += [
     ("bash \"$(git rev-parse --show-toplevel)/fleet/cap.sh\"; . \"$(dirname /tmp/x)/lib.sh\"", WT),
@@ -5013,7 +5016,7 @@ MUTANTS = [
     ('kill default unread', 'fleet_guard.py', '        return out + ([m.group(2)] if m.group(2) is not None else [])', '        return out'),
     ('kill assignments dropped', 'fleet_guard.py', '            out.append(("", [], sg.words))  # assignments alone', '            pass  # assignments alone'),
     ('parent pid at run time unread', 'fleet_guard.py', '        if prog == "kill" and (parent or any(', '        if prog == "kill" and (any('),
-    ('should-it ask unseen', 'fleet_guard.py', '(i|we|it|this|that|tonight|today|tomorrow|the fleet|heph|athena)', '(i|we|the fleet|heph|athena)'),
+    ('should-it ask unseen', 'fleet_guard.py', '(i|we|it|this|that|tonight|today|tomorrow|the fleet|the orchestrator|heph|athena)', '(i|we|the fleet|the orchestrator|heph|athena)'),
     ('press on read as human', 'fleet_guard.py', 'press(?!\\s+on\\b)', 'press'),
     ('engine names keep exemption', 'fleet_guard.py', '|agy|copilot|opus|sonnet|haiku|fable|engine|plan [a-z0-9])"', ')"'),
     ('more fleet verbs unseen', 'fleet_guard.py', '|push|renam|bump|tag|releas|deploy|publish|rerun|restart|cancel|agy', '|agy'),

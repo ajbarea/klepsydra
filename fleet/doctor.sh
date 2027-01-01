@@ -1059,6 +1059,15 @@ elif (( kept_unsure )); then
 else
   report ok "kept messages" "no message waits for a pane that is being moved"
 fi
+# The orchestrator's state file, which a new one reads first (#451): one file, and its old name a link to it.
+orch_state=$(orch_file_state)
+case $orch_state in
+  both) report FAIL "state file" "$(orch_file_said both)" state=both about="$ORCH_FILE$SEP$ORCH_FILE_OLD" do="diff $(tilde "$ORCH_FILE") $(tilde "$ORCH_FILE_OLD")" ;;
+  gone) report FAIL "state file" "$(orch_file_said gone)" state=gone about="$ORCH_FILE" ;;
+  odd) report warn "state file" "$(orch_file_said odd)" state=odd about="$ORCH_FILE$SEP$ORCH_FILE_OLD" ;;
+  unmoved) report warn "state file" "$(orch_file_said unmoved)" state=unmoved about="$ORCH_FILE_OLD" do="fleet install" ;;
+  *) report ok "state file" "$(orch_file_said "$orch_state")" state="$orch_state" ;;
+esac
 # Open sessions stuck in "done" (no ended record) past FLEET_DONE_STALE_S (7200 s):
 # the orchestrator reads their report and closes them (#883).
 done_sessions_check() {
@@ -1289,11 +1298,11 @@ browser_check() {
     else
       while IFS=$'\t' read -r f pane sock ended _ cpid _; do
         [[ $cpid == "$claude" && $ended == 0 ]] || continue
-        # The agent holding it: its registry name, Heph in the orchestrator's
+        # The agent holding it: its registry name, the orchestrator in the orchestrator's
         # pane; only for a pane on the fleet's own tmux server.
         name=""
         if [[ $pane == %* ]] && fleet_socket "$sock"; then
-          [[ $pane == "$(orchestrator)" ]] && name=heph || name=$(reg_field "$pane" 2)
+          [[ $pane == "$(orchestrator)" ]] && name="the orchestrator" || name=$(reg_field "$pane" 2)
         fi
         who=${name:+held by $name}
         who=${who:-session ${f:0:8}}

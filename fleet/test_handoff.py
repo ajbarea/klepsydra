@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -207,11 +208,22 @@ class Render(unittest.TestCase):
             handoff.render(d, NOW),
         )
 
+    def test_a_face_is_shown_by_its_theme_name_alone(self):
+        """The value orchestrator.face keeps names a character of one theme (#451)."""
+        d = good()
+        d["notes"] = "a judgment call"
+        self.assertNotIn("athena", handoff.render(d, NOW))
+        d["orchestrator"]["face_name"] = "Strategist"
+        self.assertEqual(handoff.validate(d), [])
+        text = handoff.render(d, NOW)
+        self.assertIn(", face Strategist, config /c.", text)
+        self.assertNotIn("athena", text)
+
     def test_who_wrote_it_is_never_guessed(self):
         o = {"session": "aaaaaaaa-1"}
         self.assertEqual(
             handoff.writer({"face": "athena", "session": "aaaaaaaa-1"}, o),
-            "athena aaaaaaaa",
+            "the orchestrator aaaaaaaa",
         )
         self.assertEqual(
             handoff.writer({"session": "aaaaaaaa-1"}, o), "the orchestrator aaaaaaaa"
@@ -509,6 +521,7 @@ class Cli(unittest.TestCase):
         d = self.dir / "faulty"
         d.mkdir(exist_ok=True)
         shutil.copy(SRC, d / "handoff.py")
+        shutil.copy(HERE / "plain_text.py", d)
         (d / "schedule.py").write_text(
             "import os, sys\n"
             "a = sys.argv[1:]\n"
@@ -800,11 +813,17 @@ class Cli(unittest.TestCase):
 
     def test_import_crons_adds_once_per_content_and_names_refusals(self):
         f = self.dir / "cron-prompts-1205.json"
+        # A cron has no year: a day just gone is one 11 months off, past what schedule.py takes.
+        ahead, gone = (
+            f"19 19 {d.day} {d.month} *"
+            for d in (dt.date.today() + dt.timedelta(days=n) for n in (30, -30))
+        )
         f.write_text(
             json.dumps(
                 [
                     {"cron": "18 7,10 * * *", "prompt": "VIP mail watch"},
-                    {"cron": "19 19 6 12 *", "prompt": "One-shot: LDQIS cap"},
+                    {"cron": ahead, "prompt": "One-shot: LDQIS cap"},
+                    {"cron": gone, "prompt": "One-shot: last month"},
                     {"cron": "@hourly", "prompt": "mail"},
                 ]
             )
@@ -813,10 +832,9 @@ class Cli(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         vip = handoff.cron_id("18 7,10 * * *", "VIP mail watch")
         self.assertIn(f"added: {vip} (18 7,10 * * *, recurring)", r.stdout)
-        self.assertRegex(
-            r.stdout,
-            r"(added: cron-\w+ \(19 19 6 12 \*, once\)|refused: cron-\w+ \(19 19 6 12 \*\): a one-shot)",
-        )
+        once = handoff.cron_id(ahead, "One-shot: LDQIS cap")
+        self.assertIn(f"added: {once} ({ahead}, once)", r.stdout)
+        self.assertIn(f"({gone}): its time has passed: One-shot: last month", r.stdout)
         self.assertIn("refused: ", r.stdout)
         self.assertIn("a cron expression has 5 fields", r.stdout)
         jobs = json.loads(
@@ -873,7 +891,7 @@ MUTANTS = [
     ),
     (
         "any writer is the orchestrator",
-        '    if sid and sid == o.get("session"):',
+        '    if by.get("face") or (sid and sid == o.get("session")):',
         "    if True:",
     ),
     ("an unknown room prints its None", 'else "unknown"', 'else f"{v}%"'),
@@ -1027,23 +1045,33 @@ def mutate() -> int:
         print(f"  BAD       {name}: its text is in handoff.py {text.count(old)} times")
     if bad:
         return 1
-    survived = 0
-    for name, old, new in MUTANTS:
+
+    def fails(code: str) -> bool:
         with tempfile.TemporaryDirectory() as d:
             m = Path(d) / "handoff.py"
-            m.write_text(text.replace(old, new))
-            shutil.copy(HERE / "schedule.py", Path(d) / "schedule.py")
-            r = subprocess.run(
-                [sys.executable, "-I", __file__],
-                env={**os.environ, "HANDOFF_PY": str(m)},
-                capture_output=True,
-                text=True,
-                timeout=600,
-                check=False,
+            m.write_text(code)
+            for beside in ("schedule.py", "plain_text.py"):
+                shutil.copy(HERE / beside, d)
+            return bool(
+                subprocess.run(
+                    [sys.executable, "-I", __file__],
+                    env={**os.environ, "HANDOFF_PY": str(m)},
+                    capture_output=True,
+                    text=True,
+                    timeout=600,
+                    check=False,
+                ).returncode
             )
-            killed = r.returncode != 0
+
+    if fails(text):
+        print("the unmutated copy fails, so no mutant runs")
+        return 1
+    survived = 0
+    with ThreadPoolExecutor(3) as pool:
+        ran = pool.map(lambda m: fails(text.replace(m[1], m[2])), MUTANTS)
+        for (name, _, _), killed in zip(MUTANTS, ran):
             survived += not killed
-            print(f"  {'killed  ' if killed else 'SURVIVED'}  {name}")
+            print(f"  {'killed  ' if killed else 'SURVIVED'}  {name}", flush=True)
     print(f"\n{len(MUTANTS) - survived} of {len(MUTANTS)} mutants killed")
     return 1 if survived else 0
 
@@ -1051,4 +1079,4 @@ def mutate() -> int:
 if __name__ == "__main__":
     if sys.argv[1:] == ["--mutate"]:
         sys.exit(mutate())
-    unittest.main(argv=sys.argv[:1], verbosity=1)
+    unittest.main(argv=sys.argv[:1], verbosity=1, failfast="HANDOFF_PY" in os.environ)

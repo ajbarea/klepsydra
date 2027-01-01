@@ -14,10 +14,10 @@
 # /login redraws every session), it is typed again. Once per account, every
 # registered pane and the orchestrator's get /remote-control while idle at an
 # empty prompt. The orchestrator is looked after like a registered pane at a
-# limit (resumed at its reset, or moved to the account with room as a fresh Heph
-# from HEPH.md: heph_move), and is otherwise never typed into, nor replaced
+# limit (resumed at its reset, or moved to the account with room as a fresh orchestrator
+# from his state file: heph_move), and is otherwise never typed into, nor replaced
 # after a long idle. Each role prefers an account: workers the first
-# folder in FLEET_ACCOUNTS, Heph the first in FLEET_HEPH_ACCOUNTS; a pane on
+# folder in FLEET_ACCOUNTS, the orchestrator the first in FLEET_HEPH_ACCOUNTS; a pane on
 # another moves back once its preferred one has FLEET_BACK_ROOM_PCT room, at a
 # finished turn and an empty prompt; a worker whose turn ends with background
 # work still running is asked, once its preferred account has had room for
@@ -241,7 +241,7 @@ room_since() { # ID
 
 # Ask the worker in PANE, on account ID FROM, to get ready to move back to its
 # preferred account TO (an id): save, stop background work, answer READY-TO-MOVE.
-# Urgent while FROM is the account Heph runs on and has under 30% of its
+# Urgent while FROM is the account the orchestrator runs on and has under 30% of its
 # five-hour window left: the card shows the line, so the wall shows it too.
 ask_back() { # PANE FROM TO
   local p=$1 f five seven urgent=0 hcur text got
@@ -251,7 +251,7 @@ ask_back() { # PANE FROM TO
     (( five < 30 )) && urgent=1
   fi
   text="Your preferred account, $(account_label "$3"), has room again, and the fleet moves you back to it as a fresh session from your brief. Save your resume state (IMPL.md, commit, push), stop your background shells and monitors, then end your turn with a reply whose first line is READY-TO-MOVE alone. If something must keep running, say why instead; you are asked again in an hour."
-  (( urgent )) && text="Urgent: Heph's account has under 30% room left. $text"
+  (( urgent )) && text="Urgent: the orchestrator's account has under 30% room left. $text"
   f=$FLEET_STATE/ask-back-${p#%}.txt
   got=not-pasted
   printf '%s' "$text" >"$f" && got=$(inbox_deliver "$p" "$f")
@@ -293,13 +293,13 @@ carry_on() { # PANE TO RC (3, 5, room: TO lost its room before the move, slot: i
   fi
 }
 
-# Replace the orchestrator in PANE with a fresh Heph on config folder TO, from
-# a note naming HEPH.md and AJ's messages since (heph_note); WHY ends "the
-# orchestrator (Heph) ..."; NOTE, what AJ typed at the old pane and never sent,
+# Replace the orchestrator in PANE with a fresh orchestrator on config folder TO, from
+# a note naming his state file and AJ's messages since (heph_note); WHY ends "the
+# orchestrator ..."; NOTE, what AJ typed at the old pane and never sent,
 # goes with it. The old pane goes only once the new one's turn has started and
 # the old one is as it was (screen and session state), and the records follow
 # only once it has gone; gives up, typing nothing, if AJ typed anything else.
-# Prints the new pane; fails as fresh does (1 AJ has it, 2 not Heph, 3 no
+# Prints the new pane; fails as fresh does (1 AJ has it, 2 not the orchestrator, 3 no
 # start or the old one stayed, 4 changed, 5 the note met a limit on TO).
 # The note a new orchestrator from heph_move starts from: heph_note, his face,
 # the pane watcher to start on every live agent, the fleet's schedule, what AJ
@@ -320,12 +320,12 @@ heph_move_note() { # PANE TO WHY NOTE OSID
   live_panes=$(grep -xF -f <(fleet_panes) <<<"$live_panes" | grep -vxF -- "$p" | while read -r p2; do finished_here "$p2" || printf '%s ' "$p2"; done)
   # The face launch.sh gives him (the hook's allocate_face, succeeding this pane's session).
   note_voice=$(bash "$FLEET_HOOK_DIR/klepsydra-fleet.sh" face "$(cat /proc/sys/kernel/random/uuid)" "$(live_session "$p")" </dev/null 2>/dev/null)
-  case $note_voice in bf_emma) face=Athena ;; am_michael) face=Heph ;; *) note_voice="" ;; esac
+  if [[ -n $(orch_face_of "$note_voice") ]]; then face=$(orch_face_name "$note_voice"); else note_voice=""; fi
   sched=$(python3 -I "$here/schedule.py" list 2>/dev/null)
   crons=$(orch_crons_of "$(live_session "$p")" | jq -r '"\(.fid)\t\(.schedule)\t\(if .recurring then "recurring" else "once" end)\t\(.prompt | tostring | gsub("\\s+"; " ") | .[0:90])\(if .cut then "\t(Claude Code cut its prompt at 1000 characters: fleet schedule add \(.fid) again with the whole prompt)" else "" end)"' 2>/dev/null)
   text=$(
-    heph_note "$why" "$osid" "$HEPH" "the resume service started you on $to and the agents run on meanwhile."
-    [[ -n $face ]] && printf '\nYou wear %s'"'"'s face. The fleet writes orchestrator.pane, .session, .face and .config for you once you have started, and closes the last pane itself.\n' "$face"
+    heph_note "$why" "$osid" "the resume service started you on $to and the agents run on meanwhile."
+    printf '\n%sThe fleet writes orchestrator.pane, .session, .face and .config for you once you have started, and closes the last pane itself.\n' "${face:+"You wear $face's face. "}"
     printf '\nYour first step: fleet handoff --resume (klepsydra#582). It checks the records, closes the last pane, adds the last session'"'"'s crons to fleet schedule, starts the pane watcher unit, names each report the last one did not get and writes handoff.json; it is safe to run again.\n'
     if "${FLEET_SYSTEMCTL:-systemctl}" --user is-active --quiet fleet-watch.service 2>/dev/null; then
       printf '\nThe fleet-watch unit watches every agent pane and wakes you by fleet send (klepsydra#558): no pane watcher to start, and none to re-arm after a wake.\n'
@@ -339,7 +339,7 @@ heph_move_note() { # PANE TO WHY NOTE OSID
     printf '\nYour recurring checks and one-shots run from fleet schedule, not from this session: nothing to recreate, and CronCreate is refused here (fleet schedule add/list/rm).\n%s\n' "${sched:-no scheduled jobs}"
     [[ -n $crons ]] && printf '\nThe last face still held these session crons; they join fleet schedule under these ids as its pane closes (one fleet schedule cannot read is sent to you then, to add by hand):\n%s\n' "$crons"
     [[ -n $carried ]] && printf '\nAJ typed this to the last orchestrator and it was never sent; act on it:\n%s\n' "$carried"
-    [[ -n $face ]] && printf '\nWhen you are settled, print one line: "%s READY".\n' "${face^^}"
+    printf '\nWhen you are settled, print one line: "ORCHESTRATOR READY".\n'
   )
   printf '%s\n' "$text"
 }
@@ -390,7 +390,7 @@ heph_drop() { # NEW OLD
   drop "$1"
 }
 heph_move_body() { # PANE TO WHY [NOTE] [STAMP]
-  local p=$1 to=$2 why=$3 carried=${4:-} box osid txt out new nsid got now_s stamp face="" old_sid
+  local p=$1 to=$2 why=$3 carried=${4:-} box osid txt out new nsid got now_s stamp face="" worn old_sid
   box=$(input_text "$(screen "$p")")
   if ! [[ -z $box || ( -n $carried && $box == "$carried" ) ]]; then
     flog INFO "orchestrator move: his box holds text other than the carried note; a later pass decides again" event=fleet.orchestrator.move.put_off pane="$p" box_chars="${#box}"
@@ -398,7 +398,7 @@ heph_move_body() { # PANE TO WHY [NOTE] [STAMP]
   fi
   exec 7>>"$FLEET_STATE/.fresh.lock"
   flock -s 7
-  # Only Heph himself: a tmux restart reuses pane ids, so a registered agent or
+  # Only the orchestrator himself: a tmux restart reuses pane ids, so a registered agent or
   # a session other than the one on record in his pane is never replaced.
   osid=$(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)
   if registered "$p" || { [[ -n $osid ]] && [[ $(live_session "$p") != "$osid" ]]; }; then
@@ -407,7 +407,7 @@ heph_move_body() { # PANE TO WHY [NOTE] [STAMP]
   fi
   if (( $# >= 5 )); then stamp=$5; else stamp=$(prompt_stamp "$p"); fi
   old_sid=$(live_session "$p")
-  txt="$FLEET_STATE/heph-move-$(date +%Y%m%d-%H%M).md"
+  txt="$FLEET_STATE/orchestrator-move-$(date +%Y%m%d-%H%M).md"
   local watchers live_panes note_voice=""
   heph_move_note "$p" "$to" "$why" "$carried" "$osid" >"$txt" || {
     flog ERROR "orchestrator not moved: his note could not be written whole" event=fleet.orchestrator.move.failed pane="$p" to="$to" note="$txt"
@@ -416,7 +416,7 @@ heph_move_body() { # PANE TO WHY [NOTE] [STAMP]
   # The state the new face's SessionStart hook gives it, written live now.
   timeout 60 bash "$here/handoff.sh" --note "The last orchestrator $why." >/dev/null 2>&1 ||
     flog WARN "orchestrator move: the handoff state was not written; the new face rebuilds it with fleet handoff --resume" event=fleet.orchestrator.move.state_not_written pane="$p"
-  case $note_voice in bf_emma) face=Athena ;; am_michael) face=Heph ;; esac
+  face=$(orch_face_of "$note_voice")
   flog INFO "orchestrator move note written" event=fleet.orchestrator.move.note_written pane="$p" to="$to" watchers="$watchers" watch_panes="${live_panes% }" panes_from="watched+registered" face="${face:-unknown}" carried_chars="${#carried}"
   mkdir -p -- "$FLEET_STATE/log"
   # The new session succeeds the one live in this pane: it takes that one's
@@ -440,7 +440,7 @@ heph_move_body() { # PANE TO WHY [NOTE] [STAMP]
     return 3
   fi
   # A phone message answered while the successor launched leaves the screen as
-  # it was but is a new prompt in his session: the old Heph stays.
+  # it was but is a new prompt in his session: the old orchestrator stays.
   now_s=$(screen "$p")
   if busy "$now_s" || ! has_input_box "$now_s" || [[ $(input_text "$now_s") != "$box" || $(prompt_stamp "$p") != "$stamp" ]]; then
     flog ERROR "the orchestrator's pane changed while its successor launched; the old one stays and the new one goes" event=fleet.orchestrator.move.failed pane="$p" new_pane="$new"
@@ -451,7 +451,7 @@ heph_move_body() { # PANE TO WHY [NOTE] [STAMP]
     t send-keys -t "$p" C-c
     wait_for "$p" 5 idle_empty || true
   fi
-  # Two Hephs never run: the old one goes first, or the new one does. He
+  # Two orchestrators never run: the old one goes first, or the new one does. He
   # takes the old pane's place in view when AJ was looking at it.
   # Ended by the fleet: /exit, else killed when idle at its box with no prompt since the stamp.
   if ! retire_into "$p" "$new" kill "$carried" "$stamp"; then
@@ -466,11 +466,9 @@ heph_move_body() { # PANE TO WHY [NOTE] [STAMP]
   [[ -n $nsid ]] && printf '%s\n' "$nsid" >"$FLEET_STATE/orchestrator.session"
   printf '%s\n' "$to" >"$FLEET_STATE/orchestrator.config"
   # The face his card wears (the hook's choice at his start), else the one foreseen.
-  case $(jq -r '.face // empty' "$KLEPSYDRA_DIR/fleet/$nsid.json" 2>/dev/null) in
-    bf_emma) face=Athena ;;
-    am_michael) face=Heph ;;
-  esac
-  [[ -n $face ]] && printf '%s\n' "${face,,}" >"$FLEET_STATE/orchestrator.face"
+  worn=$(orch_face_of "$(jq -r '.face // empty' "$KLEPSYDRA_DIR/fleet/$nsid.json" 2>/dev/null)")
+  face=${worn:-$face}
+  [[ -n $face ]] && printf '%s\n' "$face" >"$FLEET_STATE/orchestrator.face"
   printf '%s' "$new"
 }
 
@@ -516,8 +514,8 @@ moved() { # PANE [NEW]
 }
 # Whether PANE may try a move now: none failed, or only one (tried again at
 # the next pass: a launch can fail once on a slow start), or the last failed
-# 15 min ago. Heph's failed moves always wait the 15 min: each try launches a
-# second Heph.
+# 15 min ago. The orchestrator's failed moves always wait the 15 min: each try launches a
+# second orchestrator.
 move_hold_ok() { # PANE
   (( ${move_tries[$1]:-0} <= 1 || NOW - ${move_failed[$1]:-0} >= 900 ))
 }
@@ -983,7 +981,7 @@ rotate_plan() { # PANE: sets RP_ACT (ask, move, held or none), RP_DUE (1: a rota
 
 # The ask rotate_plan's "ask" sends him.
 rotate_ask_text() { # TOKENS
-  printf '%s\n' "Rotation (klepsydra#444): your last request carried $1 tokens, past the orchestrator's budget of $FLEET_ORCH_CONTEXT_BUDGET (every call re-reads it all). At a quiet moment, with nothing mid-way with AJ, bring HEPH.md's START HERE up to date: what is in flight and AJ's open threads. The fleet carries the rest itself (fleet schedule and the session crons you still hold, the live worker panes, AJ's messages since HEPH.md, the records, closing this pane; background shells other than the pane watcher stop with it). Then end your turn with READY-TO-MOVE alone on the first line of your last message, and the other face takes over. Not yet? Carry on: you are asked again in an hour, and rotated without asking at $((2 * FLEET_ORCH_CONTEXT_BUDGET)) tokens once an ask has stood $((ROTATE_GRACE_S / 60)) min."
+  printf '%s\n' "Rotation (klepsydra#444): your last request carried $1 tokens, past the orchestrator's budget of $FLEET_ORCH_CONTEXT_BUDGET (every call re-reads it all). At a quiet moment, with nothing mid-way with AJ, bring $(orch_file_name)'s START HERE up to date: what is in flight and AJ's open threads. The fleet carries the rest itself (fleet schedule and the session crons you still hold, the live worker panes, AJ's messages since then, the records, closing this pane; background shells other than the pane watcher stop with it). Then end your turn with READY-TO-MOVE alone on the first line of your last message, and the other face takes over. Not yet? Carry on: you are asked again in an hour, and rotated without asking at $((2 * FLEET_ORCH_CONTEXT_BUDGET)) tokens once an ask has stood $((ROTATE_GRACE_S / 60)) min."
 }
 
 # orchestrator.rotate: SID, WHY, AT (when this rotation became due), HOLD
@@ -1124,7 +1122,7 @@ rotate_orch() { # PANE CFG
 
 one() { # PANE
   local p=$1 s ps typed orch=0 armed at limit reset reg name brief idle new got f rc
-  # Heph is the session on record in the pane on record. A tmux restart reuses
+  # The orchestrator is the session on record in the pane on record. A tmux restart reuses
   # pane ids, so another session there is him only when his recorded one has
   # ended on this same server (a /clear or a restart in place), or none is
   # recorded; a registered agent there never is.
@@ -1140,7 +1138,7 @@ one() { # PANE
       orch=1
     elif [[ $HEPH_DOUBT != "$p $cur" ]]; then
       HEPH_DOUBT="$p $cur"
-      flog WARN "the orchestrator's pane runs another session; it is not looked after as Heph until fleet recover or a new record" event=fleet.orchestrator.other_session pane="$p" session="${cur:-none}" recorded="$OSID"
+      flog WARN "the orchestrator's pane runs another session; it is not looked after as the orchestrator until fleet recover or a new record" event=fleet.orchestrator.other_session pane="$p" session="${cur:-none}" recorded="$OSID"
     fi
   fi
   # The pane's account: its config folder's login, named as the gauge names
@@ -1235,7 +1233,7 @@ one() { # PANE
     if (( pref_slot )); then carry_on "$p" "$pref" room; else carry_on "$p" "$pref" slot; fi
     return
   fi
-  # Heph's pane watcher runs past every turn: a turn that ended with only
+  # The orchestrator's pane watcher runs past every turn: a turn that ended with only
   # watchers out counts as finished for him, since his successor restarts them.
   # A worker that answered READY-TO-MOVE stopped for the move (stopped=1), however
   # its turn reads (one that stopped its shells as asked reads as done): a move
@@ -1254,7 +1252,7 @@ one() { # PANE
     fi
     return
   fi
-  # Heph is never asked (AJ talks with him): background work other than
+  # The orchestrator is never asked (AJ talks with him): background work other than
   # watchers keeps him where he is, logged when it starts and when it is over:
   # he moves back (above), or there is no move back to make.
   if (( back_ok && orch )) && idle_empty "$s" && turn_settled "$p"; then
@@ -1349,8 +1347,8 @@ one() { # PANE
   fi
 
   if (( orch )); then
-    # Keep Heph's session on record, so `fleet recover` finds his transcript after a power cut.
-    # Only a live session no agent's row names: a worker relaunched into Heph's old pane is not him.
+    # Keep the orchestrator's session on record, so `fleet recover` finds his transcript after a power cut.
+    # Only a live session no agent's row names: a worker relaunched into the orchestrator's old pane is not him.
     if [[ -n $cur && $cur != "$OSID" ]] && session_alive "$cur" && ! cut -f4 "$REGISTRY" 2>/dev/null | grep -qxF -- "$cur"; then
       printf '%s\n' "$cur" >"$FLEET_STATE/orchestrator.session"
       OSID=$cur
@@ -1376,7 +1374,7 @@ one() { # PANE
     elif reset=$(reset_epoch "$limit" "$NOW") || reset=$(reset_epoch "$ps" "$NOW"); then :; else reset=$((NOW + 1800)); fi
     due[$p]=$((reset + 120)) seen_on[$p]=${ACTIVE:-unknown}
     # The account has no room in that window until then, whatever a stale
-    # reading says. Only where the folder is known (a row's, or Heph's).
+    # reading says. Only where the folder is known (a row's, or the orchestrator's).
     local marked=""
     [[ -n $PANE_ID ]] && { (( orch )) || registered "$p"; } && mark_limited "$PANE_ID" "$reset" "$(limit_window "$limit")" && marked="$PANE_ID.$(limit_window "$limit")"
     flog INFO "limit seen" event=fleet.limit.seen pane="$p" account="${seen_on[$p]}" resets="$(date -d @"$reset" '+%a %F %H:%M')" from="$limit_from" message="$limit" marked="${marked:-none}"
@@ -1397,7 +1395,7 @@ one() { # PANE
     other=$(if (( orch )); then as_heph room_elsewhere "$cfg" "$NOW"; else room_elsewhere "$cfg" "$NOW"; fi) &&
     ! back_held "${ACCT_ID[$other]:-}"; then
     # What AJ typed while it waited is carried even when he sent it: the
-    # session answered only with the limit, so it never acted on it. (Heph's
+    # session answered only with the limit, so it never acted on it. (The orchestrator's
     # note carries AJ's sent messages from his transcript itself.)
     if [[ -n $typed ]]; then
       carry=$typed

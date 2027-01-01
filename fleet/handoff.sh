@@ -245,11 +245,12 @@ write_state() { # NOTES
   rm -f -- "${UNREAD:?}"
   jq -n --argjson now "$NOW" --arg bs "$by_sid" --arg bp "$by_pane" --arg bf "$by_face" \
     --arg op "$opane" --arg os "$osid" --arg of "$oface" --arg oc "$ocfg" \
+    --arg ofn "$(orch_face_name "$(orch_voice_of "$oface")")" \
     --argjson workers "$workers" --argjson schedule "$schedule" --argjson crons "$crons" \
     --argjson watcher "$watcher" --argjson next "$next" --argjson asks "$asks" --argjson cap "$cap" \
     --argjson unread "$unread" --argjson paused "$paused" --argjson cprompts "$cprompts" --arg notes "$1" '
     {v: 1, written_at: $now, written_by: {session: $bs, pane: $bp, face: $bf},
-     orchestrator: {pane: $op, session: $os, face: $of, config: $oc},
+     orchestrator: {pane: $op, session: $os, face: $of, face_name: $ofn, config: $oc},
      workers: $workers, schedule: $schedule,
      session_crons: ($crons | map({fid, schedule: (.schedule | tostring), recurring: (.recurring != false), prompt: (.prompt | tostring)})),
      watcher: $watcher, next_slots: $next, paused: $paused, cron_prompts: $cprompts, asks: $asks, capacity: $cap,
@@ -325,14 +326,12 @@ resume_records() { # ME SID CARD
     printf '%s\n' "$me" >"$FLEET_STATE/orchestrator.pane"
     [[ -z $got ]] || pane_moved "$got" "$me" # a message to the last one's number finds this one
     printf '%s\n' "$sid" >"$FLEET_STATE/orchestrator.session"
-    case $(jq -r '.face // empty' "$card" 2>/dev/null) in
-      bf_emma) face=athena ;; am_michael) face=heph ;; *) face="" ;;
-    esac
+    face=$(orch_face_of "$(jq -r '.face // empty' "$card" 2>/dev/null)")
     [[ -n $face ]] && printf '%s\n' "$face" >"$FLEET_STATE/orchestrator.face"
     # The account his process runs on (CLAUDE_CONFIG_DIR), as a move and recover write it.
     cfg=$(heph_config 2>/dev/null) && [[ -n $cfg ]] && printf '%s\n' "$cfg" >"$FLEET_STATE/orchestrator.config"
     flog INFO "handoff: the records name the new orchestrator" event=fleet.handoff.records pane="$me" session="$sid" from_pane="$old_pane" from_session="$old_sid"
-    echo "ok: records: orchestrator.pane $me, .session ${sid:0:8}${face:+, .face $face}"
+    echo "ok: records: orchestrator.pane $me, .session ${sid:0:8}${face:+, .face}"
   else
     echo "ok: records already name this session ($me, ${sid:0:8})"
   fi

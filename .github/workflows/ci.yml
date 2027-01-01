@@ -224,6 +224,10 @@ jobs:
         run: python3 -I fleet/test_whatsnew.py
       - name: Schedule and rotation cost tests
         run: python3 -I fleet/test_schedule.py && python3 -I fleet/test_orch_cost.py
+      - name: Handoff state tests
+        run: python3 -I fleet/test_handoff.py
+      - name: Names in messages tests
+        run: python3 -I fleet/test_orch_names.py
       - name: Keep the logs of a failed suite
         if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -451,6 +455,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # the handover suite runs the scripts from before #451 too
       - name: Leave out the documents
         run: bash scripts/ci-gate-docs.sh --hide
       - name: Set up Node
