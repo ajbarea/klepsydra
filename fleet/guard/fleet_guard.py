@@ -402,7 +402,7 @@ class Ctx:
         self.ifs = False  # it may set IFS for more than one read: any value may be split anywhere
         self.careful = []  # the folders the command being read may stand in by the walk's careful reading
         self.held = False  # the text being read is not check_heavy's: run in the pool, on another machine or by an interpreter
-        self.heavy = None  # check_heavy's: (folders, reason, ways)
+        self.heavy = None  # check_heavy's: (folders, reason, ways, the spot)
         self.sets = {}  # NAME ("@": the positionals) -> an Origin per place the command sets it (collect_sets)
         self.texts = {}  # NAME -> the texts, as written, the command sets it to (None: one not read)
         self.any_set = False  # something may set a name unseen (eval, declare -n, read "$n")
@@ -411,26 +411,93 @@ class Ctx:
         self.make_left = 40000  # steps left for reading Makefiles, about half a second
         self.at = None  # the folders the part being checked stands in
         self.value = False  # the text being read is a variable's or an option's value
-        self.details = []  # per refusal: {"rule", "cwd", "path", "check", "ways"}
+        self.details = []  # per refusal: {"rule", "cwd", "path", "check", "ways", "matched", "at"}
+        self.command = ""  # the whole command as the call holds it
+        self.spot = None  # what is being read: (what it stands in, a text or a Seg)
 
     def spend(self, steps):
         self.make_left -= steps
         if self.make_left < 0:
             raise TooMuch
 
-    def deny(self, kind, reason, *ways, path=None):
-        """A refusal: what is wrong, then the WAYS out. It ends with the folders the
-        guard read the part as standing in and, when a path decided it, that path in full (#776)."""
+    def deny(self, kind, reason, *ways, path=None, word="", spot=None):
+        """A refusal: what is wrong, then the WAYS out. It ends with the piece of the command
+        it is about and where that stands (#1277; WORD, or the path's last name, when the piece
+        is long; SPOT: what was being read, when that is over), the folders the guard read the
+        part as standing in and, when a path decided it, that path in full (#776)."""
         at = list(self.at or [self.cwd])
         shown = [folder_name(d) for d in at]
-        note = f"cwd assumed: {shown[0] if len(shown) == 1 else 'one of ' + ', '.join(shown)}"
+        # (only the first refusal is ever shown)
+        matched, place = ("", "") if self.findings or self.typed else matched_piece(self.command, spot or self.spot, word or base(path or ""))
+        note = f"matched at line {place.replace(':', ', character ')}: `{matched}`; " if matched else ""
+        note += f"cwd assumed: {shown[0] if len(shown) == 1 else 'one of ' + ', '.join(shown)}"
         if path:
             note += f"; path resolved: {folder_name(path)}"
         self.findings.append((kind, f"{' '.join([reason, *(w[1] for w in ways)])} ({note})"))
         f = sys._getframe(1)  # the check that refused: past the deny_* helpers and comprehensions
         while f.f_back and f.f_code.co_name.startswith(("deny_", "<")):
             f = f.f_back
-        self.details.append({"rule": kind, "cwd": at, "path": path or "", "check": f.f_code.co_name, "ways": ways})
+        self.details.append({"rule": kind, "cwd": at, "path": path or "", "check": f.f_code.co_name, "ways": ways, "matched": matched, "at": place})
+
+
+PIECE = 160  # how much of the piece a refusal is about it shows
+
+
+def matched_piece(command, spot, word):
+    """(the piece of COMMAND a refusal is about, its secrets masked as the log masks them; its
+    "LINE:CHARACTER", from 1), or ("", "") when the call holds no command. SPOT: what was being
+    read, innermost first: a part of a command, or a text. Of many lines, the one with WORD
+    counts. A piece that quotes or an expansion changed stands where the part that holds it does."""
+    if not command:
+        return "", ""
+    chain, piece, at = [], command, 0
+    while spot:
+        chain.append(spot[1])
+        spot = spot[0]
+    for x in reversed(chain):  # outermost first: each is looked for from the start of the one around it
+        if isinstance(x, str):
+            text, where = x, 0 if x is command else -1
+        elif x.source is None:  # (a command that could not be split: its words alone)
+            text, where = " ".join(x.words), -1
+        else:
+            first = x.start + shellpath.PART_LEAD.match(x.source[x.start : x.stop]).end()
+            text, where = x.source[first : x.stop], first if x.source is command else -1
+        k = text.find(word) if word else -1
+        if not text.strip() or (k < 0 and isinstance(x, str)):
+            continue  # (a whole text says no more than the part that holds it)
+        if k >= 0:
+            a = text.rfind("\n", 0, k) + 1
+            text, where = text[a:].split("\n", 1)[0], where + a if where >= 0 else -1
+        where = command.find(text, at) if where < 0 else where
+        if where < 0:  # (not as written: where its longest word stands, if that stands there once)
+            longest = max(text.split(), key=len)
+            where = command.find(longest, at) if command.count(longest, at) == 1 else at
+        piece, at = text, where
+    k = max(piece.find(word), 0) if word else 0
+    a, b = max(0, k - 500), k + 500  # (whole words of it: a secret cut in two has no shape to know it by)
+    a += re.match(r"\S*", piece[a:]).end() if a else 0
+    b = re.search(r"\S*$", piece[:b]).start() if b < len(piece) else b
+    text = masked_piece(command, piece[a:b], at + a)
+    k = text.find(word) if word else -1
+    if k > PIECE - 40:
+        text = "..." + text[max(text.rfind(" ", 0, k - 20) + 1, k - 60) :]
+    text = text if len(text) <= PIECE else text[: PIECE - 3] + "..."
+    return text, f"{command.count(chr(10), 0, at) + 1}:{at - command.rfind(chr(10), 0, at)}"
+
+
+def masked_piece(command, piece, at):
+    """PIECE, which stands at AT in COMMAND, on one line, with each word of it masked that the log
+    would not show there: what makes a word a secret (--token, a name=) may stand before the piece."""
+    def plain(text):
+        return re.sub(r"[\"'\\]", "", text)
+
+    key = command.rfind("-----BEGIN ", 0, at)
+    if key >= 0 and "-----END " not in command[key:at]:
+        return "<redacted>"  # (inside a key block)
+    # (a piece that is not in the command as written may stand anywhere after AT)
+    around = command[max(0, at - 3000) : at + len(piece) + (1000 if command.startswith(piece, at) else 9000)]
+    seen = plain(redact(around[re.match(r"\S*", around).end() if at > 3000 else 0 :]))
+    return " ".join(w if plain(w) in seen else "<redacted>" for w in redact(piece).split())
 
 
 def folder_name(p):
@@ -864,6 +931,20 @@ def run_code(s, pi):
     return ep, code, fed, found
 
 
+def spotted(read):
+    """READ, which reads a text (its first argument), with ctx.spot holding that text while it does."""
+    @functools.wraps(read)
+    def run(text, ctx, *args, **kwargs):
+        around, ctx.spot = ctx.spot, (ctx.spot, text)
+        try:
+            return read(text, ctx, *args, **kwargs)
+        finally:
+            ctx.spot = around
+
+    return run
+
+
+@spotted
 def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     """Every finding for Bash command CMD, into ctx.findings. START: the folders
     it may stand in (the call's cwd at the top); ENV: the variables an outer
@@ -904,7 +985,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
             way("name-files", "Name the files, or list them with find or a plain glob."),
         )
         return
-    if not lx.ok and re.search(r"\$'|\\\n|\$\{|\$\[|\\x[0-9A-Fa-f]|\\[0-7]{3}", cmd):
+    if not lx.ok and (odd := re.search(r"\$'|\\\n|\$\{|\$\[|\\x[0-9A-Fa-f]|\\[0-7]{3}", cmd)):
         # Unreadable as commands, and holding an expansion or escape that can
         # spell any word: no reading of it is safe.
         ctx.deny(
@@ -913,6 +994,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
             "than plain arithmetic, a $ or a name that goes on in the next line), and it holds a $'...', ${...}, $[, escape or line continuation that could spell any word.",
             SPLIT,
             SCRIPT,
+            word=odd[0].strip(),
         )
         return
     if not lx.ok:
@@ -1011,7 +1093,9 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     if depth == 0 or real:  # at every level a shell runs (bash -c, a heredoc bash reads)
         check_bash_needs_you(cmd, ctx, segs, where, env, lx.ok, shell)
 
+    around = ctx.spot
     for s in segs:
+        ctx.spot = (around, s)
         pi = program_index(s.words)
         words = s.words
         free = text_ok(s)
@@ -1086,6 +1170,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
             check_stdin_shell(s, pi, ctx, segs, env_s)
             if lx.ok:
                 check_heavy(s, pi, ctx, here, env_s, shell.get(id(s), here), None if depth else segs)
+    ctx.spot = around
     if depth == 0:
         ctx.at = None
         check_pr_polls(cmd, ctx)
@@ -1167,15 +1252,15 @@ def check_sed(s, k, ctx, env, end=None, fed=None, sure=False, strict=True):
         own = s.words[next((i for i, w in enumerate(s.words) if base(w) == "sed"), 0) :]
         reads = has_opt(own, ("-n", "--quiet", "--silent"))
         box = [] if writes or prog or not r.expanded or r.built else [sandbox_way(s, k, end, r.scripts & s.split_words)]
-        ctx.deny("malformed", f"this sed script {why}.", *([EDIT] if writes else [READ_LINES] if reads else []), *box, SCRIPT)
+        ctx.deny("malformed", f"this sed script {why}.", *box, *([EDIT] if writes else [READ_LINES] if reads else []), SCRIPT, word="sed")
 
 
 def sandbox_way(s, k, end, split):
     """The way that runs the sed at K of S with --sandbox: sed refuses an e, r or w itself, so
     the guard need not read the script. SPLIT: bash splits the script, so a word of it may be -i."""
-    lead = "Or put --sandbox right after sed, which then refuses a script that runs or writes anything"
+    lead = "Put --sandbox right after sed, which then refuses a script that runs or writes anything"
     if split:
-        return way("sandbox", lead.replace("put ", "put the whole script in double quotes and put ") + ".")
+        return way("sandbox", lead.replace("Put ", "Put the whole script in double quotes and put ") + ".")
     words = [typed(s, i) for i in range(k + 1, len(s.words) if end is None else end) if i not in s.herestrings]
     cmd = "" if None in words else " ".join(["sed --sandbox", *words])
     return way("sandbox", lead, cmd) if 0 < len(cmd) <= 200 and "`" not in cmd and "\n" not in cmd else way("sandbox", lead + ".")
@@ -1556,6 +1641,7 @@ def spawn_args(text):
     return out
 
 
+@spotted
 def check_code(text, ctx, bases, depth=0, env=None, langs=()):
     """Another language's code (python3 -c, node -e, a heredoc for them). With a
     process start in it, each string and each list of strings (an argv) is
@@ -1580,7 +1666,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
     if (CI_IMPORT.search(bare_code) or CI_LOAD.search(text)) and (
         not code_reads_only(bare_code) or re.search(r"\.\w+\s*=(?!=)", bare_code)
     ):
-        return ctx.deny("needs-you", "this code calls the fleet's needs-you writer (ci_watch, add_line) itself, past its choice check.", TELL_AJ)
+        return ctx.deny("needs-you", "this code calls the fleet's needs-you writer (ci_watch, add_line) itself, past its choice check.", TELL_AJ, word="ci_watch")
     # (a string that is a needs-you.md path, not an edit script's text that names one)
     if any(re.fullmatch(r"\S*needs-you\.md", x) for x in strs) and code_writes(text):
         why = needs_you_refusal([ln for x in strs for ln in re.split(r"\\n|\n", x)])
@@ -1599,6 +1685,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
             "this code kills processes found by name or from the process list, the fleet's agents among them.",
             END_OWN,
             CLOSE,
+            word=kill_call[0],
         )
     # As kill 0 and kill $PPID in bash: a kill call in code that names the parent
     # or a process group anywhere (p = os.getppid(); os.kill(p, 9); psutil's
@@ -1614,7 +1701,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
         re.search(r"\b(getppid|ppid|getpgid|getpgrp|killpg)\b|\bparent\s*\(", text)
         or any(re.fullmatch(r"-\s*[\w$].*|0|\$\$", a) or a.lstrip("$") in low for a in kill_args[1:] + kill_args[:1] if a)
     ):
-        ctx.deny("send", "this code kills a process group (pid 0 or a negative pid) or its own parent, the agent's claude.", END_OWN, CLOSE)
+        ctx.deny("send", "this code kills a process group (pid 0 or a negative pid) or its own parent, the agent's claude.", END_OWN, CLOSE, word=kill_call[0])
     # perl, ruby and php backticks run their text as a shell command (in python
     # and node they are text: a markdown span, a template literal).
     for inner in re.findall(r"`([^`\n]+)`", text) if langs & {"perl", "ruby", "php"} else []:
@@ -2094,7 +2181,7 @@ def check_claude(words, ctx, env=None):
             continue
         if headless(rest):
             continue
-        ctx.deny("launch", "this starts an interactive Claude Code session from a tool call (`claude` without -p).", *([READ_SETTING] if rest[:1] == ["config"] else []), WORKER, ONE_ANSWER, TEXT)
+        ctx.deny("launch", "this starts an interactive Claude Code session from a tool call (`claude` without -p).", *([READ_SETTING] if rest[:1] == ["config"] else []), WORKER, ONE_ANSWER, TEXT, word=w)
         return
 
 
@@ -4852,7 +4939,7 @@ def lists_all(parts):
 
 
 def kill_parts(cmd):
-    """(ok, [(program, its words after the program, all words)]) for CMD."""
+    """(ok, [(program, its words after the program, all words)], the Segs) for CMD."""
     lx = Lexer(cmd)
     lx.run()
     out = []
@@ -4863,7 +4950,7 @@ def kill_parts(cmd):
             out.append((base(sg.words[ei]), sg.words[ei + 1 :], sg.words))
         elif sg.words:
             out.append(("", [], sg.words))  # assignments alone: the values a later kill may use
-    return lx.ok, out
+    return lx.ok, out, lx.segs
 
 
 def kill_pids(rest):
@@ -4880,7 +4967,7 @@ def kill_pids(rest):
 
 
 def kills_broad(parts):
-    """A kill of a whole set: a negative pid (-1 is every process), killall5,
+    """The words of a kill of a whole set, or None: a negative pid (-1 is every process), killall5,
     skill, fuser -k. (pkill or killall by user alone has no pattern: kills()
     counts that as naming every target.)"""
     # A pid through a variable the command sets (X=-1; kill $X), or a default
@@ -4904,14 +4991,14 @@ def kills_broad(parts):
         (p == "ps" and any("ppid" in x for x in r)) or any(re.search(r"/proc/(\$\$|\$\{?BASHPID\}?|self)/(stat|status)\b", x) for x in r)
         for p, r, _ in parts
     ) and not all(says_what(*x) for x in parts)  # fmt: skip
-    for prog, rest, _ in parts:
+    for prog, rest, words in parts:
         if prog in ("killall5", "skill") or (prog == "fuser" and has_opt(rest, ("-k", "--kill"))):
-            return True
+            return words
         if prog == "kill" and (parent or any(
             v.startswith("-") or v == "0" or re.fullmatch(r"\$\{?PPID(:?[-=].*)?\}?", v) for x in kill_pids(rest) for v in values(x)
         )):
-            return True  # -N and 0: a process group (the caller's own for 0); $PPID: the agent's own claude
-    return False
+            return words  # -N and 0: a process group (the caller's own for 0); $PPID: the agent's own claude
+    return None
 
 
 KILL_WORD = re.compile(r"(?<![\w-])(p?kill|killall5?|skill|fuser)(?![\w-])")  # in any program's words: system("kill "$2), os.kill(p, 9)
@@ -4955,19 +5042,33 @@ def killed_by(parts):
     return own or fed
 
 
+def kill_spot(cmd, segs, words):
+    """What a refusal of a kill shows: the line of CMD with the part whose words are WORDS, since
+    what feeds a kill stands beside it (pgrep x | xargs kill)."""
+    seg = next((sg for sg in segs if sg.words is words), None)
+    if seg is None or seg.source is not cmd:
+        return seg or cmd
+    line, k = Seg(), seg.start + shellpath.PART_LEAD.match(cmd[seg.start : seg.stop]).end()
+    line.source, line.start, line.stop = cmd, cmd.rfind("\n", 0, k) + 1, (cmd + "\n").index("\n", k)
+    return line
+
+
 def check_kills(cmd, ctx):
-    if not KILLERS.search(cmd):
+    named = KILLERS.search(cmd)
+    if not named:
         return
-    ok, parts = kill_parts(cmd)
+    ok, parts, segs = kill_parts(cmd)
     if not ok:
         hit = re.search(r"claude|tmux", cmd)
-    if kills_broad(parts):
+    if broad := kills_broad(parts):
         ctx.deny(
             "send",
             "this kills every process of a user, group or session (every process with pid -1, your own group with "
             "0, your own claude with $PPID), the fleet's agents among them.",
             END_OWN,
             CLOSE,
+            spot=(ctx.spot, kill_spot(cmd, segs, broad)),
+            word=next((base(w) for w in broad if KILL_WORD.fullmatch(base(w))), ""),
         )
     # A pattern may match both (pkill claude: the tmux server's command line names claude), or
     # neither by name (pkill node): the ways follow the one the command names.
@@ -4982,8 +5083,14 @@ def check_kills(cmd, ctx):
         found.append(("this kills the tmux server the fleet's agents run in." if "tmux" in low else unsure, [own_tmux("kill-server"), CLOSE] if "tmux" in low else [END_OWN, CLOSE]))
     if kills(parts, "claude") or (not ok and hit and hit.group(0) == "claude"):
         found.append(("this kills Claude Code processes, the fleet's agents, past fleet close's checks." if "claude" in low else unsure, [CLOSE, END_OWN] if "claude" in low else [END_OWN, CLOSE]))
+    if not found:
+        return
+    target = "claude" if "claude" in low else "tmux"
+    ending = [(p, r, w) for p, r, w in parts if p in ("kill", "pkill", "killall") or (p == "xargs" and "kill" in w)]
+    ending = [x for x in ending if x[0] in PATTERN_PROGS and pattern_hits(x[0], x[1], target)] or ending
+    spot = (ctx.spot, kill_spot(cmd, segs, ending[0][2]) if ok and ending else cmd)
     for why, ways in found[::-1] if "claude" in low and "tmux" not in low else found:
-        ctx.deny("send", why, *ways)
+        ctx.deny("send", why, *ways, spot=spot, word=named[2])
 
 
 # Waiting on a pull request by asking again and again (#919): one empty or
@@ -5348,9 +5455,9 @@ def check_pr_polls(cmd, ctx):
             x.segs.append(s)
     for x in loops:
         x.settle(code)
-    polled = next(((s.words, k) for s, k, fed in code.reads for x in code.around[id(s)] if x.polls(s, k, fed)), None)
+    polled = next(((s, k) for s, k, fed in code.reads for x in code.around[id(s)] if x.polls(s, k, fed)), None)
     if polled:
-        ctx.deny("poll", POLL, *pr_ways(*polled))
+        ctx.deny("poll", POLL, *pr_ways(polled[0].words, polled[1]), spot=(ctx.spot, polled[0]), word="gh")
 
 
 # --- a whole test suite outside the heavy pool (#940), a timeout around the pool (#953) ---
@@ -5810,7 +5917,7 @@ def check_heavy(s, pi, ctx, here, env, opened, segs):
         return
     if takes_slot(s.words, pi):
         if len(opened) == 1 and (got := short_timeout(s, pi, opened[0], ctx, segs)):
-            ctx.heavy = (opened, *got)
+            ctx.heavy = (opened, *got, ctx.spot)
         return
     try:
         whole = all(whole_suite(s.words, pi, folder, ctx, env) for folder in here)
@@ -5821,13 +5928,13 @@ def check_heavy(s, pi, ctx, here, env, opened, segs):
         lead = "Run it in the pool, which waits for a slot and for the memory it needs"
         run = placed(lead, cmd, s, segs, opened, ctx) if cmd else way("heavy", lead + ": put `fleet heavy` before the command.")
         ctx.heavy = (here, "this runs a whole test suite, or tests on 3 or more workers, outside the fleet's heavy pool, beside every other agent's work; "
-                     "such runs have taken the PC's memory (#940).", [run, FEWER])  # fmt: skip
+                     "such runs have taken the PC's memory (#940).", [run, FEWER], ctx.spot)  # fmt: skip
 
 
 def deny_heavy(ctx):
-    here, reason, ways = ctx.heavy
+    here, reason, ways, spot = ctx.heavy
     ctx.at = here
-    ctx.deny("heavy", reason, *ways)
+    ctx.deny("heavy", reason, *ways, spot=spot)
 
 
 def decide(payload, ctx_home=None):
@@ -5839,9 +5946,10 @@ def decide(payload, ctx_home=None):
 def decide_detail(payload, ctx_home=None):
     """(kind, reason, detail) of the first refusal for PAYLOAD, or None. DETAIL:
     {"rule", "cwd" (the folders assumed), "path" (the one resolved, or ""),
-    "check" (the function that refused), "ways" (the ways out it names)}."""
+    "check" (the function that refused), "ways" (the ways out it names), "matched" (the
+    piece of the command, secrets masked, or ""), "at" (its "LINE:CHARACTER", or "")}."""
     def bad(why, *ways):  # a payload the guard cannot read: no folder, no path
-        return ("malformed", " ".join([why, *(w[1] for w in ways)]), {"rule": "malformed", "cwd": [], "path": "", "check": "decide_detail", "ways": ways})
+        return ("malformed", " ".join([why, *(w[1] for w in ways)]), {"rule": "malformed", "cwd": [], "path": "", "check": "decide_detail", "ways": ways, "matched": "", "at": ""})
 
     try:
         data = json.loads(payload)
@@ -5862,6 +5970,7 @@ def decide_detail(payload, ctx_home=None):
         if not isinstance(cmd, str):
             return None if tool == "Monitor" and "ws" in ti else bad(f"the {tool} call has no command string.")
         try:
+            ctx.command = cmd
             analyze(cmd, ctx)
         except RecursionError:
             return bad("the command nests substitutions too deeply to read.", SPLIT, SCRIPT)
@@ -5935,6 +6044,8 @@ def guard_version():
     return "0+" + seen.hexdigest()[:12]
 
 
+# fleet doctor's own test of the guard (fleet/engine_guards.py): the session it says and the call it makes, which must be refused.
+SELF_TEST = ("fleet-doctor", "claude 'fleet doctor stand-in'; pkill -f fleet-doctor-stand-in")
 TYPED = "[text sent to a running shell]"  # what a line holds in its place; fleet-guard.sh writes the same
 
 
@@ -5944,6 +6055,7 @@ def log_refusal(home, data, kind, reason, detail, rid):
     command with secrets redacted, the cwd assumed and the path resolved (#775,
     #776). RID is the id the refusal shows; the session's transcript holds the
     whole call under the tool_use_id, where `fleet guard misfire` reads it (#941).
+    fleet doctor's test call, and no other, is an event of its own at INFO: no agent was refused (#1277).
     Text sent to a running shell (phylax's adapter marks the call `typed`) may be a password
     for a prompt, which looks like any other word: no field that can quote it is logged."""
     data = data if isinstance(data, dict) else {}
@@ -5954,12 +6066,14 @@ def log_refusal(home, data, kind, reason, detail, rid):
     def field(k):
         return data[k][:80] if isinstance(data.get(k), str) else ""
 
+    tested = (field("session_id"), cmd) == SELF_TEST
+
     line = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{int(time.time() * 1000) % 1000:03d}Z",
-        "level": "WARN",
+        "level": "INFO" if tested else "WARN",
         "target": "fleet::guard",
-        "event": "fleet.guard.refused",
-        "message": f"guard refused a call ({kind})",
+        "event": "fleet.guard.tested" if tested else "fleet.guard.refused",
+        "message": f"guard refused {'the test call of fleet doctor' if tested else 'a call'} ({kind})",
         "service": "fleet",
         "version": guard_version(),
         "run_id": rid,
@@ -5969,16 +6083,18 @@ def log_refusal(home, data, kind, reason, detail, rid):
         "command": shown(str(cmd), 1000),
         "cwd": shown(" ".join(detail["cwd"]), 600),
         "path": shown(detail["path"], 400),
+        "matched": detail["matched"],
+        "at": detail["at"],
         "reason": shown(reason, 600),
         "session_id": field("session_id"),
         "agent_id": field("agent_id"),
         "tool_use_id": field("tool_use_id"),
     }
     if data.get("typed"):
-        line.update(command=TYPED, cwd="", path="", reason=TYPED)
+        line.update(command=TYPED, cwd="", path="", reason=TYPED)  # (deny names no piece of it)
     text = json.dumps(line)
     while len(text) > 3900:  # escapes grow a field: halve the longest until one line is under 4 KB
-        k = max(("command", "reason", "cwd", "path", "session_id"), key=lambda f: len(json.dumps(line[f])))
+        k = max(("command", "reason", "cwd", "path", "matched", "session_id"), key=lambda f: len(json.dumps(line[f])))
         if not line[k]:
             break
         line[k] = line[k][: len(line[k]) // 2]

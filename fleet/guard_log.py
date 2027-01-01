@@ -205,7 +205,8 @@ def log(args: argparse.Namespace) -> int:
     for r in refusals()[-args.n :]:
         mark = f" [{seen[r['run_id']].get('mark')}]" if r["run_id"] in seen else ""
         rule = f"{r['rule']}/{r['check']}" if r.get("check") else r["rule"]  # the check is on record since #941
-        print(f"{plain(r['run_id'])} {plain(r['ts'])[:19]}Z {plain(rule)}{mark} {what(r)}")
+        at = f" at {plain(r['at'])}: {plain(r['matched'])} | in:" if r.get("at") and r.get("matched") else ""
+        print(f"{plain(r['run_id'])} {plain(r['ts'])[:19]}Z {plain(rule)}{mark}{at} {what(r)}")
     return 0
 
 

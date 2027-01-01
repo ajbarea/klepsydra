@@ -30,6 +30,7 @@ import re
 _IDS = itertools.count(1)  # scope and group ids: unique across every Lexer
 FD_WORD = re.compile(r"[0-9]+-?|-")  # after >& or <&: a descriptor (2, 2-) or a close (-)
 CDS = ("cd", "pushd", "popd")
+PART_LEAD = re.compile(r"(?:[\s;|&()]|#[^\n]*\n)*")  # what stands before a Seg's first word: an operator, comments
 UNKNOWN_DIR = "/:unknown-folder:"  # a folder named by something the reader cannot resolve
 TEMP_DIR = "/tmp/:new-temp-folder:"  # what $(mktemp -d) makes
 MAX_DIRS = 64  # folders a command may stand in before the walk gives up (too_many)
@@ -154,6 +155,7 @@ class Seg:
         self.plain_words = set()  # indexes of words holding a $ that is text ('a$b', \$, a lone $)
         self.late_words = set()  # the indexes of those with an expansion behind such a $ ('a$b/'"$f")
         self.redirected = False  # a redirect, heredoc included, seen in it
+        self.source, self.start, self.stop = None, 0, 0  # where it stands: source[start:stop], its operator first
 
     @property
     def herestring(self):
@@ -183,6 +185,7 @@ class Lexer:
         scope = next(_IDS)
         st = {"seg": Seg(parent, scope), "word": [], "has": False, "redir": None, "groups": []}
         cases = []  # each case open here, outermost first: at a "pattern" or in a "body"
+        st["seg"].source, st["seg"].start = s, i
         self.segs.append(st["seg"])
         pending = []  # heredocs: [delim, strip_tabs, quoted, seg]
         st["depth"] = 0
@@ -235,8 +238,10 @@ class Lexer:
 
         def endseg(op):
             endword()
+            st["seg"].stop = i
             st["seg"] = Seg(parent, scope, tuple(st["groups"]))
             st["seg"].paren, st["seg"].sep = st["depth"], op
+            st["seg"].source, st["seg"].start = s, i
             self.segs.append(st["seg"])
 
         def here():  # (segment, index) of the word being built
@@ -254,6 +259,7 @@ class Lexer:
                 if x.sep not in ("||", "&&", "|", "|&") or x.words or x.redirs or x.dups or x.bodies or st["redir"]:
                     endseg("\n")  # (after an operator with nothing behind it the line goes on)
                 i = self.heredocs(i + 1, pending)
+                st["seg"].start = i if pending else st["seg"].start  # (past a heredoc's body)
                 pending = []
             elif c == "#" and not st["has"]:
                 while i < n and s[i] != "\n":
@@ -414,6 +420,7 @@ class Lexer:
                 st["plain"] = st.get("plain") or c == "$"
                 i += 1
         endword()
+        st["seg"].stop = i
         if close is not None or st["redir"] is not None:
             self.ok = False
         self.heredocs_unclosed(pending)

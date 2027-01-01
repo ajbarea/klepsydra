@@ -93,9 +93,11 @@ glob it may stand for (`klep!(x)` as `klep*`); one holding a quote or a
 substitution, and a `$[...]` holding more than plain arithmetic, are refused:
 name the files, or use `$((...))`.
 A write in a folder known only at run time
-is refused with the absolute path to use. Each refusal names the cwd it assumed
+is refused with the absolute path to use. Each refusal names the piece of the command it is about and where that stands (`matched at line 3, character 12`), the cwd it assumed
 and the path it resolved, and is logged as `fleet.guard.refused` in `fleet.log`. The line's `version` is
 `0+` and the first 12 digits of the SHA-256 of the guard's three files, so it says which copy refused.
+`matched` and `at` hold the piece, secrets masked as in the command, and its line and character; a piece
+that quotes or an expansion changed is placed by its longest word, or where the part that holds it starts.
 The line holds the id the refusal shows, the check that refused and the call's
 `tool_use_id`, under which the session's transcript has the call whole (#941).
 `fleet guard misfire ID 'why'` marks a refusal wrong (`--suggestion`: right, but the
@@ -104,7 +106,7 @@ as a case for the guard's tests. `fleet guard misfires` judges the marked ones a
 this checkout's guard, `log` lists the last refusals, and `stats` gives refusals per 100
 guarded calls. Marking changes no verdict: the call stays refused.
 For text that Antigravity or Copilot sends to a running shell, the line holds the rule, the check and the ids: the
-text may be a password for a prompt, so its command, folder, path and reason stay out. The session still reads the whole reason.
+text may be a password for a prompt, so its command, folder, path, piece and reason stay out. The session still reads the whole reason.
 
 Two harmless shapes stay refused (#1140). Beside a shell, any quoted text counts as code (`bash t.sh | grep -o 'a.*b'`),
 because a variable, a file or a descriptor can carry it to that shell. In a script, a relative name counts as a file in the
@@ -255,7 +257,7 @@ that engine's own settings name, with a harmless stand-in that must be refused a
 command in either call is run. A failure says that the engine is unguarded, or that its hook refuses
 everything or does not answer, and how to mend it: for Claude Code that is the root update above, for the others
 `fleet install --hooks` or what the line names. An all-clear is kept for the day, until a file the hooks are
-made of changes (`fleet/engine_guards.py`; its refusals are in the fleet's log under the session `fleet-doctor`).
+made of changes (`fleet/engine_guards.py`; its refusals are in the fleet's log as `fleet.guard.tested`, at INFO, so no count of refusals holds them).
 The check reads the user's own settings, with their off switches (`enabled` in agy's file, `disableAllHooks` in
 Copilot's).
 
