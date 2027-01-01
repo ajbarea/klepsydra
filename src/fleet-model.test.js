@@ -801,8 +801,16 @@ test("plainText: a pipe that is no table stays", () => {
   assert.equal(plainText("run `ls | wc -l`\n```\n| a | b |\n|---|---|\n```\nend"), "run ls | wc -l | a | b | |---|---| end", "a code block is kept as it is");
 });
 
+test("the hook keeps one character more than a card shows, and the crate reads a cut by the same lengths", () => {
+  const number = (file, name) => Number(readFileSync(new URL(file, import.meta.url), "utf8").match(new RegExp(`^(?:const )?${name}(?:: usize)? ?= ?([\\d_]+);?(?: |$)`, "m"))?.[1].replaceAll("_", ""));
+  const [hook, crate] = ["../hooks/klepsydra-fleet.sh", "../src-tauri/fleet/src/reply.rs"];
+  assert.equal(number(hook, "PROMPT_CHARS"), KEPT_CHARS + 1);
+  assert.equal(number(crate, "TEXT_CHARS"), KEPT_CHARS + 1);
+  assert.equal(number(crate, "WHOLE_CHARS"), number(hook, "MESSAGE_CHARS"));
+  assert.ok(number(hook, "MESSAGE_CHARS") > KEPT_CHARS);
+});
+
 test("plainText: a marker whose other half was cut off goes", () => {
-  assert.match(readFileSync(new URL("../hooks/klepsydra-fleet.sh", import.meta.url), "utf8"), new RegExp(`^PROMPT_CHARS=${KEPT_CHARS + 1}$`, "m"), "the hook's own length, one more");
   const cut = (s) => plainText(`${"x".repeat(KEPT_CHARS - s.length)}${s}`, true).replace(/^x+/, "");
   for (const shell of ["\ncat a | grep b", "\n|| exit 1 || true"]) assert.equal(cut(shell), shell.replace("\n", " "), "no table to guess at");
   const emoji = `${"\u2705".repeat(8)}${"\ud83d\ude80".repeat(KEPT_CHARS / 2)}\n| a | b |`;

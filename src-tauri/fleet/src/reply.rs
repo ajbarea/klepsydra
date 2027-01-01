@@ -389,17 +389,6 @@ mod tests {
     }
 
     #[test]
-    fn a_text_is_cut_where_the_hook_cuts_it() {
-        let hook =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../hooks/klepsydra-fleet.sh");
-        let hook = std::fs::read_to_string(hook).unwrap();
-        for (name, chars) in [("PROMPT_CHARS", TEXT_CHARS), ("MESSAGE_CHARS", WHOLE_CHARS)] {
-            let line = format!("{name}={chars}");
-            assert!(hook.lines().any(|l| l == line), "{line}");
-        }
-    }
-
-    #[test]
     fn a_reply_that_may_have_lost_its_end_has_no_mark() {
         let j = |v| marked(v);
         assert_eq!(j(serde_json::json!({"text": "x".repeat(TEXT_CHARS)})), None);

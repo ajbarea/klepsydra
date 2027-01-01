@@ -66,7 +66,7 @@ FIT = [  # (width, height, cards, columns)
     (945, 1000, 7, 2),  # the orchestrator's row, then three of two (#951)
 ]
 
-STORED = int(re.search(r"^PROMPT_CHARS=(\d+)$", (ROOT / "hooks/klepsydra-fleet.sh").read_text(), re.M)[1])  # what the hook keeps of a longer message
+STORED = int(re.search(r"^export const KEPT_CHARS = (\d+);$", (ROOT / "src/fleet/model.js").read_text(), re.M)[1]) + 1  # what the hook keeps of a longer message: fleet-model.test.js compares the two
 
 STATE = """() => {
   const wall = document.getElementById('wall');
