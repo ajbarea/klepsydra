@@ -1835,6 +1835,10 @@ Undo and restart are free, and there is no clock. Every board can be solved. Boa
 needs you the game stops and keeps your board. Nothing of it loads until you open it,
 and your boards and records stay in this browser.
 
+Sound is off until you turn it on in the menu. It plays wherever your system sends sound: connect or unplug a
+speaker during a game, and the next sound follows. With no speaker the game goes on in silence and the menu says so.
+The log has one `box_sound` line for each change, with no device names.
+
 ## How often it refreshes
 
 The status line is event-driven: Claude Code runs it as you work, and the hook

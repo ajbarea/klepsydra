@@ -61,7 +61,7 @@ test("an error goes at error level, with its fields as one JSON text that keeps 
 });
 
 test("tauri-plugin-log's level numbers", () => {
-  assert.deepEqual(LEVELS, { debug: 2, warn: 4, error: 5 });
+  assert.deepEqual(LEVELS, { debug: 2, info: 3, warn: 4, error: 5 });
 });
 
 test("debug lines are dropped unless the debug flag is on", async () => {

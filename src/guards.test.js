@@ -330,12 +330,17 @@ test("only Ping, a card's reply button and the hidden box make a sound", () => {
   // The box's sounds are made of tones and noise, never fetched or recorded, and each asks first whether they are on.
   const box = read(BOX);
   assert.doesNotMatch(box, /\bfetch\(|decodeAudioData|createElement|\.src\b|\bnew Audio\(|getUserMedia|https?:/, "nothing but what it makes itself");
-  assert.match(box, /const ready = \(\) => \{\n\s*if \(!on\) return null;\n\s*audio \?\?= new AudioContext\(\);/, "off, there is no audio at all");
+  assert.match(box, /const ready = \(\) => \{\n\s*if \(!on\) return null;\n\s*audio \?\?= make\(\);/, "off, there is no audio at all");
+  assert.match(box, /function make\(\) \{\n\s*const ctx = new AudioContext\(\);/);
+  assert.equal(box.match(/\bmake\(\)/g).length, 2, "made there alone");
+  assert.match(box, /async function play\(sound\) \{\n\s*if \(!on\) return;/, "off, nothing is even looked for");
+  assert.match(box, /\n {4}if \(ready\(\)\) sound\(\);\n {2}\}/);
+  assert.equal(box.match(/\bsound\(\)/g).length, 1, "and played there alone");
   assert.equal(box.match(/new AudioContext\(/g).length, 1);
   assert.match(box, /let on = false;/);
-  const sounds = box.slice(box.indexOf("  return {\n    set on("), box.indexOf("    rest() {")).split(/^ {4}(?=\w+\([^)]*\) \{)/m).slice(1);
-  assert.deepEqual(sounds.map((f) => f.slice(0, f.indexOf("("))), ["clay", "water", "full", "solved"]);
-  for (const f of sounds) assert.match(f, /^\w+\([^)]*\) \{\n\s*if \(!?ready\(\)\)/, "each asks first");
+  const sounds = box.slice(box.indexOf("  return {\n    set on("), box.indexOf("    /** The box is open. */")).split(/^ {4}(?=\w+: )/m).slice(1);
+  assert.deepEqual(sounds.map((f) => f.slice(0, f.indexOf(":"))), ["clay", "water", "full", "solved"]);
+  for (const f of sounds) assert.match(f, /^\w+: \([^)]*\) => play\(\(\) => /, "each asks first");
   assert.match(read("src/fleet/games/keep.js"), /^const FIRST = \{.*, sound: false,/m, "off until it is switched on");
   // A card's idle loop plays a video it made muted, and nothing else in its module sounds.
   const idle = read(IDLE);
