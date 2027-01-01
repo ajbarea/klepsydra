@@ -171,8 +171,9 @@ LOCK=${LOCK_DIR:+$LOCK_DIR/klepsydra-fleet-$UID.lock}
 # How long an event waits for the fleet lock; one that waits is kept first (keep_event).
 LOCK_WAIT_S=${KLEPSYDRA_LOCK_WAIT_S:-5}
 [[ $LOCK_WAIT_S =~ ^[1-9][0-9]?$ ]] || LOCK_WAIT_S=5
-PROMPT_CHARS=300
-# A message longer than that is also kept nearly whole, for the wall's session view: a snapshot never carries it.
+# One more than a card shows of a prompt or a message (KEPT_CHARS in src/fleet/model.js): with that one there, it goes on.
+PROMPT_CHARS=601
+# A message that goes on is also kept nearly whole, for the wall's session view: a snapshot never carries it.
 MESSAGE_CHARS=8000
 # The events README.md registers this hook on; any other is ignored.
 EVENTS="SessionStart UserPromptSubmit PermissionRequest PreToolUse Notification PostToolUse PostToolUseFailure SubagentStart SubagentStop Stop StopFailure SessionEnd"
@@ -862,8 +863,8 @@ face_now() { # sid [succeeds]
 read -r -N 200000 EVENT_DEFS <<'JQ' || true
 def clip: if type == "string" and length > 0 then .[0:$chars] else null end;
 def text: if type == "string" and length > 0 then . else null end;
-# A message as the card shows it, and beside it the whole of one that fills the card's cut, so the view knows where it ends: each
-# field keeps its own, so the two never disagree.
+# A message as far as the card needs it, and beside it the whole of one that goes on, for the view: each field keeps its own,
+# so the two never disagree.
 def told($full): {text: ($full | clip), at: $now} + (if ($full | length) >= $chars then {whole: $full[:$whole]} else {} end);
 def need_reason($tool): if $tool == "AskUserQuestion" then "question"
   elif $tool == "ExitPlanMode" then "approve plan" else "approve \($tool // "a tool")" end;
@@ -1265,6 +1266,8 @@ def late($was; $event; $us; $agent; $tool): . as $r
       .error = null | .turn_at = $now | .turn_us = $us | del(.said)
       | if ($ev.prompt // "" | test("^\\s*<task-notification>")) then .
         else .prompt = (($ev.prompt | clip) as $p | if $p then {text: $p, at: $now} else .prompt end)
+          # Until 2027 a longer prompt was kept as just these 300: the reader takes one for cut unless the whole is beside it.
+          | if .prompt.text == $ev.prompt and (.prompt.text | length) == 300 then .prompt.whole = .prompt.text else . end
           # A brief gives the task until the next one: the heading of the file the prompt points to, or the one it
           # opens with. A pasted script opens with a "# comment" too, but its next line follows at once.
           | ([$ev.prompt // "" | capture("\\A\\s*(?<hash>#{1,3} +)?(?<task>Task: *)?(?<title>[^\\r\\n]*)(?<gap>\\r?\\n[ \\t]*(\\r?\\n|\\z)|\\z)?")][0]) as $head

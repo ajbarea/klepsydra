@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createChat } from "./fleet/chatview.js";
+import { card } from "./fleet/model.js";
 import { fillTold } from "./fleet/sessionview.js";
 
 class MockNode {
@@ -183,7 +184,7 @@ function matches(el, sel) {
   return true;
 }
 
-function setupHarness(said, currentCard, sound = null) {
+function setupHarness(said, currentCard, sound = null, read = null) {
   const doc = {
     createElement: (tag) => {
       const el = new MockEl(tag);
@@ -240,7 +241,7 @@ function setupHarness(said, currentCard, sound = null) {
   const copied = [];
   const chat = createChat({
     view,
-    read: async () => ({ said, older: null, newer: said.length, more: false, anew: false }),
+    read: read ?? (async () => ({ said, older: null, newer: said.length, more: false, anew: false })),
     copy: async (t) => copied.push(t),
     sound,
   });
@@ -259,6 +260,7 @@ function setupHarness(said, currentCard, sound = null) {
     messageCut: Boolean(currentCard.messageCut),
     wrapup: null,
     prompt: currentCard.prompt ?? "",
+    asked: currentCard.prompt ?? "",
     alsoIn: [],
     helpersIn: [],
     ...currentCard,
@@ -691,6 +693,34 @@ test("a reply read whole (>300 chars) keeps no cut mark when carried into histor
   const carried = agents.find((a) => a.querySelector(".chat-words").textContent.endsWith("THE END."));
   assert.ok(carried, "whole reply carried into history");
   assert.equal(carried.querySelector(".chat-cut"), null, "complete carried reply has no cut mark");
+});
+
+test("a cut message that went up before the file held it stands once when the file does, and is no news", async () => {
+  const whole = "More words to read here. ".repeat(40);
+  const pages = [[{ kind: "you", text: "Go", at: null }], [{ kind: "agent", text: whole, at: null }, { kind: "agent", text: "Next reply.", at: null }]];
+  const read = async () => ({ said: pages.shift() ?? [], older: null, newer: 1, more: false, anew: false });
+  const h = setupHarness([], { ...baseCard, prompt: "Go", message: whole.slice(0, 601), messageCut: true, messageAt: 101 }, null, read);
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const show = (c) => h.chat.follow({ ...h.c, ...c }, (told) => fillTold(h.view, told, null));
+  h.chat.open(h.c);
+  await tick();
+  show({}); // seen: the card's message, which the file does not hold yet
+  const now = h.view.querySelector(".view-now");
+  for (const el of [now, ...now.children]) el.getBoundingClientRect = () => ({ top: 500, bottom: 600, left: 0, right: 100, width: 100, height: 100 }); // one reads further up
+  show({ message: "Next reply.", messageCut: false, messageAt: 102 });
+  assert.equal(h.list.querySelectorAll(".chat-agent").length, 1, "carried");
+  await tick();
+  await tick();
+  assert.equal(pages.length, 0, "the file was read again");
+  assert.deepEqual(h.list.querySelectorAll(".chat-agent .chat-words").map((e) => e.textContent.trim()), [whole.trim()], "once, and whole now");
+  assert.equal(h.view.querySelector(".view-newest").textContent, "Jump to newest (1 new)", "only the next one is new");
+});
+
+test("a cut prompt says so once in the view", () => {
+  const c = card({ session_id: "s", status: "working", status_at: 1, prompt: { text: "Go on with it. ".repeat(60).slice(0, 601), at: 1 } }, { characters: {}, voices: {} }, 2000);
+  const h = setupHarness([], baseCard);
+  fillTold(h.view, c, null);
+  assert.match(h.prompt.textContent, /[^\u2026]\u2026$/);
 });
 
 test("deep blockquotes and nested lists past parser limit render as plain text without dropping text", async () => {

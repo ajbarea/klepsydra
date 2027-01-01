@@ -801,14 +801,14 @@ three icons set the cards' size ([density](#density)). Split and Ledger, as icon
 Click a card anywhere outside its own buttons and links, or its figure from the keyboard, to open the
 whole session (#968): the character standing on the left, and on the right everything the card holds
 with its lines uncut: its latest message in full (up to 8,000 characters), your last prompt (its first
-300 characters, as the card keeps it), where it works, its model and what it did today. It follows the session while it is open. Drag the line between the two,
+600 characters, as the card keeps it), where it works, its model and what it did today. It follows the session while it is open. Drag the line between the two,
 or reach it with Tab and use Left, Right, Home and End, for a bigger picture or more of the words (#1171): a scene shows more of itself, a tall figure grows until it shows to the waist. It stops where a face would
 be cut or the words would get too narrow, is kept for every character, and a double click puts it back. Let it go well past where it stops, or press
 Home or End once more, and one side stands alone (#1189): the words over the whole width, which the next view keeps, or the whole character, until the view
 closes. A question that waits and the buttons stay. The tab on the edge, Enter on the line or a drag back brings the other side again. A narrow window stacks the
 two, with no line to drag, and the phone's page has none either. Escape, **Close** or a click outside shuts it, and focus goes back to the card. The view grows out of its card in a quarter
 of a second, or opens at once when the system asks for reduced motion. The hook keeps a message longer
-than the card's 300 characters in the session's own file, and the wall reads it only when a view opens.
+than the card's 600 characters in the session's own file, and the wall reads it only when a view opens. A card ends in "…" where its message goes on.
 
 Scroll up in that view, or press **Earlier messages**, to read back through the conversation (#1172): what you typed and what the agent answered, each run of tools as one quiet line
 ("ran 6 commands"). Older messages come in a piece at a time, so a session of hundreds of megabytes opens as fast as a new one. A new message never moves what
@@ -1358,8 +1358,8 @@ the DiceBear library is MIT. Licences per style:
 [dicebear.com/licenses](https://www.dicebear.com/licenses/).
 
 The fleet hook writes `<app data dir>/fleet/<session>.json`: the state, where
-the session works, the first 300 characters of your last prompt and of the
-last reply, how many turns have ended, and the error text of a failed turn. It
+the session works, the start of your last prompt and of the last reply (600
+characters, and one more where it goes on), how many turns have ended, and the error text of a failed turn. It
 records no tool input beyond the tool's name and an edited file's path. The status line adds
 `<session>.beat`, the session's name, at most once per 10 seconds. At a
 session start, at most once an hour, the hook deletes a session's file when
@@ -1838,9 +1838,9 @@ opens a box of quiet games, for a break while the agents work. The name at the t
 | Game | What you do |
 | --- | --- |
 | **Pour** | Tap a jar, then the jar to pour into, until each holds one liquid. When your board can no longer be solved, a hint says so, and one button leads back to the newest spot from which it can. |
-| **Escape** | Tap a stream and it runs out the way it points, if nothing is in its way. Free the gold one, the nymph Arethusa. Rest on a stream to see its way out. |
+| **Escape** | Tap a stream and it runs out the way it points, if nothing is in its way. Free the gold one, the nymph Arethusa. On a Small board, rest on a stream to see its way out. |
 
-Undo and restart are free, and there is no clock. Every board can be solved. Boards come in three sizes, and there is one for each day. When an agent
+Undo and restart are free, and there is no clock. Every board can be solved. Each game begins with three short boards; once they are solved, boards come in three sizes, and there is one for each day. When an agent
 needs you the game stops and keeps your board. Nothing of it loads until you open it,
 and your boards and records stay in this browser.
 

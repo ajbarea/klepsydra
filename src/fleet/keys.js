@@ -54,7 +54,7 @@ export const KEYS = [
   { key: "Escape", on: ["drawer"], by: "drawer", act: "shut", goes: "shut", does: "Leave full screen, then close" },
 
   { key: "1", cap: "1 to 0", on: ["pour"], by: "box", act: "jar", where: "box", does: "Pick jar 1 to 10, or pour into it" },
-  { key: "ArrowUp", cap: "↑ ↓ ← →", on: ["escape"], by: "box", act: "head", where: "box", does: "Go to the stream beside this one, and see where it would run; Tab goes to each in turn" },
+  { key: "ArrowUp", cap: "↑ ↓ ← →", on: ["escape"], by: "box", act: "head", where: "box", does: "Go to the stream beside this one; Tab goes to each in turn. On a Small board you see where it would run" },
   { key: "Enter", on: ["escape"], by: "box", act: "send", where: "box", does: "Send it off" },
   { key: "u", on: GAMES, by: "box", act: "undo", goes: "box-undo", where: "box", does: "Take the last step back, a restart too" },
   { key: "r", on: GAMES, by: "box", act: "restart", goes: "box-restart", where: "box", does: "Start this board again" },

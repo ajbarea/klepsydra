@@ -65,6 +65,8 @@ FIT = [  # (width, height, cards, columns)
     (945, 1000, 7, 2),  # the orchestrator's row, then three of two (#951)
 ]
 
+STORED = int(re.search(r"^export const KEPT_CHARS = (\d+);$", (ROOT / "src/fleet/model.js").read_text(), re.M)[1]) + 1  # what the hook keeps of a longer message: fleet-model.test.js compares the two
+
 STATE = """() => {
   const wall = document.getElementById('wall');
   return {
@@ -2432,7 +2434,7 @@ def chat_keeps_its_place(wall):
     page, snap, card = made()
     told = [f"Narration {i}. " + "Words of it. " * 60 for i in range(12)]
     page.evaluate("(told) => { window.__answers.session_message = () => told.at(-1); window.__talk.at(-1).at = " + stamp % (now - 60) + "; told.forEach((t, i) => window.__talk.push({ kind: 'agent', text: t, at: new Date((" + str(now - 45) + " + i) * 1000 + 500).toISOString() }, { kind: 'tools', count: 1 })); }", told)
-    card["said"] = {"text": told[-1][:300], "at": now - 33}
+    card["said"] = {"text": told[-1][:STORED], "at": now - 33}
     sends(page, snap)
     opens(page, card)
     page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5 && document.querySelector('.view-message').textContent.length > 700")
@@ -2446,7 +2448,7 @@ def chat_keeps_its_place(wall):
     settled(page)
     sent = [page.evaluate(where, line), page.locator(".view-message").text_content()]
     page.evaluate("() => { window.__answers.session_message = () => new Promise(() => {}); }")  # the words said again are whole before the app has read them again
-    card["said"] = {"text": told[-1][:300], "at": now - 2}
+    card["said"] = {"text": told[-1][:STORED], "at": now - 2}
     sends(page, snap)
     settled(page)
     ended = [page.evaluate(where, line), page.locator(".view-message").text_content()]
@@ -2715,11 +2717,12 @@ def chat_markdown_350(wall):
             "| klepsydra | Render | 165 ms | 163 ms | a\\|b | Wraps prose cleanly inside cells |\n"
             "| sessionview | Scroll | 5274 ms | 3834 ms | c\\|d | Scrolls horizontally at 350 px |\n"
             "| queuepanel | Repaint | 14 ms | 11 ms | e\\|f | Preserves focus and horizontal scroll |\n\n"
-            "```sh\necho view\n```\n"
+            "```sh\necho view\n```\n\n"
+            + "And words enough after it that the card holds only the start of this. " * (STORED // 60)
         )
         typed = "| not | table |\n|---|---|\n| **raw** | `code` |"
         card = snap["sessions"][1]
-        card |= {"reply": {"text": wide_md[:300], "at": now - 60}, "said": None, "prompt": {"text": typed, "at": now - 90}}
+        card |= {"reply": {"text": wide_md[:STORED], "at": now - 60}, "said": None, "prompt": {"text": typed, "at": now - 90}}
         page = app_wall(wall, 350, 900, snap, "E")
         if scheme == "light":
             wear_scheme(page, "light")
@@ -3090,8 +3093,8 @@ def session_view(wall):
     # The whole message: a read that failed is asked again, another message's is never shown, a view opens at its top.
     snap = crowd(4, long=True)
     card = snap["sessions"][1]
-    words = "The same first words. " * 20
-    card |= {"reply": {"text": words[:300], "at": int(time.time()) - 60}, "said": None}
+    words = "The same first words. " * (STORED // 20)
+    card |= {"reply": {"text": words[:STORED], "at": int(time.time()) - 60}, "said": None}
     page = app_wall(wall, 1920, 1000, snap, "E")
     page.evaluate("() => { window.__whole = () => Promise.reject('gone'); window.__answers = { ...window.__answers, session_message: () => window.__whole() }; }")
     says = "document.querySelector('.view-message').textContent"
@@ -3119,7 +3122,7 @@ def session_view(wall):
     page.wait_for_function("window.__calls.some(([c]) => c === 'session_message')")
     page.wait_for_timeout(50)
     other = page.evaluate(says)
-    wall.check(failed == [words[:300], False, "\u2026Message truncated", None] and cut_gone and top == 0 and other.startswith("The same first words.") and "another" not in other,
+    wall.check(failed == [words[:STORED], False, "\u2026Message truncated", None] and cut_gone and top == 0 and other.startswith("The same first words.") and "another" not in other,
                "a failed read is asked again, a newer message with the same start shows its own end, and another message's words never show", [failed[0][-20:], failed[1:], cut_gone, top, other[-40:]])
     page.close()
 
@@ -8673,6 +8676,25 @@ def ledger_reflows_at_every_size(wall):
     side_panel_reflows(wall, "ledger", opened)
 
 
+def card_preview_capacity(wall):
+    """#1307: a card whose message goes on holds more words than it has room for at 1920 px, so no room is empty while words are missing,
+    and ends in one ellipsis after a whole word; one that holds all of its message has none."""
+    words = "What the reader of this card wants to know comes next, in plain words. " * 20
+    known = set(words.split())
+    page = app_wall(wall, 1920, 1080, crowd(1), "E")
+    for n in (1, 4, 9, 16):
+        for text, cut in ((words[:STORED], True), (words[: STORED - 1].rstrip(), False), ("All done.", False)):
+            snap = crowd(n)
+            for s in snap["sessions"]:
+                s |= {"reply": {"text": text, "at": int(time.time()) - 60}, "said": None}
+            send(page, snap)
+            got = page.evaluate("() => [...document.querySelectorAll('#wall > .card .said .reply')].map((p) => [p.textContent, p.checkVisibility(), p.scrollHeight > p.clientHeight + 1])")
+            ends = all((t.endswith("\u2026") and t[:-1].split()[-1] in known) if cut else t == text for t, _, _ in got)
+            full = not cut or all(over for _, seen, over in got if seen)
+            wall.check(len(got) == n and ends and full, f"{n} cards, {len(text)} characters kept: {'cut after a word, and every card is full' if cut else 'whole, with no mark'}", [[t[-16:], seen, over] for t, seen, over in got][:4])
+    page.close()
+
+
 def needs_reflows_at_every_size(wall):
     """So does Needs you, whose rows hold buttons that do not break (#1072)."""
 
@@ -8685,6 +8707,26 @@ def needs_reflows_at_every_size(wall):
         return page
 
     side_panel_reflows(wall, "needs", opened)
+    for scheme in ("dark", "light"):
+        page = open_app(wall, 1920, 1000, motion="reduce", init="window.__layout = 'E';", scheme=scheme)
+        page.evaluate("(text) => window.__needs.onmessage({ path: 'C:/demo/needs-you.md', text, problem: null })", (ROOT / "scripts/fixtures/needs-demo.md").read_text())
+        page.click("#needs-pill")
+        page.wait_for_selector("#needs[open] .ny-answer")
+        answer = page.locator("#needs .ny-answer").first
+        pair = page.evaluate("""() => { const e = document.querySelector('#needs .ny-answer'); const c = getComputedStyle(e); return [c.color, c.backgroundColor]; }""")
+        shot = os.environ.get("KLEPSYDRA_ANSWER_SHOT")
+        if shot:
+            page.screenshot(path=f"{shot}-before-{scheme}.png")
+        answer.hover()
+        page.wait_for_timeout(200)
+        hovered = page.evaluate("""() => { const e = document.querySelector('#needs .ny-answer'); const c = getComputedStyle(e); return [c.color, c.backgroundColor]; }""")
+        answer.evaluate("(e) => e.setAttribute('aria-disabled', 'true')")  # as a click leaves it while the terminal opens
+        pressed = page.evaluate("""() => { const c = getComputedStyle(document.querySelector('#needs .ny-answer')); return [c.color, c.backgroundColor]; }""")
+        ratio = min(contrast_of(*hovered), contrast_of(*pressed))
+        wall.check(ratio >= 4.5, f"{scheme}: Answer stays at 4.5:1 or more under a pointer, clicked too", [pair, hovered, pressed, ratio])
+        if shot:
+            page.screenshot(path=f"{shot}-after-{scheme}.png")
+        page.close()
 
 
 def work_reflows_at_every_size(wall):
@@ -15882,7 +15924,7 @@ def tooltip_cut(wall):
         page = open_app(wall, 945, 1000, motion="reduce")
         pick(page, density)
         page.wait_for_timeout(SETTLE_MS)
-        page.evaluate("(s) => window.__channel.onmessage(s)", {**page.snapshot, "sessions": [{**s, "reply": {**s["reply"], "text": long[:300]}} if s.get("reply") else s for s in page.snapshot["sessions"]]})
+        page.evaluate("(s) => window.__channel.onmessage(s)", {**page.snapshot, "sessions": [{**s, "reply": {**s["reply"], "text": (long * 2)[:STORED]}} if s.get("reply") else s for s in page.snapshot["sessions"]]})
         page.evaluate("(t) => { for (const n of document.querySelectorAll('#wall > .card .note')) n.textContent = t; }", long)  # an action's answer
         page.wait_for_timeout(SETTLE_MS)
         cut, bad = cut_texts(page)
@@ -16425,6 +16467,7 @@ def main() -> int:
             open_work,
             work_reflows_at_every_size,
             needs_reflows_at_every_size,
+            card_preview_capacity,
             work_icon_costs_no_row,
             themes_switch_live,
             gauge_opacity_slider,

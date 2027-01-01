@@ -78,10 +78,10 @@ const soon = async (t, ms = SOON) => {
   t.mock.timers.tick(ms);
   await rest();
 };
-/** Was a tap on clay heard? */
+/** Was a chime heard? It is the one sound that needs no samples. */
 async function tap(sound) {
   const before = heard;
-  sound.clay(); // not awaited: one that waits for ever is not heard, and must not hold the test
+  sound.full(4, 4); // not awaited: one that waits for ever is not heard, and must not hold the test
   await rest();
   await rest();
   return heard > before;
@@ -237,7 +237,7 @@ test("the box shut: its audio is let go, a look still under way plays nothing, a
   sound.rest();
   assert.deepEqual([contexts[0].state, hears.size], ["closed", 0]);
   const before = heard;
-  const late = sound.clay();
+  const late = sound.full(4, 4);
   sound.rest();
   await late;
   assert.deepEqual([heard, contexts.length], [before, 1]);
@@ -255,13 +255,13 @@ test("a list that never comes holds no sound back for long, and a phone's is not
   const { sound } = made();
   sound.on = true;
   const before = heard;
-  sound.clay();
+  sound.full(4, 4);
   await soon(t, LOOK);
   assert.ok(heard > before);
   const phone = made(false);
   asked = 0;
   phone.sound.on = true;
-  phone.sound.clay(); // made within the press itself, or a phone keeps it silent
+  phone.sound.full(4, 4); // made within the press itself, or a phone keeps it silent
   assert.equal(contexts.length, 2);
   await rest();
   assert.equal(asked, 0);
@@ -356,7 +356,7 @@ test("two looks at once are one question, and its late answer counts", async (t)
   const { sound } = made();
   sound.on = true;
   await soon(t, LOOK - 50);
-  sound.clay();
+  sound.full(4, 4);
   await soon(t, 50);
   assert.equal(asked, 1);
   for (const { ok } of answers.splice(0)) ok([]);
@@ -404,11 +404,11 @@ test("one seen late is one seen: when it goes, no context is made without it", a
 test("two taps before the first answer are both heard, on one context", async () => {
   const { sound } = made();
   sound.on = true;
-  sound.clay();
+  sound.full(4, 4);
   const before = heard;
-  sound.clay();
+  sound.full(4, 4);
   await rest();
-  assert.ok(heard - before >= 4, "two notes each");
+  assert.ok(heard - before >= 2, "a note each");
   assert.deepEqual(contexts.map((c) => c.state), ["running"]);
 });
 
@@ -434,7 +434,7 @@ test("one look gives up, and the one beside it still hears yes: what was made st
   const { sound } = made();
   sound.on = true;
   await soon(t, LOOK - 50);
-  sound.clay();
+  sound.full(4, 4);
   await soon(t, 50);
   for (const { ok } of answers.splice(0)) ok([{ kind: "audiooutput" }]);
   await rest();

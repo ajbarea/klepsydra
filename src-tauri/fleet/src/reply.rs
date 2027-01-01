@@ -43,7 +43,7 @@ const MAKING_AHEAD: i64 = 5;
 const MARK_CHARS: usize = 4000;
 /// Where the fleet hook cuts a reply's `text` and its `whole` (its
 /// `PROMPT_CHARS` and `MESSAGE_CHARS`): one this long may have lost its end.
-const TEXT_CHARS: usize = 300;
+const TEXT_CHARS: usize = 601;
 const WHOLE_CHARS: usize = 8000;
 
 /// The clips' folder; None for a symlinked one, which is not keryx's (it makes
@@ -391,8 +391,8 @@ mod tests {
     #[test]
     fn a_reply_that_may_have_lost_its_end_has_no_mark() {
         let j = |v| marked(v);
-        assert_eq!(j(serde_json::json!({"text": "x".repeat(300)})), None);
-        assert!(j(serde_json::json!({"text": "x".repeat(299)})).is_some());
+        assert_eq!(j(serde_json::json!({"text": "x".repeat(TEXT_CHARS)})), None);
+        assert!(j(serde_json::json!({"text": "x".repeat(TEXT_CHARS - 1)})).is_some());
         let spaced = "x   ".repeat(WHOLE_CHARS / 4); // 2,000 of the 4,000
         assert_eq!(j(serde_json::json!({"text": "x", "whole": spaced})), None);
         assert!(j(serde_json::json!({"text": "x", "whole": "x".repeat(8000)})).is_some());
@@ -412,6 +412,7 @@ mod tests {
         let reply = Said {
             text: "Done.".into(),
             at: NOW - 100,
+            cut: false,
         };
         let told = |mark: &str, bytes, at| {
             Some(Mark {
