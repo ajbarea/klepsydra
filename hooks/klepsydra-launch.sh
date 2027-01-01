@@ -1002,7 +1002,7 @@ voices() {
   "$fleet" voices || fail "fleet voices failed; see fleet log."
 }
 
-# The wall's Ignite the forge: `fleet recover` recovers what a restart
+# The wall's Start the orchestrator: `fleet recover` recovers what a restart
 # stopped, or starts a fresh Heph when there is nothing to bring back. Its
 # launches are a minute apart, so it runs on its own after this answers with
 # its plan (a dry run); the cards show each launch as it lands.

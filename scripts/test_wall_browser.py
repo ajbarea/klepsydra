@@ -5978,7 +5978,7 @@ def send(page, snapshot):
 
 
 def empty_state(wall):
-    """No sessions: Hesychia, the title and Ignite the forge in place of the
+    """No sessions: the keeper, the title and Start the orchestrator in place of the
     wall, in view and unscrolled at 1920x1000 and 945x1000; the button runs
     fleet recover and + New session a launch (#626); the fade is off under
     reduced motion."""
@@ -5994,7 +5994,7 @@ def empty_state(wall):
         if width == 1920:
             wall.check(
                 got["start"] == IGNITE and got["clear"] is None and got["alt"] == "",
-                "it offers to ignite the forge and nothing to clear, and its portrait is decoration",
+                "it offers to start the orchestrator and nothing to clear, and its portrait is decoration",
                 [got["start"], got["clear"], got["alt"]],
             )
             wall.check(got["animation"] == "empty-fade", "it fades in", got["animation"])
@@ -6002,20 +6002,20 @@ def empty_state(wall):
             if shot:
                 page.wait_for_timeout(500)
                 page.screenshot(path=shot)
-            page.evaluate("window.__recover = Promise.resolve('would start: orchestrator (no Heph on record)')")
+            page.evaluate("window.__recover = Promise.resolve('would start: orchestrator (no previous session on record)')")
             page.locator("#start-session").click()
             page.wait_for_timeout(200)
             lit = [page.evaluate(ACTIONS), page.locator("#room-toast .rt-text").all_inner_texts()]
             wall.check(
-                lit == [[["recover_fleet", None]], ["The forge is lit: Heph starts fresh."]],
-                "Ignite the forge runs fleet recover once and nothing else, and its note says what it does",
+                lit == [[["recover_fleet", None]], ["The orchestrator starts fresh."]],
+                "Start the orchestrator runs fleet recover once and nothing else, and its note says what it does",
                 lit,
             )
             page.locator("#new-session").click()
             page.keyboard.press("Enter")
             page.wait_for_timeout(200)
             sent = [page.evaluate(ACTIONS)[1:], page.locator("#room-toast .rt-text").all_inner_texts()]
-            wall.check(sent == [[["launch_session", {}]], []], "+ New session sends one launch, and one that worked leaves no message, nor Ignite's", sent)
+            wall.check(sent == [[["launch_session", {}]], []], "+ New session sends one launch, and one that worked leaves no message, nor start's", sent)
         page.close()
     page = open_app(wall, keep=lambda s: False, motion="reduce")
     got = page.evaluate(EMPTY)
@@ -6023,7 +6023,7 @@ def empty_state(wall):
     page.close()
 
 
-IGNITE = "Ignite the forge"
+IGNITE = "Start the orchestrator"
 
 
 def long_folder_fits(wall):

@@ -1,7 +1,7 @@
-// The wall with nothing running: Hesychia's empty state, Ignite the forge and,
+// The wall with nothing running: the keeper's empty state, starting the orchestrator and,
 // while only ended cards remain, a link that clears them.
 
-export const IGNITE = "Ignite the forge";
+export const IGNITE = "Start the orchestrator";
 
 /** "empty" with no sessions, "ended" when every one has ended, else "cards". */
 export function wallState(sessions) {
@@ -13,9 +13,9 @@ export function wallState(sessions) {
 export const endedIds = (sessions) => sessions.filter((s) => s.status === "ended").map((s) => s.session_id);
 
 /**
- * What Ignite the forge says, from `fleet recover`'s plan, its lines
- * joined by tabs: who it brings back or starts, that Heph already runs, or why
- * it starts no Heph.
+ * What starting the orchestrator says, from `fleet recover`'s plan, its lines
+ * joined by tabs: who it brings back or starts, that the orchestrator already runs,
+ * or why it starts no orchestrator.
  */
 export function igniteNote(plan) {
   const lines = String(plan ?? "").split(/[\n\t]/).map((l) => l.trim()).filter(Boolean);
@@ -27,10 +27,10 @@ export function igniteNote(plan) {
   const heph = lines.some((l) => isHeph(l, "would recover|would start"));
   const fresh = lines.some((l) => isHeph(l, "would start"));
   const them = agents ? `${agents} agent${agents === 1 ? "" : "s"}` : "";
-  if (heph && fresh) return them ? `Recovering ${them}; Heph starts fresh.` : "The forge is lit: Heph starts fresh.";
-  if (heph) return them ? `Recovering ${them} and Heph.` : "Recovering Heph.";
-  if (them) return `Recovering ${them}; Heph is already running.`;
-  return "The forge is already lit: Heph is running.";
+  if (heph && fresh) return them ? `Recovering ${them}; the orchestrator starts fresh.` : "The orchestrator starts fresh.";
+  if (heph) return them ? `Recovering ${them} and the orchestrator.` : "Recovering the orchestrator.";
+  if (them) return `Recovering ${them}; the orchestrator is already running.`;
+  return "The orchestrator is already running.";
 }
 
 export const clearLabel = (n) => `Clear ${n} ended session${n === 1 ? "" : "s"}`;
