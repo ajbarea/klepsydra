@@ -11,6 +11,10 @@ pub const MAX_TIME: i64 = 4_102_444_800;
 /// moment before it lands.
 const SKEW_SLACK: i64 = 2;
 
+/// What a hook kept of a prompt until 2027, with no word of whether it went on: one
+/// of just this length counts as cut. Today's hook says of a whole one that it is (`whole`).
+const OLD_CHARS: usize = 300;
+
 /// The only session-file version this reader understands.
 pub const VERSION: u64 = 1;
 
@@ -82,7 +86,7 @@ pub struct HelperPlace {
 pub struct Said {
     pub text: String,
     pub at: i64,
-    /// Its record holds more of it (`whole`) than `text`. The wall sees a cut by
+    /// Its record holds more of it than `text`, as far as the record tells. The wall sees a cut by
     /// the length of `text`; only this tells of one a hook with a shorter limit made.
     #[serde(skip_deserializing, skip_serializing_if = "std::ops::Not::not")]
     pub cut: bool,
@@ -384,9 +388,17 @@ pub fn parse(text: &str, stem: &str, modified: i64) -> Result<SessionFile, Rejec
         len("whole") > len("text")
     };
     let (said_cut, reply_cut) = (goes_on("said"), goes_on("reply"));
+    let prompt_cut = value.get("prompt").is_some_and(|p| {
+        let text = p.get("text").and_then(|t| t.as_str());
+        p.get("whole").is_none() && text.is_some_and(|t| t.chars().count() == OLD_CHARS)
+    });
     let mut file: SessionFile =
         serde_json::from_value(value).map_err(|e| Rejected::Malformed(e.to_string()))?;
-    for (said, cut) in [(&mut file.said, said_cut), (&mut file.reply, reply_cut)] {
+    for (said, cut) in [
+        (&mut file.prompt, prompt_cut),
+        (&mut file.said, said_cut),
+        (&mut file.reply, reply_cut),
+    ] {
         if let Some(said) = said {
             said.cut = cut;
         }
@@ -585,30 +597,51 @@ mod tests {
                 r#"{{"v":1,"session_id":"{ID}","state":"done","state_at":1800000100,{fields}}}"#
             );
             let f = parse(&text, ID).unwrap();
-            [f.said, f.reply].map(|s| s.map(|s| s.cut))
+            [f.prompt, f.said, f.reply].map(|s| s.map(|s| s.cut))
         };
         let (old, whole) = ("x".repeat(300), "x".repeat(900));
         for (fields, want) in [
             // As the hook wrote one until 2027: 300 characters, and beside them the whole.
             (
                 format!(r#""reply":{{"text":"{old}","whole":"{whole}","at":1800000099}}"#),
-                [None, Some(true)],
+                [None, None, Some(true)],
+            ),
+            // A prompt had no whole beside it: one of just that length counts as cut.
+            (
+                format!(r#""prompt":{{"text":"{old}","at":1800000099}}"#),
+                [Some(true), None, None],
+            ),
+            (
+                format!(r#""prompt":{{"text":"{}","at":1800000099}}"#, &old[1..]),
+                [Some(false), None, None],
+            ),
+            (
+                format!(
+                    r#""prompt":{{"text":"{}","at":1800000099}}"#,
+                    "é".repeat(300)
+                ),
+                [Some(true), None, None],
+            ),
+            // Today's hook says so of a whole one.
+            (
+                format!(r#""prompt":{{"text":"{old}","whole":"{old}","at":1800000099}}"#),
+                [Some(false), None, None],
             ),
             (
                 format!(r#""reply":{{"text":"{old}","whole":"{old}","at":1800000099}}"#),
-                [None, Some(false)],
+                [None, None, Some(false)],
             ),
             (
                 format!(
                     r#""said":{{"text":"{old}","whole":"{whole}","at":1800000099}},"reply":{{"text":"r","at":1800000098}}"#
                 ),
-                [Some(true), Some(false)],
+                [None, Some(true), Some(false)],
             ),
             (
                 r#""reply":{"text":"r","whole":7,"cut":"x","at":1800000099}"#.into(),
-                [None, Some(false)],
+                [None, None, Some(false)],
             ),
-            (r#""reply":null"#.into(), [None, None]),
+            (r#""reply":null"#.into(), [None, None, None]),
         ] {
             assert_eq!(cuts(&fields), want, "{fields}");
         }

@@ -1266,6 +1266,8 @@ def late($was; $event; $us; $agent; $tool): . as $r
       .error = null | .turn_at = $now | .turn_us = $us | del(.said)
       | if ($ev.prompt // "" | test("^\\s*<task-notification>")) then .
         else .prompt = (($ev.prompt | clip) as $p | if $p then {text: $p, at: $now} else .prompt end)
+          # Until 2027 a longer prompt was kept as just these 300: the reader takes one for cut unless the whole is beside it.
+          | if .prompt.text == $ev.prompt and (.prompt.text | length) == 300 then .prompt.whole = .prompt.text else . end
           # A brief gives the task until the next one: the heading of the file the prompt points to, or the one it
           # opens with. A pasted script opens with a "# comment" too, but its next line follows at once.
           | ([$ev.prompt // "" | capture("\\A\\s*(?<hash>#{1,3} +)?(?<task>Task: *)?(?<title>[^\\r\\n]*)(?<gap>\\r?\\n[ \\t]*(\\r?\\n|\\z)|\\z)?")][0]) as $head

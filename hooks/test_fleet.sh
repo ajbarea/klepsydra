@@ -285,6 +285,13 @@ printf -v long '%*s' "$((kept - 10))" ''
 long=${long// /x}$(printf '🙂%.0s' {1..20})
 fire user-prompt.json ".prompt = \"$long\""
 check "prompt: its first characters, one more than a card shows" "$(field '.prompt.text | length')" "$kept"
+for n in 299 300; do # 300 is where the hook cut until 2027: the reader takes such a prompt for cut unless the whole is beside it
+  fire user-prompt.json ".prompt = (\"y\" * $n)"
+  check "prompt: $n characters are kept whole" "$(field '.prompt.text | length')" "$n"
+  check "prompt: whether one of $n says that it is whole" "$(field '.prompt.whole == .prompt.text')" "$([[ $n == 300 ]] && echo true || echo false)"
+done
+fire user-prompt.json ".prompt = \"$long\""
+check "prompt: a longer one after it has no whole beside it" "$(field '.prompt | has("whole")')" "false"
 check "prompt: cut on a character, not a byte" "$(field '.prompt.text | endswith("🙂")')" "true"
 
 now=1792353030

@@ -1,5 +1,14 @@
 # IMPL: klepsydra main
 
+## Branch fix/card-cut-1307-b (#1307, #1309): a cut message on a card ends in "…", and Answer stays readable
+- **Slice**: takes the place of #1330 (Copilot's two rounds). Its Answer commit is kept; the cut is done again from main.
+- **Rule**: the hook keeps 601 characters (`PROMPT_CHARS`), one more than a card shows (`KEPT_CHARS` in `src/fleet/model.js`). That one there means: it goes on. `preview` takes the last sign off, goes back to the end of a word (40 characters at most, so an address stays), and ends in "…". Only the drawing cuts; the stored text stays an exact start of the whole.
+- **Known again**: `shows` in `chat.js` gets the stored text and whether it was cut (`message`/`messageCut`, `asked`/`askedCut`, `raw`/`rawCut` of a carried one), never a guessed length.
+- **Records of the hook before**: 300 characters with the whole beside them. `session.rs` sets `cut` on them, or 31 of 32 live cards would have lost their way to the whole text at the install. A prompt had no whole beside it: one of just 300 counts as cut, and today's hook puts `whole` beside a whole one of that length. `TEXT_CHARS` in `reply.rs` (keryx's mark) follows the hook, and a test reads the hook.
+- **Measured**: the largest card shows 398 characters at 1920 px and 516 at 2560. A snapshot of 16 agents: 25.8 to 35.4 KB with long prompts and replies, 30.8 to 45.3 KB at the most. The hook: 57 to 64 ms of processor time before and after, no difference past the spread. 16 cards drawn up: 0.7 to 1.0 ms.
+- **Verify**: `node --test src/*.test.js`; `cargo test -p klepsydra-fleet`; `bash hooks/test_fleet.sh`; `python3 -I hooks/test_kept.py --part=K/3 --mutate`; the browser cases `session_view chat_keeps_its_place chat_markdown_350 chat_markdown_1920 tooltip_cut card_preview_capacity needs_reflows_at_every_size`; the phone suite.
+- **Never merge from here.**
+
 ## Branch feat/pour-rows-1315 (#1315, #1318, #1319): two rows of jars, buttons that look like buttons, sound that plays
 - **Slice**: the owner played Pour full screen. Never more than five jars in a row (2 by 3, 2 by 4, 2 by 5), the guests beside them on a wide screen, one look for the box's buttons, a lost board that offers the way back and Restart, a pool in Agents too, and sound that follows the speaker. One commit each for #1318 and #1319.
 - **Rows** (`scene.js` `grid`, `ACROSS`): a phone on its side keeps the largest jars. Wide (1000 px or more, 3:2 or wider, `games.css`): the guests stand in two columns; `pour.js` gives them the place of the jars (`--jars-*`), the shelves end beside them, and at the end the water falls over the shelf's end.

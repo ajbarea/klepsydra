@@ -28,7 +28,7 @@ export function withPage(talk, page, asked) {
 const bare = (text) => (plainText(String(text ?? "").replace(/<\/?pasted_content\b[^>]*(>|$)/g, "").replace(/\]\([^)\s]*$/, "")) ?? "").replace(/[^\p{L}\p{N}]+/gu, "");
 /** Whether `text` is the message a card holds as `card`, with its marks or without; of one that was `cut` the card holds only the start. */
 export function shows(text, card, cut = false) {
-  if (cut && String(text ?? "").startsWith(card)) return true;
+  if (cut && String(text ?? "").trimStart().startsWith(card.trimStart())) return true; // the file trims what it gives
   const [all, words] = [bare(text), bare(cut ? wholeWords(card) : card)]; // half a tag or half an address is in no other text
   if (!words) return Boolean(card?.trim()) && String(text).trim() === card.trim();
   return all === words || (cut && all.startsWith(words));

@@ -597,7 +597,7 @@ function rowText(line) {
 // in a preview. A "- " after "label: " is a list item the agent's reply had
 // flattened onto one line, so it goes too; a spaced dash elsewhere is prose.
 // A table keeps its words, "; " between its rows. A text that is `cut` may have lost
-// a marker's other half: an opening `**` left alone goes as well.
+// a marker's other half: an opening `**` left alone goes as well, and a link's `[` or half its address.
 export function plainText(md, cut = false) {
   if (md == null) return md;
   const codes = [];
@@ -648,7 +648,7 @@ export function plainText(md, cut = false) {
     .replace(/~~(.+?)~~/g, "$1")
     .replace(/(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])/g, "$1")
     .replace(/(?<![\w_])_(?=[^\s_])(.+?)(?<=[^\s_])_(?![\w_])/g, "$1");
-  if (cut) t = t.replace(/(^|\s)\*\*(?=[^\s*/])(?!.*\*\*)/, "$1");
+  if (cut) t = t.replace(/(^|\s)\*\*(?=[^\s*/])(?!.*\*\*)/, "$1").replace(/!?\[([^[\]]*)\]\([^)\s]*$/, "$1").replace(/(?<=^|\s)!?\[([^[\]]*)$/, "$1");
   return t.replace(/\u0000(\d+)\u0000/g, (_, i) => codes[i]).replace(/\s+/g, " ").trim();
 }
 

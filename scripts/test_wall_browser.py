@@ -2719,7 +2719,7 @@ def chat_markdown_350(wall):
             "| sessionview | Scroll | 5274 ms | 3834 ms | c\\|d | Scrolls horizontally at 350 px |\n"
             "| queuepanel | Repaint | 14 ms | 11 ms | e\\|f | Preserves focus and horizontal scroll |\n\n"
             "```sh\necho view\n```\n\n"
-            + "And words enough after it that the card holds only the start of this. " * 3
+            + "And words enough after it that the card holds only the start of this. " * (STORED // 60)
         )
         typed = "| not | table |\n|---|---|\n| **raw** | `code` |"
         card = snap["sessions"][1]
@@ -8721,10 +8721,13 @@ def needs_reflows_at_every_size(wall):
         answer.hover()
         page.wait_for_timeout(200)
         hovered = page.evaluate("""() => { const e = document.querySelector('#needs .ny-answer'); const c = getComputedStyle(e); return [c.color, c.backgroundColor]; }""")
-        ratio = contrast_of(*hovered)
-        wall.check(ratio >= 4.5, f"{scheme}: Answer stays at 4.5:1 or more under a pointer", [pair, hovered, ratio])
+        answer.evaluate("(e) => e.setAttribute('aria-disabled', 'true')")  # as a click leaves it while the terminal opens
+        pressed = page.evaluate("""() => { const c = getComputedStyle(document.querySelector('#needs .ny-answer')); return [c.color, c.backgroundColor]; }""")
+        ratio = min(contrast_of(*hovered), contrast_of(*pressed))
+        wall.check(ratio >= 4.5, f"{scheme}: Answer stays at 4.5:1 or more under a pointer, clicked too", [pair, hovered, pressed, ratio])
         if shot:
             page.screenshot(path=f"{shot}-after-{scheme}.png")
+        page.close()
 
 
 def work_reflows_at_every_size(wall):

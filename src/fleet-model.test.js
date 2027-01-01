@@ -809,7 +809,9 @@ test("plainText: a marker whose other half was cut off goes", () => {
   assert.ok(emoji.length > KEPT_CHARS && card({ session_id: "s", status: "working", status_at: 1, reply: { text: emoji, at: 1 } }, { characters: {}, voices: {} }, 2000).reply.endsWith("| a | b |"), "the hook counts characters, not UTF-16 halves");
   assert.equal(cut(" Merged. **What is left for yo"), " Merged. What is left for yo");
   for (const kept of [" 2**3", " f(**kwargs)", " a ** b", " open **/*.ts then"]) assert.equal(cut(kept), kept);
-  for (const s of ["2**3", "a ** b", "open **/*.ts", "f(*args, **kwargs)"]) assert.equal(plainText(s), s, "a whole message lost nothing");
+  for (const [link, words] of [[" See [the guide](https://exam", " See the guide"], [" See [the gui", " See the gui"], [" ![a chart](shots/", " a chart"]]) assert.equal(cut(link), words, "half a link leaves its words");
+  for (const kept of [" arr[i + 1", " [a] and b"]) assert.equal(cut(kept), kept, "no half link");
+  for (const s of ["[not closed", "see [a](b", "2**3", "a ** b", "open **/*.ts", "f(*args, **kwargs)"]) assert.equal(plainText(s), s, "a whole message lost nothing");
 });
 
 test("plainText: null and empty", () => {
