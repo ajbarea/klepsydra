@@ -676,6 +676,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     began = -1;
     const at = board?.tab === "day" && (round.solved || begun(round.state)) ? board.number : null; // from one that was only looked at, the calendar goes on where it was
     own.tab = "day";
+    own.calendar = true;
     pick.check("day");
     play.hidden = true;
     for (const b of [undo, restart, hint, goal]) b.hidden = true;
@@ -690,6 +691,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   function shutCalendar() {
     if (!calendar.shown) return;
     calendar.hide();
+    own.calendar = false;
     delete dialog.dataset.page;
     play.hidden = false;
     for (const b of [undo, restart, hint]) b.hidden = false;
@@ -902,7 +904,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   function begin() {
     const tab = locked() ? "lesson" : own.tab ?? "small";
     const kept = own.boards.day;
-    if (tab === "day" && yearly() && isDay(kept?.number) && begun(kept)) return deal(tab, "middle", kept.number, kept); // half played, it goes on
+    if (tab === "day" && yearly() && !own.calendar && isDay(kept?.number) && begun(kept)) return deal(tab, "middle", kept.number, kept); // half played, it goes on, unless the calendar was over it
     return turnTo(tab);
   }
 

@@ -18,6 +18,7 @@ export const nameOf = (day) => `${monthName(monthOf(day))} ${day % 100}`;
 export const shortName = (day) => `${monthName(monthOf(day)).slice(0, 3)} ${day % 100}`;
 /** In the place of what is said of a day, while the database gives nothing. */
 const UNREAD = "The days kept here could not be read. klepsydra looks for them again each time you come back.";
+const FIRST_DROP = "Each day you solve fills it a little."; // in the place of what an empty vessel was for
 const SWIPE = 48; // px to the side that turn the page
 /** Seconds: a solved day's drop falls, the liquid rises, and its surface comes to rest. */
 const FALL = 0.42;
@@ -50,8 +51,8 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     setTip(b, words);
     return b;
   };
-  const before = arrow("before", "Month before", () => turn(-1));
-  const after = arrow("after", "Month after", () => turn(1));
+  const before = arrow("before", "Month before", () => leaf(-1));
+  const after = arrow("after", "Month after", () => leaf(1));
   const title = el("h3", "box-month");
   title.id = "box-month";
   const count = el("span", "box-count");
@@ -110,7 +111,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     const then = r.on && r.on !== d;
     const how = r.moves ? `${medal ? `${NAMES[medal]}: ` : then ? "" : "Solved in "}${many(r.moves, "pour")}${hints}.` : "Solved.";
     const perfect = r.moves > r.fewest && r.fewest ? ` ${r.fewest} is perfect.` : "";
-    const on = begun(d) ? " Half played anew." : then ? ` Solved ${nameOf(r.on).replace(" ", "\u00a0")}${partsOf(r.on)[0] === partsOf(d)[0] ? "" : `, ${partsOf(r.on)[0]}`}.` : "";
+    const on = begun(d) ? " Half played anew." : d === today() && newestOpen(days, d, monthOf(d) * 100 + 1) === null && newestOpen(days, d) !== null ? " Earlier months are open, too." : then ? ` Solved ${nameOf(r.on).replace(" ", "\u00a0")}${partsOf(r.on)[0] === partsOf(d)[0] ? "" : `, ${partsOf(r.on)[0]}`}.` : "";
     return how + perfect + on + (days.owes(d, "solve") ? " Not saved yet." : "");
   }
 
@@ -144,7 +145,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     title.textContent = `${monthName(month)} ${yearOf(month)}`;
     count.textContent = solvedIn(month);
     pot.textContent = name;
-    use.textContent = what;
+    use.textContent = days.count(month) ? what : FIRST_DROP;
     holder.setAttribute("aria-label", `${name}, ${solvedIn(month)} days in it`);
     setOff(before, month <= monthOf(FIRST));
     setOff(after, month >= last());
@@ -196,8 +197,16 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
   function turn(by) {
     const to = held(monthAfter(month, by));
     if (to === month) return;
-    choose(to * 100 + Math.min(day % 100, daysIn(to)));
+    const same = to * 100 + Math.min(day % 100, daysIn(to));
+    choose(may(same) ? same : today());
     say(`${title.textContent}, ${count.textContent}.`);
+  }
+  /** Turn `by` months with a finger or the pointer, to the day to play there. */
+  function leaf(by) {
+    const to = held(monthAfter(month, by));
+    if (to === month) return;
+    choose(dayFor(to));
+    say(`${title.textContent}, ${count.textContent}. ${nameOf(day)}.`);
   }
   function start(how = null) {
     if (!may(day)) {
@@ -393,7 +402,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     setTimeout(() => (swiped = false), 60);
     const by = x < 0 ? 1 : -1;
     if (one.hidden) shelf(yearOf(month) + by);
-    else turn(by);
+    else leaf(by);
   });
   page.addEventListener("pointercancel", () => (pressed = null));
 

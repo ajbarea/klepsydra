@@ -2,8 +2,8 @@
 // storage, never on the PC's disk by the app. Read with care: a board from an older version is dropped, not trusted.
 
 export const NAME = "klepsydra.box";
-/** What is kept of one game. */
-const OWN = { lessons: 0, tab: null, boards: {}, left: {}, tally: {} };
+/** What is kept of one game; `calendar` is whether that stood in the place of the board. */
+const OWN = { lessons: 0, tab: null, calendar: false, boards: {}, left: {}, tally: {} };
 /** The whole entry. Pour's own stands at its top, as it did when Pour was the only game. */
 const FIRST = { ...OWN, escape: OWN, game: "pour", sound: false, motion: true, symbols: true, medals: true, goals: "first" };
 const GAMES = ["pour", "escape"];

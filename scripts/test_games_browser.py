@@ -1450,6 +1450,7 @@ def calendar_days(t):
     page = at_calendar(t, rows=solved_days(20261230, 20261231, 20270101), at="2027-01-01T12:00:00")
     d = days(page)
     t.check("January 2027, 1 of 31. January 1." in d["said"] and d["picked"] == "January 1" and d["says"].startswith("Gold"), "a solved today is there at the first opening, and a screen reader hears it", [d["said"], d["says"]])
+    t.check(d["says"].endswith("Earlier months are open, too."), "with nothing left in the month, it says that there is more", d["says"])
     press_back = """(sel) => { window.__clicked = 0; document.querySelector(sel).addEventListener('click', () => (window.__clicked += 1)); }"""
     page.get_by_role("button", name="The year").click()
     page.get_by_role("button", name="Year before").click()
@@ -1476,6 +1477,15 @@ def calendar_days(t):
         page.mouse.down()
         page.mouse.up()
     t.check(days(page)["month"] == "February 2026", "eleven presses in one place turn eleven months back", days(page)["month"])
+    t.check(days(page)["picked"] == "February 28", "to the newest day to play", days(page)["picked"])
+    use = page.locator(".box-use").inner_text()
+    page.keyboard.press("PageDown")
+    page.keyboard.press("PageDown")
+    page.keyboard.press("PageDown")
+    page.keyboard.press("PageDown")
+    t.check(use == "Each day you solve fills it a little." and days(page)["month"] == "June 2026" and page.locator(".box-use").inner_text() != use, "an empty vessel says how it fills, and one with a day in it what it was for", [use, page.locator(".box-use").inner_text()])
+    for _ in range(4):
+        page.keyboard.press("PageUp")
     for _ in range(3):
         page.get_by_role("button", name="Month after").click()
     choose(page, 20260504)
@@ -1503,6 +1513,18 @@ def calendar_days(t):
     solve(page, way(page, "middle", play_day(page))[:2])
     calendar(page)
     t.check(days(page)["says"].endswith("Half played anew.") and "half played anew" in days(page)["days"]["20270101"], "a solved day that is half played again says so", days(page)["says"])
+    page.evaluate("document.getElementById('box').close()")
+    page.reload()
+    wait_until(page, "document.querySelectorAll('.card').length > 0", 15)
+    page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
+    page.locator(POOL).click()
+    t.check(wait_until(page, "document.querySelector('.box-days')?.checkVisibility()", 10), "shut over the calendar with a board half played under it, it opens there, on a page loaded again too", state(page)["foot"])
+    choose(page, 20270102)
+    color = "getComputedStyle(document.querySelector('.box-pick .box-go')).backgroundColor"
+    was = page.evaluate(color)
+    page.locator(".box-pick .box-go").hover(force=True)
+    page.wait_for_timeout(300)
+    t.check(page.evaluate(color) == was, "a Play that is not open yet does not light up", [was, page.evaluate(color)])
     t.done(page, "filling a year")
 
     # A board that does not come, and one that takes its time: the keys stay, and the calendar is one press away.
@@ -2071,8 +2093,13 @@ def calendar_sizes(t):
         page.wait_for_timeout(120)
         return days(page)["month"]
 
-    t.check(swipe(100, 300) == "December 2026" and days(page)["picked"] == "December 15", "a swipe to the right is the month before", days(page))
-    t.check(swipe(300, 100) == "January 2027", "one to the left the month after", days(page)["month"])
+    t.check(swipe(100, 300) == "December 2026" and days(page)["picked"] == "December 31", "a swipe to the right is the month before, at the newest day to play", days(page))
+    t.check(swipe(300, 100) == "January 2027" and days(page)["picked"] == "January 15", "one to the left the month after, and today", days(page)["month"])
+    behind = "[scrollY, ...[...document.querySelectorAll('main, body, .wall')].map((e) => e.scrollTop)].join()"
+    was = page.evaluate(behind)
+    swipe(200, 204, 700, 300)
+    page.wait_for_timeout(300)
+    t.check(page.evaluate(behind) == was, "a swipe up moves nothing behind the box", [was, page.evaluate(behind)])
     t.check(swipe(300, 100) == "January 2027", "and there is none after the present one", days(page)["month"])
     t.check(swipe(200, 210, 500, 640) == "January 2027", "nor does a finger that goes down turn it")
     t.done(page, "the calendar, by finger")

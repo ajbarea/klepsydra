@@ -32,7 +32,7 @@
 .box .box-act[aria-disabled="true"] { color: var(--text-faint); background: none; border-color: var(--card-line); cursor: default; }
 .box-act[aria-expanded="true"] { background: var(--button-hover); border-color: var(--text); }
 .box-go { border-color: var(--text); background: var(--text); color: var(--wall-bg); }
-.box .box-go:hover { background: var(--primary-hover); } /* over the wall's own button:hover */
+.box .box-go:not([aria-disabled="true"]):hover { background: var(--primary-hover); } /* over the wall's own button:hover */
 .box-asked { margin-left: auto; border-color: var(--tone-needs); background: none; color: var(--text-needs); }
 .box-asked:not([hidden]) + .box-acts { margin-left: 0; }
 /* menu.js says where they stand, under their buttons. */
@@ -140,7 +140,7 @@
 .box[data-still] .box-guest img { transition: none; }
 
 /* The calendar of the daily boards (#1313): the month's vessel, and beside it a tablet of clay with a hole for each day. */
-.box-days { --clay: #8a5534; /* raw-ok: painted clay, a picture and not a surface of the app */ --pit: #0b0908; --shade: #000; /* raw-ok: the dark in a hole of the tablet */ flex: 1; min-height: 0; touch-action: pan-y pinch-zoom; }
+.box-days { --clay: #8a5534; /* raw-ok: painted clay, a picture and not a surface of the app */ --pit: #0b0908; --shade: #000; /* raw-ok: the dark in a hole of the tablet */ flex: 1; min-height: 0; touch-action: pinch-zoom; /* all of it is in sight, and the page behind stays where it is */ }
 :root[data-scheme="light"] .box-days { --pit: #a07257; --shade: #5e3b26; /* raw-ok: a hole in pale clay: a day to come back to, no louder than a solved one */ }
 .box-one { --day: clamp(66px, 4.4vw, 84px); --rim: var(--space-7); display: grid; grid: "vase tablet" auto "vase pick" auto / minmax(0, 560px) calc(7 * var(--day) + 2 * var(--rim)); align-content: center; justify-content: center; gap: var(--space-7) clamp(32px, 6vw, 120px); height: 100%; padding: 0 var(--space-7) var(--space-8); }
 .box-vase { grid-area: vase; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: var(--space-3); align-self: stretch; justify-items: center; text-align: center; }
@@ -165,7 +165,7 @@
 td[aria-selected="true"] .box-date-of { box-shadow: inset 0 0 0 2px var(--text); }
 .box-date-of[aria-current] > span:first-child { text-decoration: underline 2px; text-underline-offset: 3px; }
 .box .box-date-of.is-later { background: none; color: var(--text-dim); font-weight: 400; }
-.box-date-of.is-later .box-hole { opacity: .4; }
+.box-date-of.is-later .box-hole { background: none; box-shadow: inset 0 0 0 1px var(--text-faint); } /* not bored yet */
 .box-date-of .box-medal { --px: var(--mark) !important; }
 .box-hole { width: calc(var(--mark) * .74); height: calc(var(--mark) * .74); border-radius: 50%; background: var(--pit); box-shadow: inset 0 2px 3px var(--shade), 0 1px 0 color-mix(in oklab, var(--clay) 60%, transparent); }
 /* Solved with no medal to show: the peg is in, with a tick. Half played: half full. */
