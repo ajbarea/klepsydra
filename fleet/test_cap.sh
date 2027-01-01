@@ -88,7 +88,8 @@ bad = [(n, f) for n, a, _, f in M if open(os.path.join(here, f), encoding="utf-8
 for n, f in bad:
     print(f"  BAD       {n}: its text is not in {f} exactly once")
 if bad:
-    sys.exit("mutant texts out of date")
+    # All in the last line, the one a failed check shows.
+    sys.exit("mutant texts out of date: " + "; ".join(f"{n} (in {f})" for n, f in bad))
 if os.environ.get("CAP_MUTANT_TEXTS_ONLY"):
     print(f"{len(M)} mutant texts current")
     sys.exit(0)
