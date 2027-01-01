@@ -220,7 +220,7 @@ test("a vessel's room lies inside its clay", () => {
 
 // ------------------------------------------------------------ the two stores together
 /** As much of IndexedDB as days.js asks for. One transaction comes after the other; `refuses` aborts those that write. */
-const all = { days: new Map(), half: new Map(), refuses: false, held: null };
+const all = { days: new Map(), half: new Map(), refuses: false, held: null, lost: false };
 function base() {
   all.days.clear();
   all.half.clear();
@@ -228,6 +228,7 @@ function base() {
   const key = (k) => k.join();
   const db = {
     transaction(name, mode) {
+      if (all.lost) throw new DOMException("closing", "InvalidStateError");
       const asks = [];
       const ask = (find) => (asks.push({ find }), asks.at(-1));
       const at = all[name];
@@ -319,15 +320,27 @@ test("what both stores refused is tried again, until one takes it", async () => 
   all.refuses = false;
   await settled();
   assert.deepEqual([days.owes(20270107), all.days.size, all.half.size, heard], [false, 1, 1, 1]);
+
+  const slow = createDays("pour", { storage: () => kept, wayTo: (b) => b.way ?? null, retry: 1e6, log: quiet, changed: () => (heard += 1) });
   all.refuses = true;
-  await days.leave(20270109, { number: 20270109, jars: [[0]], pours: 3, past: [] });
+  await slow.keep(20270106, { moves: 14, way: "0102" });
+  await slow.leave(20270109, { number: 20270109, jars: [[0]], pours: 3, past: [] });
   all.refuses = false;
-  await days.read(); // the window is looked at again
-  await new Promise((ok) => setTimeout(ok, 1));
+  heard = 0;
+  await slow.read(); // the window is looked at again, long before the next try
   await settled();
-  assert.deepEqual([days.owes(20270109), heard], [false, 2], "a half-played one is heard of, too");
+  assert.deepEqual([slow.owes(20270106), slow.owes(20270109), all.half.size], [false, false, 2], "looked at again, it tries at once");
+  assert.equal(heard, 2, "what was read is heard of, and what was saved then");
+
+  // the database gives nothing: what the box has is gone on with, and without it the player is told
+  await slow.leave(20270106, { number: 20270106, jars: [[0]], pours: 3, past: [] });
+  all.lost = true;
+  const own = { jars: [[0]], pours: 1, past: [], way: "01" };
+  assert.equal((await slow.further(20270106, own)).pours, 1);
+  await assert.rejects(slow.further(20270106, null));
+  all.lost = false;
   await days.leave(undefined, { jars: [[0]], pours: 3, past: [] });
-  assert.equal(all.half.size, 2, "a board of no day is not kept");
+  assert.equal(all.half.size, 3, "a board of no day is not kept");
 });
 
 test("nobody waits for a slow database, and what changes meanwhile is left alone", async () => {

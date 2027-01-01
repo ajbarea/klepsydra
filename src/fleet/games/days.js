@@ -334,6 +334,7 @@ export function createDays(game, { changed = () => {}, wayTo = () => null, stora
       return kept;
     },
     begun: (day) => halves.has(day),
+    retraces,
     /** The board of `day` that was left half played, or null. It throws when there is one and it does not come. */
     async half(day) {
       const mine = halves.get(day);

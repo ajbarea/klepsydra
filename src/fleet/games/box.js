@@ -525,8 +525,9 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   /** Keep the solve of `day`, at once: whatever comes after it, it is not lost. */
   function keepDay(day) {
     if (!days.solved(day)) calendar.filled(day);
+    const again = days.retraces(day, round.state); // the solve that is kept, taken back and made once more: a try of another kind still waits
     sure(days.keep(day, { ...game.solve, on: dayNumber() }), UNKEPT, day);
-    days.leave(day, null);
+    if (!again) days.leave(day, null);
   }
   /** Wait for the solve of `day`, or its board half played, to be `kept`; if no store took it, `words` say so, once. */
   async function sure(kept, words, day) {

@@ -303,7 +303,7 @@ export function createPour(box) {
       return state && { ...state, hints };
     },
     /** Whether what is kept of a board is one not solved yet. */
-    unsolved: (kept) => Array.isArray(kept.jars) && !solved(kept.jars),
+    unsolved: (kept) => Array.isArray(kept.jars) && kept.jars.every(Array.isArray) && !solved(kept.jars),
     /** Put the picked jar down; false when none is. */
     letGo() {
       if (round.picked < 0) return false;

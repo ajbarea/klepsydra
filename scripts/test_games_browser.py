@@ -1449,9 +1449,10 @@ def calendar_days(t):
     # What is solved is there from the first word on, and a press that brings the window back counts.
     page = at_calendar(t, rows=solved_days(20261230, 20261231, 20270101), at="2027-01-01T12:00:00")
     d = days(page)
-    t.check("January 2027, 1 of 31. January 1." in d["said"] and d["picked"] == "January 1" and "Solved" in d["says"], "a solved today is there at the first opening, and a screen reader hears it", [d["said"], d["says"]])
+    t.check("January 2027, 1 of 31. January 1." in d["said"] and d["picked"] == "January 1" and d["says"].startswith("Gold"), "a solved today is there at the first opening, and a screen reader hears it", [d["said"], d["says"]])
     press_back = """(sel) => { window.__clicked = 0; document.querySelector(sel).addEventListener('click', () => (window.__clicked += 1)); }"""
     page.get_by_role("button", name="The year").click()
+    page.get_by_role("button", name="Year before").click()
     for sel in (".box-vessel[data-month='202603']", "[data-day='20260312']"):
         page.evaluate(press_back, sel)
         at = page.locator(sel).bounding_box()
@@ -1745,6 +1746,20 @@ def calendar_before(t):
     wait_until(page, "document.querySelector('.box-stage').checkVisibility()", 10)
     page.wait_for_timeout(200)
     t.check(state(page)["kept"]["boards"]["day"]["pours"] == 6, "begun anew from a solved board, a try is kept", state(page)["kept"]["boards"]["day"]["pours"])
+    calendar(page)
+    choose(page, 20270111)
+    play_day(page)
+    calendar(page)
+    choose(page, 20270110)
+    page.get_by_role("button", name="See it again").click()
+    wait_until(page, "document.querySelector('.box-stage').checkVisibility()", 10)
+    page.wait_for_timeout(200)
+    page.keyboard.press("u")
+    solve(page, go[-1:])
+    page.wait_for_timeout(300)
+    calendar(page)
+    choose(page, 20270110)
+    t.check("Go on" in days(page)["row"], "the last pour of the solve made once more takes no try away", days(page)["row"])
     t.done(page, "a try from a solved board")
 
     # Two windows: one that is put away untouched, or plays the other game, writes its own state over the board of the first.
