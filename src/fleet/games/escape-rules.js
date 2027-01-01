@@ -1,6 +1,7 @@
 // Escape's rules (#1000), for an answer at once. A stream is a list of squares, its head first, counted along the rows from
 // the top left of a square board (src-tauri/fleet/src/escape.rs makes them). A tapped one runs out straight ahead and leaves
 // if no other lies in its way. Leaving only opens room, so no tap that works is a mistake and no board can be lost.
+import { joined, readHints, withHint } from "./hints.js";
 
 /** The squares from `stream`'s head to the edge of a board `side` wide. */
 export function wayOut(side, [head, neck]) {
@@ -57,18 +58,19 @@ export class Escape {
     this.board = board;
     this.tell = tell;
     this.before = inTheWay(board);
-    Object.assign(this, { gone: [], past: [], hints: 0 });
+    Object.assign(this, { gone: [], past: [] }, readHints(null));
     /** Whether `v` is an order the streams can have left in: what is kept on the device is not trusted. */
     const order = (v) => {
       if (!Array.isArray(v)) return false;
       const left = new Set();
       return v.every((i) => Number.isInteger(i) && !left.has(i) && this.before[i]?.every((j) => left.has(j)) && left.add(i));
     };
-    if (order(saved?.gone) && Array.isArray(saved.past) && saved.past.every(order)) Object.assign(this, { gone: saved.gone, past: saved.past.slice(-KEPT), hints: saved.hints | 0 });
+    const past = Array.isArray(saved?.past) && saved.past.map((p) => (Array.isArray(p) ? { gone: p } : p)); // a step was its streams alone before #1314
+    if (order(saved?.gone) && past && past.every((p) => order(p?.gone))) Object.assign(this, { gone: saved.gone, past: past.slice(-KEPT) }, readHints(saved));
   }
   /** `freed` is for who reads it without the board. */
   get state() {
-    return { gone: this.gone, past: this.past, hints: this.hints, freed: this.solved };
+    return { gone: this.gone, past: this.past, hints: this.hints, shown: this.shown, freed: this.solved };
   }
   /** Whether the marked stream is free. The others may still be sent off. */
   get solved() {
@@ -81,8 +83,12 @@ export class Escape {
   get sent() {
     return this.gone.indexOf(this.board.marked) + 1;
   }
+  /** How many streams count: once the marked one is free, no more do. */
+  get moves() {
+    return this.solved ? this.sent : this.gone.length;
+  }
   get begun() {
-    return this.gone.length > 0;
+    return this.gone.length > 0 || this.hints > 0; // a hint alone costs a medal: it can be begun again, too
   }
   get undoable() {
     return this.past.length > 0;
@@ -132,19 +138,24 @@ export class Escape {
     this.#step(gone);
     this.tell({ kind: "flood", all, freed: !was });
   }
-  #step(gone) {
-    this.past = [...this.past.slice(1 - KEPT), this.gone];
+  /** A hint showed stream `i`. */
+  hinted(i) {
+    Object.assign(this, withHint(this, i));
+  }
+  #step(gone, more = null) {
+    this.past = [...this.past.slice(1 - KEPT), { gone: this.gone, ...more }];
     this.gone = gone;
   }
   undo() {
     if (!this.past.length) return;
-    this.gone = this.past.at(-1);
-    this.past = this.past.slice(0, -1);
+    const last = this.past.at(-1);
+    Object.assign(this, { gone: last.gone, past: this.past.slice(0, -1) }, joined(readHints(last), this)); // a hint is not taken back with its stream, and one from before a restart is there again
     this.tell({ kind: "set", why: "undo" });
   }
   restart() {
-    if (!this.gone.length) return;
-    this.#step([]);
+    if (!this.begun) return;
+    this.#step([], { hints: this.hints, shown: this.shown });
+    Object.assign(this, readHints(null));
     this.tell({ kind: "set", why: "restart" });
   }
 }

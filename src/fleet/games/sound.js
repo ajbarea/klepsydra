@@ -4,7 +4,7 @@
 // next sound plays on what is there then, and one that had nowhere to go is not played later.
 import { createLog } from "../../log.js";
 import { CAP } from "./rules.js";
-import { clay, pour } from "./samples.js";
+import { clay, drum, krotala, organ, pour } from "./samples.js";
 
 /** The chimes, D major from deep to the top: a board with n jars to fill takes the last n, so its last jar always lands on the top note (#1316). */
 const CLIMB = [110, 146.83, 185, 220, 293.66, 369.99, 440, 587.33];
@@ -15,6 +15,10 @@ const MADE = Object.fromEntries([
   ...Object.entries({ lift: 0.06, down: 0.1, bump: 0.1 }).map(([kind, peak]) => [kind, { peak, rate: 48000, take: () => clay({ kind, rate: 48000 }) }]),
   // A pour has next to nothing over 12,000 Hz: made at 24,000 a second it is half the work.
   ...Array.from({ length: CAP }, (_, from) => Array.from({ length: CAP - from }, (_, i) => [`${i + 1} ${from}`, { peak: 0.1, rate: 24000, take: () => pour({ n: i + 1, from, cap: CAP, rate: 24000 }) }])).flat(),
+  // The beats at the end of a board (#1314): under the chimes, which have the tune.
+  ["krotala", { peak: 0.07, rate: 48000, take: () => krotala() }],
+  ["drum", { peak: 0.16, rate: 24000, take: () => drum() }],
+  ["organ", { peak: 0.06, rate: 24000, take: () => organ() }],
 ]);
 const KINDS = Object.keys(MADE);
 /** Once the page has nothing to do; WebKit cannot say when that is. */
@@ -284,6 +288,8 @@ export function createSound({ listed = false, changed = () => {}, log = createLo
     full: (full, all) => play(() => note(CLIMB[Math.max(0, CLIMB.length - all + full - 1)], audio.currentTime + 0.35, 0.02, 0.9)),
     /** The end of a board: every note of its climb, and never fewer than `FINISH`. */
     solved: (all) => play(() => CLIMB.slice(-Math.max(FINISH, all)).forEach((f, i) => note(f, audio.currentTime + 0.5 + i * 0.09, 0.04, 2.4))),
+    /** A beat of the show at the end: "krotala", "drum", or "organ", which is for an Olympian alone. */
+    beat: (name) => play(() => sampled(name, 0)),
     /** The box is open. */
     wake() {
       awake = true;

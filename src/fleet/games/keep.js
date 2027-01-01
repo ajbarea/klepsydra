@@ -5,8 +5,10 @@ const NAME = "klepsydra.box";
 /** What is kept of one game. */
 const OWN = { lessons: 0, tab: null, boards: {}, left: {}, tally: {} };
 /** The whole entry. Pour's own stands at its top, as it did when Pour was the only game. */
-const FIRST = { ...OWN, escape: OWN, game: "pour", sound: false, motion: true, symbols: true };
+const FIRST = { ...OWN, escape: OWN, game: "pour", sound: false, motion: true, symbols: true, medals: true, goals: "first" };
 const GAMES = ["pour", "escape"];
+/** Goals is open on a player's first board with medals, until that is solved; after it, as they leave it. */
+const AIMS = ["first", "open", "shut"];
 
 /** The boards one can turn to: three sizes and the day's. */
 export const TABS = ["small", "middle", "large", "day"];
@@ -25,7 +27,7 @@ export function readBox(storage) {
   return { ...all, escape: whole(all.escape, OWN) };
 }
 const kind = (v) => (v === null ? "string" : typeof v);
-const known = { tab: TABS, game: GAMES };
+const known = { tab: TABS, game: GAMES, goals: AIMS };
 /** `was` with the keys of `first`, each its own if it is of the same kind. */
 function whole(was, first) {
   const good = (k, v) => plain(was) && Object.hasOwn(was, k) && kind(was[k]) === kind(v) && plain(was[k]) === plain(v) && (!known[k] || known[k].includes(was[k]));
@@ -45,7 +47,7 @@ export function writeBox(state, storage) {
 export const dayNumber = (d = new Date()) => d.getFullYear() * 10_000 + (d.getMonth() + 1) * 100 + d.getDate();
 
 /**
- * `tally` after a board of `size` is solved, `clean` when in the fewest pours and with no hint. A board counts once, however
+ * `tally` after a board of `size` is solved, `clean` when in the fewest moves and with no hint. A board counts once, however
  * often it is solved: `mine` says how it was solved before ("solved", "clean" or null).
  */
 export function counted(tally, size, clean, mine) {

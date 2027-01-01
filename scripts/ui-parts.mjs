@@ -19,6 +19,7 @@ export const MAX_LINES = 150;
 export const NO_PART = {
   "src/fleet/dom.js": { NOTE_MS: "how long a note stays", OVERLAYS: "what page-wide keys yield to", usable: "asks whether the focus can go there", focusLost: "asks whether the focus is lost", announcer: "says words in a live region; draws nothing" },
   "src/fleet/games/liquids.js": { LIQUIDS: "the eight liquids' names, colours and symbols, a table" },
+  "src/fleet/games/medals.js": { medalFor: "says which medal a number of moves earns; draws nothing" },
   "src/fleet/markdown.js": { createCopier: "shared clipboard helper for markdown views; draws nothing" },
   "src/fleet/sidepanel.js": { createEdge: "the one edge the side drawers share; the page makes it once" },
   "src/gaugeview.js": { readMode: "reads the ramp's setting", readStops: "reads the ramp's colours" },

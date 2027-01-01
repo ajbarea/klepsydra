@@ -3,6 +3,7 @@
 // marked one, set free, comes up again as a spring beside who waits for it.
 // Frames are asked for only while something moves, and the picture follows the rules (escape-rules.js), never the other way.
 import { wayOut } from "./escape-rules.js";
+import { LANDS_S, beats, much } from "./finish.js";
 
 const TAU = Math.PI * 2;
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
@@ -31,6 +32,15 @@ const BUMP_S = 0.34;
 export const MEETS_S = BUMP_S * 0.5 ** (1 / 0.7);
 const WAVE_S = 0.13; // when all go, each waits this long for the one in its way
 const SPRING_S = 1.4;
+/** Seconds the show over the board takes, and an Olympian's. */
+const FETE_S = 1.9;
+const LEAPS_S = 2.9;
+/** How high the sea comes up in the basin, as a share of the board: it grows with the medal. */
+const SEA = { bronze: 0.2, silver: 0.28, gold: 0.38, olympian: 0.52 };
+/** An Olympian's dolphins: when each leaps, and from where to where, in widths of the board; how high over the sea. Side by side, never two through one place in a second: they are bright, and the night behind them is dark (WCAG 2.3.1). */
+const LEAPS = [[0.55, 0.05, 0.4, 0.3], [0.8, 0.95, 0.6, 0.34], [1.3, 0.34, 0.04, 0.33], [1.55, 0.66, 0.96, 0.3], [1.85, 0.32, 0.7, 0.4]];
+const LEAP_S = 1.05;
+const DEEP = 0.14; // how far under the sea's face a leap begins and ends
 const BEND = 0.46; // how early a stream turns before a corner, in squares
 const HEAD = 0.62; // the head's length, in squares
 const LIGHT = [-0.6, -0.8]; // where the light comes from
@@ -76,7 +86,7 @@ export function waters({ side, streams, marked }) {
 }
 
 /** `still()` says whether motion is off, `marks()` whether the marked stream shows its sign, `light()` whether the page is light. */
-export function createEscapeScene(canvas, { still, marks, light }) {
+export function createEscapeScene(canvas, { still, marks, light, beat }) {
   const out = canvas.getContext("2d");
   let g = out; // where the hand draws: the canvas, or the layer of what rests
   const rest = document.createElement("canvas");
@@ -99,6 +109,9 @@ export function createEscapeScene(canvas, { still, marks, light }) {
   let spring = -1; // seconds since the marked stream came up as a spring; -1 while it has not
   let well = null; // where it comes up: { x, y, r }, the middle and half the width of who waits
   let gold = false;
+  let fete = -1; // seconds since the marked stream ran over the rim; -1 before that
+  let freed = null; // { medal }: the next time it does, it is for the board
+  let pass = null; // the beats of the show
 
   const middle = (at) => [box.x + ((at % board.side) + 0.5) * box.c, box.y + (Math.floor(at / board.side) + 0.5) * box.c];
   function lines() {
@@ -170,6 +183,11 @@ export function createEscapeScene(canvas, { still, marks, light }) {
     }
   }
 
+  /** The rim's inner line, `by` px further out. */
+  function inner(by = 0) {
+    const [w, m] = [box.c * board.side, Math.max(2, box.c * 0.06) + by];
+    g.roundRect(box.x - m, box.y - m, w + 2 * m, w + 2 * m, box.c * 0.3);
+  }
   /** The basin: glaze inside, and round it a rim of clay with a running wave, the sea as Greek potters drew it. */
   function drawBasin() {
     const { x, y, c } = box;
@@ -214,12 +232,11 @@ export function createEscapeScene(canvas, { still, marks, light }) {
       g.arc(cx, cy, rim * 0.3, 0, TAU);
       g.stroke();
     }
-    const m = Math.max(2, c * 0.06);
     g.fillStyle = GLAZE;
     g.strokeStyle = line;
     g.lineWidth = Math.max(1, rim * 0.07);
     g.beginPath();
-    g.roundRect(x - m, y - m, w + 2 * m, w + 2 * m, c * 0.3);
+    inner();
     g.fill();
     g.stroke();
     g.fillStyle = line;
@@ -398,6 +415,90 @@ export function createEscapeScene(canvas, { still, marks, light }) {
     g.globalAlpha = 1;
   }
 
+  function cheer() {
+    fete = 0;
+    const olympian = freed.medal === "olympian";
+    pass = beats([[LANDS_S, "drum"], ...(olympian ? [[LEAPS[0][0], "krotala"], [0.9, "organ"]] : [])], beat, still());
+  }
+  const lasts = () => (freed?.medal === "olympian" ? LEAPS_S : FETE_S);
+  /** How high the sea stands in the basin now, in px: it comes up, and runs off again. */
+  const tide = () => Math.sin(clamp(fete / lasts()) * Math.PI) ** 0.8 * (SEA[freed.medal] ?? SEA.bronze) * box.c * board.side;
+  /** The sea's face `x` px from the basin's left, as waves run over it; `lag` for the one behind. */
+  function face(x, up, lag = 0) {
+    const w = box.c * board.side;
+    const calm = Math.min(1, up / (w * 0.08)); // no wave is higher than the water under it
+    return box.y + w - up + calm * w * (Math.sin(x / (w * 0.09) + fete * 5 + lag) * 0.012 + Math.sin(x / (w * 0.21) - fete * 3 + lag) * 0.018);
+  }
+  function trace(up, lag = 0) {
+    const w = box.c * board.side;
+    for (let n = -1; n <= 41; n += 1) g.lineTo(box.x + (w * n) / 40, face((w * n) / 40, up, lag)); // and a little past the basin's squares, to its rim
+  }
+  function drawSea(up, lag, ink, a) {
+    const w = box.c * board.side;
+    g.globalAlpha = a;
+    g.beginPath();
+    trace(up, lag);
+    g.lineTo(box.x + w * 1.025, box.y + w * 1.025);
+    g.lineTo(box.x - w * 0.025, box.y + w * 1.025);
+    g.fillStyle = ink;
+    g.fill();
+  }
+  /** The show over the board: the sea she runs to fills the basin, rings go out where the medal lands, and for an Olympian dolphins leap out of the water. */
+  function drawFete() {
+    const w = box.c * board.side;
+    const up = tide();
+    const sea = WATERS[0];
+    g.save();
+    g.beginPath();
+    inner(-rim * 0.035); // its own line stays dry
+    g.clip();
+    if (up > 1) drawSea(up * 1.08, 1.6, sea.deep, 0.8);
+    g.strokeStyle = MARKED.lit;
+    for (let n = 0; n < Math.round(1.5 * much(freed.medal)); n += 1) {
+      const k = (fete - LANDS_S - n * 0.17) / 1.1;
+      if (k <= 0 || k >= 1) continue;
+      g.globalAlpha = (1 - k) * 0.34; // under a tenth of white's light: a ring that passes is no flash
+      g.lineWidth = box.c * 0.13 * (1 - k) + 1;
+      g.beginPath();
+      g.arc(box.x + w / 2, box.y + w / 2, w * (0.2 + 0.55 * (1 - (1 - k) ** 2)), 0, TAU);
+      g.stroke();
+    }
+    g.globalAlpha = 1;
+    if (freed.medal === "olympian") for (const leap of LEAPS) drawLeap(leap, up);
+    if (up > 1) {
+      drawSea(up, 0, sea.color, 0.62);
+      g.globalAlpha = 0.9;
+      g.strokeStyle = sea.lit;
+      g.lineWidth = Math.max(1.5, w * 0.006);
+      g.beginPath();
+      trace(up);
+      g.stroke();
+    }
+    g.restore();
+    g.globalAlpha = 1;
+  }
+  /** One dolphin on its way: up through the sea's face, over the board, and back into it. */
+  function drawLeap([from, x, to, high], up) {
+    const k = (fete - from) / LEAP_S;
+    if (k <= 0 || k >= 1) return;
+    const w = box.c * board.side;
+    const way = Math.sign(to - x);
+    const at = (q) => [box.x + w * mix(x, to, q), box.y + w - up + w * (DEEP - (high + DEEP) * 4 * q * (1 - q))];
+    const [[px, py], [qx, qy]] = [at(k), at(k + 0.01)];
+    const size = (w * 0.22) / 26;
+    g.save();
+    g.translate(px, py);
+    g.scale(way * size, size);
+    g.rotate(Math.atan2(qy - py, Math.abs(qx - px)) + 0.55);
+    g.lineWidth = 1.4;
+    g.strokeStyle = MARKED.deep;
+    g.stroke(DOLPHIN);
+    g.fillStyle = MARKED.lit;
+    g.fill(DOLPHIN);
+    g.restore();
+    if (Math.abs(py - face(px - box.x, up)) < w * 0.05) for (let n = 0; n < 3; n += 1) splash(px, face(px - box.x, up), n ? WATERS[0].lit : MARKED.lit, (Math.random() - 0.5) * box.c * 7, -box.c * (2 + Math.random() * 4), box.c * 0.09);
+  }
+
   /** Move what moves on by `dt`; returns whether anything does. */
   function step(dt) {
     let more = false;
@@ -415,7 +516,9 @@ export function createEscapeScene(canvas, { still, marks, light }) {
         if (!s.over && s.run >= edge) { // over the rim it throws a few drops
           s.over = true;
           const [[px, py], [qx, qy]] = [spot(i, board.streams[i].length - 1 + edge), spot(i, board.streams[i].length + edge)];
-          for (let n = 0; n < 9; n += 1) splash(px, py, (i === board.marked ? MARKED : WATERS[tone[i]]).lit, (qx - px) * 6 * Math.random() + (Math.random() - 0.5) * box.c * 6, (qy - py) * 5 * Math.random() - box.c * (1 + Math.random() * 2.5));
+          const mine = i === board.marked && freed;
+          if (mine) cheer();
+          for (let n = 0; n < (mine ? 16 * much(freed.medal) : 9); n += 1) splash(px, py, (i === board.marked ? MARKED : WATERS[tone[i]]).lit, (qx - px) * 6 * Math.random() + (Math.random() - 0.5) * box.c * 6, (qy - py) * 5 * Math.random() - box.c * (1 + Math.random() * 2.5));
         }
         if (s.run > reach + board.streams[i].length) {
           s.on = 0;
@@ -433,6 +536,11 @@ export function createEscapeScene(canvas, { still, marks, light }) {
         more = true;
       }
     });
+    if (fete >= 0 && fete < lasts()) {
+      fete += dt;
+      pass(fete);
+      more = true;
+    }
     if (spring >= 0 && spring < SPRING_S) {
       spring = still() ? SPRING_S : spring + dt;
       more = true;
@@ -482,6 +590,7 @@ export function createEscapeScene(canvas, { still, marks, light }) {
     show(game, best = false) {
       state = board.streams.map((_, i) => fresh(game.gone.includes(i)));
       [aim, shown, met, gold, drops, stale] = [-1, -1, -1, best, [], true];
+      [fete, freed, pass] = [-1, null, null];
       spring = game.solved ? SPRING_S : -1;
     },
     /** Where the spring comes up. */
@@ -521,8 +630,13 @@ export function createEscapeScene(canvas, { still, marks, light }) {
         state[e.by].shake = BUMP_S;
       }
       if (e.freed) {
-        gold = e.best;
-        if (still()) spring = 0;
+        [gold, freed] = [e.best, { medal: e.medal }];
+        if (still()) {
+          spring = 0;
+          cheer();
+          pass(Infinity);
+          fete = -1;
+        }
       }
       stale = true;
     },
@@ -530,7 +644,16 @@ export function createEscapeScene(canvas, { still, marks, light }) {
     get arrived() {
       return spring >= 0;
     },
-    busy: () => state.some((s) => s.on > 0 || s.wait > 0),
+    /** Whether a stream is on its way still; the marked one is where it belongs once it is over the rim. */
+    busy() {
+      const mine = state[board.marked];
+      return mine.on > 0 || mine.wait > 0 ? !mine.over : state.some((s) => s.on > 0 || s.wait > 0);
+    },
+    /** The middle of the board, and how large a medal looks well there. */
+    middle() {
+      const w = box.c * board.side;
+      return { x: box.x + w / 2, y: box.y + w / 2, size: Math.min(w * 0.55, 320) };
+    },
     frame(t) {
       const dt = clamp(last ? t - last : 0.016, 0, 0.1); // in time down to ten frames a second; a page put away for longer goes on from there
       last = t;
@@ -558,6 +681,7 @@ export function createEscapeScene(canvas, { still, marks, light }) {
       if (way >= 0 && !state[way].gone) drawWay(way);
       for (const i of go) drawStream(i);
       if (spring >= 0) drawSpring();
+      if (fete >= 0 && fete < lasts()) drawFete();
       drawDrops(dt);
       const going = more || drops.length > 0;
       if (!going) last = 0;

@@ -6,6 +6,7 @@ import { showFace } from "../face.js";
 import { escapeBoard } from "./engine.js";
 import { Escape, beside } from "./escape-rules.js";
 import { MARKED, MEETS_S, createEscapeScene, drawSign } from "./escape-scene.js";
+import { medalFor } from "./medals.js";
 
 /** What a screen reader hears of a step that sends none off. */
 const SET = { undo: "Undone.", restart: "From the start." };
@@ -17,7 +18,7 @@ const POINTS = { "0,-1": "up", "1,0": "right", "0,1": "down", "-1,0": "left" };
 /** Escape for the frame `box` (box.js), which says what it hands a game and what it asks of one. */
 export function createEscape(box) {
   const { el, button, line, guests, stage, canvas, cast, still, sound, say, tell, now } = box;
-  const scene = createEscapeScene(canvas, { still, marks: box.marks, light: () => document.documentElement.dataset.scheme === "light" });
+  const scene = createEscapeScene(canvas, { still, marks: box.marks, beat: box.beat, light: () => document.documentElement.dataset.scheme === "light" });
   let round = null;
   let heads = []; // the button on each stream's head, for keys and screen readers; a pointer has the whole stream
   let names = []; // what each stream is called, whatever is in its way
@@ -81,20 +82,20 @@ export function createEscape(box) {
     });
     if (held >= 0 && back.length === 1) heads[back[0]].focus({ preventScroll: true }); // the one that undo brought back
   }
-  const best = () => round.solved && round.sent <= round.board.first + 1 && !round.hints;
-  function score() {
-    const { sent } = round;
-    const fewest = round.board.first + 1;
-    const many = `${sent} stream${sent === 1 ? "" : "s"}`;
-    const parts = [sent <= fewest ? `Free after ${many}, the fewest there can be${best() ? ", so the dolphins are gold" : ""}.` : `Free after ${many}, and the fewest is ${fewest}.`];
-    if (round.hints) parts.push(`With ${round.hints} hint${round.hints === 1 ? "" : "s"}.`);
-    if (!best()) parts.push("The dolphins are gold for the fewest streams with no hint.");
-    return parts;
+  /** A hint counts as a stream. */
+  const counted = () => round.moves + round.hints;
+  const fewest = () => round.board.first + 1;
+  const best = () => round.solved && counted() <= fewest();
+  /** The picture of the player's own round, as it stands. */
+  function settle() {
+    scene.show(round, best());
+    scene.mark(met);
+    greet();
   }
 
   // ------------------------------------------------------------ the moves
   function heard(e) {
-    scene.event(e.freed ? { ...e, best: best() } : e);
+    scene.event(e.freed ? { ...e, best: best(), medal: box.graded() ? medalFor(counted(), fewest()) : null } : e);
     if (e.kind === "bump") {
       sound.clay("bump", still() ? 0 : MEETS_S);
       say(`${nameOf(e.by)} is in its way.`);
@@ -116,25 +117,44 @@ export function createEscape(box) {
     } else {
       if (e.freed || !round.solved) box.moved(); // once it is free the strip says so, whatever else goes
       sound.water(e.kind === "leave" ? Math.min(4, round.board.streams[e.at].length / 2) : 4);
-      if (e.freed) box.won(best(), 4);
-      else {
-        say(e.kind === "leave" ? `${nameOf(e.at)} runs off.` : "They all run off. All are free.");
-        if (round.empty) box.owe("solved");
-      }
+      if (e.freed) box.won(4);
+      else say(e.kind === "leave" ? `${nameOf(e.at)} runs off.` : "They all run off. All are free.");
     }
     box.stepped();
   }
   function hint() {
     const at = round.first();
     if (at < 0) return;
-    if (hinted !== at) round.hints += 1;
+    round.hinted(at);
     hinted = at;
+    met = -1; // what stopped another one is no more the point, and it may be the one that is ringed
+    scene.mark(met);
     scene.ring(at);
     const words = at === round.board.marked ? "The way is clear for the marked one." : "The ringed one can go, and has to.";
     tell(line(words));
     box.pass();
     say(`${words} ${nameOf(at)}, ${names[at].at}.`);
     box.stepped(true);
+  }
+
+  /** A shortest way, for Show me: the streams that have to go, in a round of its own. */
+  async function demo() {
+    const shown = new Escape(round.board, (e) => {
+      scene.event({ ...e, freed: false });
+      sound.water(Math.min(4, round.board.streams[e.at].length / 2));
+    });
+    return {
+      many: fewest(),
+      get left() {
+        return fewest() - shown.gone.length;
+      },
+      show: () => scene.show(shown, best()),
+      step() {
+        const at = shown.first();
+        shown.tap(at);
+        return `${nameOf(at)}, ${names[at].at}.`;
+      },
+    };
   }
 
   // ------------------------------------------------------------ the board
@@ -226,11 +246,12 @@ export function createEscape(box) {
     title: "Escape",
     does: "Free the marked stream",
     pieces: "Streams",
-    wait: 700,
-    /** The end says by itself that there is a best way, and what a hint costs; the score says the rest. */
-    get word() {
-      return best() ? "Free in the fewest" : round.hints ? "Free with a hint" : "Free";
+    word: "Free",
+    get count() {
+      return { moves: counted(), hints: round.hints, best: fewest(), one: "stream" };
     },
+    /** Where the medal lands, over the board. */
+    medalAt: scene.middle,
     /** What else can be asked for beside "Free": a button that folds words open, or one that acts for as long as it is not `spent`. */
     get more() {
       const clear = { label: "Clear the board", spent: () => round.empty, act: () => now()?.flood() };
@@ -251,8 +272,9 @@ export function createEscape(box) {
     },
     seat,
     label,
-    score,
     hint,
+    demo,
+    settle,
     frame(t) {
       const more = scene.frame(t);
       greet();
