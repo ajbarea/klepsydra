@@ -44,7 +44,6 @@ import struct
 import sys
 import threading
 import time
-import traceback
 import zlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -16512,23 +16511,7 @@ def main() -> int:
             tooltip_cut,
         )
         only = browser_suite.chosen([case.__name__ for case in cases], sys.argv[1:])
-        for case in cases:
-            if case.__name__ in only:
-                checked, began = wall.passed + wall.failed, time.monotonic()
-                browser_suite.forget_misses()
-                try:
-                    case(wall)
-                    if wall.passed + wall.failed == checked:
-                        wall.check(False, f"{case.__name__} checks something", "no check ran")
-                except Exception as exc:
-                    traceback.print_exc(file=sys.stderr)
-                    wall.check(False, f"{case.__name__} raised {type(exc).__name__}", str(exc))
-                finally:
-                    print(f"case {case.__name__} took {time.monotonic() - began:.1f} s", flush=True)
-                    for ctx in list(browser.contexts):
-                        for pg in list(ctx.pages):
-                            if not pg.is_closed():
-                                pg.close()
+        browser_suite.run_cases(wall, {case.__name__: functools.partial(case, wall) for case in cases if case.__name__ in only})
         browser.close()
     server.shutdown()
     return browser_suite.verdict(wall.passed, wall.failed)

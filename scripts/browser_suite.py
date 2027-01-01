@@ -1,8 +1,8 @@
-"""What the wall, phone and rooms browser suites share in CI (#659).
+"""What the wall, phone, rooms and games browser suites share in CI (#659).
 
-The wall and rooms suites are cut into parts by measured time, so CI runs them side by side
+The wall, rooms and games suites are cut into parts by measured time, so CI runs them side by side
 (`test_wall_browser.py --part 2/6`). A part takes whole cases, by name, from the list
-in the suite's own main() (rooms: PARTS); scripts/wall-case-seconds.json and rooms-case-seconds.json
+in the suite's own main() (rooms: PARTS, games: CASES); scripts/wall-case-seconds.json and its like for rooms and games
 only weigh them, so a case with no time yet still runs, in exactly one part. A failed check says so on the pull request
 and leaves a picture of every open page in $KLEPSYDRA_FAIL_SHOTS.
 
@@ -38,7 +38,7 @@ def boxed():
 
 
 def times(suite):
-    """The seconds each case of the wall or rooms suite took, by name."""
+    """The seconds each case of a suite that is cut into parts took, by name."""
     return json.loads((pathlib.Path(__file__).resolve().parent / f"{suite}-case-seconds.json").read_text())
 
 
@@ -384,6 +384,27 @@ def ringed(page):
         ratios = [(max(fore, back) + 0.05) / (min(fore, back) + 0.05) for i, j in beside if 0 <= i < w and 0 <= j < h for back in [luminance(page_as_is[j][i])]]
         least[t["k"]] = round(min(ratios), 2) if len(ratios) > 20 else None
     return least
+
+
+def run_cases(run, cases, before=None):
+    """Run each of `cases` (its name: a call with no arguments) and print how long it took, for `seconds`. `before` comes
+    ahead of each. One that raises, or that checks nothing, is a failed check, and those after it still run."""
+    for name, case in cases.items():
+        checked, began = run.passed + run.failed, time.monotonic()
+        forget_misses()
+        try:
+            if before:
+                before()
+            case()
+            if run.passed + run.failed == checked:
+                run.check(False, f"{name} checks something", "no check ran")
+        except Exception as exc:
+            traceback.print_exc(file=sys.stderr)
+            run.check(False, f"{name} raised {type(exc).__name__}", str(exc))
+        finally:
+            print(f"case {name} took {time.monotonic() - began:.1f} s", flush=True)
+            for page in [p for ctx in run.browser.contexts for p in ctx.pages if not p.is_closed()]:
+                page.close()
 
 
 def verdict(passed, failed):
