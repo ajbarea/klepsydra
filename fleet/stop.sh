@@ -7,10 +7,12 @@
 #      TERM on its own scope and processes, FLEET_STOP_WAIT_S (15) to go, then KILL.
 #   3. It looks again until one whole pass finds none, FLEET_STOP_PASSES (6) times at most, so a start that had
 #      passed its check just before the file came ends too. What it could not end it names.
-# Exits 0 only when nothing is left and the file is written, 1 otherwise, 2 for a call it refuses.
-# An agent is what the fleet has a record of, compared with what runs now: a pane whose own start command is
-# fleet/launch.sh's or fleet delegate's, a pane on record that still runs its recorded session, a job's runner
-# or scope, and what the CI watch triages with. Every other pane stays, such as a Claude window of your own; so does the tmux server.
+# Exits 0 only when nothing is left, no launch is on its way and the file is there, 1 otherwise, 2 for a call it refuses.
+# An agent is what the fleet has a record of, compared with what runs now: a pane whose start command is
+# fleet/launch.sh's and whose processes have that agent's variables, a fleet delegate's lane by the process on
+# record, a pane on record that still runs its recorded session, a job's runner or scope, and what the CI watch
+# triages with. Every other pane stays, such as a Claude window of your own; so does the tmux server. A pane that
+# names an agent and whose environment does not read stays too, and the stop says so and exits 1.
 # Nothing is deleted: worktrees, branches, rows, briefs and transcripts stay for fleet recover. Slurm jobs and
 # GitHub runs are outside it.
 # A terminal and the orchestrator may stop the fleet; only a terminal may start it. --dry-run changes nothing.
@@ -53,31 +55,53 @@ whole_environment() {
 
 # --- who calls ---
 
+# ABOVE: the pid of each process above this one, nearest first.
+ABOVE=()
+look_above() {
+  local p=$PPID line
+  local -a f
+  ABOVE=()
+  while [[ $p =~ ^[0-9]+$ ]] && (( p > 1 )); do
+    ABOVE+=("$p")
+    { IFS= read -r line <"/proc/$p/stat"; } 2>/dev/null || return 0
+    read -ra f <<<"${line##*) }"
+    p=${f[1]-}
+  done
+}
 # The agents this process runs under: the pid of each Claude Code, agy or Copilot above it, nearest first.
 agents_above() {
-  local p=$PPID line
-  local -a argv f
-  while [[ $p =~ ^[0-9]+$ ]] && (( p > 1 )); do
+  local p
+  local -a argv
+  for p in "${ABOVE[@]}"; do
     argv=()
     { mapfile -d '' -t argv <"/proc/$p/cmdline"; } 2>/dev/null
     case "${argv[0]-}" in
       claude | */claude | agy | */agy | copilot | */copilot) echo "$p" ;;
       node | */node | bun | */bun) case "${argv[1]-}" in *claude* | *copilot* | *agy*) echo "$p" ;; esac ;;
     esac
-    { IFS= read -r line <"/proc/$p/stat"; } 2>/dev/null || return 0
-    read -ra f <<<"${line##*) }"
-    p=${f[1]-}
   done
+}
+# Whether an agent's names in this environment are its own. A tmux server that an agent's shell started hands
+# them to every window, a person's too: what the server above this process has itself says nothing.
+agent_names() {
+  local v server env=""
+  server=$(t display-message -p '#{pid}' 2>/dev/null)
+  [[ -n $server && " ${ABOVE[*]} " == *" $server "* ]] && env=$'\n'$(proc_env "$server" /proc)$'\n'
+  for v in CLAUDECODE KLEPSYDRA_AGENT KLEPSYDRA_HEADLESS; do
+    [[ -z ${!v:-} || $env == *$'\n'"$v=${!v}"$'\n'* ]] || return 0
+  done
+  return 1
 }
 # Sets CALLER: terminal, orchestrator or agent. The name is in the agent's own process, as launch.sh started it.
 CALLER=agent
 caller() {
   local env pane
   local -a above
+  look_above
   mapfile -t above < <(agents_above)
   if (( ${#above[@]} == 0 )); then
     # An agent's command that left its session behind still has its names, or its scope.
-    [[ -z ${CLAUDECODE:-}${KLEPSYDRA_AGENT:-}${KLEPSYDRA_HEADLESS:-} ]] || return
+    ! agent_names || return
     env=$(proc_cgroup self)
     [[ ${env##*/} == fleet-*.scope ]] || CALLER=terminal
     return
@@ -127,8 +151,19 @@ scopes_of() { # NAME
     [[ $p == "fleet-$1-"* && ${p#"fleet-$1-"} =~ ^[0-9]+\.scope$ ]] && printf '%s\n' "$p"
   done | sort -u
 }
-scope_runs() { # UNIT, as a job's record names it
-  [[ $1 =~ ^fleet-(headless|delegate)-[A-Za-z0-9._-]+-[0-9]+$ ]] && any_unit "$1.scope"
+# UNITS: the fleet's scopes that hold a process, asked for once a look, however many records there are.
+# UNITS_SAID: empty before the question, then 1, or 0 when systemd gave no answer.
+UNITS="" UNITS_SAID=""
+units_now() {
+  UNITS=$(timeout 15 "$SC" --user list-units --type=scope --plain --no-legend --full \
+    --state=active,activating,deactivating,reloading 'fleet-*' 2>/dev/null) && UNITS_SAID=1 || UNITS_SAID=0
+}
+scope_runs() { # UNIT OVER: UNIT as a job's record names it; OVER is 1 for a job that wrote its end
+  [[ $1 =~ ^fleet-(headless|delegate)-[A-Za-z0-9._-]+-[0-9]+$ ]] || return 1
+  [[ -n $UNITS_SAID ]] || units_now
+  # A finished job alone is no reason to doubt the stop when systemd is silent.
+  (( UNITS_SAID )) || { [[ $2 == 1 || $TROUBLE == *"systemd did not say"* ]] || trouble "systemd did not say whether $1.scope still runs"; return 1; }
+  [[ $'\n'$UNITS$'\n' == *$'\n'"$1.scope "* ]]
 }
 # Whether one of these scopes still holds a process: "deactivating" has one that did not go at TERM.
 any_unit() { # UNIT...
@@ -146,7 +181,7 @@ trouble() { TROUBLE+="${TROUBLE:+; }$1"; }
 SEP=$'\x1f'
 item() { ITEMS+=("$1$SEP$2$SEP$3$SEP$4$SEP$5"); } # KIND NAME PANE PID UNIT
 look() {
-  ITEMS=() OTHERS=() TROUBLE=""
+  ITEMS=() OTHERS=() TROUBLE="" UNITS="" UNITS_SAID=""
   command -v jq >/dev/null || trouble "jq is missing, so the jobs' records cannot be read"
   look_panes
   look_headless
@@ -154,10 +189,37 @@ look() {
   look_triages
   look_ended
 }
-AGENT_RE='(^|[ "])KLEPSYDRA_AGENT=([^ ]+) KLEPSYDRA_SESSION=[0-9a-f-]{36} '
+AGENT_RE='(^|[ "])KLEPSYDRA_AGENT=([^ ]+) KLEPSYDRA_SESSION=([0-9a-f-]{36}) '
 LANE_RE='^_eng-[a-z]+-([0-9]{4}-[0-9]{6}-[0-9a-f]{4})$'
+# Whether the processes of a pane are the agent its start command names: 0 yes, 1 no, 2 not known (UNREAD is the
+# process whose environment does not read). The command alone may be a window of a person's own that speaks of one.
+UNREAD=""
+runs_agent() { # PID SID
+  local p env age
+  local -a argv
+  while :; do
+    UNREAD=""
+    tree "$1" || return 1
+    for p in "${TREE[@]}"; do
+      if env=$(proc_env "${p%%:*}" /proc); then
+        env=$'\n'$env$'\n'
+        [[ $env == *$'\nKLEPSYDRA_AGENT='* && $env == *$'\n'"KLEPSYDRA_SESSION=$2"$'\n'* ]] && return 0
+      elif alive "$p"; then UNREAD=${p%%:*}; fi
+      # On its way through launch.sh's command: the variable is a word of its own, for env to set.
+      argv=()
+      { mapfile -d '' -t argv <"/proc/${p%%:*}/cmdline"; } 2>/dev/null
+      [[ $'\n'$(printf '%s\n' "${argv[@]}") == *$'\n'"KLEPSYDRA_SESSION=$2"$'\n'* ]] &&
+        { [[ ${argv[0]##*/} == env ]] || printf '%s\n' "${argv[@]}" | grep -qxF fleet-oom; } && return 0
+    done
+    [[ -z $UNREAD ]] || return 2
+    # A launch's shell looks like a person's until it has read its line, a moment after the window opens.
+    age=$(ps -o etimes= -p "$1" 2>/dev/null) || return 1
+    (( age < 5 )) || return 1
+    sleep 0.2
+  done
+}
 look_panes() {
-  local out rc id pid dead win cmd orch="" name sid
+  local out rc id pid dead win cmd orch="" name sid lane unread
   # The start command last, its control characters as _: it may hold any text.
   out=$(unset TMUX; timeout 20 tmux -L "$FLEET_SOCK" list-panes -a \
     -F $'#{pane_id}\t#{pane_pid}\t#{pane_dead}\t_#{s/[^ -~]/_/:window_name}\t#{s/[^ -~]/_/:pane_start_command}' 2>&1)
@@ -173,18 +235,30 @@ look_panes() {
   [[ -n $orch ]] && orch_runs || orch=""
   while IFS=$'\t' read -r id pid dead win cmd; do
     [[ $id =~ ^%[0-9]+$ && $pid =~ ^[1-9][0-9]*$ && $dead == 0 ]] || continue
-    name=""
+    name="" unread=""
     if [[ $id == "$orch" ]]; then name=$FLEET_ORCH_NAME
-    elif [[ $cmd =~ $AGENT_RE ]]; then name=${BASH_REMATCH[2]}
     elif [[ $win =~ $LANE_RE && $cmd == *"/delegate.sh __engine "* && -f $FLEET_STATE/delegate/${BASH_REMATCH[1]}/meta.json ]]; then
-      item delegate "${BASH_REMATCH[1]}" "$id" "$pid" -
-      continue
-    else
+      lane=${BASH_REMATCH[1]}
+      # The process on record, once there is one: a window's name and command may be anyone's.
+      if [[ $(jq -r '.pid // empty' "$FLEET_STATE/delegate/$lane/meta.json" 2>/dev/null) =~ ^("$pid")?$ ]]; then
+        item delegate "$lane" "$id" "$pid" -
+        continue
+      fi
+    elif [[ $cmd =~ $AGENT_RE ]]; then
+      name=${BASH_REMATCH[2]}
+      runs_agent "$pid" "${BASH_REMATCH[3]}"
+      case $? in
+        1) name="" ;;
+        2) unread="$id was left: its start command names agent $name, but the environment of process $UNREAD in it does not read, so it may be a window of your own" name="" ;;
+      esac
+    fi
+    if [[ -z $name ]]; then
       while IFS=$'\t' read -r _ name _ sid _; do
         in_pane "$id" "$pid" "$sid" && break
       done < <(awk -F'\t' -v p="$id" '$1 == p' "$REGISTRY" "$FLEET_FINISHED" 2>/dev/null) || name=""
     fi
-    if [[ -z $name ]]; then OTHERS+=("$id ($(t display-message -p -t "$id" '#{pane_current_command}' 2>/dev/null))")
+    if [[ -z $name && -n $unread ]]; then trouble "$unread"
+    elif [[ -z $name ]]; then OTHERS+=("$id ($(t display-message -p -t "$id" '#{pane_current_command}' 2>/dev/null))")
     elif [[ $name == "$FLEET_ORCH_NAME" ]]; then item orchestrator "$name" "$id" "$pid" -
     else item worker "$name" "$id" "$pid" -; fi
   done < <(printf '%s\n' "$out") # no here-string: a long one is a file, which a full disk has no room for
@@ -197,17 +271,23 @@ in_pane() { # PANE PID SID
   runs=$(pane_claude "$1") && [[ $runs == "$3" ]] && return 0
   pane_runs "$1" "$3" && pid=$(session_pid "$3") && tree "$2" && in_tree "$pid"
 }
-# The records FILE of the jobs in FOLDER, each through JQ; "?" and the file for one that does not read.
+# The records FILE of the jobs in FOLDER, each through JQ, where `file` is its name; "?" and the file for one that
+# does not read, "!" when none of them can be read. One jq reads them all: hundreds are kept.
 records() { # FOLDER FILE JQ
-  local f
+  local f text
   for f in "$FLEET_STATE/$1"/*/"$2"; do
     [[ -f $f ]] || continue
-    { [[ -s $f ]] && jq -r "$3"' | map(tostring | gsub("[\\t\\n]"; " ")) | join("\t")' "$f" 2>/dev/null; } || printf '?\t%s\n' "$f"
-  done
+    text=""
+    { IFS= read -r -d '' text <"$f"; } 2>/dev/null
+    printf '%s\t%s\n' "$f" "${text//[$'\n\r']/ }"
+  done 2>/dev/null | jq -rR 'index("\t") as $i | .[:$i] as $f | def file: $f; .[$i + 1:] |
+    try (if test("[^ ]") then fromjson else error("empty") end | '"$3"' | map(tostring | gsub("[\\t\\n]"; " ")) | join("\t"))
+    catch "?\t\($f)"' 2>/dev/null || printf '!\n'
 }
 look_headless() {
   local f name unit began pid runs
   while IFS=$'\t' read -r f name unit began; do
+    [[ $f != '!' ]] || { trouble "the headless jobs' records cannot be read"; break; }
     # Its runner's command line names it all the same.
     if [[ $f == '?' ]]; then f=$name name=${name%/job.json} name=${name##*/} unit=- began=0; fi
     f=${f%/job.json} pid="" runs=""
@@ -221,13 +301,14 @@ look_headless() {
       [[ -z $pid && $began =~ ^[0-9]+$ ]] && (( EPOCHSECONDS - began < 60 )) && runs=1
       pid=-
     fi
-    if scope_runs "$unit"; then runs=1; else unit=-; fi
+    if scope_runs "$unit" 0; then runs=1; else unit=-; fi
     [[ -z $runs ]] || item headless "$name" - "$pid" "$unit"
-  done < <(records headless job.json 'select(.state == "running") | [input_filename, .name, (.unit // "-"), (.started_epoch // 0)]')
+  done < <(records headless job.json 'select(.state == "running") | [file, .name, (.unit // "-"), (.started_epoch // 0)]')
 }
 look_delegates() {
-  local f id pid start unit
-  while IFS=$'\t' read -r f pid start unit; do
+  local f id pid start unit over
+  while IFS=$'\t' read -r f pid start unit over; do
+    [[ $f != '!' ]] || { trouble "the delegates' records cannot be read"; break; }
     if [[ $f == '?' ]]; then
       # A job's time limit is under 28 hours: an older one is over.
       [[ -z $(find "$pid" -mmin -1680 2>/dev/null) ]] || trouble "a delegate's record does not read, so it may still run: $pid (move it away once it is over)"
@@ -235,9 +316,10 @@ look_delegates() {
     fi
     id=${f%/meta.json} id=${id##*/}
     [[ $pid =~ ^[1-9][0-9]*$ ]] && alive "$pid:$start" || pid=-
-    scope_runs "$unit" || unit=-
+    scope_runs "$unit" "$over" || unit=-
     [[ $pid == - && $unit == - ]] || item delegate "$id" - "$pid" "$unit"
-  done < <(records delegate meta.json 'select(.runner) | [input_filename, .runner, (.runner_start // "-"), (.unit // "-" | if . == "" then "-" else . end)]')
+  done < <(records delegate meta.json 'select(.runner) | [file, .runner, (.runner_start // "-"), (.unit // "-" | if . == "" then "-" else . end),
+    (if (.status // "running") == "running" then 0 else 1 end)]')
 }
 
 # The CI watch runs a claude to triage a red run: what is below the watch ends, never the watch.
@@ -322,6 +404,7 @@ end_all() { # ITEM...
   done
 }
 
+stop_there() { [[ -e $STOP_F || -L $STOP_F ]]; }
 # The stop file. Being there is enough, so it is made first and filled after; one that says something keeps it.
 write_stop_file() { # BY WHY
   local tmp
@@ -329,7 +412,28 @@ write_stop_file() { # BY WHY
   if [[ -f $STOP_F && ! -s $STOP_F ]] && tmp=$(mktemp "$STOP_F.XXXXXX" 2>/dev/null); then
     { printf '%s\t%s\t%s\n' "$EPOCHSECONDS" "$1" "$2" >"$tmp" && mv -f -- "$tmp" "$STOP_F"; } 2>/dev/null || rm -f -- "${tmp:?}"
   fi
-  [[ -e $STOP_F || -L $STOP_F ]]
+  stop_there
+}
+# Fails when the file had gone and was written anew: what started meanwhile is still to be looked for.
+keep_stop_file() { # BY WHY
+  ! stop_there || return 0
+  write_stop_file "$1" "$2" || return 0 # said at the end
+  flog WARN "the stop file was not there while the fleet was being stopped; written again" event=fleet.stop.file_rewritten file="$STOP_F" 2>/dev/null
+  return 1
+}
+# The lock of a stop, or why not (HELD). fleet start holds it too, for a moment, and .start.lock before and
+# after: once that is free, it is this stop's turn. Another stop keeps it until it has ended the agents.
+HELD=""
+stop_lock() { # FD
+  local begin
+  for _ in 1 2 3; do
+    flock -n "$1" && return 0
+    HELD="another fleet stop --all is running and ends the agents"
+    { exec {begin}>>"$FLEET_STATE/.start.lock"; } 2>/dev/null || return 1
+    flock -w 10 "$begin" || HELD="a fleet start has not ended for 10 s, so no agent was ended"
+    exec {begin}>&-
+  done
+  return 1
 }
 
 # The orchestrator's own call would end with him, so it goes on in a scope and a session of its own. He waits
@@ -355,8 +459,18 @@ on_its_own() { # WHY
   exit "$(sed -n 's/^exit //p' "$log" | tail -n 1)"
 }
 
+# A launch opens its window under this lock and asks for the stop file there: after one turn none can still open one.
+launches_done() {
+  local launches rc
+  { exec {launches}>>"$FLEET_STATE/.launch.lock"; } 2>/dev/null || return 0
+  flock -w "$WAIT_S" "$launches"
+  rc=$?
+  exec {launches}>&-
+  return "$rc"
+}
+
 stop_all() { # BY WHY
-  local by=$1 why=$2 wrote=1 lock="" launches="" pass it left=""
+  local by=$1 why=$2 wrote=1 clean=0 launched=0 lock="" pass it left=""
   local -a others
   trap '' HUP PIPE # a terminal that closes does not leave it half done
   say "stopping the fleet: $why"
@@ -365,22 +479,20 @@ stop_all() { # BY WHY
     err "the stop file could not be written in $FLEET_STATE, so nothing keeps the agents stopped; they are ended all the same"
   fi
   { exec {lock}>>"$FLEET_STATE/.stop.lock"; } 2>/dev/null || lock=""
-  if [[ -n $lock ]] && ! flock -n "$lock"; then
-    err "another fleet stop --all is running and ends the agents; the stop file is there"
+  if [[ -n $lock ]] && ! stop_lock "$lock"; then
+    err "$HELD; the stop file is $(stop_there && echo there || echo "not there, so agents may start")"
     exit 1
   fi
+  keep_stop_file "$by" "$why" # a fleet start that had the lock took it away
   flog WARN "fleet stop: every agent is being ended" event=fleet.stop.began by="$by" why="$why" written="$wrote" 2>/dev/null
-  # A launch opens its window under this lock and asks for the file there: after one turn none can still open one.
-  if { exec {launches}>>"$FLEET_STATE/.launch.lock"; } 2>/dev/null; then
-    flock -w "$WAIT_S" "$launches"
-    exec {launches}>&-
-  fi
   for (( pass = 1; pass <= PASSES; pass++ )); do
+    (( launched )) || { launches_done && launched=1; }
     look
     if nothing_left; then
+      (( launched )) || continue
       sleep "$SETTLE_S" # a start on its way shows itself
       look
-      nothing_left && break
+      nothing_left && keep_stop_file "$by" "$why" && { clean=1; break; }
     fi
     others=()
     for it in "${ITEMS[@]}"; do [[ $it == orchestrator"$SEP"* ]] || others+=("$it"); done
@@ -389,7 +501,8 @@ stop_all() { # BY WHY
     elif (( ${#ITEMS[@]} )); then end_all "${ITEMS[@]}"
     else sleep 1; fi
   done
-  nothing_left || look # the last pass ended some
+  (( clean )) || look # the last pass ended some
+  (( launched )) || trouble "a launch still holds its lock, so its agent may still come"
   (( ${#OTHERS[@]} == 0 )) || say "left as they are, not started by the fleet: ${OTHERS[*]}"
   if ! nothing_left; then
     for it in "${ITEMS[@]}"; do left+="${left:+, }$(told_of "$it")"; done
@@ -399,9 +512,9 @@ stop_all() { # BY WHY
     say "NOT STOPPED: see what is named above, then run fleet stop --all again."
     return 1
   fi
-  if (( ! wrote )) && ! write_stop_file "$by" "$why"; then
+  if ! stop_there; then
     flog ERROR "fleet stop ended the agents, but could not write its file" event=fleet.stop.not_written folder="$FLEET_STATE" 2>/dev/null
-    say "NOT STOPPED for good: no agent runs now, but the stop file could not be written in $FLEET_STATE, so the fleet may start some again. Make room there and run fleet stop --all again, or end its services: systemctl --user stop fleet-resume-at-reset.service fleet-keepalive.timer fleet-tmux-watch.timer fleet-schedule.timer fleet-ci-watch.service"
+    say "NOT STOPPED for good: no agent runs now, but there is no stop file in $FLEET_STATE (it could not be written, or was taken away), so the fleet may start some again. Make room there and run fleet stop --all again, or end its services: systemctl --user stop fleet-resume-at-reset.service fleet-keepalive.timer fleet-tmux-watch.timer fleet-schedule.timer fleet-ci-watch.service"
     return 1
   fi
   flog WARN "the fleet is stopped" event=fleet.stop.done by="$by" why="$why" 2>/dev/null
@@ -410,9 +523,13 @@ stop_all() { # BY WHY
 nothing_left() { (( ${#ITEMS[@]} == 0 )) && [[ -z $TROUBLE ]]; }
 
 start() {
-  local lock tmp was=""
+  local lock begin tmp was=""
   [[ $CALLER == terminal && -t 0 ]] || { err "fleet start is for a person: run it in a terminal, outside an agent's session"; exit 2; }
   if ! fleet_stopped; then say "the fleet is not stopped"; return 0; fi
+  if { exec {begin}>>"$FLEET_STATE/.start.lock"; } 2>/dev/null && ! flock -w 5 "$begin"; then
+    err "another fleet start is running"
+    exit 1
+  fi
   if { exec {lock}>>"$FLEET_STATE/.stop.lock"; } 2>/dev/null && ! flock -n "$lock"; then
     err "fleet stop --all is still running; wait for it to end"
     exit 1

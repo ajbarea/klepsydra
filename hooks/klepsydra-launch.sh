@@ -758,13 +758,14 @@ new() { # dir [agy model | claude account [model [effort]] | copilot [model]]
   fi
   # The voice is this session's alone: into its command, and out of a tmux
   # server this launch may start, whose environment every later pane copies.
-  # So are the names an agent's shell passes on (docs/faces.md).
+  # So are the names an agent's shell passes on (docs/faces.md): by CLAUDECODE alone,
+  # fleet stop and fleet start would take every window of yours for an agent's.
   if [[ ${KERYX_VOICE:-} =~ ^[a-z0-9_+().-]+$ ]]; then
     cmd="env KERYX_VOICE=$(printf '%q' "$KERYX_VOICE") $cmd"
   else
     cmd="env -u KERYX_VOICE $cmd"
   fi
-  unset KERYX_VOICE KLEPSYDRA_AGENT KLEPSYDRA_SESSION KLEPSYDRA_SUCCEEDS
+  unset KERYX_VOICE CLAUDECODE KLEPSYDRA_AGENT KLEPSYDRA_SESSION KLEPSYDRA_SUCCEEDS KLEPSYDRA_HEADLESS
   take_lock
   local -a t=(-L "$SOCKET_NAME") conf=()
   [[ -r $CONF ]] && conf=(-f "$CONF")

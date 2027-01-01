@@ -480,7 +480,7 @@ fi
 # A server started before t() dropped them holds what it hands every new pane: one
 # trace and run id, and the names of the agent whose shell started it (docs/faces.md).
 if (( ! dry )) && t has-session 2>/dev/null; then
-  for name in TRACEPARENT FLEET_RUN_ID KLEPSYDRA_AGENT KLEPSYDRA_SESSION KLEPSYDRA_SUCCEEDS KERYX_VOICE; do
+  for name in TRACEPARENT FLEET_RUN_ID CLAUDECODE KLEPSYDRA_AGENT KLEPSYDRA_SESSION KLEPSYDRA_SUCCEEDS KLEPSYDRA_HEADLESS KERYX_VOICE; do
     t set-environment -gu "$name" 2>/dev/null
   done
 fi

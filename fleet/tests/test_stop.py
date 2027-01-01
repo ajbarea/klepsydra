@@ -85,6 +85,13 @@ class Case(unittest.TestCase):
 echo "$*" >>{self.top}/systemctl
 [[ $1 == --user ]] && shift
 verb=$1; shift
+if [[ $verb == list-units ]]; then
+  cd {self.top}/units || exit
+  for u in *.scope; do
+    [[ -f $u ]] && for p in $(cat $u); do grep -qv ') Z ' /proc/$p/stat 2>/dev/null && {{ echo "$u loaded active running x"; break; }}; done
+  done
+  exit 0
+fi
 for u in "$@"; do
   [[ $u == *.scope && -f {self.top}/units/$u ]] || continue
   [[ $verb != stop ]] || touch {self.top}/units/$u.stopping
@@ -311,6 +318,150 @@ class Stop(Case):
         r = subprocess.run(["bash", "-uc", f"{fake}{code}scopes_of w1"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(r.stdout, "fleet-w1-17.scope\n", r.stderr)
 
+    def test_a_window_that_only_names_an_agent_stays(self):
+        """Its start command has the agent's variables, its processes do not have them."""
+        notes = [
+            self.window(f"sleep 1000; : notes on KLEPSYDRA_AGENT=w9 KLEPSYDRA_SESSION={SIDS[7]} here", "mine"),
+            # Here they are words of the process's own command line.
+            self.window(f"bash -c 'sleep 1000; :' x KLEPSYDRA_AGENT=w9 KLEPSYDRA_SESSION={SIDS[7]} here", "words"),
+        ]
+        _, worker = self.agent("w1", 1)
+        r = self.stop()
+        self.assertStopped(r)
+        self.assertEqual(([running(pid) for _, pid in notes], running(worker)), ([True, True], False), r.stdout)
+        for pane, _ in notes:
+            self.assertIn(pane, r.stdout.split("left as they are")[1])
+
+    def test_a_window_whose_environment_does_not_read_is_left_and_named(self):
+        closed = "import ctypes, time; ctypes.CDLL(None).prctl(4, 0); open('closed', 'w'); time.sleep(1000)"  # PR_SET_DUMPABLE
+        pane, pid = self.window(f"{sys.executable} -I -c {shlex.quote(closed)} KLEPSYDRA_AGENT=w9 KLEPSYDRA_SESSION={SIDS[7]} x", "mine")
+        self.assertTrue(wait_for((self.top / "closed").exists))
+        with self.assertRaises(PermissionError):
+            Path(f"/proc/{pid}/environ").read_bytes()
+        _, worker = self.agent("w1", 1)
+        for args in (("--dry-run",), ()):
+            with self.subTest(args):
+                r = self.stop(*args, FLEET_STOP_PASSES="2")
+                self.assertEqual((r.returncode, running(pid)), (1, True), r)
+                self.assertIn(f"{pane} was left: its start command names agent w9, but the environment of process {pid} in it does not read", r.stderr)
+                self.assertNotIn("the fleet is stopped", r.stdout)
+        self.assertFalse(running(worker))
+
+    def test_an_agent_on_its_way_is_one(self):
+        """Its window is open, and no process has its variables yet: systemd-run has not made its scope, or its shell
+        has not read its line."""
+        slow = script(self.top / "bin/slow-run", "#!/bin/bash\nsleep 1000\n")
+        floor = "bash -c 'exec \"$@\"' fleet-oom"
+        _, pid = self.window(f"{slow} --user --scope -- {floor} env A=1 KLEPSYDRA_AGENT=w1 KLEPSYDRA_SESSION={SIDS[1]} TRACEPARENT=x sleep 1000", "w1")
+        late = self.top / "late"
+        _, shell = self.window(f"sleep 1.5; echo >{late}; env KLEPSYDRA_AGENT=w2 KLEPSYDRA_SESSION={SIDS[2]} TRACEPARENT=x sleep 1000", "w2")
+        r = self.stop()
+        self.assertStopped(r)
+        self.assertEqual((running(pid), running(shell), late.exists()), (False, False, True), r.stdout)
+        self.assertIn("ending: worker w1", r.stdout)
+        self.assertIn("ending: worker w2", r.stdout)
+
+    def test_a_lane_is_the_process_on_record(self):
+        line = "env FLEET_DEFAULT_CONFIG=x bash /x/delegate.sh __engine sleep 1000; sleep 1000"
+        lanes = [self.window(line, f"eng-agy-0101-13000{n}-beef", "engines") for n in range(2)]
+        for n, pid in enumerate((lanes[0][1], 999999)):
+            folder = self.state / f"delegate/0101-13000{n}-beef"
+            folder.mkdir(parents=True)
+            (folder / "meta.json").write_text(json.dumps({"pid": str(pid), "mode": "interactive", "status": "idle"}))
+        r = self.stop()
+        self.assertStopped(r)
+        self.assertEqual([running(pid) for _, pid in lanes], [False, True], r.stdout)
+
+    def test_a_pane_that_was_given_another_process_stays(self):
+        """It took another command while its agent ended: the number is the same pane's, the process a person's."""
+        again = self.top / "again-pid"
+        mine = f"{TMUX} -L stop-test respawn-pane -k -t $TMUX_PANE 'echo $$ >{again}; exec sleep 1000'"
+        pane, pid = self.agent("w1", 1, f"exec -a claude bash -c {shlex.quote(f'trap {shlex.quote(mine)} TERM; while :; do sleep 0.1; done')}; :")
+        r = self.stop()
+        self.assertStopped(r)
+        self.assertFalse(running(pid))
+        self.assertTrue(again.exists(), r)
+        self.assertEqual((running(int(again.read_text())), self.panes()), (True, [pane]), r.stdout)
+
+    def test_a_terminal_that_closes_does_not_cut_it_short(self):
+        """Nor does a reader of its output that goes."""
+        for what in ("the terminal", "the reader"):
+            with self.subTest(what):
+                _, pid = self.agent("deaf", 1, "trap '' TERM HUP")
+                argv = ["bash", str(SRC / "fleet/stop.sh"), "stop", "--all"]
+                if what == "the terminal":
+                    child, end = pty.fork()
+                    if child == 0:
+                        os.execvpe("bash", argv, self.env)
+                    self.addCleanup(os.waitpid, child, 0)
+                else:
+                    end, out = os.pipe()
+                    self.reap(subprocess.Popen(argv, env=self.env, stdin=subprocess.DEVNULL, stdout=out, stderr=out))
+                    os.close(out)
+                self.assertTrue(wait_for(lambda: self.log_f.exists() and "fleet.stop.began" in self.log_f.read_text()))
+                os.close(end)
+                done = wait_for(lambda: "fleet.stop.done" in self.log_f.read_text(), 30)
+                self.assertEqual((bool(done), running(pid)), (True, False))
+                self.log_f.unlink()
+
+    def begun(self, *args, **env):
+        """A stop that waits for an agent which ignores TERM."""
+        _, pid = self.agent("deaf", 1, "trap '' TERM HUP")
+        p = subprocess.Popen(["bash", str(SRC / "fleet/stop.sh"), "stop", "--all", *args], env=self.env | env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.assertTrue(wait_for(lambda: self.log_f.exists() and "fleet.stop.began" in self.log_f.read_text()))
+        return p, pid
+
+    def test_a_stop_file_that_goes_while_it_stops_is_written_again(self):
+        """And what started while it was away is looked for after it is back."""
+        p, pid = self.begun("one", FLEET_STOP_SETTLE_S="2")
+        self.stop_file.unlink()
+        started = wait_for(lambda: self.stop_file.exists() and self.agent("late", 2), 30)
+        self.assertTrue(started, "the file did not come back")
+        out, err = p.communicate(timeout=60)
+        self.assertEqual((p.returncode, self.stop_file.exists(), running(pid), running(started[1])), (0, True, False, False), out + err)
+        self.assertTrue(self.stop_file.read_text().endswith("\tone\n"))
+        self.assertIn("fleet.stop.file_rewritten", self.log_f.read_text())
+
+    def test_a_stop_file_that_goes_and_cannot_be_written_is_no_stop(self):
+        p, pid = self.begun("one")
+        self.stop_file.unlink()
+        self.state.chmod(0o555)
+        out, err = p.communicate(timeout=60)
+        self.state.chmod(0o755)
+        self.assertEqual((p.returncode, running(pid), "none starts" in out), (1, False, False), out + err)
+        self.assertRegex(out.splitlines()[-1], "^NOT STOPPED for good: no agent runs now")
+
+    def test_finished_delegates_cost_one_question(self):
+        """Their records are never removed."""
+        for n in range(300):
+            folder = self.state / f"delegate/0101-{n:06d}-abcd"
+            folder.mkdir(parents=True)
+            (folder / "meta.json").write_text(json.dumps({"status": "ok", "mode": "print", "runner": "999999", "runner_start": "1", "unit": f"fleet-delegate-0101-{n:06d}-abcd-7"}, indent=n % 2))
+        jq = shutil.which("jq")
+        script(self.top / "front/jq", f'#!/bin/bash\necho >>{self.top}/jqs\nexec {jq} "$@"\n')
+        self.assertStopped(self.stop(PATH=f"{self.top}/front:{os.environ['PATH']}"))
+        calls = (self.top / "systemctl").read_text().splitlines()
+        self.assertEqual([c.split()[1] for c in calls], ["list-units"] * 2, "once a look")
+        self.assertLess(len((self.top / "jqs").read_text().splitlines()), 40)
+        # They are over, so a systemd that does not answer leaves no doubt about them.
+        self.assertStopped(self.stop(FLEET_SYSTEMCTL="/bin/false"))
+        # What one of them left in its scope ends all the same.
+        left = subprocess.Popen(["sleep", "1000"], env=self.env)
+        self.reap(left)
+        (self.top / "units/fleet-delegate-0101-000007-abcd-7.scope").write_text(str(left.pid))
+        r = self.stop()
+        self.assertStopped(r)
+        self.assertEqual((running(left.pid), "ending: delegate 0101-000007-abcd" in r.stdout), (False, True))
+
+    def test_records_that_no_program_can_read_are_a_doubt(self):
+        for what in ("headless", "delegate"):
+            with self.subTest(what):
+                self.headless() if what == "headless" else self.delegate()
+                bad = script(self.top / "front/jq", "#!/bin/bash\ncat >/dev/null\nexit 3\n")
+                r = self.stop("--dry-run", PATH=f"{Path(bad).parent}:{os.environ['PATH']}")
+                self.assertEqual((r.returncode, "records cannot be read" in r.stderr), (1, True), r)
+                shutil.rmtree(self.state / what)
+
     def test_a_scope_that_is_stopping_has_not_stopped(self):
         """Its runner is gone, and what is left in it ignores TERM: systemd calls that deactivating, for 90 s."""
         left = subprocess.Popen(["bash", "-c", "trap '' TERM; while :; do sleep 0.1; done"], env=self.env)
@@ -413,6 +564,13 @@ class Stop(Case):
         out, _ = p.communicate(timeout=60)
         self.assertEqual((p.returncode, running(pid)), (0, False), out)
 
+    def test_a_launch_that_never_lets_go_of_its_lock_is_a_doubt(self):
+        _, pid = self.agent("w1", 1)
+        with (self.state / ".launch.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            r = self.stop(FLEET_STOP_WAIT_S="1", FLEET_STOP_PASSES="3")
+        self.assertEqual((r.returncode, running(pid), "a launch still holds its lock" in r.stderr), (1, False, True), r)
+
     def test_it_names_what_it_could_not_end_and_does_not_call_it_stopped(self):
         again = self.top / "again"
         again.write_text(f"#!/bin/bash\ntrap 'bash {again}.open; exit' TERM HUP\nwhile :; do sleep 0.05; done\n")
@@ -480,6 +638,27 @@ class Stop(Case):
         r = subprocess.run(["bash", str(SRC / "fleet/stop.sh"), "stop", "--all"], env=self.env, capture_output=True, text=True, timeout=60, preexec_fn=no_room)
         self.assertStopped(r)
         self.assertEqual(([p for p in pids if running(p)], self.stop_file.read_bytes()), ([], b""))
+
+    def test_a_stop_that_meets_a_start_has_the_last_word(self):
+        """fleet start takes the file away while this one waits for its turn."""
+        self.halt("old")
+        _, pid = self.agent("w1", 1)
+        go, at = self.top / "go", self.top / "at-rm"
+        # fleet start is held right before it removes the file.
+        script(self.top / "front/rm", f'#!/bin/bash\nif [[ "$*" == *"{self.stop_file}" ]]; then touch {at}; until test -e {go}; do sleep 0.05; done; fi\nexec /bin/rm "$@"\n')
+        said = {"env": self.env, "stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "text": True}
+        start = subprocess.Popen(["script", "-qec", f"PATH={self.top}/front:$PATH bash {SRC}/fleet/stop.sh start", "/dev/null"], **said)
+        self.reap(start)
+        self.assertTrue(wait_for(at.exists))
+        stop = subprocess.Popen(["bash", str(SRC / "fleet/stop.sh"), "stop", "--all", "now"], **said)
+        self.reap(stop)
+        time.sleep(2)
+        waits = stop.poll() is None
+        go.touch()
+        started, out = start.communicate(timeout=60)[0], stop.communicate(timeout=60)[0]
+        self.assertEqual((waits, start.returncode, stop.returncode), (True, 0, 0), started + out)
+        self.assertEqual((self.stop_file.exists(), running(pid)), (True, False), out)
+        self.assertTrue(self.stop_file.read_text().endswith("\tnow\n"))
 
     def test_a_second_stop_leaves_the_first_to_it(self):
         _, pid = self.agent("deaf", 1, "trap '' TERM HUP")
@@ -619,6 +798,26 @@ class Who(Stop):
         for name in ("CLAUDECODE", "KLEPSYDRA_AGENT", "KLEPSYDRA_HEADLESS"):
             with self.subTest(f"a process that left its agent, with {name}"):
                 self.assertEqual(self.stop(**{name: "1"}).returncode, 2)
+
+    def test_a_server_that_an_agents_shell_started_makes_no_window_an_agents(self):
+        names = {"CLAUDECODE": "1", "KLEPSYDRA_AGENT": "heph", "KLEPSYDRA_HEADLESS": "1"}
+        bare, self.env = self.env, self.env | names
+        self.window("sleep 1000")
+        self.env = bare
+        out = self.top / "said"
+        exports = " ".join(f"{k}={shlex.quote(v)}" for k, v in self.env.items() if k != "PATH")
+
+        def typed(own=""):
+            out.unlink(missing_ok=True)
+            self.window(f"env {exports} {own} bash {SRC}/fleet/stop.sh stop --all --dry-run >{out} 2>&1; echo \"rc $?\" >>{out}")
+            self.assertTrue(wait_for(lambda: out.exists() and "\nrc " in "\n" + out.read_text(), 30))
+            return out.read_text()
+
+        said = typed()
+        self.assertEqual((said.rsplit("rc ", 1)[1], "a worker cannot" in said), ("0\n", False), said)
+        # A name the server does not have is the caller's own, and so is one of a caller that is not below it.
+        self.assertIn("a worker cannot stop the fleet", typed("KLEPSYDRA_AGENT=w1"))
+        self.assertEqual(self.stop("--dry-run", CLAUDECODE="1").returncode, 2)
 
     def test_a_command_that_left_its_worker_is_known_by_its_scope(self):
         proc = self.top / "proc/self"
@@ -1004,6 +1203,21 @@ class Starters(Case):
         self.assertEqual((self.started(), json.loads(r.stdout)["state"]), ([], "waiting"), r)
         self.gate(run)
 
+    def test_ci_watch_with_no_room_for_its_record_says_failed(self):
+        report = self.stub("report", "exit 1")
+        line = "import json, sys; sys.path.append(sys.argv[1]); import ci_watch as c; print(json.dumps(c.triage('o', 'r', 1)))"
+        run = lambda: subprocess.run([sys.executable, "-I", "-c", line, str(SRC / "fleet")], env=self.env | {"TECHNE_CI_REPORT": report}, capture_output=True, text=True, timeout=60)  # noqa: E731
+        ci = self.state / "ci"
+        ci.mkdir()
+        self.addCleanup(ci.chmod, 0o755)
+        ci.chmod(0o555)
+        r = run()
+        self.assertEqual((r.returncode, self.started()), (0, []), r)
+        told = json.loads(r.stdout)
+        self.assertEqual((told["state"], "PermissionError" in told["why"]), ("failed", True), r)
+        self.halt()
+        self.assertEqual(json.loads(run().stdout)["state"], "waiting", "asked again after the stop")
+
     def test_ci_watch_does_not_give_up_on_a_triage_while_stopped(self):
         line = "import json, sys; sys.path.append(sys.argv[1]); import ci_watch as c; k = {'triage': {'state': 'waiting', 'at': 1, 'since': 1}}; c.retriage('o', 'r', 1, k, lambda: None); print(k['triage']['state'])"
         run = lambda: subprocess.run([sys.executable, "-I", "-c", line, str(SRC / "fleet")], env=self.env, capture_output=True, text=True, timeout=60).stdout.strip()  # noqa: E731
@@ -1166,6 +1380,19 @@ draw ''; while IFS= read -r line; do [[ -z $line ]] || { echo line >>STARTS; dra
         self.assertEqual((r.returncode, len(self.started())), (1, 2), r)
         self.assertIn("Not started: " + SAID, r.stderr)
 
+    def test_a_server_that_an_agent_starts_has_none_of_its_names(self):
+        """Every later window copies them, a person's too, and fleet stop would take the person for an agent."""
+        names = {"CLAUDECODE": "1", "KLEPSYDRA_AGENT": "heph", "KLEPSYDRA_SESSION": SIDS[0], "KLEPSYDRA_SUCCEEDS": SIDS[1], "KLEPSYDRA_HEADLESS": "1"}
+        held = lambda: [n for n in names if f"{n}=" in self.tmux("show-environment", "-g")]  # noqa: E731
+        # Its tab attaches, so that the launcher keeps the session it opened.
+        tab = script(self.top / "stubs/wt", f"#!/bin/bash\nsetsid script -qec '{TMUX} -L stop-test attach' /dev/null </dev/null >/dev/null 2>&1 &\n")
+        (self.top / "run").mkdir()
+        r = self.launcher("new", str(self.top / "repo"), KLEPSYDRA_WT=tab, **names)
+        self.assertEqual((r.returncode, len(self.started()), held()), (0, 1, []), r)
+        self.tmux("kill-server")
+        r = subprocess.run(["bash", "-uc", f". {SRC}/fleet/lib.sh; t new-session -d 'sleep 1000'"], env=self.env | names, capture_output=True, text=True)
+        self.assertEqual((r.returncode, held()), (0, []), r)
+
     def test_the_wall_starts_no_wrap_up(self):
         self.halt()
         r = self.launcher("wrapup", "/x", "%1", "1", "1")
@@ -1203,7 +1430,7 @@ MUTANTS = {
         ("schedule: no check", "fleet/schedule.py", "halted = stopped()", "halted = None"),
         ("schedule: a held job counts as sent", "fleet/schedule.py", 'result = "stopped"', 'result = "kept"'),
     ],
-    "Starters.test_ci_watch": [("ci watch: no check", "fleet/ci_watch.py", "if halted := stopped():", "if halted := None:")],
+    "Starters.test_ci_watch": [("ci watch: no check", "fleet/ci_watch.py", "if held := halted():", "if held := None:")],
     "Starters.test_ci_watch_does_not_give_up_on_a_triage_while_stopped": [("ci watch: gives up", "fleet/ci_watch.py", "    if stopped():\n        return\n", "")],
     "Starters.test_rotate_and_handoff": [
         ("rotate: no check", "fleet/rotate.sh", '  ! stop_refuses "no rotation" || exit 1\n', ""),
@@ -1219,7 +1446,7 @@ MUTANTS = {
     ],
     "Starters.test_a_lane_is_ended_and_gets_no_message_once_stopped": [
         ("delegate: a message goes", "fleet/delegate.sh", '  ! stop_refuses "message to delegate $id not sent" || { echo stopped; return 1; }\n', ""),
-        ("a lane is not found", STOP, 'item delegate "${BASH_REMATCH[1]}" "$id" "$pid" -', ":"),
+        ("a lane is not found", STOP, 'item delegate "$lane" "$id" "$pid" -', ":"),
     ],
     "Starters.test_the_launcher_starts_no_session": [
         ("launcher: no check", "hooks/klepsydra-launch.sh", "  not_stopped\n  [[ -d $dir ]]", "  [[ -d $dir ]]"),
@@ -1240,7 +1467,7 @@ MUTANTS = {
         ("launcher: no reader, not stopped", "hooks/klepsydra-launch.sh", 'Run: fleet install"; }\n  # shellcheck source=fleet/stopped.sh', 'Run: fleet install"; return 1; }\n  # shellcheck source=fleet/stopped.sh'),
     ],
     "Stop.test_it_ends_every_agent_of_the_fleet_and_no_other_window": [
-        ("the file last", STOP, '  if ! write_stop_file "$by" "$why"; then\n    wrote=0', "  if false; then\n    wrote=0"),
+        ("the file last", STOP, "  local tmp\n  [[ -e $STOP_F", "  local tmp\n  (( ${pass:-0} )) || return 1\n  [[ -e $STOP_F"),
         ("he goes first", STOP, 'if (( ${#others[@]} && pass <= PASSES / 2 )); then end_all "${others[@]}"', "if false; then :"),
         ("a pane stays as a crash", STOP, "remain-on-exit off", "remain-on-exit failed"),
         ("any pane", STOP, 'if [[ -z $name ]]; then OTHERS+=', 'if false; then OTHERS+='),
@@ -1251,22 +1478,67 @@ MUTANTS = {
     ],
     "Stop.test_an_agent_that_ignores_the_signal_is_killed_with_what_it_started": [("no kill", STOP, 'send_sig KILL "${TREE[@]}"', ":")],
     "Stop.test_scopes_are_stopped_by_name_and_only_those_on_record": [
-        ("any scope a record names", STOP, "[[ $1 =~ ^fleet-(headless|delegate)-[A-Za-z0-9._-]+-[0-9]+$ ]] &&", "[[ $1 != - ]] &&"),
+        ("any scope a record names", STOP, "[[ $1 =~ ^fleet-(headless|delegate)-[A-Za-z0-9._-]+-[0-9]+$ ]] || return 1", "[[ $1 != - ]] || return 1"),
         ("no scope stopped", STOP, "--user stop --no-block", "--user show"),
     ],
     "Stop.test_a_scope_it_told_to_stop_is_asked_about_to_the_end": [("forgotten once told", STOP, "  look_triages\n  look_ended\n", "  look_triages\n")],
     "Stop.test_a_triage_past_its_time_leaves_nothing": [("the script alone ends", "fleet/ci_watch.py", '"timeout", "-k", "10"', '"timeout", "--foreground", "-k", "10"')],
-    "Stop.test_a_systemd_that_does_not_answer_is_not_an_empty_scope": [("no answer is none", STOP, '|| trouble "systemd', '|| : "systemd')],
+    "Stop.test_a_systemd_that_does_not_answer_is_not_an_empty_scope": [("no answer is none", STOP, '|| trouble "systemd did not say whether $1', '|| : "systemd did not say whether $1')],
+    "Stop.test_finished_delegates_cost_one_question": [
+        ("a question for each record", STOP, "[[ -n $UNITS_SAID ]] || units_now", "units_now"),
+        ("a jq for each record", STOP, '    text=""\n', '    text="$(jq . "$f")"\n'),
+        ("a finished job is a doubt", STOP, "[[ $2 == 1 || $TROUBLE ==", "[[ $TROUBLE =="),
+        ("what a finished job left stays", STOP, 'scope_runs "$unit" "$over" ||', '[[ $over == 0 ]] && scope_runs "$unit" "$over" ||'),
+    ],
+    "Stop.test_records_that_no_program_can_read_are_a_doubt": [("no reader, no jobs", STOP, "2>/dev/null || printf '!\\n'", "2>/dev/null || :")],
+    "Stop.test_a_window_that_only_names_an_agent_stays": [
+        ("the start command is enough", STOP, '        1) name="" ;;\n', ""),
+        ("any program with the word", STOP, "[[ ${argv[0]##*/} == env ]] ||", "true ||"),
+    ],
+    "Stop.test_a_window_whose_environment_does_not_read_is_left_and_named": [
+        ("unread is an agent", STOP, "[[ -z $UNREAD ]] || return 2", "[[ -z $UNREAD ]] || return 0"),
+        ("unread is not said", STOP, "[[ -z $UNREAD ]] || return 2", "[[ -z $UNREAD ]] || return 1"),
+    ],
+    "Stop.test_an_agent_on_its_way_is_one": [
+        ("only the environment", STOP, "grep -qxF fleet-oom; } && return 0", "grep -qxF fleet-oom; } && :"),
+        ("a shell that just began is a person's", STOP, "(( age < 5 )) || return 1", "return 1"),
+    ],
+    "Stop.test_a_lane_is_the_process_on_record": [("any window of a lane's name and command", STOP, '=~ ^("$pid")?$', "=~ ^")],
+    "Stop.test_a_pane_that_was_given_another_process_stays": [("the pane's number is enough", STOP, '"#{==:#{pane_pid},${p#* }}"', '"1"')],
+    "Stop.test_a_terminal_that_closes_does_not_cut_it_short": [("HUP ends it", STOP, "trap '' HUP PIPE", "trap '' PIPE"), ("PIPE ends it", STOP, "trap '' HUP PIPE", "trap '' HUP")],
+    "Stop.test_a_stop_file_that_goes_while_it_stops_is_written_again": [
+        ("not written again", STOP, "  ! stop_there || return 0\n", "  return 0\n"),
+        ("no look after", STOP, "event=fleet.stop.file_rewritten file=\"$STOP_F\" 2>/dev/null\n  return 1", "event=fleet.stop.file_rewritten file=\"$STOP_F\" 2>/dev/null\n  return 0"),
+    ],
+    "Stop.test_a_stop_file_that_goes_and_cannot_be_written_is_no_stop": [("says stopped", STOP, "  if ! stop_there; then", "  if false; then")],
+    "Stop.test_a_stop_that_meets_a_start_has_the_last_word": [
+        ("a start is another stop", STOP, "for _ in 1 2 3; do\n    flock -n", "for _ in 1; do\n    flock -n"),
+        ("no lock that says a start runs", STOP, 'flock -w 5 "$begin"', "false"),
+    ],
     "Stop.test_a_process_names_only_its_own_agents_scope": [("any scope a process is in", STOP, '[[ $p == "fleet-$1-"* && ${p#"fleet-$1-"} =~ ^[0-9]+\\.scope$ ]]', "[[ $p == *.scope ]]")],
     "Stop.test_a_scope_that_is_stopping_has_not_stopped": [("stopping is stopped", STOP, "(active|activating|deactivating|reloading)", "(active)"), ("scopes not waited for", STOP, '  if any_alive "${procs[@]}" "${later[@]}" || any_unit "${units[@]}"; then', '  if any_alive "${procs[@]}" "${later[@]}"; then')],
     "Stop.test_a_record_that_does_not_read_hides_no_job": [
-        ("an unread record skipped", STOP, "|| printf '?\\t%s\\n' \"$f\"", "|| :"),
+        ("an unread record skipped", STOP, 'catch "?\\t\\($f)"', "catch empty"),
         ("an old one is trouble for ever", STOP, "-mmin -1680", ""),
     ],
     "Stop.test_a_ci_triage_ends_and_the_watch_goes_on": [
         ("a triage stays", STOP, "  look_triages\n", ""),
         ("the watch ends too", STOP, '[[ $kind != triage ]] || TREE=', "true || TREE="),
         ("no record of a triage", "fleet/ci_watch.py", "    mark.write_text(", "    str("),
+    ],
+    "Who.test_a_server_that_an_agents_shell_started_makes_no_window_an_agents": [
+        ("the server's names are the caller's", STOP, "[[ -z ${!v:-} || $env == ", "[[ -z ${!v:-} || x == "),
+        ("any server", STOP, '[[ -n $server && " ${ABOVE[*]} " == *" $server "* ]] &&', "[[ -n $server ]] &&"),
+        ("any name", STOP, '"$v=${!v}"$', '"$v="*$'),
+    ],
+    "Starters.test_a_server_that_an_agent_starts_has_none_of_its_names": [
+        ("launcher: its names stay", "hooks/klepsydra-launch.sh", "unset KERYX_VOICE CLAUDECODE ", "unset KERYX_VOICE "),
+        ("launcher: a headless job's stays", "hooks/klepsydra-launch.sh", "KLEPSYDRA_SUCCEEDS KLEPSYDRA_HEADLESS\n", "KLEPSYDRA_SUCCEEDS\n"),
+        ("t: its names stay", LIB, "FLEET_RUN_ID CLAUDECODE KLEPSYDRA_AGENT", "FLEET_RUN_ID KLEPSYDRA_AGENT"),
+    ],
+    "Starters.test_ci_watch_with_no_room_for_its_record_says_failed": [
+        ("ci watch: raises", "fleet/ci_watch.py", "    except OSError as e:\n        # No room", "    except ZeroDivisionError as e:\n        # No room"),
+        ("ci watch: gives a stopped one up", "fleet/ci_watch.py", "return halted() or {", "return {"),
     ],
     "Who.test_a_command_that_left_its_worker_is_known_by_its_scope": [("its scope not asked", STOP, "${env##*/} == fleet-*.scope", "x == y"), ("his own call refused", STOP, "klepsydra-stop-", "fleet-stop-")],
     "Starters.test_the_wall_starts_no_wrap_up": [("launcher: wraps up", "hooks/klepsydra-launch.sh", "  not_stopped # it starts a turn\n", "")],
@@ -1276,6 +1548,7 @@ MUTANTS = {
     ],
     "Stop.test_a_start_that_slipped_through_ends_too": [("one pass", STOP, "pass <= PASSES; pass++", "pass <= 1; pass++")],
     "Stop.test_a_launch_that_holds_its_lock_is_waited_for": [("no wait for a launch", STOP, 'flock -w "$WAIT_S" "$launches"', ":")],
+    "Stop.test_a_launch_that_never_lets_go_of_its_lock_is_a_doubt": [("a launch on its way is no doubt", STOP, '  return "$rc"\n', "  return 0\n")],
     "Stop.test_it_names_what_it_could_not_end_and_does_not_call_it_stopped": [("says stopped", STOP, "  if ! nothing_left; then\n    for it", "  if false; then\n    for it"), ("waits for the others for ever", STOP, "pass <= PASSES / 2", "1")],
     "Stop.test_a_tmux_server_that_does_not_answer_is_not_an_empty_one": [("no answer is none", STOP, '    trouble "the fleet', '    : "the fleet')],
     "Stop.test_a_row_counts_only_for_the_session_that_runs_in_its_pane_now": [
@@ -1286,13 +1559,13 @@ MUTANTS = {
     "Stop.test_a_record_of_an_older_server_is_not_the_orchestrator": [("the record alone", STOP, '[[ -n $orch ]] && orch_runs || orch=""', ":")],
     "Stop.test_a_state_folder_that_takes_no_file_still_ends_the_agents_and_says_so": [
         ("ends at the file", STOP, "    wrote=0\n", "    exit 1\n"),
-        ("says stopped", STOP, '  if (( ! wrote )) && ! write_stop_file "$by" "$why"; then', "  if false; then"),
+        ("says stopped", STOP, "  if ! stop_there; then", "  if false; then"),
     ],
     "Stop.test_a_full_disk_leaves_an_empty_file_which_means_stopped": [
         ("a list on the disk", STOP, "done < <(printf '%s\\n' \"$out\")", 'done <<<"$out"'),
         ("written whole or not at all", STOP, '[[ -e $STOP_F || -L $STOP_F ]] || (umask 077; set -C; : >"$STOP_F") 2>/dev/null\n', '[[ -s $STOP_F ]] || (umask 077; set -C; echo x >"$STOP_F") 2>/dev/null || { rm -f "$STOP_F"; return 1; }\n'),
     ],
-    "Stop.test_a_second_stop_leaves_the_first_to_it": [("no lock", STOP, '[[ -n $lock ]] && ! flock -n "$lock"', "false"), ("start below a stop", STOP, '2>/dev/null && ! flock -n "$lock"; then\n    err "fleet stop', '2>/dev/null && false; then\n    err "fleet stop')],
+    "Stop.test_a_second_stop_leaves_the_first_to_it": [("no lock", STOP, '[[ -n $lock ]] && ! stop_lock "$lock"', "false"), ("start below a stop", STOP, '2>/dev/null && ! flock -n "$lock"; then\n    err "fleet stop', '2>/dev/null && false; then\n    err "fleet stop')],
     "Stop.test_a_dry_run_names_them_and_changes_nothing": [("a dry run is one", STOP, "if (( dry )); then", "if false; then"), ("a dry run logs", STOP, "|| FLEET_LOG=/dev/null", "|| :")],
     "Stop.test_without_all_it_says_how_and_does_nothing": [("no --all needed", STOP, '(( all )) || { err "$USAGE"; exit 2; }', ":")],
     "Stop.test_half_a_test_environment_is_refused": [
@@ -1306,7 +1579,7 @@ MUTANTS = {
     "Who.test_a_worker_is_refused_whatever_it_takes_out_of_its_environment": [
         ("anyone", STOP, '[[ $CALLER != agent ]] || { err "a worker', '[[ x ]] || { err "a worker'),
         ("who is above not asked", STOP, "mapfile -t above < <(agents_above)", "above=()"),
-        ("its environment not asked", STOP, "[[ -z ${CLAUDECODE:-}${KLEPSYDRA_AGENT:-}${KLEPSYDRA_HEADLESS:-} ]] || return", ":"),
+        ("its environment not asked", STOP, "! agent_names || return", ":"),
         ("his one-shot is him", STOP, "| grep -qxE -- '-p|--print' || ", "| grep -q '^nothing$' || "),
         ("a headless job with his name", STOP, "[[ $env != *$'\\n'KLEPSYDRA_HEADLESS=* ]] || return", ":"),
     ],

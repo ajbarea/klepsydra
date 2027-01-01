@@ -126,7 +126,7 @@ fresh_preamble() { # WHY
 # the names of the agent whose shell runs it (docs/faces.md): a command that starts
 # the server would copy them into every later pane. The subshell's fork is the one
 # the command made anyway (exec).
-t() { (unset TRACEPARENT FLEET_RUN_ID KLEPSYDRA_AGENT KLEPSYDRA_SESSION KLEPSYDRA_SUCCEEDS KERYX_VOICE; exec tmux -L "$FLEET_SOCK" "$@"); }
+t() { (unset TRACEPARENT FLEET_RUN_ID CLAUDECODE KLEPSYDRA_AGENT KLEPSYDRA_SESSION KLEPSYDRA_SUCCEEDS KLEPSYDRA_HEADLESS KERYX_VOICE; exec tmux -L "$FLEET_SOCK" "$@"); }
 
 err() { printf 'error: %s\n' "$*" >&2; }
 

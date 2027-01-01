@@ -31,6 +31,7 @@ what it has triaged is saved as soon as it is, so a restart triages no finished
 red twice.
 """
 
+import contextlib
 import datetime as dt
 import email.utils
 import http.client
@@ -559,13 +560,25 @@ def triage(user: str, repo: str, run_id: int) -> dict:
         }
     # On record before the stop file is asked, so fleet stop --all sees the triage or the triage sees the file.
     mark = STATE / "ci" / f"triaging-{repo}-{run_id}"
-    mark.parent.mkdir(parents=True, exist_ok=True)
     started = Path("/proc/self/stat").read_text().rsplit(") ", 1)[1].split()[19]
-    mark.write_text(f"{os.getpid()} {started}\n")
     try:
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text(f"{os.getpid()} {started}\n")
         return run_triage(user, repo, run_id, script)
+    except OSError as e:
+        # No room or no right to write there: not triaged, as its report could not be kept either.
+        return halted() or {"state": "failed", "why": f"{type(e).__name__}: {e}"[:300]}
     finally:
-        mark.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            mark.unlink(missing_ok=True)
+
+
+def halted() -> dict | None:
+    """What a triage answers while fleet stop --all holds: looked at again once fleet start ended it."""
+    if not (said := stopped()):
+        return None
+    now = int(time.time())
+    return {"state": "waiting", "why": said[:300], "at": now, "since": now}
 
 
 def run_triage(user: str, repo: str, run_id: int, script: Path) -> dict:
@@ -579,9 +592,8 @@ def run_triage(user: str, repo: str, run_id: int, script: Path) -> dict:
         else:
             env.pop("CLAUDE_CONFIG_DIR", None)
         account = account_name(folder)
-        if halted := stopped():  # fleet stop --all: looked at again once fleet start ended it
-            now = int(time.time())
-            return {"state": "waiting", "why": halted[:300], "at": now, "since": now}
+        if held := halted():
+            return held
         # A reply left from the last try must not stand for this one; a linked
         # folder is left for report.sh to refuse.
         if not out.is_symlink():
