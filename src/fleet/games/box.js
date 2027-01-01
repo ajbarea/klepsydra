@@ -76,6 +76,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   const restart = button("box-act", "Restart", () => mine()?.restart());
   const hint = button("box-act", "Hint", () => now() && game.hint());
   const goal = button("box-act box-goal", "", () => aims());
+  goal.hidden = true; // until a board is there to count
   goal.setAttribute("aria-controls", "box-goals");
   const asked = button("box-asked", "", () => leave(waiting[0]?.id));
   asked.hidden = true;
