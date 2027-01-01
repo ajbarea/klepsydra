@@ -1741,7 +1741,12 @@ orch_file_name() { local f; read -r f < <(orch_files); printf '%s' "${f##*/}"; }
 # time of the link itself, and a later one would hide the user's messages since the last save.
 orch_file_move() (
   link=$FLEET_STATE/.HEPH.md.link
-  exec 9<"$FLEET_STATE" && flock -w 30 9 || { echo "another install holds $FLEET_STATE" >&2; exit 1; }
+  # With no lock nothing is done here, but the install that holds it may have moved the file.
+  if ! { exec 9<"$FLEET_STATE" && flock -w 30 9; }; then
+    echo "no lock on $FLEET_STATE" >&2
+    [[ $(orch_file_state) == @(moved|none|set) ]]
+    exit
+  fi
   [[ $(orch_file_state) != unmoved ]] || mv -nT -- "$ORCH_FILE_OLD" "$ORCH_FILE"
   if [[ $(orch_file_state) == unlinked ]]; then
     ln -sfn -- "${ORCH_FILE##*/}" "$link" && touch -h -r "$ORCH_FILE" -- "$link" && mv -nT -- "$link" "$ORCH_FILE_OLD"

@@ -89,10 +89,11 @@ M = [
     ("handover", "doctor: a kept report counted as undelivered", ' && $rresult != kept', "", "doctor.sh"),
     ("worker", "relaunch: the undecided successor open to senders", "FLEET_KEEP_MARK=$([[ -n $mark ]] && echo 1 || echo 0) MOVE_NEW=$mark fresh", "MOVE_NEW=$mark fresh", "relaunch-fresh.sh"),
     ("file", "state file: a save of the old name between the two steps is lost", 'mv -nT -- "$link" "$ORCH_FILE_OLD"', 'mv -fT -- "$link" "$ORCH_FILE_OLD"', "lib.sh"),
+    ("file", "state file: moved with no lock", '" >&2\n    [[ $(orch_file_state) == @(moved|none|set) ]]\n    exit\n', '" >&2\n', "lib.sh"),
     ("file", "state file: two files, and one is moved over the other", '  [[ $(orch_file_state) != unmoved ]] || mv -nT', '  [[ $(orch_file_state) != @(unmoved|both) ]] || mv -fT', "lib.sh"),
     ("file", "state file: a move stopped halfway is not gone on with", '  elif [[ -f $new ]]; then echo unlinked', '  elif [[ -f $new ]]; then echo none', "lib.sh"),
     ("file", "state file: the link's own time is the move's", ' && touch -h -r "$ORCH_FILE" -- "$link"', "", "lib.sh"),
-    ("file", "state file: two files pass for a good move", '  [[ $(orch_file_state) == @(moved|none|set) ]]', "  true", "lib.sh"),
+    ("file", "state file: two files pass for a good move", "  fi\n  [[ $(orch_file_state) == @(moved|none|set) ]]\n)", "  fi\n  [[ $(orch_file_state) == @(moved|none|set|both) ]]\n)", "lib.sh"),
     ("file", "state file: a link to somewhere else passes for the move's", '    if [[ $(readlink -m -- "$old") != "$(readlink -m -- "$new")" ]]; then echo odd', '    if false; then echo odd', "lib.sh"),
     ("file", "state file: one of two files is chosen", '    [[ ! -f $ORCH_FILE_OLD || $ORCH_FILE_OLD -ef $ORCH_FILE ]] || printf', "    true || printf", "lib.sh"),
     ("file", "state file: the old name is not read before the move", "  elif [[ -f $ORCH_FILE_OLD ]]; then printf '%s\\n' \"$ORCH_FILE_OLD\"\n", "", "lib.sh"),
@@ -954,6 +955,12 @@ sf; old_file; new_file
 check "...and of two files the older one counts: none is left out" "$(since)" "$both"
 note=$(lib heph_note "was rotated" "$S1" "the fleet runs on.")
 check "the note then names both, and chooses none" "$(grep -c "Read $d/ORCHESTRATOR.md and $d/HEPH.md (two state files" <<<"$note") $(grep -c '^- after' <<<"$note")" "1 2"
+
+# shellcheck disable=SC2016 # the shell it starts expands it
+nolock() { env -u FLEET_HEPH FLEET_STATE="$d" bash -c '. "$0/lib.sh"; flock() { return 1; }; orch_file_move' "$here" 2>&1; echo "$?"; }
+sf; old_file; a=$(nolock); b=$(there); lib orch_file_move
+check "with no lock it moves nothing and says so, and what another install moved is good" \
+  "$a $b | $(nolock) $(there)" "no lock on $d"$'\n'"1 HEPH.md:f: | no lock on $d"$'\n'"0 $MOVED"
 
 echo "what the doctor and the install say of it"
 doc() { env -u FLEET_HEPH FLEET_STATE="$d" bash "$here/doctor.sh" 2>/dev/null | grep -E '^[A-Za-z]+ +state file'; }

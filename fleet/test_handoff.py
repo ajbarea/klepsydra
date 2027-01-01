@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -890,7 +891,7 @@ MUTANTS = [
     ),
     (
         "any writer is the orchestrator",
-        '    if sid and sid == o.get("session"):',
+        '    if by.get("face") or (sid and sid == o.get("session")):',
         "    if True:",
     ),
     ("an unknown room prints its None", 'else "unknown"', 'else f"{v}%"'),
@@ -1044,23 +1045,33 @@ def mutate() -> int:
         print(f"  BAD       {name}: its text is in handoff.py {text.count(old)} times")
     if bad:
         return 1
-    survived = 0
-    for name, old, new in MUTANTS:
+
+    def fails(code: str) -> bool:
         with tempfile.TemporaryDirectory() as d:
             m = Path(d) / "handoff.py"
-            m.write_text(text.replace(old, new))
-            shutil.copy(HERE / "schedule.py", Path(d) / "schedule.py")
-            r = subprocess.run(
-                [sys.executable, "-I", __file__],
-                env={**os.environ, "HANDOFF_PY": str(m)},
-                capture_output=True,
-                text=True,
-                timeout=600,
-                check=False,
+            m.write_text(code)
+            for beside in ("schedule.py", "plain_text.py"):
+                shutil.copy(HERE / beside, d)
+            return bool(
+                subprocess.run(
+                    [sys.executable, "-I", __file__],
+                    env={**os.environ, "HANDOFF_PY": str(m)},
+                    capture_output=True,
+                    text=True,
+                    timeout=600,
+                    check=False,
+                ).returncode
             )
-            killed = r.returncode != 0
+
+    if fails(text):
+        print("the unmutated copy fails, so no mutant runs")
+        return 1
+    survived = 0
+    with ThreadPoolExecutor(3) as pool:
+        ran = pool.map(lambda m: fails(text.replace(m[1], m[2])), MUTANTS)
+        for (name, _, _), killed in zip(MUTANTS, ran):
             survived += not killed
-            print(f"  {'killed  ' if killed else 'SURVIVED'}  {name}")
+            print(f"  {'killed  ' if killed else 'SURVIVED'}  {name}", flush=True)
     print(f"\n{len(MUTANTS) - survived} of {len(MUTANTS)} mutants killed")
     return 1 if survived else 0
 
@@ -1068,4 +1079,4 @@ def mutate() -> int:
 if __name__ == "__main__":
     if sys.argv[1:] == ["--mutate"]:
         sys.exit(mutate())
-    unittest.main(argv=sys.argv[:1], verbosity=1)
+    unittest.main(argv=sys.argv[:1], verbosity=1, failfast="HANDOFF_PY" in os.environ)

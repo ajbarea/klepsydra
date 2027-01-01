@@ -387,14 +387,14 @@ run = "python3 -I fleet/test_schedule.py && python3 -I fleet/test_orch_cost.py"
 id = "handoff-state"
 class = "tests"
 ci = ["ci.yml/tools/Handoff state tests"]
-paths = ["fleet/**"]
+paths = ["**"]
 run = "python3 -I fleet/test_handoff.py"
 
 [[check]]
 id = "orch-names"
 class = "tests"
 ci = ["ci.yml/tools/Names in messages tests"]
-paths = ["fleet/**", "hooks/**", "src/fleet/themes/**"]
+paths = ["**"]
 run = "python3 -I fleet/test_orch_names.py"
 
 [[check]]
