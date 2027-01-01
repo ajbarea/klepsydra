@@ -1774,7 +1774,8 @@ def calendar_before(t):
     wait_until(page, "document.querySelector('.box-stage').checkVisibility()", 10)
     page.wait_for_timeout(200)
     page.keyboard.press("r")
-    solve(page, go[:6])
+    other = {6: 7, 7: 6}  # the two empty jars the other way round: a way of its own
+    solve(page, [[other.get(a, a), other.get(b, b)] for a, b in go[:6]])
     calendar(page)
     choose(page, 20270111)
     play_day(page)
