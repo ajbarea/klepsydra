@@ -58,6 +58,7 @@ M = [
     ("files", "kept: a stopped sender's mark stays", '[[ -e ${f%.pasted} ]] || rm -f', '[[ -e ${f%.pasted} ]] || : rm -f', "lib.sh"),
     ("callers", "inbox: a row stays kept though it ended otherwise", '[[ -z $got ]] || with_registry dr_deliver_row "$at" "$name" kept "$rep" "$got" || :', ":", "inbox.sh"),
     ("worker", "launch: stopped, it leaves its mark", '( ${FLEET_KEEP_MARK:-0} != 1 || -z $told )', '( ${FLEET_KEEP_MARK:-0} != 1 )', "launch.sh"),
+    ("tick", "mover: his pane's lock before the tick's", '  if ! flock -w 360 "$tl"; then\n', '  mkdir -p "$FLEET_STATE/locks"; exec {early}>>"$FLEET_STATE/locks/gate-${1#%}"; flock "$early"\n  if ! flock -w 360 "$tl"; then\n', "resume-at-reset.sh"),
     ("restart", "done: to the number on record", 'send.sh" orchestrator -', 'send.sh" "$orch" -', "done.sh"),
     ("files", "kept: an agent's row from an earlier server", '    elif ! pane_runs "$target" "$sid" || ! on_this_server "$sid"; then', "    elif false; then", "send.sh"),
     ("files", "kept: sent again though its paste showed late", 'if [[ $got == not-pasted && -n $kept', 'if [[ -n "" && -n $kept', "send.sh"),
@@ -131,21 +132,21 @@ fi
 
 PARTS=(storm callers handover failed user kept files worker writers clear tick restart same_pane moved)
 ONE=${1:-}
+[[ -z $ONE || " ${PARTS[*]} " == *" $ONE "* ]] || { echo "test_handover: no part $ONE (${PARTS[*]})" >&2; exit 2; }
+work=$(mktemp -d)
 if [[ -z $ONE ]]; then
   # Each part has a folder and a tmux server of its own, and mostly waits, so they run side by side.
-  out=$(mktemp -d) rc=0
+  out=$work rc=0
   trap 'rm -rf -- "${out:?}"' EXIT
-  printf '%s\n' "${PARTS[@]}" | xargs -P "${HANDOVER_JOBS:-5}" -I{} bash -c 'bash "$1" "$2" >"$3/$2" 2>&1 || echo "$2" >>"$3/failed"' _ "$here/test_handover.sh" {} "$out"
+  printf '%s\n' "${PARTS[@]}" | xargs -P "${HANDOVER_JOBS:-5}" -I{} bash -c 'bash "$1" "$2" >"$3/$2" 2>&1 || echo "$2" >>"$3/.failed-parts"' _ "$here/test_handover.sh" {} "$out"
   for one in "${PARTS[@]}"; do cat "$out/$one"; done
   got=$(HANDOVER_MUTANT_TEXTS_ONLY=1 bash "$here/test_handover.sh" --mutate 2>&1 | tail -1)
   [[ $got == *" mutant texts current" ]] || { echo "  FAIL every mutant's text is in its file once: $got"; rc=1; }
-  [[ ! -s $out/failed ]] || { echo "failed: $(paste -sd' ' "$out/failed")"; rc=1; }
+  [[ ! -s $out/.failed-parts ]] || { echo "failed: $(paste -sd' ' "$out/.failed-parts")"; rc=1; }
   exit "$rc"
 fi
-[[ " ${PARTS[*]} " == *" $ONE "* ]] || { echo "test_handover: no part $ONE (${PARTS[*]})" >&2; exit 2; }
 
 fake="$here/tests/fake_pane.py"
-work=$(mktemp -d)
 # shellcheck source=fleet/tests/isolate.sh
 . "$here/tests/isolate.sh" && isolate "$work" HANDOVER_MUTATING || exit 2 # never this machine's own fleet
 export TZ=America/New_York
@@ -626,12 +627,17 @@ echo "no deadlock with fleet schedule"
 reset; orch '{"above":["⏺ Done. done 11:50 AM"],"rc":"on","exit_on_exit":true,"submit_delay":2}'
 python3 -I "$here/schedule.py" add tick1 --in 1m --prompt "the schedule speaks" >/dev/null
 jq --argjson n "$(( $(date +%s) - 5 ))" '(.. | objects | select(has("next")) | .next) = $n' "$FLEET_STATE/schedule.json" >"$work/sj" && cp "$work/sj" "$FLEET_STATE/schedule.json"
-rot=$(cat "$FLEET_STATE/orchestrator.rotate"); rm -f -- "$FLEET_STATE/orchestrator.rotate"
-printf '#!/usr/bin/env bash\ncat "%s"\n' "$FLEET_STATE/orchestrator.pane" >"$work/orch-pane"; chmod +x "$work/orch-pane"
+mv -- "$FLEET_STATE/orchestrator.rotate" "$work/rot"
+# The tick asks for his pane after it saw no rotation due and before it sends: the move begins right there.
+cat >"$work/orch-pane" <<EOF
+#!/usr/bin/env bash
+mv -- "$work/rot" "$FLEET_STATE/orchestrator.rotate"; sleep 2
+cat "$FLEET_STATE/orchestrator.pane"
+EOF
+chmod +x "$work/orch-pane"
 t0=$SECONDS
 FLEET_ORCH_PANE_CMD="$work/orch-pane" python3 -I "$here/schedule.py" tick >"$work/tick.out" 2>&1 & tp=$!
-until_ok 10 bash -c "! flock -n '$FLEET_STATE/.schedule-tick.lock' true"
-printf '%s\n' "$rot" >"$FLEET_STATE/orchestrator.rotate"
+until_ok 30 test -e "$FLEET_STATE/orchestrator.rotate"
 timeout 60 bash "$here/resume-at-reset.sh" --once >"$work/pass.out" 2>&1; wait "$tp"
 cat "$work/orch.log" "$work/new.log" 2>/dev/null >"$work/both.log"
 check "a tick that sends while it holds its lock, and a handover at the same time: both end, the message in once" \

@@ -278,6 +278,7 @@ class = "tests"
 ci = ["ci.yml/pool/Handover tests"]
 paths = ["fleet/**", "hooks/**", "Makefile"]
 run = "make --no-print-directory test-handover"
+fast = false  # heavy slot
 requires = ["tmux"]
 
 [[check]]
