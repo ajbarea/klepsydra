@@ -20,13 +20,13 @@
 #   fleet brief --check   list briefs that still carry shared rules
 #   fleet brief --refresh strip shared rules from existing briefs
 #   fleet accounts [--json]  every allowance: each config folder's account and room (* where
-#                         a new worker starts; workers prefer the first, Heph the last), agy,
+#                         a new worker starts; workers prefer the first, the orchestrator the last), agy,
 #                         Copilot's AI credits and the API credit's spend per workspace cap
 #   fleet route KIND [--jobs N] [--json]  the first pool with room for research, draft, review, ci or code, free
 #                         engines first, and every pool's room, from this machine's readings alone (#781)
 #   fleet accounts sync   make the second config folder behave like ~/.claude (--headless: give the
 #                         headless jobs' folder its CLAUDE.md and deny rules)
-#   fleet recover         relaunch every agent whose session is gone, and Heph (fresh when none is on record)
+#   fleet recover         relaunch every agent whose session is gone, and the orchestrator (fresh when none is on record)
 #   fleet keepalive [on | off | status]  one keepalive pass (the timer's, every 10 min): nudge the
 #                         orchestrator while room and work sit idle, recover a gone one (#661)
 #   fleet schedule add ID (--cron EXPR [--once] | --at TIME | --in N[m|h|d]) (--prompt TEXT | --prompt-file F)
@@ -46,7 +46,7 @@
 #   fleet inbox [list [--json] [--all] | ack NAME... | --all | deliver [NAME...] | --all]  list, deliver or acknowledge undelivered reports
 #   fleet close NAME|ID   close a finished agent's pane, or a stale done session by id
 #   fleet close --why NAME  the last close of NAME: closed, or the check that refused it and what differed
-#   fleet voices [MODE]   make keryx follow Who speaks in Settings (heph, everyone, off) now;
+#   fleet voices [MODE]   make keryx follow Who speaks in Settings (orchestrator, everyone, off) now;
 #                         --if-changed only a mode not yet applied, --check only report
 #   fleet pause NAME WHY  set aside an agent whose session is gone (paused.tsv keeps its row)
 #   fleet unpause NAME    put it back; the next fleet recover launches it

@@ -71,7 +71,8 @@ class Step(unittest.TestCase):
         self.tests.mkdir(parents=True)
         for name in ("ci_step.py", "box.py", "box.sh", "isolate.py", "isolate.sh", "engine_guards_ok.py"):
             shutil.copy(CODE / name if (CODE / name).exists() else HERE / name, self.tests)
-        shutil.copy(HERE.parent / "trace.py", self.top / "fleet")
+        for name in ("trace.py", "orch_file.py"):  # the second is the first's import
+            shutil.copy(HERE.parent / name, self.top / "fleet")
         self.listed("")
         self.temp = self.top / "runner"
         self.temp.mkdir()

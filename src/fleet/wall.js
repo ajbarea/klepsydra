@@ -340,14 +340,14 @@ startButton.hidden = !inTauri;
 // Its answer goes to the bar's note, which stays in view once the empty state gives way.
 startButton.addEventListener("click", ignite);
 
-// Ignite the forge: fleet recover brings back what a restart stopped or
-// starts a fresh Heph; the cards show each launch as it lands. It answers in
+// Starting the orchestrator: fleet recover brings back what a restart stopped or
+// starts a fresh orchestrator; the cards show each launch as it lands. It answers in
 // the bar's note, which outlives the empty state.
 async function ignite() {
   if (startButton.getAttribute("aria-disabled") === "true") return;
   setOff(newButton, true);
   try {
-    await press(startButton, newNote, () => window.__TAURI__.core.invoke("recover_fleet").then(igniteNote), "Igniting…");
+    await press(startButton, newNote, () => window.__TAURI__.core.invoke("recover_fleet").then(igniteNote), "Starting…");
   } finally {
     setOff(newButton, false);
   }

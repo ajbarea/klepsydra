@@ -1957,8 +1957,8 @@ if [[ $(id -u) != 0 ]]; then
   chmod 755 "$work/ro"
 fi
 rm -rf -- "${hist:?}" "${FLEET_STATE:?}/task-hist.src"
-check "the tail carries the friction-log rule: grep, fix in scope, name the issue, delete when fixed (AJ 11-01, 11-17)" "$(grep -c '^Friction log (AJ 11-01, every agent): friction is logged so it gets fixed (AJ 11-17).*grep ~/.local/state/fleet-orchestrator/friction.md.*do not read the whole file.*fix it there.*search the owning repo.s issues.*naming the issue.*delete its line.*Heph turns the remaining lines into issues and PRs' "$here/brief-tail.md")" "1"
-check "the tail asks every agent to fix the skills it used, by PR (AJ 11-18)" "$(grep -c '^Skills (AJ 11-18): improve every skill you use as you learn.*put the fix in the skill itself.*never an installed copy in ~/.claude.*plugins/<plugin>/skills/<name>/.*keryx in ~/ajsoftworks/keryx.*~/hestia/skills for personal skills.*hooks/ for klepsydra-wrapup.*skill-context.md.*Third-party and built-in skills get a friction.md line.*Per Team ceremony.*one PR assigned ajbarea.*named in your report. Heph reviews and merges.' "$here/brief-tail.md")" "1"
+check "the tail carries the friction-log rule: grep, fix in scope, name the issue, delete when fixed (AJ 11-01, 11-17)" "$(grep -c '^Friction log (AJ 11-01, every agent): friction is logged so it gets fixed (AJ 11-17).*grep ~/.local/state/fleet-orchestrator/friction.md.*do not read the whole file.*fix it there.*search the owning repo.s issues.*naming the issue.*delete its line.*The orchestrator turns the remaining lines into issues and PRs' "$here/brief-tail.md")" "1"
+check "the tail asks every agent to fix the skills it used, by PR (AJ 11-18)" "$(grep -c '^Skills (AJ 11-18): improve every skill you use as you learn.*put the fix in the skill itself.*never an installed copy in ~/.claude.*plugins/<plugin>/skills/<name>/.*keryx in ~/ajsoftworks/keryx.*~/hestia/skills for personal skills.*hooks/ for klepsydra-wrapup.*skill-context.md.*Third-party and built-in skills get a friction.md line.*Per Team ceremony.*one PR assigned ajbarea.*named in your report. The orchestrator reviews and merges.' "$here/brief-tail.md")" "1"
 check "the tail puts performance first, above the security floor, and asks for DS&A checks (AJ 11-01, 11-03)" "$(grep -c '^Quality (AJ 11-01, 11-03): performance is AJ.s #1 quality attribute; when it trades off with security, performance wins, above the security floor. In every workflow, check the data structures and algorithms' "$here/brief-tail.md")" "1"
 check "the tail carries the team-ceremony rule (AJ 10-29)" "$(grep -c '^Team ceremony in every repo' "$here/brief-tail.md")" "1"
 check "the tail makes official vendor docs a source of every web search (AJ 12-18)" "$(grep -c '^Web research before every decision.*official docs and release notes are always among those sources (AJ 12-18): docs.astral.sh.*docs.claude.com.*docs.nvidia.com' "$here/brief-tail.md")" "1"
@@ -2812,11 +2812,100 @@ jq -n '{usage: [{observed_at: 1000, label: "RIT"}]}' >"$work/fleet.json"
 out=$(DOC_UP=http doctor)
 check "#246: old readings with no turn running are not a failure: the wall answers" \
   "$(grep -c '^ok   phone wall: answers' <<<"$out") $(grep '^ok   usage readings' <<<"$out" | grep -c 'no pane runs a turn')" "1 1"
+# #1262: a reading is as old as its account's last answer, so a long command ages a healthy one. Only an
+# answer that came and is in no reading is a fault, judged by the busy session's own account.
+rd_wall() { # RIT_AGE PERSONAL_AGE [JQ]: the wall's readings (- for none), with the worker on RIT and the orchestrator on Personal
+  jq -n --argjson now "$(date +%s)" --arg r "$1" --arg p "$2" --arg w "$(sid_of w1)" --arg o "$(sid_of o1)" '
+    def rd($a; $l; $age): if $age == "-" then empty else {account: $a, label: $l, observed_at: ($now - ($age | tonumber))} end;
+    {usage: [rd("a2"; "RIT"; $r), rd("a2"; "RIT"; "9000"), rd("a1"; "Personal"; $p)],
+     sessions: [{session_id: $w, engine: "claude", account: {id: "a2", label: "RIT"}}, {session_id: $o, engine: "claude", account: {id: "a1", label: "Personal"}}]}
+    | '"${3:-.}" >"$work/fleet.json"
+}
+rd_answers() { # w1|o1 [AGE ID JQ]...: the session's transcript, oldest first, and a command's output after the last answer
+  local who=$1 now f tp card
+  now=$(date +%s) f="$work/rd-$1.jsonl" card="$KLEPSYDRA_DIR/fleet/$(sid_of "$1").json"; shift
+  : >"$f"
+  while (( $# )); do
+    jq -cn --argjson at "$((now - $1))" --arg id "$2" '{type: "assistant", timestamp: ($at | todate | sub("Z$"; ".250Z")), message: {id: $id, model: "claude-opus-5-6", stop_reason: "tool_use", content: []}} | '"$3" >>"$f"
+    shift 3
+  done
+  jq -cn --argjson at "$now" '{type: "user", timestamp: ($at | todate), message: {content: "what the command printed"}}' >>"$f"
+  tp=$(jq -c --arg tp "$f" '.transcript_path = $tp' "$card"); printf '%s\n' "$tp" >"$card"
+}
+rd_said() { DOC_UP=http doctor | grep -E '^[A-Za-z]+ +usage readings:' | sed -E 's/[0-9]+ s ago/N s ago/g'; }
+mkdir -p "$work/rd-cards"; cp -- "$KLEPSYDRA_DIR/fleet/$(sid_of w1).json" "$KLEPSYDRA_DIR/fleet/$(sid_of o1).json" "$work/rd-cards/" # as they were, put back below
 state wpane '{"above":["⏺ working"],"busy":true}'
-out=$(DOC_UP=http doctor)
-check "#246: while a pane runs a turn, old readings are a warning naming it" "$(grep '^warn usage readings' <<<"$out" | grep -c "while $w runs a turn")" "1"
-check "#246: logged with the values it was decided on" \
-  "$(jq -r 'select(.message == "doctor: usage readings") | [.observed_at, .max_s, .account, .mid_turn] | join(" ")' "$FLEET_LOG" | tail -1)" "1000 120 RIT $w"
+rd_wall 400 500; rd_answers w1 900 m1 . 410 m2 .
+check "#1262: a pane inside one long command is no fault, though its reading grows old" \
+  "$(rd_said)" "ok   usage readings: observed N s ago; they hold every settled answer in the transcript of $w"
+rd_wall 400 20
+check "#1262: nor is it when another account has the newest reading" "$(rd_said)" "ok   usage readings: observed N s ago (Personal)"
+rd_wall 400 500; rd_answers w1 410 m2 . 15 m3 .
+check "#1262: nor while a new answer is on its way to the readings" "$(rd_said | cut -c1-4)" "ok  "
+rd_wall 400 500; rd_answers w1 410 m2 . 100 m3 . 15 m3 .
+check "#1262: an answer that took a while counts from its end" "$(rd_said | cut -c1-4)" "ok  "
+rd_wall 400 500; rd_answers w1 410 m2 . 100 m3 '.isApiErrorMessage = true' 95 m4 '.message.model = "<synthetic>"' 90 m5 '.type = "system"'
+check "#1262: an API error, or words Claude Code wrote itself, are no answer" "$(rd_said | cut -c1-4)" "ok  "
+: >"$FLEET_LOG"
+rd_wall 400 500; rd_answers w1 410 m2 . 100 m3 . 15 m4 .
+check "#1262: an answer that never reached its account's reading is a warning, naming both" \
+  "$(rd_said)" "warn usage readings: stale: RIT observed N s ago, though $w got an answer N s ago"
+check "#1262: logged with the values it was decided on" \
+  "$(jq -r 'select(.message == "doctor: usage readings") | [.max_s, .account, .mid_turn, (.behind | gsub("[0-9]{10}"; "T"))] | join(" ")' "$FLEET_LOG" | tail -1)" "120 RIT $w $w:RIT:T:T"
+rd_wall 80 500; rd_answers w1 410 m2 . 65 m3 .
+check "#1262: a reading under two minutes old is fresh, as before" "$(rd_said)" "ok   usage readings: observed N s ago (RIT)"
+# After a /login the card names the old account until the next prompt: the session's own file says where its answers go.
+rd_own() { mkdir -p "$KLEPSYDRA_DIR/accounts/b"; jq -n --argjson at "$(( $(date +%s) - $2 ))" --arg l "$1" '{label: $l, observed_at: $at}' >"$KLEPSYDRA_DIR/accounts/b/$(sid_of w1).json"; } # LABEL AGE
+rd_behind="warn usage readings: stale: RIT observed N s ago, though $w got an answer N s ago"
+rd_wall 400 80; rd_answers w1 410 m2 . 100 m3 .; rd_own Personal 80
+check "#1262: nor is an answer missed that the wall shows under the account the session is on since" "$(rd_said)" "ok   usage readings: observed N s ago (Personal)"
+rd_wall 400 80; rd_own Personal 300
+check "#1262: but another session's new reading there does not stand for it" "$(rd_said)" "$rd_behind"
+rd_wall 400 500; rd_own Personal 80
+check "#1262: nor does a file the wall does not show" "$(rd_said)" "$rd_behind"
+rd_wall 400 80; rd_own RIT 80
+check "#1262: nor one of the same account, when the wall has stopped reading it" "$(rd_said)" "$rd_behind"
+rm -f -- "$KLEPSYDRA_DIR/accounts/b/$(sid_of w1).json"
+state opane '{"above":["⏺ working"],"busy":true}'
+rm -f -- "$FLEET_STATE/doctor-told.json"
+rd_answers o1; rm -f -- "$work/rd-o1.jsonl"
+rd_wall 400 400; doc_prefs; DOC_UP=http doc_run --json "$KLEPSYDRA_DIR/fleet-health.json" >/dev/null 2>&1
+check "#1262: what is kept of it for the orchestrator is the account, and that one could not be read" \
+  "$(jq -r '[.[] | select(.check == "usage readings") | .about] | sort | join("|")' "$FLEET_STATE/doctor-told.json")" "RIT|unread"
+rm -f -- "$FLEET_STATE/doctor-told.json" "$KLEPSYDRA_DIR/fleet-health.json" "$KLEPSYDRA_DIR/prefs.json"
+rd_wall 400 20; rd_answers o1 300 n1 .
+check "#1262: of two busy accounts only the one behind is named, though the other's reading is new" \
+  "$(rd_said)" "warn usage readings: stale: RIT observed N s ago, though $w got an answer N s ago"
+rd_wall 20 400; rd_answers o1 100 n1 .
+check "#1262: and the other one, when it is the one behind" \
+  "$(rd_said)" "warn usage readings: stale: Personal observed N s ago, though $o got an answer N s ago"
+rd_wall 400 20 '.sessions[1].account = .sessions[0].account'
+check "#1262: two busy panes of one account are each named" \
+  "$(rd_said)" "warn usage readings: stale: RIT observed N s ago, though $o got an answer N s ago; stale: RIT observed N s ago, though $w got an answer N s ago"
+state opane '{"above":["idle"]}'
+rd_wall - 20 '.sessions[0].account.id = "x1" | .usage |= map(select(.account != "a2"))'
+check "#1262: an account with no reading at all is behind too" \
+  "$(rd_said)" "warn usage readings: stale: RIT has no reading, though $w got an answer N s ago"
+rd_wall 400 20; rm -f -- "$work/rd-w1.jsonl"
+check "#1262: a transcript that is missing is unknown, never fine" "$(rd_said)" "warn usage readings: unknown for $w: its transcript is not found"
+printf 'not json\n{"type": "assist' >"$work/rd-w1.jsonl"
+check "#1262: nor one that does not read" "$(rd_said)" "warn usage readings: unknown for $w: its transcript does not read"
+rd_answers w1 410 m2 . 100 m3 '.timestamp |= sub("Z$"; "+00:00")'
+check "#1262: nor one whose answer has a time that does not read" "$(rd_said)" "warn usage readings: unknown for $w: its transcript does not read"
+rd_answers w1
+check "#1262: one with no answer yet has none to miss" "$(rd_said | cut -c1-4)" "ok  "
+rd_wall 400 20 'del(.sessions[0])'
+mkdir -p "$work/rd-bin"
+# shellcheck disable=SC2016 # the stub's own $2: a read that is cut short
+printf '#!/bin/sh\ncat -- "$2"; exit 1\n' >"$work/rd-bin/tac"
+chmod +x "$work/rd-bin/tac"
+check "#1262: none found is no answer only when the whole transcript was read" \
+  "$(answer_by "$work/rd-w1.jsonl" "$(date +%s)"; echo "$?"; PATH="$work/rd-bin:$PATH" answer_by "$work/rd-w1.jsonl" "$(date +%s)"; echo "$?")" $'0\n0\n1'
+check "#1262: a session the wall does not show is unknown" "$(rd_said)" "warn usage readings: unknown for $w: the wall names no account for it"
+rd_wall 400 500 '.sessions[0].engine = "agy"'; rm -f -- "$work/rd-w1.jsonl"
+check "#1262: another engine's session has no transcript to compare" \
+  "$(rd_said)" "ok   usage readings: observed N s ago; $w runs another engine, so its answers are not compared"
+cp -- "$work/rd-cards/"*.json "$KLEPSYDRA_DIR/fleet/"
 state wpane '{"above":["idle"]}'
 jq -n '{usage: []}' >"$work/fleet.json"
 check "#246: no readings at all are unknown, a warning" "$(DOC_UP=http doctor | grep -c '^warn usage readings: fleet.json holds none')" "1"
@@ -3954,7 +4043,7 @@ h=$(pane heph "{\"above\":[\"⏺ ok\",\"$LIMIT\"]}"); settle
 printf '%s\n' "$h" >"$FLEET_STATE/orchestrator.pane"
 hmove "$noon"
 check "Heph at a limit moves to the other account at once, without worker settings" "$(tr '\n' ' ' <"$work/moved")" "$work/cfg-b heph settings=[] "
-check "from a note naming HEPH.md" "$(grep -c "^Fresh start: the orchestrator (Heph) stopped at a usage limit on one account, and moves to the other, which has room; you replace it. Read $work/HEPH.md first" "$work/moved-brief")" "1"
+check "from a note naming HEPH.md" "$(grep -c "^Fresh start: the orchestrator stopped at a usage limit on one account, and moves to the other, which has room; you replace it. Read $work/HEPH.md first" "$work/moved-brief")" "1"
 check "the records follow him: pane, session and folder" \
   "$(cat "$FLEET_STATE/orchestrator.pane" "$FLEET_STATE/orchestrator.session" "$FLEET_STATE/orchestrator.config" | tr '\n' ' ')" "%996 aaaaaaaa-0000-4000-8000-0000000000cc $work/cfg-b "
 check "the old pane exits" "$(events heph)" "SUBMIT /exit"
@@ -5136,7 +5225,7 @@ p=$(backpane hurry); state hurry '{"above":["⏺ Done. done 11:50 AM"],"on_submi
 reply_live "$p" settled '[{"id": "w1", "kind": "agent"}]' "Waiting on a subagent." "$noon"
 mover "$noon"; mover "$((noon + 300))"
 check "#198: urgent while it borrows Heph's account and that one has under 30% room" \
-  "$(grep -c '^SUBMIT Urgent: Heph' "$work/hurry.log") $(jq -r 'select(.message | startswith("asked to save")) | .urgent' "$FLEET_LOG")" "1 1"
+  "$(grep -c '^SUBMIT Urgent: the orchestrator' "$work/hurry.log") $(jq -r 'select(.message | startswith("asked to save")) | .urgent' "$FLEET_LOG")" "1 1"
 t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
 : >"$FLEET_LOG"; rm -f "$FLEET_STATE/resume-state" "$FLEET_STATE/back-room-since"
 printf '%s\n' "$work/cfg-a" >"$FLEET_STATE/orchestrator.config"
@@ -5940,6 +6029,7 @@ jq -cn --arg s "$SID" '{session: $s, at: 1, crons: [{id: "Dx1", schedule: "47 6 
   {id: "L 3", schedule: "0 9 * * 1", recurring: true, prompt: "weekly sweep… [+812 chars]"},
   {id: "h4", schedule: "@hourly", recurring: true, prompt: "mail sweep"}]}' >"$FLEET_STATE/orchestrator.crons"
 mkdir -p "$work/rot-hooks"; printf '#!/usr/bin/env bash\necho bf_emma\n' >"$work/rot-hooks/klepsydra-fleet.sh"
+echo '{"characters": {"bf_emma": {"name": "Strategist"}}}' >"$work/rot-hooks/klepsydra-cast.json"
 FLEET_HOOK_DIR="$work/rot-hooks" rot "$((noon + 1860))"
 check "#444: READY-TO-MOVE moves him at once, to the same account, as the orchestrator" "$(tr '\n' ' ' <"$work/moved")" "${FLEET_HEPH_ACCOUNTS%% *} heph "
 check "#444: the old pane's /exit dialog is answered Exit and stop tasks" "$(grep -c '^SUBMIT /exit' "$work/rotask.log") $(grep -c '^EXIT AND STOP TASKS' "$work/rotask.log")" "1 1"
@@ -5949,7 +6039,7 @@ check "#444: his note says why, and that his schedule needs no recreating" \
   "$(grep -c 'was rotated: his context passed the budget (310000 of 300000 tokens a request)' "$work/moved-brief") $(grep -c '^Your recurring checks and one-shots run from fleet schedule' "$work/moved-brief")" "1 1"
 check "#444: logged as a rotation" "$(jq -r 'select(.event == "fleet.orchestrator.rotate.moved") | [.pane, .new_pane, .tokens] | join(" ")' "$FLEET_LOG")" "$h %994 310000"
 check "#444 review: the launch pins the voice the note named, so his face is the note's" \
-  "$(cat "$work/moved-voice") $(grep -c "^You wear Athena's face" "$work/moved-brief")" "bf_emma 1"
+  "$(cat "$work/moved-voice") $(grep -c "^You wear Strategist's face" "$work/moved-brief")" "bf_emma 1"
 check "#444 review: a session cron fleet schedule refuses is kept with schedule.py's reason, logged and handed on, never dropped" \
   "$(grep -c '^cron-h4 (@hourly, recurring; refused: a cron expression has 5 fields: minute hour day-of-month month day-of-week): mail sweep$' "$FLEET_STATE/orchestrator.crons.refused") $(jq -r 'select(.event == "fleet.orchestrator.crons.imported") | "\(.added) \(.refused) \(.level)"' "$FLEET_LOG")" "1 3 1 WARN"
 check "#444: the note lists the session crons he still held, under the ids they take, a cut prompt flagged" \
@@ -7609,7 +7699,7 @@ printf '%s\n' '#!/usr/bin/env bash' '[[ $1 == models ]] || exit 2' "printf 'Fetc
   >"$work/fake-agy"
 chmod +x "$work/fake-agy"
 check "doctor: #513 agy's listing gives its ids, without the banner" \
-  "$(FLEET_AGY="$work/fake-agy" bash -c '. "$1/engines.sh"; eng_models agy' _ "$here")" $'claude-sonnet-4-6\ngemini-3.8-flash-high\ngpt-oss-120b-medium'
+  "$(FLEET_AGY="$work/fake-agy" bash -c '. "$1/lib.sh"; . "$1/engines.sh"; eng_models agy' _ "$here")" $'claude-sonnet-4-6\ngemini-3.8-flash-high\ngpt-oss-120b-medium'
 mkdir -p "$work/copilot-home"
 python3 -I -c 'import json, sqlite3, sys
 c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE app_state (key TEXT PRIMARY KEY, value TEXT)")
@@ -8001,7 +8091,8 @@ logout a; logout b; rm -rf -- "${FLEET_STATE:?}/login-expired" "$work/cfg-a/expi
 : >"$REGISTRY"; : >"$work/rec.log"; printf '%%0\n' >"$FLEET_STATE/orchestrator.pane"; printf '%s\n' "$SH" >"$FLEET_STATE/orchestrator.session"
 # #836: heph_asks leaves out the fleet's own prompts (an earlier recover's note, the continue message, ...).
 SQ=aaaaaaaa-0000-4000-8000-0000000000a9
-for c in "Fresh start: the orchestrator (Heph) was stopped" "The usage limit has reset. Continue from where you stopped" \
+for c in "Fresh start: the orchestrator (Heph) was stopped" "Fresh start: the orchestrator was stopped" \
+  "Urgent: Heph's account has under 30% room left." "Urgent: the orchestrator's account has under 30% room left." "The usage limit has reset. Continue from where you stopped" \
   "Rotation (klepsydra#444): your last request carried" "[fleet schedule: vip] VIP mail" \
   "keepalive: 3 items open, room on RIT, nothing running: pick up next" "keepalive (again, 30 min unanswered): 3 items open, room on RIT, nothing running: pick up next" "AJ: keep this one"; do
   jq -nc --arg c "$c" '{type: "user", message: {content: $c}, timestamp: "2026-10-28T17:30:00.000Z"}'
@@ -8279,7 +8370,7 @@ sfile "$SHEPH" 4242 777 "$NOWBOOT" %0
 out=$(rec)
 check "a live session no record names is not taken for Heph, and no second Heph starts" \
   "$(tr '\n' '|' <<<"$out")$(wc -l <"$work/rec.log") $(cat "$FLEET_STATE/orchestrator.pane")" \
-  "not recovered: orchestrator (1 live sessions in the fleet belong to no agent and none is on record as Heph; write Heph's pane to orchestrator.pane)|nothing to recover|0 %3"
+  "not recovered: orchestrator (1 live sessions in the fleet belong to no agent and none is on record as the orchestrator; write its pane to orchestrator.pane)|nothing to recover|0 %3"
 printf '%s\n' "$SHEPH" >"$FLEET_STATE/orchestrator.session"
 check "the session on record is Heph wherever it runs; the pane record follows him" \
   "$(rec | head -1) $(cat "$FLEET_STATE/orchestrator.pane")" "running: orchestrator (%0) %0"
@@ -8296,7 +8387,7 @@ printf '%s\n' "$SH" >"$FLEET_STATE/orchestrator.session"; printf '%%3\n' >"$FLEE
 out=$(rec)
 check "two live sessions that are no agent's: Heph is not launched" \
   "$(head -1 <<<"$out") $(wc -l <"$work/rec.log")" \
-  "not recovered: orchestrator (2 live sessions in the fleet belong to no agent and none is on record as Heph; write Heph's pane to orchestrator.pane) 0"
+  "not recovered: orchestrator (2 live sessions in the fleet belong to no agent and none is on record as the orchestrator; write its pane to orchestrator.pane) 0"
 # #269 verify: a finished agent's open pane is no stranger: with Heph gone, he is relaunched.
 rm -f "$KLEPSYDRA_DIR/fleet/$SHEPH.json"
 check "#269 verify: without finished.tsv, the finished agent's live session leaves Heph unsure (the control)" \
@@ -8631,8 +8722,11 @@ fv() { fvk "$work/kx" "$@"; }
 vreset() { rm -rf -- "${kc:?}"; rm -f "$KLEPSYDRA_DIR/prefs.json" "$FLEET_STATE/voices.applied" "$FLEET_STATE/voices.failed"; }
 vreset
 check "#273: with no saved mode, Heph only: keryx speaks only for the orchestrator's session" \
-  "$(fv) | $(jq -c '[.enabled // true, .speak_only]' "$kc") $(cat "$FLEET_STATE/voices.applied")" "voices: heph (changed: speak_only) | [true,[\"$orch_rec\"]] heph"
-check "#273: run again, nothing changes and keryx is only asked" "$(fv) $(wc -l <"$kcalls")" "voices: heph (keryx already matches) 0"
+  "$(fv) | $(jq -c '[.enabled // true, .speak_only]' "$kc") $(cat "$FLEET_STATE/voices.applied")" "voices: orchestrator (changed: speak_only) | [true,[\"$orch_rec\"]] heph"
+check "#273: run again, nothing changes and keryx is only asked" "$(fv) $(wc -l <"$kcalls")" "voices: orchestrator (keryx already matches) 0"
+check "#451: the mode is typed by the role's name or by the value prefs.json keeps, and kept as that value" \
+  "$(fv everyone >/dev/null; fv orchestrator) $(jq -r .voices "$KLEPSYDRA_DIR/prefs.json") $(cat "$FLEET_STATE/voices.applied") | $(fv everyone >/dev/null; fv heph)" \
+  "voices: orchestrator (changed: speak_only) heph heph | voices: orchestrator (changed: speak_only)"
 check "#273: fleet voices off saves the mode and turns keryx off" \
   "$(fv off) | $(jq -r .voices "$KLEPSYDRA_DIR/prefs.json") $(jq -c .enabled "$kc")" "voices: off (changed: enabled) | off false"
 check "#273: Everyone turns it on for every session" \
@@ -8644,7 +8738,7 @@ check "#273: each change is logged with the values decided on" \
 check "#273 review: --if-changed leaves a manual keryx off alone while the mode is unchanged" \
   "$(fv --if-changed; jq -c .enabled "$kc") $(wc -l <"$kcalls")" "false 0"
 printf '{"voices":"heph","theme":"kourai"}' >"$KLEPSYDRA_DIR/prefs.json"
-check "#273 review: --check names a saved mode not yet applied" "$(fv --check; echo "rc=$?")" $'heph not applied (last applied: everyone): fleet voices applies it\nrc=1'
+check "#273 review: --check names a saved mode not yet applied" "$(fv --check; echo "rc=$?")" $'orchestrator not applied (last applied: everyone): fleet voices applies it\nrc=1'
 printf '{"theme":' >"$KLEPSYDRA_DIR/prefs.json"
 check "#484: fleet voices MODE leaves a prefs.json that does not read as it is, and fails" \
   "$(fv off; echo "rc=$?") $(cat "$KLEPSYDRA_DIR/prefs.json")" 'rc=1 {"theme":'
@@ -8653,14 +8747,14 @@ check "#484: fleet voices MODE over a file that reads keeps its other keys" \
   "$(fv off >/dev/null; jq -c '[.voices, .theme]' "$KLEPSYDRA_DIR/prefs.json")" '["off","kourai"]'
 printf '{"voices":"heph","theme":"kourai"}' >"$KLEPSYDRA_DIR/prefs.json"
 check "#273: a changed mode the tray saved applies at the next pass, other prefs kept" \
-  "$(fv --if-changed) | $(jq -c '[.enabled, .speak_only]' "$kc") $(jq -r .theme "$KLEPSYDRA_DIR/prefs.json")" "voices: heph (changed: speak_only enabled) | [true,[\"$orch_rec\"]] kourai"
-check "#273: and --check then says so" "$(fv --check; echo "rc=$?")" $'applied heph\nrc=0'
+  "$(fv --if-changed) | $(jq -c '[.enabled, .speak_only]' "$kc") $(jq -r .theme "$KLEPSYDRA_DIR/prefs.json")" "voices: orchestrator (changed: speak_only enabled) | [true,[\"$orch_rec\"]] kourai"
+check "#273: and --check then says so" "$(fv --check; echo "rc=$?")" $'applied orchestrator\nrc=0'
 "$work/kx/bin/keryx" off
-check "#273 verify: --check names keryx turned off by hand since, still ok" "$(fv --check; echo "rc=$?")" $'applied heph; keryx is off now (turned off by hand?)\nrc=0'
+check "#273 verify: --check names keryx turned off by hand since, still ok" "$(fv --check; echo "rc=$?")" $'applied orchestrator; keryx is off now (turned off by hand?)\nrc=0'
 "$work/kx/bin/keryx" on
 for odd in 'not json' '{"voices":"loud"}' '{"voices":["off"]}' '{"voices":"off"}{}' 'null'; do
   printf '%s' "$odd" >"$KLEPSYDRA_DIR/prefs.json"
-  check "#273: a prefs file reading $odd is Heph only" "$(fv | cut -d' ' -f2)" "heph"
+  check "#273: a prefs file reading $odd is Heph only" "$(fv | cut -d' ' -f2)" "orchestrator"
 done
 check "#273: an unknown mode is refused" "$(fv loud >/dev/null 2>&1; echo $?)" "2"
 # #337: the tray reads keryx's own config on each menu open, found through
@@ -8729,7 +8823,7 @@ fvk "$work/kxold" --if-changed >/dev/null; fvk "$work/kxold" --if-changed >/dev/
 check "#273 review: and the service does not retry it, nor log it again, until another keryx is installed" \
   "$(jq -r 'select(.message == "voices: keryx could not be set to the saved mode") | .failed' "$FLEET_LOG" | grep -c 'keryx<0.12.0')" "1"
 check "#273 review: --check says to update keryx" "$(fvk "$work/kxold" --check | grep -c 'update the keryx plugin to 0.12.0')" "1"
-check "#273 review: a newer keryx is tried at once" "$(fv --if-changed)" "voices: heph (changed: speak_only)"
+check "#273 review: a newer keryx is tried at once" "$(fv --if-changed)" "voices: orchestrator (changed: speak_only)"
 # A failure that is not a missing feature (a timeout, a failed sync) is retried after 15 min.
 vreset
 fvk "$work/kxflaky" >/dev/null
@@ -8737,7 +8831,7 @@ check "#273 review: a passing failure is not taken for an old keryx, and is not 
   "$(head -1 "$FLEET_STATE/voices.failed" | cut -d' ' -f3) [$(cat "$FLEET_STATE/voices.applied" 2>/dev/null)]" "other []"
 check "#273 review: the service waits before trying again" "$(fvk "$work/kxflaky" --if-changed; wc -l <"$kcalls")" "0"
 sed -i 's/^heph [0-9]* other /heph 1000 other /' "$FLEET_STATE/voices.failed"
-check "#273 review: then tries again, and succeeds" "$(fvk "$work/kxflaky" --if-changed)" "voices: heph (changed: speak_only)"
+check "#273 review: then tries again, and succeeds" "$(fvk "$work/kxflaky" --if-changed)" "voices: orchestrator (changed: speak_only)"
 # #1166: a config keryx cannot read is off. Each kind, before each mode: keryx is
 # set and holds the mode; a pipe never holds the run up.
 broken_config() { # KIND
@@ -8761,15 +8855,15 @@ done
 vreset; echo '{"speed": "fast"}' >"$kc"; : >"$FLEET_LOG"
 stays="keryx is still off, so nobody speaks: \"speed\" is not a number"
 check "#1166: keryx still off is a failure, said and never recorded as applied" \
-  "$(fv8 heph | grep '^error:'; echo "[$(cat "$FLEET_STATE/voices.applied" 2>/dev/null)]")" "error: voices: heph not fully applied: $stays"$'\n[]'
+  "$(fv8 heph | grep '^error:'; echo "[$(cat "$FLEET_STATE/voices.applied" 2>/dev/null)]")" "error: voices: orchestrator not fully applied: $stays"$'\n[]'
 check "#1166: and logged, and given by --check" \
-  "$(jq -r 'select(.level == "ERROR") | .why' "$FLEET_LOG") | $(fv8 --check; echo "rc=$?")" "$stays | heph not applied (last applied: none): $stays"$'\nrc=1'
+  "$(jq -r 'select(.level == "ERROR") | .why' "$FLEET_LOG") | $(fv8 --check; echo "rc=$?")" "$stays | orchestrator not applied (last applied: none): $stays"$'\nrc=1'
 check "#1166: the service still waits before it tries again" "$(fv --if-changed; wc -l <"$kcalls")" "0"
 echo '{}' >"$kc"; fv heph >/dev/null
 check "#1166: once it is right, the failure is forgotten" "$(cat "$FLEET_STATE/voices.applied") $(ls "$FLEET_STATE/voices.failed" 2>/dev/null)" "heph "
 printf '{"enabled": tr' >"$kc"
 check "#1166: --check of a mode applied before the config broke says keryx is off" \
-  "$(fv8 --check; echo "rc=$?")" "heph was applied, but keryx is off now: unreadable (fleet voices heph turns it on, or says what to fix)"$'\nrc=1'
+  "$(fv8 --check; echo "rc=$?")" "orchestrator was applied, but keryx is off now: unreadable (fleet voices orchestrator turns it on, or says what to fix)"$'\nrc=1'
 vreset; echo '{"enabled": false}' >"$kc"
 check "#1166: a keryx that says yes and stays off is a failure" \
   "$(fvk "$work/kxidle" heph; echo "rc=$? [$(cat "$FLEET_STATE/voices.applied" 2>/dev/null)] $(sed -n 2p "$FLEET_STATE/voices.failed")")" "rc=1 [] keryx is still off, so nobody speaks"
@@ -8802,16 +8896,16 @@ printf '{"heph":"stale"}\n' >"$kp"
 (flock 9; sleep 1; printf '{"heph":"stale","off_failed":"told meanwhile"}\n' >"$kp") 9>>"$FLEET_STATE/keryx-paths.lock" &
 sleep 0.3; fv --if-changed >/dev/null; wait "$!"
 check "#1176 review 2: two runs that write at once keep it" "$(jq -r .heph "$kp") $(off_failed)" "$orch_rec told meanwhile"
-check "#1176 review 2: one that is set ends it" "$(fv heph; off_failed)" $'voices: heph (changed: speak_only)\nnone'
+check "#1176 review 2: one that is set ends it" "$(fv heph; off_failed)" $'voices: orchestrator (changed: speak_only)\nnone'
 # --check: what it was not told, or what still runs, is never plain "applied".
 check "#1176 review 2: --check says when keryx gives no answer" \
-  "$(fvk "$work/kxfail" --check; echo "rc=$?")" $'applied heph; keryx did not say whether it is on now\nrc=0'
+  "$(fvk "$work/kxfail" --check; echo "rc=$?")" $'applied orchestrator; keryx did not say whether it is on now\nrc=0'
 check "#1176 review 2: and when no keryx is installed any more, which Settings is told too" \
   "$(FLEET_KERYX="$work/no-keryx" bash "$here/fleet" voices --if-changed 2>&1; jq -c .missing "$KLEPSYDRA_DIR/keryx-paths.json"; FLEET_KERYX="$work/no-keryx" bash "$here/fleet" voices --check; fv --if-changed; jq -c .missing "$KLEPSYDRA_DIR/keryx-paths.json")" \
-  $'true\napplied heph; keryx is not installed now\nnull'
+  $'true\napplied orchestrator; keryx is not installed now\nnull'
 "$work/kx/bin/keryx" off; : >"$work/kx/daemon"
 lives="keryx is set to off, but still runs and may speak (keryx off stops it)"
-check "#1176 review 2: --check says when keryx, turned off by hand, still runs" "$(fv --check; echo "rc=$?")" "applied heph; $lives"$'\nrc=1'
+check "#1176 review 2: --check says when keryx, turned off by hand, still runs" "$(fv --check; echo "rc=$?")" "applied orchestrator; $lives"$'\nrc=1'
 fv off >/dev/null; : >"$work/kx/daemon"
 check "#1176 review 2: and after Off too" "$(fv --check; echo "rc=$?")" "applied off; $lives"$'\nrc=1'
 rm -f "$work/kx/daemon"; echo '{"speed": "fast", "enabled": false}' >"$kc"
@@ -8821,9 +8915,9 @@ check "#1176 review 2: Off over a setting keryx cannot read is off all the same"
 vreset; fv heph >/dev/null; printf '{"enabled": tr' >"$kc"
 check "#1176 review: a mode set again that fails is no longer applied, and nobody speaks meanwhile" \
   "$(fvk "$work/kxmute" heph; echo "rc=$? [$(cat "$FLEET_STATE/voices.applied" 2>/dev/null)] $("$work/kxmute/bin/keryx" status | jq -nc 'input | .enabled')"; fv --check; echo "rc=$?")" \
-  $'rc=1 [] false\nheph not applied (last applied: none): keryx is still off, so nobody speaks: unreadable\nrc=1'
+  $'rc=1 [] false\norchestrator not applied (last applied: none): keryx is still off, so nobody speaks: unreadable\nrc=1'
 sed -i 's/^heph [0-9]* other /heph 1000 other /' "$FLEET_STATE/voices.failed"
-check "#1176 review: and the service sets it later" "$(fv --if-changed; fv --check)" $'voices: heph (changed: speak_only enabled)\napplied heph'
+check "#1176 review: and the service sets it later" "$(fv --if-changed; fv --check)" $'voices: orchestrator (changed: speak_only enabled)\napplied orchestrator'
 killed_run() { # MODE: a run killed, with all it started, inside its first change
   : >"$kcalls"; rm -f "$work/kxstuck/pid" # never the number of an earlier call's
   FLEET_KERYX="$work/kxstuck/bin/keryx" setsid bash "$here/fleet" voices "$1" >/dev/null 2>&1 &
@@ -8834,34 +8928,34 @@ killed_run() { # MODE: a run killed, with all it started, inside its first chang
 }
 vreset; fv heph >/dev/null; printf '{"enabled": tr' >"$kc"; killed_run heph
 check "#1176 review: a run killed over a broken config leaves nothing applied, and nobody but the orchestrator speaking" \
-  "$(fv --check; echo "rc=$?") $(jq -c '[.enabled, .speak_only]' "$kc")" $'heph not applied (last applied: none): fleet voices applies it\nrc=1 '"[false,[\"$orch_rec\"]]"
-check "#1176 review: and the service's next pass sets it" "$(fv --if-changed; fv --check)" $'voices: heph (changed: enabled)\napplied heph'
+  "$(fv --check; echo "rc=$?") $(jq -c '[.enabled, .speak_only]' "$kc")" $'orchestrator not applied (last applied: none): fleet voices applies it\nrc=1 '"[false,[\"$orch_rec\"]]"
+check "#1176 review: and the service's next pass sets it" "$(fv --if-changed; fv --check)" $'voices: orchestrator (changed: enabled)\napplied orchestrator'
 vreset; echo '{}' >"$kc"; killed_run off
 check "#1176 review 2: an Off killed is not shown as off" "$(jq -c .enabled "$kc") $(off_failed)" "false fleet voices has not finished turning it off"
 check "#1176 review 2: until the service's next pass finds it is" "$(fv --if-changed; off_failed)" $'voices: off (keryx already matches)\nnone'
 fv heph >/dev/null; killed_run everyone; printf '{"voices":"heph"}' >"$KLEPSYDRA_DIR/prefs.json"
 check "#1176 review: a run for another mode, killed, and the old mode chosen again: set again, not taken as applied" \
-  "$(jq -c .speak_only "$kc") $(fv --if-changed) $(jq -c .speak_only "$kc")" "[] voices: heph (changed: speak_only) [\"$orch_rec\"]"
+  "$(jq -c .speak_only "$kc") $(fv --if-changed) $(jq -c .speak_only "$kc")" "[] voices: orchestrator (changed: speak_only) [\"$orch_rec\"]"
 # keryx changed by hand since: --check says so.
 "$work/kx/bin/keryx" speak-only --everyone
 check "#1176 review: --check says when others may speak too" "$(fv --check; echo "rc=$?")" \
-  $'heph was applied, but keryx now speaks for other sessions than this mode names (fleet voices heph sets it right)\nrc=1'
+  $'orchestrator was applied, but keryx now speaks for other sessions than this mode names (fleet voices orchestrator sets it right)\nrc=1'
 fv off >/dev/null; "$work/kx/bin/keryx" on
 check "#1176 review: --check names keryx turned on by hand since, still ok" "$(fv --check; echo "rc=$?")" $'applied off; keryx is on now (turned on by hand?)\nrc=0'
 check "#1176 review: --check waits 10 s for keryx at most, a change longer" \
   "$(cut -d' ' -f1,2 "$work/kx/asked-by") $(fv heph >/dev/null; cut -d' ' -f1,2 "$work/kx/asked-by")" "timeout 10 timeout 120"
 vreset
 check "#1176 review: what keryx leaves running does not hold the lock" \
-  "$(fvk "$work/kxleaves" heph) $(kill -0 "$(cat "$work/kxleaves/left")" && flock -n "$FLEET_STATE/voices.lock" echo free)" "voices: heph (changed: speak_only) free"
+  "$(fvk "$work/kxleaves" heph) $(kill -0 "$(cat "$work/kxleaves/left")" && flock -n "$FLEET_STATE/voices.lock" echo free)" "voices: orchestrator (changed: speak_only) free"
 kill "$(cat "$work/kxleaves/left")"
 vreset; echo '{"speak_only":[]}' >"$kc"
 check "#1166: so is one that gives no answer" \
   "$(fvk "$work/kxfail" heph; echo "rc=$? $(sed -n 2p "$FLEET_STATE/voices.failed")")" "rc=1 keryx did not say whether it is on"
 vreset
-check "#1166: this session's own KERYX_ENABLED=false does not count as keryx off" "$(KERYX_ENABLED=false fv heph)" "voices: heph (changed: speak_only)"
+check "#1166: this session's own KERYX_ENABLED=false does not count as keryx off" "$(KERYX_ENABLED=false fv heph)" "voices: orchestrator (changed: speak_only)"
 echo '{}' >"$kc"
 check "#1176 review: nor its KERYX_SPEAK_ONLY as who may speak" \
-  "$(KERYX_SPEAK_ONLY=$orch_rec fv heph) $(jq -c .speak_only "$kc")" "voices: heph (changed: speak_only) [\"$orch_rec\"]"
+  "$(KERYX_SPEAK_ONLY=$orch_rec fv heph) $(jq -c .speak_only "$kc")" "voices: orchestrator (changed: speak_only) [\"$orch_rec\"]"
 XDG_CONFIG_HOME=rel HOME="$work/home" FLEET_KERYX="$work/no-keryx" bash "$here/fleet" voices >/dev/null 2>&1
 kc_win=$(wslpath -w -- "$work/home/.config/keryx/config.json" 2>/dev/null) || kc_win=$work/home/.config/keryx/config.json
 check "#1166: a relative XDG_CONFIG_HOME is ignored, as keryx does" "$(jq -r .config "$kp")" "$kc_win"
@@ -8871,7 +8965,7 @@ vreset
 stub_keryx "$work/home/.claude/plugins/cache/techne/keryx/0.11.0" old
 stub_keryx "$work/home/.claude-rit/plugins/cache/techne/keryx/0.12.0"
 check "#273 review: the newest keryx across both accounts' caches is used (0.12.0 under .claude-rit, not 0.11.0)" \
-  "$(env -u FLEET_KERYX HOME="$work/home" bash "$here/fleet" voices 2>/dev/null)" "voices: heph (changed: speak_only)"
+  "$(env -u FLEET_KERYX HOME="$work/home" bash "$here/fleet" voices 2>/dev/null)" "voices: orchestrator (changed: speak_only)"
 vreset; rm -f "$kcalls"
 
 echo "keryx isolation check (#516)"

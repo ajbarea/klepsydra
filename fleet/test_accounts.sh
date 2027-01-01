@@ -175,7 +175,7 @@ echo "fleet accounts: the Claude and agy lines"
 out=$(acc)
 check "each config folder, its room and who prefers it, as before #588" "$(sed -n 1,2p <<<"$out")" \
 "  $work/cfg-a: RIT, five-hour room 0%, weekly room 50% (workers prefer)
-* $work/cfg-b: Personal, five-hour room 43%, weekly room 93% (Heph prefers)"
+* $work/cfg-b: Personal, five-hour room 43%, weekly room 93% (the orchestrator prefers)"
 check "agy's windows, comma-separated with no trailing comma (main left one)" "$(sed -n 3p <<<"$out")" \
   "  agy-primary: Google AI Pro, five_hour room 100%, seven_day room 2%"
 rm -f "$work/cfg-b/.credentials.json"

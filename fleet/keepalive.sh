@@ -390,12 +390,12 @@ work_count() {
 # The orchestrator's pane and live session (OPANE, OSID) and ORCH, as fleet
 # recover itself reads them (its --dry-run verdict, so the two never disagree):
 # alive (a pane on the fleet's tmux), outside (alive, not on the fleet's tmux),
-# unsure (live sessions that are no agent's and none on record as Heph), dead
+# unsure (live sessions that are no agent's and none on record as the orchestrator), dead
 # (recover would start or recover him), unread (no verdict), or none (no
 # orchestrator on record here). Its log is not ours: a dry run every pass.
 OPANE="" OSID="" ORCH="" LIVE="" OREC=""
 # fleet recover, never as the caller's pane (run by hand inside the fleet's tmux,
-# recover would take the caller for Heph), nor on the lock's fd (a tmux server it
+# recover would take the caller for the orchestrator), nor on the lock's fd (a tmux server it
 # starts would hold that for good). The dry run and the real one both.
 recover_run() { # SCRIPT [ARG...]
   local -a c=(env -u CLAUDECODE -u TMUX -u TMUX_PANE -u KEEPALIVE_LOCKED bash "$@")
@@ -589,8 +589,8 @@ if [[ $ORCH == none ]]; then save "no orchestrator on record"; exit 0; fi
 engine_events
 case $ORCH in
   outside) orch_fine; save "the orchestrator runs outside the fleet's tmux: nothing to nudge or recover"; exit 0 ;;
-  unsure) [[ ${S[last_result]:-} == "orchestrator unclear"* ]] || flog WARN "orchestrator unclear: live sessions belong to no agent and none is on record as Heph (orchestrator.pane)" event=fleet.keepalive.orchestrator_unclear
-    orch_trouble "orchestrator unclear: live sessions belong to no agent and none is on record as Heph"; exit 0 ;;
+  unsure) [[ ${S[last_result]:-} == "orchestrator unclear"* ]] || flog WARN "orchestrator unclear: live sessions belong to no agent and none is on record as the orchestrator (orchestrator.pane)" event=fleet.keepalive.orchestrator_unclear
+    orch_trouble "orchestrator unclear: live sessions belong to no agent and none is on record as the orchestrator"; exit 0 ;;
   unread) [[ ${S[last_result]:-} == "orchestrator unknown"* ]] || flog WARN "orchestrator unknown: fleet recover --dry-run gave no verdict" event=fleet.keepalive.orchestrator_unknown
     orch_trouble "orchestrator unknown: fleet recover --dry-run gave no verdict"; exit 0 ;;
 esac
@@ -650,7 +650,7 @@ if [[ $ORCH == dead ]]; then
     # The recovered orchestrator starts a nudge cycle of its own.
     reset_cycle
     if (( rc != 0 )) && grep -q 'another fleet recover is running' <<<"$out"; then
-      # Someone else's recover (AJ, Heph, tmux-watch) holds its lock: theirs counts, ours is tried next pass.
+      # Someone else's recover (AJ, the orchestrator, tmux-watch) holds its lock: theirs counts, ours is tried next pass.
       S[recover_at]=$prev_recover # theirs ran, not ours: the last one of ours stands
       flog INFO "orchestrator gone; another fleet recover is running" event=fleet.keepalive.recover_held pane="$OPANE"
       orch_trouble "orchestrator gone: another fleet recover is running"; exit 0
@@ -771,7 +771,7 @@ if (( nudges >= 2 && $(num pushed) )); then
 fi
 if (( nudges >= 2 )); then
   if (( since >= WAIT_S )); then
-    text="**Fleet idle**: keepalive nudged Heph at $(hm "$(num nudged_first)") and $(hm "$(num nudged_at)") with $n items open and room on $room; nothing has started since. Look at the orchestrator pane ($OPANE)."
+    text="**Fleet idle**: keepalive nudged the orchestrator at $(hm "$(num nudged_first)") and $(hm "$(num nudged_at)") with $n items open and room on $room; nothing has started since. Look at the orchestrator pane ($OPANE)."
     # Once: a line that could not be written is logged, not tried every pass.
     told=yes; needs_you add "- 🔴 $text" || told=no
     S[pushed]=1

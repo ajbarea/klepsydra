@@ -100,7 +100,7 @@ eng_models_raw() { # ENGINE
     agy)
       # Whole, or not at all: a listing cut short by an error would read as models gone.
       local out
-      out=$(timeout "${FLEET_MODELS_TIMEOUT:-10}" "$(eng_bin agy)" models </dev/null 2>/dev/null) || return 1
+      out=$(engine_env "$FLEET_DEFAULT_CONFIG" timeout "${FLEET_MODELS_TIMEOUT:-10}" "$(eng_bin agy)" models </dev/null 2>/dev/null) || return 1
       awk -F'\t' 'NF >= 2 && $1 ~ /^[A-Za-z0-9][A-Za-z0-9._-]*$/ { print $1 }' <<<"$out"
       ;;
     copilot)

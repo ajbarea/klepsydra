@@ -661,7 +661,7 @@ LOGIN_RE='Login expired|[Pp]lease run /login|· [Rr]un /login'
 # could not take, keepalive's nudges, the watch loop, the context budget's and
 # the move back's asks, and fleet delegate's notes. A worker's report is
 # fleet_prompt_re's. A free-form `fleet send` has no mark and is not here.
-FLEET_PROMPT_RE='^(Fresh start:|The usage limit has reset\.|Rotation \(klepsydra#[0-9]+\)|\[fleet schedule: |keepalive( \(again, [0-9]+ min unanswered\))?: [0-9]+ items open, room on |fleet-watch: |fleet schedule could not take |The last face.s session crons record |Your context is past the fleet.s budget|Your preferred account, |Urgent: Heph.s account|The move back to |\[fleet delegate\] )'
+FLEET_PROMPT_RE='^(Fresh start:|The usage limit has reset\.|Rotation \(klepsydra#[0-9]+\)|\[fleet schedule: |keepalive( \(again, [0-9]+ min unanswered\))?: [0-9]+ items open, room on |fleet-watch: |fleet schedule could not take |The last face.s session crons record |Your context is past the fleet.s budget|Your preferred account, |Urgent: (Heph|the orchestrator).s account|The move back to |\[fleet delegate\] )'
 # FLEET_PROMPT_RE and a worker's report (done.sh's "NAME finished: REPORT",
 # fleet inbox's "NAME finished (see FILE)") from a NAME the fleet knows
 # (panes.tsv, finished.tsv, done-reports.tsv): AJ's "CI finished: ..." has the
@@ -1253,7 +1253,7 @@ sent_answer_wait() {
 # before its answer, an expired login's too: with a transcript, it first waits
 # up to sent_answer_wait's seconds for that answer (await_answer), then decides by it
 # (login_answered), or by the screen now when none came. An expired login
-# marks the pane's folder (mark_login_expired) where it is known: Heph's, or a
+# marks the pane's folder (mark_login_expired) where it is known: the orchestrator's, or a
 # registered pane's. For deliver (await_turn) and the resume service's
 # continue alike.
 sent_login() { # PANE SCREEN ECHO TP FROM
@@ -1291,6 +1291,34 @@ prompt_answer() { # TP [FROM]
   [[ -n $rec ]] || return 1
   jq -r --arg re "$LOGIN_RE" 'if .isApiErrorMessage != true then "answered"
     elif ([.message.content[]? | .text? // empty] | join(" ") | test($re)) then "login" else "error" end' <<<"$rec" 2>/dev/null
+}
+# When the newest API answer in session transcript TP that had ended by AT came, in epoch seconds; 0 with
+# none. An answer is several records of one message id, and ends with its last; an API error, or words Claude
+# Code wrote itself, are none. Read from the end, and no further than that answer. Fails when nothing reads,
+# when an answer's time does not, or when it found none and did not reach the start (FLEET_TAC_S seconds).
+answer_by() { # TP AT
+  local got="" rc=""
+  [[ -f $1 && -r $1 ]] || return 1
+  { read -r got; read -r rc; } < <(timeout "${FLEET_TAC_S:-5}" tac -- "$1" 2>/dev/null | jq -nRr --argjson at "$2" '
+    label $found | foreach ((inputs | (fromjson? // empty) | objects), null) as $r ({reads: false, id: null, at: null};
+      if $r == null then .
+      else .reads = true
+        | if $r.type == "assistant" and $r.isApiErrorMessage != true and ($r.message | type) == "object"
+            and $r.message.model != "<synthetic>" and ($r.message.id // $r.uuid) != .id
+          then .id = ($r.message.id // $r.uuid)
+            | .at = ($r.timestamp | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601 | if . <= $at then . else null end)
+          else . end
+      end;
+      if .at then (.at, break $found) elif $r == null and .reads then 0 else empty end)' 2>/dev/null; echo "${PIPESTATUS[0]}")
+  [[ -n $rc ]] && (( got || ! rc )) && echo "$got"
+}
+# Whether the wall (its fleet.json on stdin) shows session SID's answer of AT under another account than its
+# card's: after a /login the card names the old one until the next prompt. SID's own file says which, and only
+# the wall that the answer arrived: one that stopped reading the files shows none, however new they are.
+answer_moved() { # SID AT
+  cat -- - "$KLEPSYDRA_DIR"/accounts/*/"$1".json 2>/dev/null | jq -en --argjson at "$2" '
+    def new: select((.observed_at | type) == "number" and .observed_at >= $at) | .label // empty;
+    input as $wall | [inputs | objects | new] as $own | any($wall.usage[]? | new; IN($own[]))' >/dev/null 2>&1
 }
 # Whether an expired login answered the prompt a pane showing SCREEN was sent,
 # for launch.sh and sent_login alike: the transcript's answer (prompt_answer TP
@@ -1667,13 +1695,87 @@ queue_note_now() {
   rm -f -- "${tmp:?}"
   return 1
 }
-# The config folder PANE's session runs on: Heph's own (heph_config) for the
+# The config folder PANE's session runs on: the orchestrator's own (heph_config) for the
 # orchestrator's pane when no row names it, else its row's (pane_config).
 pane_folder() { # PANE
   if [[ $1 == "$(orchestrator)" ]] && ! registered "$1"; then heph_config; else pane_config "$1"; fi
 }
-# shellcheck disable=SC2034 # read by recover.sh and resume-at-reset.sh
-HEPH=${FLEET_HEPH:-$FLEET_STATE/HEPH.md}
+# --- the orchestrator's state file, which a new one reads first (klepsydra#451) ---
+# ORCHESTRATOR.md is the file, and HEPH.md, its name before, a link to it. `fleet install` moves it
+# (orch_file_move); until then, and when a save through the old name has left two files, every reader
+# takes what is there. FLEET_HEPH names another file in place of both, and nothing is moved then.
+ORCH_FILE=$FLEET_STATE/ORCHESTRATOR.md ORCH_FILE_OLD=$FLEET_STATE/HEPH.md
+# What stands at the two names: moved (a file and the link to it), unmoved (the old name only), unlinked
+# (the new name only: a new machine, or a move stopped halfway), both (two files), none, gone (the link
+# without its file), set (FLEET_HEPH), or odd (a folder, or a link to somewhere else).
+orch_file_state() {
+  local new=$ORCH_FILE old=$ORCH_FILE_OLD
+  if [[ -n ${FLEET_HEPH:-} ]]; then echo set
+  elif [[ -L $new || ( -e $new && ! -f $new ) ]]; then echo odd
+  elif [[ -L $old ]]; then
+    if [[ $(readlink -m -- "$old") != "$(readlink -m -- "$new")" ]]; then echo odd
+    elif [[ -f $new ]]; then echo moved
+    else echo gone; fi
+  elif [[ -e $old && ! -f $old ]]; then echo odd
+  elif [[ -f $new && -f $old ]]; then echo both
+  elif [[ -f $new ]]; then echo unlinked
+  elif [[ -f $old ]]; then echo unmoved
+  else echo none; fi
+}
+# The file to read, or both when two differ: none is chosen. One a line; fleet/orch_file.py is the same rule.
+orch_files() {
+  if [[ -n ${FLEET_HEPH:-} ]]; then printf '%s\n' "$FLEET_HEPH"
+  elif [[ -f $ORCH_FILE ]]; then
+    printf '%s\n' "$ORCH_FILE"
+    [[ ! -f $ORCH_FILE_OLD || $ORCH_FILE_OLD -ef $ORCH_FILE ]] || printf '%s\n' "$ORCH_FILE_OLD"
+  elif [[ -f $ORCH_FILE_OLD ]]; then printf '%s\n' "$ORCH_FILE_OLD"
+  else printf '%s\n' "$ORCH_FILE"; fi
+}
+# The name a message says: the first of those, without its folder.
+orch_file_name() { local f; read -r f < <(orch_files); printf '%s' "${f##*/}"; }
+# The one place the file moves, for `fleet install`. Each step stands on what is there now and replaces
+# nothing, so a run after one that was stopped goes on with it, and a second run does nothing. Fails on
+# two files, or on anything else it does not know: those stay as they are (orch_file_said says what).
+# A step that fails says why on stderr.
+# The link gets the file's own time before it has its name: a script from before the move reads the
+# time of the link itself, and a later one would hide the user's messages since the last save.
+orch_file_move() (
+  link=$FLEET_STATE/.HEPH.md.link
+  # With no lock nothing is done here, but the install that holds it may have moved the file.
+  if ! { exec 9<"$FLEET_STATE" && flock -w 30 9; }; then
+    echo "no lock on $FLEET_STATE" >&2
+    [[ $(orch_file_state) == @(moved|none|set) ]]
+    exit
+  fi
+  [[ $(orch_file_state) != unmoved ]] || mv -nT -- "$ORCH_FILE_OLD" "$ORCH_FILE"
+  if [[ $(orch_file_state) == unlinked ]]; then
+    ln -sfn -- "${ORCH_FILE##*/}" "$link" && touch -h -r "$ORCH_FILE" -- "$link" && mv -nT -- "$link" "$ORCH_FILE_OLD"
+    rm -f -- "${link:?}"
+  fi
+  [[ $(orch_file_state) == @(moved|none|set) ]]
+)
+# What STATE (orch_file_state's) means, for the doctor and the install.
+orch_file_said() { # STATE
+  case $1 in
+    both) printf 'the orchestrator has two state files, %s (saved %s) and %s (saved %s): none is chosen, merged or deleted. Put what the first lacks into it, move the second away, then run fleet install' \
+      "$ORCH_FILE" "$(date -r "$ORCH_FILE" '+%m-%d %H:%M')" "$ORCH_FILE_OLD" "$(date -r "$ORCH_FILE_OLD" '+%m-%d %H:%M')" ;;
+    odd) printf '%s is %s and %s is %s: the first should be a file and the second a link to it; both are left as they are' \
+      "$ORCH_FILE" "$(what_is "$ORCH_FILE")" "$ORCH_FILE_OLD" "$(what_is "$ORCH_FILE_OLD")" ;;
+    unmoved) printf '%s is not yet %s: fleet install moves it' "$ORCH_FILE_OLD" "${ORCH_FILE##*/}" ;;
+    unlinked) printf '%s' "$ORCH_FILE" ;;
+    gone) printf '%s is gone, and %s still links to it: a new orchestrator would start with no state' "$ORCH_FILE" "$ORCH_FILE_OLD" ;;
+    moved) printf '%s, and %s is a link to it' "$ORCH_FILE" "${ORCH_FILE_OLD##*/}" ;;
+    set) printf '%s (FLEET_HEPH)' "$FLEET_HEPH" ;;
+    *) printf 'none yet: %s' "$ORCH_FILE" ;;
+  esac
+}
+what_is() { # PATH, in words
+  if [[ -L $1 ]]; then printf 'a link to %s' "$(readlink -- "$1")"
+  elif [[ -d $1 ]]; then printf 'a folder'
+  elif [[ -f $1 ]]; then printf 'a file'
+  elif [[ -e $1 ]]; then printf 'neither a file nor a folder'
+  else printf 'not there'; fi
+}
 fleet_panes() { t list-panes -s -t "$FLEET_SESSION" -F '#{pane_id}' 2>/dev/null; }
 # Whether PANE is on that list. Not piped: grep -q leaves at the match, and in a caller
 # that set pipefail a tmux still writing would turn the match into a miss (#1019).
@@ -1967,7 +2069,7 @@ live_session() { # PANE
 # message names (only when it agrees with a reset the message dates itself, to
 # the hour: a model's own weekly limit is no window the readings show), else
 # the message's own reset read from the stop's time (a reset never precedes
-# the stop), else 0. The readings count only while the pane's folder (Heph's
+# the stop), else 0. The readings count only while the pane's folder (the orchestrator's
 # own for his pane) still holds the account the session recorded: after a
 # /login there, the stop was the new account's, and its text says when.
 # A rate_limit error counts only when its text is a limit message or a window
@@ -2057,11 +2159,11 @@ fleet_pane_of() { # SID
 # so each folder in FLEET_ACCOUNTS is one account. The default folder is used
 # with CLAUDE_CONFIG_DIR unset: set to ~/.claude, Claude Code would look for
 # ~/.claude/.claude.json instead of ~/.claude.json. Default: workers on RIT
-# (~/.claude-rit) first, Heph on Personal (~/.claude) first.
+# (~/.claude-rit) first, the orchestrator on Personal (~/.claude) first.
 FLEET_DEFAULT_CONFIG=${FLEET_DEFAULT_CONFIG:-$HOME/.claude}
 FLEET_ACCOUNTS=${FLEET_ACCOUNTS:-$HOME/.claude-rit $FLEET_DEFAULT_CONFIG}
 FLEET_ROOM_PCT=${FLEET_ROOM_PCT:-90} # a five-hour window used past this has no room
-# The last FLEET_WEEK_RESERVE_PCT of each account's week is Heph's: workers see
+# The last FLEET_WEEK_RESERVE_PCT of each account's week is the orchestrator's: workers see
 # no room in it, so they cannot spend what the orchestrator needs to steer.
 FLEET_WEEK_RESERVE_PCT=${FLEET_WEEK_RESERVE_PCT:-5}
 # shellcheck disable=SC2034 # read by the resume service and keepalive (num_env, #444)
@@ -2086,8 +2188,8 @@ FLEET_HEPH_ACCOUNTS=$(for d in $FLEET_HEPH_ACCOUNTS; do printf '%s ' "$(nodir "$
 
 # The task cap for a fleet session's scope: the tightest pids.max above
 # the caller's own cgroup (on AJ's PC the user slice's), split over
-# FLEET_TASK_SHARES scopes, the two workers and Heph that run at once, so two
-# runaway workers still leave Heph room. Without it a scope inherits
+# FLEET_TASK_SHARES scopes, the two workers and the orchestrator that run at once, so two
+# runaway workers still leave the orchestrator room. Without it a scope inherits
 # DefaultTasksMax, and two such scopes can fill the slice. FLEET_TASKS_MAX sets
 # it outright. Fails when no cap is readable.
 FLEET_TASK_SHARES=${FLEET_TASK_SHARES:-3}
@@ -2577,7 +2679,7 @@ id_has_room() { # ID NOW
   (( five > 100 - FLEET_ROOM_PCT && seven > FLEET_WEEK_RESERVE_PCT ))
 }
 
-# Run an account helper as Heph: his own order, and the weekly reserve open to him.
+# Run an account helper as the orchestrator: his own order, and the weekly reserve open to him.
 as_heph() { FLEET_ACCOUNTS=$FLEET_HEPH_ACCOUNTS FLEET_WEEK_RESERVE_PCT=0 "$@"; } # CMD ARGS...
 
 # The config folder to start on at NOW: the first logged-in folder in
@@ -2587,9 +2689,9 @@ as_heph() { FLEET_ACCOUNTS=$FLEET_HEPH_ACCOUNTS FLEET_WEEK_RESERVE_PCT=0 "$@"; }
 # request, so a spent week is no room however empty the five hours), then the
 # weekly window (it resets later), then the five-hour. A spent window counts
 # as 0 however far past its limit, and a week inside the reserve as -1, so a
-# worker waits on a spent account rather than take Heph's reserve (with every
+# worker waits on a spent account rather than take the orchestrator's reserve (with every
 # account inside it, the best of those). Prints nothing when none is logged
-# in. Heph's pick is as_heph best_account.
+# in. The orchestrator's pick is as_heph best_account.
 best_account() { # NOW
   local dir id five seven low best="" best_low=0 best_five=0 best_seven=0
   for dir in $FLEET_ACCOUNTS; do
@@ -2940,23 +3042,129 @@ NET_ENV=(HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_pr
   CLAUDE_CODE_CLIENT_CERT CLAUDE_CODE_CLIENT_KEY CLAUDE_CODE_CLIENT_KEY_PASSPHRASE)
 # shellcheck disable=SC2034 # lib.sh's is read by launch.sh and headless.sh
 printf -v NO_KEY_ENV -- '-u %s ' "${API_ENV[@]}" "${NET_ENV[@]}" # as env(1) takes them
-# What agy and Copilot put above the login they keep, and the host or provider they then ask
-# (COPILOT_PROVIDER_* goes with these, by its prefix). A Claude session keeps them: its git and gh
-# may need a token. research(2026-12): `copilot help environment`; agy's help names none, so
-# Google's two usual names are here to be safe.
-ENGINE_ENV=(COPILOT_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN COPILOT_GH_HOST GH_HOST GEMINI_API_KEY GOOGLE_API_KEY)
-# This shell's environment as an engine gets it. agy and Copilot read no settings.json, so the proxy
-# and certificate variables that DIR's (~/.claude) sets are kept for them too, and one file says it
-# for every engine. Exported, never on a command line, which anyone on the PC can read: a proxy's
-# address may hold a password.
-engine_env() { # DIR
-  local v
-  local -a net_kept=()
-  while IFS= read -r v; do [[ -z $v ]] || net_kept+=("$v"); done < <(jq -r '(.env // {}) | to_entries[]
-    | select((.key | IN($ARGS.positional[])) and (.value | tostring | test("\n") | not)) | "\(.key)=\(.value)"' \
-    "$1/settings.json" --args "${NET_ENV[@]}" 2>/dev/null)
-  unset -v "${API_ENV[@]}" "${NET_ENV[@]}" "${ENGINE_ENV[@]}" "${!COPILOT_PROVIDER@}"
-  (( ! ${#net_kept[@]} )) || export "${net_kept[@]}"
+# What agy and Copilot start with: these names, and nothing else of this shell's. Where each group
+# comes from stands beside it; docs/engines.md, "What an engine starts with", has the same for a reader.
+# research(2026-12): `copilot help environment` (CLI 1.0), `agy --help`, and agy's change log,
+# github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md
+ENGINE_KEEP=(
+  # the user, the shell and the language: POSIX, "Environment Variables"
+  PATH HOME USER LOGNAME SHELL PWD SHLVL TMPDIR TZ LANG LANGUAGE
+  # the screen: both read how many colors and which pictures it can show, and that tmux is around them
+  TERM COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION NO_COLOR TMUX TMUX_PANE
+  # the desktop: a browser for a sign-in page, an editor for a long prompt, the keyring over D-Bus,
+  # and ssh's own three, by which agy picks where its login is kept
+  DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS WSLENV BROWSER EDITOR VISUAL
+  SSH_CONNECTION SSH_CLIENT SSH_TTY
+  # where each keeps its own files (GEMINI_CONFIG_DIR is what klepsydra's own scripts read for agy's),
+  # and whether it updates itself
+  COPILOT_HOME COPILOT_CACHE_HOME COPILOT_AUTO_UPDATE GEMINI_CONFIG_DIR AGY_CLI_DISABLE_AUTO_UPDATE
+  # klepsydra's hooks (klepsydra-engine.sh, -fleet.sh, -pr-gate.sh, -copilot-error.sh, -guards.sh,
+  # and the status line), and what they ask of `fleet` and gh
+  KLEPSYDRA_DIR KLEPSYDRA_STATE KLEPSYDRA_CAST KLEPSYDRA_AGENT KLEPSYDRA_SESSION KLEPSYDRA_SUCCEEDS
+  KLEPSYDRA_TMUX_SOCKET KLEPSYDRA_FLEET_HOOK KLEPSYDRA_FLEET_CMD KLEPSYDRA_FLEET_LIB KLEPSYDRA_LOCK_WAIT_S
+  KLEPSYDRA_ASK_WATCH KLEPSYDRA_ASK_TICK KLEPSYDRA_ASK_MAX KLEPSYDRA_PROC KLEPSYDRA_BOOT_ID
+  KLEPSYDRA_HOSTNAME KLEPSYDRA_NOW KLEPSYDRA_PID
+  FLEET_STATE FLEET_SPENT_DIR FLEET_BIN FLEET_LOG FLEET_GH FLEET_REVIEW_CAP FLEET_TECHNE_TOML
+  FLEET_PUSH_GUARD_TIMEOUT GH_CONFIG_DIR CLAUDE_CONFIG_DIR CLAUDE_CODE_SHELL CLAUDE_CODE_SHELL_PREFIX
+  # phylax's hooks (techne): its options, which hooks.json of its agy plugin reads, and the trace
+  CLAUDE_PLUGIN_OPTION_BLOCK_ATTRIBUTION_TRAILERS CLAUDE_PLUGIN_OPTION_BLOCK_COMMITS_MD
+  CLAUDE_PLUGIN_OPTION_WARN_MAIN_CHECKOUT_COMMIT CLAUDE_PLUGIN_OPTION_BLOCK_SECRETS
+  CLAUDE_PLUGIN_OPTION_BLOCK_LONG_BODIES CLAUDE_PLUGIN_OPTION_BLOCK_SKIPPED_HOOKS
+  CLAUDE_PLUGIN_OPTION_BLOCK_PIPED_GATE CLAUDE_PLUGIN_OPTION_BLOCK_BACKGROUND_LOOPS
+  CLAUDE_PLUGIN_OPTION_BLOCK_PKILL_FULL CLAUDE_PLUGIN_OPTION_REQUIRE_SUBAGENT_MODEL
+  CLAUDE_PLUGIN_OPTION_EMAIL_GREETING CLAUDE_PLUGIN_OPTION_EMAIL_TIMEZONE
+  CLAUDE_PLUGIN_OPTION_CHECK_SENT_DRAFTS CLAUDE_PLUGIN_OPTION_RESTART_ON_UPDATE
+  CLAUDE_PLUGIN_OPTION_BUDGET_MODE CLAUDE_PLUGIN_OPTION_BUDGET_LEAN_PACE
+  CLAUDE_PLUGIN_OPTION_BUDGET_LEAN_USED CLAUDE_PLUGIN_OPTION_BUDGET_FRUGAL_PACE
+  CLAUDE_PLUGIN_OPTION_BUDGET_FRUGAL_USED CLAUDE_PLUGIN_OPTION_BUDGET_STATE_FILE
+  PHYLAX_BUDGET PHYLAX_BUDGET_ROLE TRACEPARENT
+  # keryx's hook: its settings (config.py) and what it reads of the session, so a quiet one stays quiet
+  KERYX_ENABLED KERYX_VOICE KERYX_DISTINCT_VOICES KERYX_SPEAK_ONLY KERYX_SPEED KERYX_LOUDNESS KERYX_MODEL
+  KERYX_OLLAMA_HOST KERYX_KEEP_ALIVE KERYX_MIN_FREE_RAM_MB KERYX_MIN_FREE_VRAM_MB KERYX_DUCK_APPS
+  KERYX_DUCK_RATIO KERYX_SPEAKING_SIGNAL KERYX_REPLY_CLIPS KERYX_AUDIO_DIR KERYX_LOG_LEVEL CLAUDE_CODE_ENTRYPOINT)
+# The names in TEXT, as FLEET_ENGINE_PASS holds them (spaces or commas between), one a line. What is
+# no variable's name is left out, and so are engine_env's own.
+engine_names() { # TEXT
+  local w
+  local -a words=()
+  IFS=$' \t\n,' read -r -d '' -a words <<<"$1"
+  for w in "${words[@]}"; do
+    [[ $w != [A-Za-z_]* || $w == *[!A-Za-z0-9_]* || $w == ee_* ]] || printf '%s\n' "$w"
+  done
+}
+# The `env` of DIR's settings.json, NAME=VALUE a line; a value that spans lines is left out.
+engine_settings() { # DIR
+  jq -r '(.env // {}) | to_entries[] | select((.key | test("^[A-Za-z_][A-Za-z0-9_]*$")) and (.value | type == "string" or type == "number"))
+    | "\(.key)=\(.value)" | select(test("\n") | not)' "$1/settings.json" 2>/dev/null
+}
+# FLEET_ENGINE_PASS for a window's command line, which anyone on the PC can read: only the names of
+# variables set here or in DIR's settings, so a value typed among them by mistake goes nowhere.
+engine_pass() { # DIR
+  local ee_n ee_out="" ee_has
+  ee_has=$'\n'$(engine_settings "$1")
+  while IFS= read -r ee_n; do
+    [[ -z ${!ee_n+set} && $ee_has != *$'\n'"$ee_n="* ]] || ee_out+=",$ee_n"
+  done < <(engine_names "${FLEET_ENGINE_PASS-}")
+  printf '%s' "${ee_out#,}"
+}
+# Runs CMD in place of this shell, with the environment an engine gets: ENGINE_KEEP, every LC_*, XDG_*
+# and WSL_*, and the owner's extra names (FLEET_ENGINE_PASS, here or in the `env` of DIR's
+# settings.json). agy and Copilot read no settings.json, so the proxy and certificate variables that
+# file sets, and the extra names it sets, get its values: one file says it for every engine.
+# The rest goes by env(1), at the exec: bash cannot unset a name that is no identifier, such as an
+# exported function's, and this shell keeps all it needs until then. Only names are on a command
+# line, which anyone on the PC can read. Call it in a subshell, or last.
+engine_env() { # DIR CMD...
+  local ee_dir=$1 ee_v ee_n
+  local -a ee_all=() ee_drop=() ee_gone=() ee_set=() ee_pass=()
+  local -A ee_keep=() ee_has=()
+  shift
+  mapfile -d '' -t ee_all < <(exec env -0 2>/dev/null)
+  if ! wait "$!" || (( ! ${#ee_all[@]} )); then
+    echo "error: the variables of this shell could not be read, so $1 was not started" >&2
+    exit 1
+  fi
+  while IFS= read -r ee_v; do [[ $ee_v != *=* ]] || ee_has[${ee_v%%=*}]=${ee_v#*=}; done < <(engine_settings "$ee_dir")
+  mapfile -t ee_pass < <(engine_names "${FLEET_ENGINE_PASS-} ${ee_has[FLEET_ENGINE_PASS]-}")
+  for ee_n in "${ENGINE_KEEP[@]}" "${ee_pass[@]}"; do ee_keep[$ee_n]=1; done
+  for ee_n in "${NET_ENV[@]}" "${ee_pass[@]}"; do
+    [[ -n ${ee_has[$ee_n]+set} ]] || continue
+    ee_set+=("$ee_n=${ee_has[$ee_n]}") ee_keep[$ee_n]=1
+  done
+  # Copilot would read the login shell's profile for its commands, and take every name it exports.
+  ee_set+=(COPILOT_DISABLE_LOGIN_SHELL_ENV=1) ee_keep[COPILOT_DISABLE_LOGIN_SHELL_ENV]=1
+  for ee_v in "${ee_all[@]}"; do
+    ee_n=${ee_v%%=*}
+    case $ee_n in
+      *[!A-Za-z0-9_]*) ;;
+      LC_* | XDG_* | WSL_*) continue ;;
+      *) [[ -z ${ee_keep[$ee_n]-} ]] || continue ;;
+    esac
+    ee_drop+=("--unset=$ee_n") ee_gone+=("$ee_n")
+  done
+  engine_env_said "${ee_gone[@]}"
+  export "${ee_set[@]}"
+  exec env "${ee_drop[@]}" "$@"
+}
+# One INFO line when a start leaves out a name that none before it did: the count and the names, never
+# a value. $FLEET_STATE/engine-env.names keeps those already said, so most starts say nothing.
+engine_env_said() { # NAME...
+  local f=${FLEET_STATE:-${HOME:-}/.local/state/fleet-orchestrator} n odd=0
+  local -a ee_new=() ee_old=()
+  local -A ee_said=()
+  [[ -d $f ]] || return 0
+  f+=/engine-env.names
+  [[ ! -f $f ]] || mapfile -t ee_old 2>/dev/null <"$f"
+  (( ${#ee_old[@]} < 2000 )) || return 0 # names made anew at each start: no more of them
+  for n in "${ee_old[@]}"; do [[ -z $n ]] || ee_said[$n]=1; done
+  for n in "$@"; do
+    # A name of another form may hold anything, a new line too: counted, not written.
+    if [[ $n == *[!A-Za-z0-9_]* ]] || (( ${#n} > 80 )); then odd=$((odd + 1)); continue; fi
+    [[ -n ${ee_said[$n]-} || $n == _ ]] || ee_new+=("$n")
+  done
+  (( ${#ee_new[@]} )) || return 0
+  { printf '%s\n' "${ee_new[@]}" >>"$f"; } 2>/dev/null || return 0
+  flog INFO "variables an engine now starts without" event=fleet.engine.names_dropped count:="${#ee_new[@]}" names="${ee_new[*]}" odd:="$odd" 2>/dev/null # an engine's stderr is read for its limits
 }
 # --- end outside api ---
 # The config folder headless jobs run on: its settings.json holds an apiKeyHelper
@@ -3880,7 +4088,7 @@ agents_at_end() { # START BOOT FROM
     [[ $reason == gone ]] && at=- # when it was found gone, not when it ended
     [[ $at == - ]] || printf -v at ' (its session ended at %(%H:%M:%S)T)' "$at"
     out+="${out:+, }$name${at#-}"
-  done < <(cut -f2,4 "$REGISTRY" 2>/dev/null; { read -r sid <"$FLEET_STATE/orchestrator.session"; } 2>/dev/null && printf '%s, the orchestrator\t%s\n' "$FLEET_ORCH_NAME" "$sid")
+  done < <(cut -f2,4 "$REGISTRY" 2>/dev/null; { read -r sid <"$FLEET_STATE/orchestrator.session"; } 2>/dev/null && printf 'the orchestrator\t%s\n' "$sid")
   printf '%s' "$out"
 }
 
@@ -3890,6 +4098,7 @@ last_panes() { # PID SINCE
   local at pid pane dir cmd out=""
   while IFS=$'\t' read -r at pid pane _ dir cmd; do
     printf -v at '%(%H:%M:%S)T' "$at"
+    [[ $cmd != "the agent $FLEET_ORCH_NAME" ]] || cmd="the orchestrator" # the hook notes the name he is launched under
     out+="${out:+; }$at $pane in $dir: ${cmd:-a shell}"
   done < <(awk -F'\t' -v p="$1" -v s="$2" '$1 ~ /^[0-9]+$/ && $1 >= s - 3600 && $2 == p' "$FLEET_STATE/tmux-panes" 2>/dev/null | tail -n 5)
   printf '%s' "$out"
@@ -4080,15 +4289,20 @@ needs_you_line() { # add MARK TEXT | drop MARK
   esac
 }
 
-# AJ's messages to the orchestrator session SID since HEPH.md was last written,
+# AJ's messages to the orchestrator session SID since his state file was last written,
 # as "- " lines (his typed prompts only: no meta, tool results, notices or the
-# fleet's own prompts, fleet_prompt_re, such as an earlier recover's note).
-heph_asks() { # SID HEPH
-  local tp since
+# fleet's own prompts, fleet_prompt_re, such as an earlier recover's note). Of two
+# files the older counts, so a message may come twice but is never left out. -L: a
+# link has a time of its own.
+heph_asks() { # SID FILE...
+  local tp since="" at f
   tp=$(orch_transcript "$1")
   [[ -n $tp ]] || return 0
-  since=$(stat -c %Y -- "$2" 2>/dev/null || echo 0)
-  jq -r --argjson since "$since" --arg fleet "$(fleet_prompt_re)" '
+  for f in "${@:2}"; do
+    at=$(stat -L -c %Y -- "$f" 2>/dev/null) || at=0
+    [[ -n $since ]] && (( since <= at )) || since=$at
+  done
+  jq -r --argjson since "${since:-0}" --arg fleet "$(fleet_prompt_re)" '
     select(.type == "user" and (.isMeta | not) and (.message.content | type) == "string")
     | select((.timestamp // "" | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0) > $since)
     | .message.content | select(startswith("<") | not) | select(sub("^\\s+"; "") | test($fleet) | not)
@@ -4096,14 +4310,27 @@ heph_asks() { # SID HEPH
 }
 
 # The note a fresh orchestrator starts from: why it replaces the last one, where
-# its state is (HEPH.md, the queue), what the fleet does meanwhile, and AJ's
-# messages to the last one since HEPH.md was written.
-heph_note() { # WHY SID HEPH DOING [FRESH: no session to replace]
-  local asks lead="; you replace it"
-  asks=$(heph_asks "$2" "$3")
-  [[ -n ${5:-} ]] && lead=""
-  printf 'Fresh start: the orchestrator (Heph) %s%s. Read %s first, then the "Running now" lines in %s/queue.md; %s Put anything below that changes the plan into HEPH.md now.\n\n' "$1" "$lead" "$3" "$FLEET_BRIEFING" "$4" &&
-    printf "AJ's messages to the last orchestrator after HEPH.md was last written:\n%s\n" "${asks:-- (none)}"
+# its state is (its state file, the queue), what the fleet does meanwhile, and AJ's
+# messages to the last one since that file was written.
+heph_note() { # WHY SID DOING [FRESH: no session to replace]
+  local asks lead="; you replace it" files=() read name
+  mapfile -t files < <(orch_files)
+  read=${files[0]} name=${files[0]##*/}
+  [[ -z ${files[1]:-} ]] || read="${files[0]} and ${files[1]} (two state files, where there should be one: fleet doctor says more)"
+  asks=$(heph_asks "$2" "${files[@]}")
+  [[ -n ${4:-} ]] && lead=""
+  printf 'Fresh start: the orchestrator %s%s. Read %s first, then the "Running now" lines in %s/queue.md; %s Put anything below that changes the plan into %s now.\n\n' "$1" "$lead" "$read" "$FLEET_BRIEFING" "$3" "$name" &&
+    printf "AJ's messages to the last orchestrator after %s was last written:\n%s\n" "$name" "${asks:-- (none)}"
+}
+# The value orchestrator.face keeps for VOICE (#451 part 3 is its turn), or nothing for a worker's voice.
+orch_face_of() { case $1 in bf_emma) echo athena ;; am_michael) echo heph ;; esac; } # VOICE
+orch_voice_of() { case $1 in athena) echo bf_emma ;; heph) echo am_michael ;; esac; } # what orchestrator.face keeps
+# The name the theme worn gives VOICE, from the file the fleet hook reads it from (its CAST): nothing
+# when there is no such file or the theme has no such character.
+orch_face_name() { # VOICE
+  local cast=${KLEPSYDRA_CAST:-$KLEPSYDRA_DIR/cast.json}
+  [[ -n ${KLEPSYDRA_CAST:-} || -f $cast ]] || cast=$FLEET_HOOK_DIR/klepsydra-cast.json
+  jq -r --arg v "$1" '.characters[$v].name // empty | strings | gsub("[[:cntrl:]]+"; " ") | select(test("\\S"))' "$cast" 2>/dev/null
 }
 
 # Tokens one request may carry (a session's whole context, re-sent with each

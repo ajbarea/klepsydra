@@ -1263,6 +1263,22 @@ class Readers(unittest.TestCase):
         self.assertTrue(ev[0]["approx"])
         self.assertIn("≈", run("--pr", "611"))
 
+    def test_the_notes_are_read_under_either_name_and_once(self) -> None:
+        """Before the move, after it, and with the two files a save through the old name leaves (#451)."""
+        old, new = STATE / "HEPH.md", STATE / "ORCHESTRATOR.md"
+        line = "- 12-02 01:5x CI red #611 sent to review.\n"
+        old.write_text(line)
+        os.utime(old, (T0, T0))
+        self.assertEqual(len(events("--pr", "611")), 1)
+        old.rename(new)
+        old.symlink_to(new.name)
+        self.assertEqual(len(events("--pr", "611")), 1)
+        self.assertIn("ORCHESTRATOR.md", run("--sources"))
+        old.unlink()
+        old.write_text(line + "- 12-02 02:00 and #611 again\n")
+        os.utime(old, (T0, T0))
+        self.assertEqual(len(events("--pr", "611")), 2)
+
 
 class Transcripts(unittest.TestCase):
     def setUp(self) -> None:

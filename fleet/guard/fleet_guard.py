@@ -4413,7 +4413,7 @@ ADDRESSED = [
     re.compile(p, re.I)
     for p in (
         r"\b(which|what)\s+(one|option|approach|way|do you|would you|should)\b",
-        r"\b(should|shall)\s+(i|we|it|this|that|tonight|today|tomorrow|the fleet|heph|athena)\b",
+        r"\b(should|shall)\s+(i|we|it|this|that|tonight|today|tomorrow|the fleet|the orchestrator|heph|athena)\b",
         r"\b(do|would)\s+you\s+(want|like|prefer)\b",
         r"\bwant\s+(me|us|the fleet)\s+to\b",
         r"\b((?<!\bfor )your call(?!\s+follow-?ups?\b)|for your call(?!\s+(?:with\s+(?-i:[A-Z])|at\s+\d{1,2}(?::\d|\s*[ap]\.?m)))|up to you|your choice|let me know)\b",

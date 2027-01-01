@@ -11,7 +11,7 @@ subscription. Code: `fleet/headless.sh`; tests: `make test-headless`.
 
 | Session | Runs on |
 |---|---|
-| Heph, workers, anything in a tmux pane (`fleet/launch.sh`) | the claude.ai subscription only |
+| The orchestrator, workers, anything in a tmux pane (`fleet/launch.sh`) | the claude.ai subscription only |
 | `fleet headless` jobs | the API credit, through an `apiKeyHelper` |
 
 Promotional API credit does not cover interactive Claude Code: on 11-01 an
@@ -41,9 +41,9 @@ therefore drops, by purpose:
 | says where it goes | `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK` and the other clouds' |
 | leads it there | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS` |
 
-agy and Copilot also start without what they would use in place of their own login:
-`GH_TOKEN`, `GITHUB_TOKEN`, `COPILOT_PROVIDER_*` and the rest of `ENGINE_ENV`. A Claude
-session keeps those, since its git and `gh` may need them.
+agy and Copilot start with a list of variables and no others
+([What an engine starts with](engines.md#what-an-engine-starts-with)). A Claude session keeps
+`GH_TOKEN` and the like, since its git and `gh` may need them.
 
 To keep a proxy or a certificate, put it in the `env` block of
 `~/.claude/settings.json`:

@@ -3,7 +3,7 @@
 
 Reads (never writes) the fleet log and its rotations, the CI watcher's log and alerts, the
 day logs the wall reads, headless jobs, delegates, phylax denials, the hook log, am-auth,
-keryx, the done and finished records, HEPH.md, and Claude Code transcripts for the sessions
+keryx, the done and finished records, ORCHESTRATOR.md, and Claude Code transcripts for the sessions
 in view. Each source becomes events with one shape; a subject (a session, an agent or job
 name, a PR, a run id) pulls in the events about it and the units it started, never a
 launched worker's or a caller's whole life.
@@ -30,6 +30,9 @@ import time
 import urllib.parse
 from collections.abc import Iterable, Iterator
 from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parent))  # -I leaves it out
+from orch_file import state_files  # noqa: E402
 
 HOME = Path.home()
 
@@ -995,14 +998,17 @@ HEPH_LINE = re.compile(r"^\s*-\s+(\d\d)-(\d\d)\s+(\d\d):(\d)(\d|x)\b\s*(.*)")
 
 
 def src_heph() -> Iterator[dict]:
-    """HEPH.md's dated bullets: hand-written, to ten minutes (`03:1x`), so shown as approximate."""
-    p = STATE / "HEPH.md"
-    try:
-        text = p.read_text(errors="replace")
-        year = dt.datetime.fromtimestamp(p.stat().st_mtime).year
-    except OSError:
-        return
-    for line in text.splitlines():
+    """The dated bullets of the orchestrator's state file: hand-written, to ten minutes (`03:1x`), so
+    shown as approximate. Of two files, one a save through its old name split off, a line both hold is one."""
+    lines: dict[str, int] = {}  # each line and its file's year
+    for p in state_files(STATE):
+        try:
+            year = dt.datetime.fromtimestamp(p.stat().st_mtime).year
+            for line in p.read_text(errors="replace").splitlines():
+                lines.setdefault(line, year)
+        except OSError:
+            continue
+    for line, year in lines.items():
         m = HEPH_LINE.match(line)
         if not m:
             continue
@@ -1060,7 +1066,7 @@ SOURCE_PATHS = {
     "am-auth": AM_AUTH_LOG,
     "keryx": KERYX_LOG,
     "done": STATE / "done-reports.tsv",
-    "heph": STATE / "HEPH.md",
+    "heph": state_files(STATE)[0],
 }
 
 
@@ -1542,7 +1548,7 @@ class Subject:
     def how(self, e: dict) -> str | None:
         """How event E belongs to the subject: "own" when it is about the subject (its own
         session, name, unit, PR, commit, run or trace), "caller" when only the session that
-        ran it is the subject's (a line Heph's command wrote about a worker), "mention" when
+        ran it is the subject's (a line the orchestrator's command wrote about a worker), "mention" when
         a note only names it; None when it does not belong."""
         if (
             self._own_sid(e)

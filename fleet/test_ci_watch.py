@@ -1465,7 +1465,7 @@ class Route(unittest.TestCase):
                 )
                 self.assertEqual(
                     self._next_watcher(),
-                    "CI HEPH r main: red",
+                    "CI ORCHESTRATOR r main: red",
                     "the next watcher is woken by it",
                 )
 
@@ -1537,7 +1537,7 @@ class Route(unittest.TestCase):
         ci_watch.poll("o", ["r"], Fake([run(6, workflow=2)], pulls=[pr(7, "p")]), known)
         self.assertEqual(
             watch(),
-            "CI HEPH r main: CI red in r: wf2 failed on main: test_x fails (a.py:3). "
+            "CI ORCHESTRATOR r main: CI red in r: wf2 failed on main: test_x fails (a.py:3). "
             "https://github.com/o/r/actions/runs/6 Report: r.md.",
             "the old line and the agent's line wake nobody",
         )
@@ -1584,7 +1584,7 @@ class Route(unittest.TestCase):
             "WATCH_TICK": "0.1",
         }
         self.assertTrue(
-            self._next_watcher().startswith("CI HEPH r main: CI red in r: wf2"),
+            self._next_watcher().startswith("CI ORCHESTRATOR r main: CI red in r: wf2"),
             "run 5's two wake lines wake nobody; run 6's does",
         )
         self.assertEqual(seen.read_text().strip(), "4")
@@ -1723,7 +1723,7 @@ class Route(unittest.TestCase):
             "WATCH_TICK": "0.1",
         }
         self.assertEqual(
-            self._next_watcher(), "CI HEPH r b: red", "the next watcher wakes"
+            self._next_watcher(), "CI ORCHESTRATOR r b: red", "the next watcher wakes"
         )
 
     def test_a_withdrawal_cancels_only_the_lines_before_it(self):

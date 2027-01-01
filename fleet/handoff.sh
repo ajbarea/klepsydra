@@ -11,7 +11,8 @@
 #   --resume       a new orchestrator's first step, safe to run again: records the
 #                  calling session as the orchestrator, closes the last one's pane,
 #                  adds its session crons (and a cron-prompts-*.json not yet added)
-#                  to fleet schedule, starts the pane watcher unit, writes the state
+#                  to fleet schedule, starts the pane watcher unit, names every report
+#                  still unread in fleet inbox, writes the state
 #   --check [FILE] validate FILE (handoff.json by default); exit 1 naming each fault
 #   --show         print the state as the new session reads it
 set -u
@@ -28,7 +29,7 @@ WATCH_UNIT=fleet-watch.service
 LOCK_WAIT_S=$(num_env FLEET_HANDOFF_LOCK_WAIT 90 0 600) || exit 2
 TL=""
 
-# A step of --resume that failed: a line of its report, whose steps read ok: or failed:, and one
+# A step of --resume that failed: a line of its report, whose steps read ok:, failed: or unread:, and one
 # in the fleet log, which otherwise holds only how many failed.
 failed() { # TEXT [KEY=VALUE...]
   echo "failed: $1" # logcheck: ignore[stderr-for-errors] # the report the new orchestrator reads
@@ -244,11 +245,12 @@ write_state() { # NOTES
   rm -f -- "${UNREAD:?}"
   jq -n --argjson now "$NOW" --arg bs "$by_sid" --arg bp "$by_pane" --arg bf "$by_face" \
     --arg op "$opane" --arg os "$osid" --arg of "$oface" --arg oc "$ocfg" \
+    --arg ofn "$(orch_face_name "$(orch_voice_of "$oface")")" \
     --argjson workers "$workers" --argjson schedule "$schedule" --argjson crons "$crons" \
     --argjson watcher "$watcher" --argjson next "$next" --argjson asks "$asks" --argjson cap "$cap" \
     --argjson unread "$unread" --argjson paused "$paused" --argjson cprompts "$cprompts" --arg notes "$1" '
     {v: 1, written_at: $now, written_by: {session: $bs, pane: $bp, face: $bf},
-     orchestrator: {pane: $op, session: $os, face: $of, config: $oc},
+     orchestrator: {pane: $op, session: $os, face: $of, face_name: $ofn, config: $oc},
      workers: $workers, schedule: $schedule,
      session_crons: ($crons | map({fid, schedule: (.schedule | tostring), recurring: (.recurring != false), prompt: (.prompt | tostring)})),
      watcher: $watcher, next_slots: $next, paused: $paused, cron_prompts: $cprompts, asks: $asks, capacity: $cap,
@@ -324,14 +326,12 @@ resume_records() { # ME SID CARD
     printf '%s\n' "$me" >"$FLEET_STATE/orchestrator.pane"
     [[ -z $got ]] || pane_moved "$got" "$me" # a message to the last one's number finds this one
     printf '%s\n' "$sid" >"$FLEET_STATE/orchestrator.session"
-    case $(jq -r '.face // empty' "$card" 2>/dev/null) in
-      bf_emma) face=athena ;; am_michael) face=heph ;; *) face="" ;;
-    esac
+    face=$(orch_face_of "$(jq -r '.face // empty' "$card" 2>/dev/null)")
     [[ -n $face ]] && printf '%s\n' "$face" >"$FLEET_STATE/orchestrator.face"
     # The account his process runs on (CLAUDE_CONFIG_DIR), as a move and recover write it.
     cfg=$(heph_config 2>/dev/null) && [[ -n $cfg ]] && printf '%s\n' "$cfg" >"$FLEET_STATE/orchestrator.config"
     flog INFO "handoff: the records name the new orchestrator" event=fleet.handoff.records pane="$me" session="$sid" from_pane="$old_pane" from_session="$old_sid"
-    echo "ok: records: orchestrator.pane $me, .session ${sid:0:8}${face:+, .face $face}"
+    echo "ok: records: orchestrator.pane $me, .session ${sid:0:8}${face:+, .face}"
   else
     echo "ok: records already name this session ($me, ${sid:0:8})"
   fi
@@ -345,8 +345,27 @@ resume_records() { # ME SID CARD
   if [[ -n $keep ]]; then printf '%s' "$keep" >"$prev"; else rm -f -- "$prev"; fi
 }
 
+# The reports no orchestrator got (fleet inbox), each whole, its lines set in: the pane before this one
+# may have refused them (#1317). Only named, so none can arrive twice. Sets UNREAD_N.
+unread_reports() {
+  local items said
+  UNREAD_N=0
+  if ! items=$(bash "$here/inbox.sh" --json 2>/dev/null) || ! said=$(jq -rs --arg queue "$FLEET_QUEUE_MD" '
+      flatten | select(length > 0) | length,
+      "unread: " + (if length == 1 then "1 report never reached an orchestrator. Read it" else "\(length) reports never reached an orchestrator. Read each" end)
+        + ", then mark it read: fleet inbox ack NAME" + (if any(.[]; .name == "") then " (with no name: ack --all, which marks every one)" else "" end),
+      (.[] | "  \(if .name != "" then .name else .pane end) (\(.pane), \(.iso), \(.result)):",
+        (if .report == "" then "(no text was kept: see \($queue))" else .report end | split("\n")[] | "    " + .))' <<<"$items" 2>/dev/null); then
+    RC=1; failed "the reports not delivered could not be read: fleet inbox says why"
+    return 0
+  fi
+  [[ -n $said ]] || return 0
+  UNREAD_N=${said%%$'\n'*}
+  printf '%s\n' "${said#*$'\n'}"
+}
+
 resume() {
-  local me sid card got newest mark ids
+  local me sid card got newest mark ids UNREAD_N=0
   RC=0
   me=${TMUX_PANE:-}
   if [[ ! $me =~ ^%[0-9]+$ || ${TMUX:-} != *"/$FLEET_SOCK,"* ]]; then
@@ -395,9 +414,11 @@ resume() {
   else
     RC=1; failed "the pane watcher unit did not start: systemctl --user status $WATCH_UNIT"
   fi
-  # 6. The state, written from what is live now.
+  # 6. What the last orchestrator was not told.
+  unread_reports
+  # 7. The state, written from what is live now.
   if write_state ""; then echo "ok: wrote $HANDOFF"; else RC=1; failed "the handoff state was refused (above)" file="$HANDOFF"; fi
-  flog "$( ((RC)) && echo WARN || echo INFO)" "handoff: resume ran" event=fleet.handoff.resume pane="$me" session="$sid" rc="$RC"
+  flog "$( ((RC)) && echo WARN || echo INFO)" "handoff: resume ran" event=fleet.handoff.resume pane="$me" session="$sid" unread="$UNREAD_N" rc="$RC"
   return "$RC"
 }
 

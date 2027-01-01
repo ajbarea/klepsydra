@@ -356,7 +356,7 @@ agy_settings() {
 # agy's quota as `agy -p /quota --output-format json` reports it (no turn, no
 # quota spent), into QUOTA; empty when it does not answer.
 agy_quota() {
-  QUOTA=$(cd -- "$HOME" && timeout "$AGY_ASK" "$AGY" -p /quota --output-format json 2>/dev/null) || QUOTA=""
+  QUOTA=$(cd -- "$HOME" && engine_env "$DEFAULT_CONFIG" timeout "$AGY_ASK" "$AGY" -p /quota --output-format json 2>/dev/null) || QUOTA=""
   jq -e '.command.data.groups | arrays' >/dev/null 2>&1 <<<"$QUOTA" || QUOTA=""
 }
 
@@ -380,7 +380,7 @@ GROUP_JQ='
 # agy's models, "ID<TAB>LABEL" lines, into LIST (`agy models` prints a fetching
 # line first, and nothing else is an id).
 agy_list() {
-  LIST=$(timeout "$AGY_ASK" "$AGY" models 2>/dev/null) || fail "agy models did not answer."
+  LIST=$(engine_env "$DEFAULT_CONFIG" timeout "$AGY_ASK" "$AGY" models 2>/dev/null) || fail "agy models did not answer."
   LIST=$(awk -F'\t' -v re="$MODEL_RE" 'NF == 2 && $1 ~ re && $2 != "" { print $1 "\t" $2 }' <<<"$LIST")
   [[ -n $LIST ]] || fail "agy listed no models."
 }
@@ -415,6 +415,15 @@ engines() {
     '{claude: ([inputs | select(length > 0)] | unique), agy: $agy, copilot: $copilot}'
 }
 
+# One line in the fleet log, where a fleet is installed (lib.sh's flog, as the hook's own does it).
+flog() { # LEVEL MESSAGE event=NAME [KEY=VALUE...]
+  local lib=${KLEPSYDRA_FLEET_LIB:-}
+  [[ -n $lib ]] || lib=$(dirname -- "$(readlink -f -- "${FLEET_BIN:-${HOME:-}/.local/bin}/fleet" 2>/dev/null || echo /nonexistent/fleet)")/lib.sh
+  [[ -r $lib ]] || return 0
+  # shellcheck source=/dev/null
+  # shellcheck disable=SC2034 # lib.sh reads FLEET_TARGET
+  ( . "$lib" && FLEET_TARGET=fleet::launch && flog "$@" ) </dev/null >/dev/null 2>&1 || :
+}
 # --- outside api: identical in hooks/klepsydra-launch.sh and fleet/lib.sh ---
 # What an environment may hold that sends a session's requests elsewhere, or signs them with
 # another credential. A tmux server keeps the environment of whoever started it and gives it to
@@ -444,23 +453,129 @@ NET_ENV=(HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_pr
   CLAUDE_CODE_CLIENT_CERT CLAUDE_CODE_CLIENT_KEY CLAUDE_CODE_CLIENT_KEY_PASSPHRASE)
 # shellcheck disable=SC2034 # lib.sh's is read by launch.sh and headless.sh
 printf -v NO_KEY_ENV -- '-u %s ' "${API_ENV[@]}" "${NET_ENV[@]}" # as env(1) takes them
-# What agy and Copilot put above the login they keep, and the host or provider they then ask
-# (COPILOT_PROVIDER_* goes with these, by its prefix). A Claude session keeps them: its git and gh
-# may need a token. research(2026-12): `copilot help environment`; agy's help names none, so
-# Google's two usual names are here to be safe.
-ENGINE_ENV=(COPILOT_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN COPILOT_GH_HOST GH_HOST GEMINI_API_KEY GOOGLE_API_KEY)
-# This shell's environment as an engine gets it. agy and Copilot read no settings.json, so the proxy
-# and certificate variables that DIR's (~/.claude) sets are kept for them too, and one file says it
-# for every engine. Exported, never on a command line, which anyone on the PC can read: a proxy's
-# address may hold a password.
-engine_env() { # DIR
-  local v
-  local -a net_kept=()
-  while IFS= read -r v; do [[ -z $v ]] || net_kept+=("$v"); done < <(jq -r '(.env // {}) | to_entries[]
-    | select((.key | IN($ARGS.positional[])) and (.value | tostring | test("\n") | not)) | "\(.key)=\(.value)"' \
-    "$1/settings.json" --args "${NET_ENV[@]}" 2>/dev/null)
-  unset -v "${API_ENV[@]}" "${NET_ENV[@]}" "${ENGINE_ENV[@]}" "${!COPILOT_PROVIDER@}"
-  (( ! ${#net_kept[@]} )) || export "${net_kept[@]}"
+# What agy and Copilot start with: these names, and nothing else of this shell's. Where each group
+# comes from stands beside it; docs/engines.md, "What an engine starts with", has the same for a reader.
+# research(2026-12): `copilot help environment` (CLI 1.0), `agy --help`, and agy's change log,
+# github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md
+ENGINE_KEEP=(
+  # the user, the shell and the language: POSIX, "Environment Variables"
+  PATH HOME USER LOGNAME SHELL PWD SHLVL TMPDIR TZ LANG LANGUAGE
+  # the screen: both read how many colors and which pictures it can show, and that tmux is around them
+  TERM COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION NO_COLOR TMUX TMUX_PANE
+  # the desktop: a browser for a sign-in page, an editor for a long prompt, the keyring over D-Bus,
+  # and ssh's own three, by which agy picks where its login is kept
+  DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS WSLENV BROWSER EDITOR VISUAL
+  SSH_CONNECTION SSH_CLIENT SSH_TTY
+  # where each keeps its own files (GEMINI_CONFIG_DIR is what klepsydra's own scripts read for agy's),
+  # and whether it updates itself
+  COPILOT_HOME COPILOT_CACHE_HOME COPILOT_AUTO_UPDATE GEMINI_CONFIG_DIR AGY_CLI_DISABLE_AUTO_UPDATE
+  # klepsydra's hooks (klepsydra-engine.sh, -fleet.sh, -pr-gate.sh, -copilot-error.sh, -guards.sh,
+  # and the status line), and what they ask of `fleet` and gh
+  KLEPSYDRA_DIR KLEPSYDRA_STATE KLEPSYDRA_CAST KLEPSYDRA_AGENT KLEPSYDRA_SESSION KLEPSYDRA_SUCCEEDS
+  KLEPSYDRA_TMUX_SOCKET KLEPSYDRA_FLEET_HOOK KLEPSYDRA_FLEET_CMD KLEPSYDRA_FLEET_LIB KLEPSYDRA_LOCK_WAIT_S
+  KLEPSYDRA_ASK_WATCH KLEPSYDRA_ASK_TICK KLEPSYDRA_ASK_MAX KLEPSYDRA_PROC KLEPSYDRA_BOOT_ID
+  KLEPSYDRA_HOSTNAME KLEPSYDRA_NOW KLEPSYDRA_PID
+  FLEET_STATE FLEET_SPENT_DIR FLEET_BIN FLEET_LOG FLEET_GH FLEET_REVIEW_CAP FLEET_TECHNE_TOML
+  FLEET_PUSH_GUARD_TIMEOUT GH_CONFIG_DIR CLAUDE_CONFIG_DIR CLAUDE_CODE_SHELL CLAUDE_CODE_SHELL_PREFIX
+  # phylax's hooks (techne): its options, which hooks.json of its agy plugin reads, and the trace
+  CLAUDE_PLUGIN_OPTION_BLOCK_ATTRIBUTION_TRAILERS CLAUDE_PLUGIN_OPTION_BLOCK_COMMITS_MD
+  CLAUDE_PLUGIN_OPTION_WARN_MAIN_CHECKOUT_COMMIT CLAUDE_PLUGIN_OPTION_BLOCK_SECRETS
+  CLAUDE_PLUGIN_OPTION_BLOCK_LONG_BODIES CLAUDE_PLUGIN_OPTION_BLOCK_SKIPPED_HOOKS
+  CLAUDE_PLUGIN_OPTION_BLOCK_PIPED_GATE CLAUDE_PLUGIN_OPTION_BLOCK_BACKGROUND_LOOPS
+  CLAUDE_PLUGIN_OPTION_BLOCK_PKILL_FULL CLAUDE_PLUGIN_OPTION_REQUIRE_SUBAGENT_MODEL
+  CLAUDE_PLUGIN_OPTION_EMAIL_GREETING CLAUDE_PLUGIN_OPTION_EMAIL_TIMEZONE
+  CLAUDE_PLUGIN_OPTION_CHECK_SENT_DRAFTS CLAUDE_PLUGIN_OPTION_RESTART_ON_UPDATE
+  CLAUDE_PLUGIN_OPTION_BUDGET_MODE CLAUDE_PLUGIN_OPTION_BUDGET_LEAN_PACE
+  CLAUDE_PLUGIN_OPTION_BUDGET_LEAN_USED CLAUDE_PLUGIN_OPTION_BUDGET_FRUGAL_PACE
+  CLAUDE_PLUGIN_OPTION_BUDGET_FRUGAL_USED CLAUDE_PLUGIN_OPTION_BUDGET_STATE_FILE
+  PHYLAX_BUDGET PHYLAX_BUDGET_ROLE TRACEPARENT
+  # keryx's hook: its settings (config.py) and what it reads of the session, so a quiet one stays quiet
+  KERYX_ENABLED KERYX_VOICE KERYX_DISTINCT_VOICES KERYX_SPEAK_ONLY KERYX_SPEED KERYX_LOUDNESS KERYX_MODEL
+  KERYX_OLLAMA_HOST KERYX_KEEP_ALIVE KERYX_MIN_FREE_RAM_MB KERYX_MIN_FREE_VRAM_MB KERYX_DUCK_APPS
+  KERYX_DUCK_RATIO KERYX_SPEAKING_SIGNAL KERYX_REPLY_CLIPS KERYX_AUDIO_DIR KERYX_LOG_LEVEL CLAUDE_CODE_ENTRYPOINT)
+# The names in TEXT, as FLEET_ENGINE_PASS holds them (spaces or commas between), one a line. What is
+# no variable's name is left out, and so are engine_env's own.
+engine_names() { # TEXT
+  local w
+  local -a words=()
+  IFS=$' \t\n,' read -r -d '' -a words <<<"$1"
+  for w in "${words[@]}"; do
+    [[ $w != [A-Za-z_]* || $w == *[!A-Za-z0-9_]* || $w == ee_* ]] || printf '%s\n' "$w"
+  done
+}
+# The `env` of DIR's settings.json, NAME=VALUE a line; a value that spans lines is left out.
+engine_settings() { # DIR
+  jq -r '(.env // {}) | to_entries[] | select((.key | test("^[A-Za-z_][A-Za-z0-9_]*$")) and (.value | type == "string" or type == "number"))
+    | "\(.key)=\(.value)" | select(test("\n") | not)' "$1/settings.json" 2>/dev/null
+}
+# FLEET_ENGINE_PASS for a window's command line, which anyone on the PC can read: only the names of
+# variables set here or in DIR's settings, so a value typed among them by mistake goes nowhere.
+engine_pass() { # DIR
+  local ee_n ee_out="" ee_has
+  ee_has=$'\n'$(engine_settings "$1")
+  while IFS= read -r ee_n; do
+    [[ -z ${!ee_n+set} && $ee_has != *$'\n'"$ee_n="* ]] || ee_out+=",$ee_n"
+  done < <(engine_names "${FLEET_ENGINE_PASS-}")
+  printf '%s' "${ee_out#,}"
+}
+# Runs CMD in place of this shell, with the environment an engine gets: ENGINE_KEEP, every LC_*, XDG_*
+# and WSL_*, and the owner's extra names (FLEET_ENGINE_PASS, here or in the `env` of DIR's
+# settings.json). agy and Copilot read no settings.json, so the proxy and certificate variables that
+# file sets, and the extra names it sets, get its values: one file says it for every engine.
+# The rest goes by env(1), at the exec: bash cannot unset a name that is no identifier, such as an
+# exported function's, and this shell keeps all it needs until then. Only names are on a command
+# line, which anyone on the PC can read. Call it in a subshell, or last.
+engine_env() { # DIR CMD...
+  local ee_dir=$1 ee_v ee_n
+  local -a ee_all=() ee_drop=() ee_gone=() ee_set=() ee_pass=()
+  local -A ee_keep=() ee_has=()
+  shift
+  mapfile -d '' -t ee_all < <(exec env -0 2>/dev/null)
+  if ! wait "$!" || (( ! ${#ee_all[@]} )); then
+    echo "error: the variables of this shell could not be read, so $1 was not started" >&2
+    exit 1
+  fi
+  while IFS= read -r ee_v; do [[ $ee_v != *=* ]] || ee_has[${ee_v%%=*}]=${ee_v#*=}; done < <(engine_settings "$ee_dir")
+  mapfile -t ee_pass < <(engine_names "${FLEET_ENGINE_PASS-} ${ee_has[FLEET_ENGINE_PASS]-}")
+  for ee_n in "${ENGINE_KEEP[@]}" "${ee_pass[@]}"; do ee_keep[$ee_n]=1; done
+  for ee_n in "${NET_ENV[@]}" "${ee_pass[@]}"; do
+    [[ -n ${ee_has[$ee_n]+set} ]] || continue
+    ee_set+=("$ee_n=${ee_has[$ee_n]}") ee_keep[$ee_n]=1
+  done
+  # Copilot would read the login shell's profile for its commands, and take every name it exports.
+  ee_set+=(COPILOT_DISABLE_LOGIN_SHELL_ENV=1) ee_keep[COPILOT_DISABLE_LOGIN_SHELL_ENV]=1
+  for ee_v in "${ee_all[@]}"; do
+    ee_n=${ee_v%%=*}
+    case $ee_n in
+      *[!A-Za-z0-9_]*) ;;
+      LC_* | XDG_* | WSL_*) continue ;;
+      *) [[ -z ${ee_keep[$ee_n]-} ]] || continue ;;
+    esac
+    ee_drop+=("--unset=$ee_n") ee_gone+=("$ee_n")
+  done
+  engine_env_said "${ee_gone[@]}"
+  export "${ee_set[@]}"
+  exec env "${ee_drop[@]}" "$@"
+}
+# One INFO line when a start leaves out a name that none before it did: the count and the names, never
+# a value. $FLEET_STATE/engine-env.names keeps those already said, so most starts say nothing.
+engine_env_said() { # NAME...
+  local f=${FLEET_STATE:-${HOME:-}/.local/state/fleet-orchestrator} n odd=0
+  local -a ee_new=() ee_old=()
+  local -A ee_said=()
+  [[ -d $f ]] || return 0
+  f+=/engine-env.names
+  [[ ! -f $f ]] || mapfile -t ee_old 2>/dev/null <"$f"
+  (( ${#ee_old[@]} < 2000 )) || return 0 # names made anew at each start: no more of them
+  for n in "${ee_old[@]}"; do [[ -z $n ]] || ee_said[$n]=1; done
+  for n in "$@"; do
+    # A name of another form may hold anything, a new line too: counted, not written.
+    if [[ $n == *[!A-Za-z0-9_]* ]] || (( ${#n} > 80 )); then odd=$((odd + 1)); continue; fi
+    [[ -n ${ee_said[$n]-} || $n == _ ]] || ee_new+=("$n")
+  done
+  (( ${#ee_new[@]} )) || return 0
+  { printf '%s\n' "${ee_new[@]}" >>"$f"; } 2>/dev/null || return 0
+  flog INFO "variables an engine now starts without" event=fleet.engine.names_dropped count:="${#ee_new[@]}" names="${ee_new[*]}" odd:="$odd" 2>/dev/null # an engine's stderr is read for its limits
 }
 # --- end outside api ---
 
@@ -627,7 +742,7 @@ new() { # dir [agy model | claude account [model [effort]] | copilot [model]]
   if [[ $tool == agy || $tool == copilot ]]; then
     local self
     self=$(readlink -f -- "$0") || fail "The launcher cannot find itself."
-    printf -v cmd 'env FLEET_DEFAULT_CONFIG=%q bash %q __engine %s' "$DEFAULT_CONFIG" "$self" "$cmd"
+    printf -v cmd 'env FLEET_DEFAULT_CONFIG=%q FLEET_ENGINE_PASS=%q bash %q __engine %s' "$DEFAULT_CONFIG" "$(engine_pass "$DEFAULT_CONFIG")" "$self" "$cmd"
   fi
   # The voice is this session's alone: into its command, and out of a tmux
   # server this launch may start, whose environment every later pane copies.
@@ -1002,8 +1117,8 @@ voices() {
   "$fleet" voices || fail "fleet voices failed; see fleet log."
 }
 
-# The wall's Ignite the forge: `fleet recover` recovers what a restart
-# stopped, or starts a fresh Heph when there is nothing to bring back. Its
+# The wall's Start the orchestrator: `fleet recover` recovers what a restart
+# stopped, or starts a fresh orchestrator when there is nothing to bring back. Its
 # launches are a minute apart, so it runs on its own after this answers with
 # its plan (a dry run); the cards show each launch as it lands.
 # The plan comes back as one line, its lines joined by tabs, since the app
@@ -1165,7 +1280,7 @@ case ${1:-} in
     elif (( $# >= 4 && $# <= 6 )) && [[ $3 == claude ]]; then new "$2" claude "$4" "${5:-}" "${6:-}"
     elif (( $# == 3 || $# == 4 )) && [[ $3 == copilot ]]; then new "$2" copilot "${4:-}"
     else (( $# == 2 )) || fail "usage: klepsydra-launch.sh new DIR [agy MODEL | claude ACCOUNT [MODEL [EFFORT]] | copilot [MODEL]]"; new "$2"; fi ;;
-  __engine) shift; engine_env "$DEFAULT_CONFIG"; export -n FLEET_DEFAULT_CONFIG; exec "$@" ;; # CMD...: new's agy or Copilot, in its pane
+  __engine) shift; engine_env "$DEFAULT_CONFIG" "$@" ;; # CMD...: new's agy or Copilot, in its pane, and each one klepsydra-signin.sh asks
   models) (( $# == 1 )) || fail "usage: klepsydra-launch.sh models"; models ;;
   engines) (( $# == 1 )) || fail "usage: klepsydra-launch.sh engines"; engines ;;
   signins | signin | signin-name | signout) signin_ready; exec bash -- "$SIGNIN" "$@" ;;

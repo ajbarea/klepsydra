@@ -123,7 +123,7 @@ if [[ $name != "$FLEET_ORCH_NAME" ]]; then
   fi
   (( forced )) && flog WARN "launch over the worker cap: forced" event=fleet.launch.forced name="$name" account="$account" reason="$force" running="$CAP_N" cap="$CAP_MAX" who="$CAP_WHO"
 fi
-# Workers bypass permissions and Heph does not, so Heph's SendMessage would wait
+# Workers bypass permissions and the orchestrator does not, so the orchestrator's SendMessage would wait
 # for AJ's approval; worker-settings.json accepts it (AJ approved).
 # The subagent cap is the brief tail's own number (fleet/test_fleet.sh compares them).
 # FLEET_SETTINGS="" starts it without them (the orchestrator, fleet recover).
@@ -132,7 +132,7 @@ fi
 settings=${FLEET_SETTINGS-$FLEET_STATE/worker-settings.json}
 # A worker gets the shared rules (brief-tail.md, rendered for this machine's
 # briefing folder) in its system prompt, which compaction keeps and a /clear
-# builds again (#317); the orchestrator has HEPH.md.
+# builds again (#317); the orchestrator has his state file.
 rules=""
 if [[ $name != "$FLEET_ORCH_NAME" ]]; then
   rules_src=$FLEET_STATE/brief-tail.md
@@ -164,7 +164,7 @@ if [[ $name != "$FLEET_ORCH_NAME" ]]; then
     exit 2
   fi
 fi
-# Never the launcher's own KERYX_VOICE: a session launching another (Heph a
+# Never the launcher's own KERYX_VOICE: a session launching another (the orchestrator a
 # worker) would hand it its own voice. A worker needs none: keryx speaks in the
 # face the fleet hook gives its card (docs/faces.md).
 voice=${FLEET_VOICE:-}
@@ -276,7 +276,7 @@ before=$(fleet_panes | sort)
 # (fresh, heph_move, relaunch-fresh) or nothing has moved since a cold recover.
 # No stdin for the launcher: a caller reading a list on it would lose the rest.
 # Nor this launch's own FLEET_* settings: a tmux server the launcher starts copies
-# its environment into every later pane, so Heph's FLEET_SETTINGS='' would start
+# its environment into every later pane, so the orchestrator's FLEET_SETTINGS='' would start
 # each worker after him unmarked, on his account.
 if ! out=$(cd ~ && env -u FLEET_SETTINGS -u FLEET_ACCOUNT -u FLEET_SUCCEEDS -u FLEET_VIEW_FOLLOW -u FLEET_REPLACES -u KERYX_VOICE -u TRACEPARENT -u FLEET_RUN_ID KLEPSYDRA_CLAUDE="$cmd" KLEPSYDRA_TMUX_SOCKET="$FLEET_SOCK" KLEPSYDRA_BACKGROUND=1 bash "${FLEET_LAUNCHER:-$HOME/.claude/klepsydra-launch.sh}" new "$dir" </dev/null 2>&1 7>&- 8>&-); then
   flog ERROR "launch failed: the launcher refused" event=fleet.launch.failed name="$name" said="$out"

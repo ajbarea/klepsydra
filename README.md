@@ -164,8 +164,8 @@ CLAUDE_CONFIG_DIR=~/.claude-rit claude auth login
 ```
 
 The order of `FLEET_ACCOUNTS` is the workers' preference: the fleet starts each
-agent on the first account with room (RIT, `~/.claude-rit`, by default; Heph
-starts on the last, Personal, `~/.claude`) and, when an
+agent on the first account with room (RIT, `~/.claude-rit`, by default; the
+orchestrator starts on the last, Personal, `~/.claude`) and, when an
 agent hits a limit with over 15 minutes to wait, moves it to a fresh session on
 the other account if that one has room, carrying anything typed at the limited
 pane. Once the preferred account has half its five-hour window free again, each
@@ -174,14 +174,14 @@ keeps background work past its turns (a job watcher, a CI monitor) is asked,
 once that account has had room for 5 minutes, to save, stop it and reply with
 `READY-TO-MOVE` alone on the first line, and moves on that reply; a turn after
 that reply (a task notification) voids it, and it is asked again each hour.
-Heph is never asked. A worker whose
+The orchestrator is never asked. A worker whose
 account has used 95% of a window (`FLEET_PREMOVE_PCT`) moves at its next
 finished turn too, before the limit can stop it mid-turn. Moves run side by
 side (two at a time), each launch has 120 seconds, and a failed move at a limit
 or before it is tried again at the next pass, then every 15 minutes. `fleet accounts` shows
 each folder's account and room; `fleet doctor` checks both are logged in and in
-step. The orchestrator (Heph) is looked after too: at a limit he is resumed at
-the reset, or moved to the other account as a fresh session from `HEPH.md` when
+step. The orchestrator is looked after too: at a limit he is resumed at
+the reset, or moved to the other account as a fresh session from `ORCHESTRATOR.md` when
 that one has room. His own account order is the workers' reversed
 (`FLEET_HEPH_ACCOUNTS`, Personal first), so worker load never stalls him; he
 moves back to it the same way. The last 5% of each account's week
@@ -874,9 +874,9 @@ title.
 stays, so its face is still counted as shown today, and a session that is still
 running brings its card back at its next event, an ended one when it is resumed.
 
-With no session running, Hesychia, Keeper of Quiet, holds the wall in place of
-the cards: "All quiet.", a line on what will appear, and one large **Ignite
-the forge** button. It runs `fleet recover`, which brings back what a restart
+With no session running, the keeper holds the wall in place of the cards:
+"All quiet.", a line on what will appear, and one large **Start the
+orchestrator** button. It runs `fleet recover`, which brings back what a restart
 stopped or, with nothing to bring back, starts a fresh orchestrator, and says
 which in the note beside **+**. **+** stays the way to open a plain
 session. While one runs, the other is off. When only ended cards remain, the same view shows with **Clear N
@@ -1110,7 +1110,7 @@ Enter closes it, since tmux 3.4 crashes on a focus event to a dead pane (#290);
 once. Another hook (`klepsydra-pane-opened.sh`) notes each pane the server opens in the
 fleet's `tmux-panes`: its folder, the name of its program and any file its command names. No other word
 is kept, since one may be a password. When the server ends, the log names the last ones. The `fleet-tmux-watch.timer` runs `fleet recover` (which also starts a
-fresh Heph when none is on record) when the fleet's server dies with a crash record (WSL's crash dump or journal line), also on the next
+fresh one when none is on record) when the fleet's server dies with a crash record (WSL's crash dump or journal line), also on the next
 boot when WSL shut down after the crash (the watchdog is a systemd timer, not
 the overlay). At a boot, `fleet recover` first waits up to `FLEET_RUNTIME_WAIT` seconds (180)
 for `XDG_RUNTIME_DIR` and, where systemd booted, the user manager's socket,
@@ -1913,7 +1913,7 @@ or `startup_failure` is red, and a later green run clears it.
 Each new red run gets one unattended, read-only triage by techne ci-audit's
 report mode: the failing step, its cause and its file:line. The red is then
 routed once it has its cause or has waited 30 minutes. A live fleet agent on
-that PR's branch (itself, else through a subagent that worked there) gets it in its inbox; otherwise Heph gets a line in
+that PR's branch (itself, else through a subagent that worked there) gets it in its inbox; otherwise the orchestrator gets a line in
 `ci/alerts.jsonl`. A run still red 30 minutes later gets one line under "Needs
 you" in the file `FLEET_QUEUE` names. The watcher pushes, merges and re-runs
 nothing.
@@ -1993,7 +1993,7 @@ JSON line in `log/fleet.log`, in the app log's shape.
 | `fleet prs [--json]` | The review queue per engine label: open PRs, median age, Opus review rounds. `--cap` is the free-engine PR cap (#618): agy's and Copilot's hooks deny a free engine's `gh pr create` and `fleet delegate --kind draft` refuses at 10 open agy and Copilot PRs. |
 | `fleet pr-wait N --repo OWNER/REPO` | Waits for a pull request's CI, a required check that is not listed yet included. One line; exit 0 ready, 1 a check failed (required or not), 3 cannot finish, 8 time limit. |
 | `fleet accounts [--json]` | Every allowance the fleet routes on: each config folder's account and room, agy, Copilot's AI credits and room (spent after a refused run until the 1st), Duet's promo credit as last read, and the API credit: whether it answers a one-token request, and its spend per workspace cap. `accounts sync` makes the second folder behave like `~/.claude`; with `--headless` it gives the headless jobs' folder its rules. |
-| `fleet recover` | Relaunches every agent whose session is gone, and Heph: recovered, or fresh when none is on record. The wall's **Ignite the forge** runs it. |
+| `fleet recover` | Relaunches every agent whose session is gone, and the orchestrator: recovered, or fresh when none is on record. The wall's **Start the orchestrator** runs it. |
 | `fleet pause NAME WHY` / `unpause NAME` | Sets an agent aside, or puts it back. |
 | `fleet brief NAME BODY-FILE` | Writes `task-NAME.src`: BODY-FILE's text alone. Workers receive `fleet/brief-tail.md` via `--append-system-prompt-file` at launch; `--check` and `--refresh` flag and strip old rules. |
 | `fleet send [--task] PANE\|orchestrator [TEXT]` | Sends a message so it is submitted (`-` reads stdin). While the fleet moves that session to another pane it waits, and goes to whoever has the pane after (#1303). `--task` puts a finished worker back in `panes.tsv` (alone with no `TEXT`, updates the registry). Control and invisible characters are written out, so it arrives as text. Prints `sent`, `queued`, `kept` (delivered later by the fleet), `retasked`, `not-finished`, `limited`, `not-pasted`, `mixed` or `held`. |
@@ -2143,7 +2143,7 @@ A release ships only when all three hold:
       - Close the tab, then press **+**: the tab reattaches and adds a window.
       - Press **Clear** on an ended card: it goes.
       - With every session ended, the wall reads "All quiet." with **Clear N
-        ended sessions**; press it, then **Ignite the forge**: Heph starts
+        ended sessions**; press it, then **Start the orchestrator**: the orchestrator starts
         (or `fleet recover` brings back what was running).
       - Run `wsl --shutdown` and start klepsydra and a session again: the old
         cards read "ended · gone".

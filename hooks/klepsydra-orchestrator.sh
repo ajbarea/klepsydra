@@ -128,7 +128,7 @@ case $event in
     { IFS=$'\t' read -r marked _ <"$FLEET_STATE/orchestrator.rotate"; } 2>/dev/null
     [[ $marked == "$sid" ]] || printf '%s\t%s\t%s\n' "$sid" "$why" "$(date +%s)" | put "$FLEET_STATE/orchestrator.rotate"
     if [[ $trigger == auto && $marked != "$sid" ]] && (( tokens > 0 && tokens < LET )); then
-      jq -cn --arg r "The fleet rotates the orchestrator instead of compacting him: a fresh face takes over from HEPH.md at the next idle moment (fleet rotate status)." \
+      jq -cn --arg r "The fleet rotates the orchestrator instead of compacting him: a fresh face takes over from ORCHESTRATOR.md at the next idle moment (fleet rotate status)." \
         '{decision: "block", reason: $r}'
     fi
     ;;
