@@ -151,11 +151,12 @@ class Split(unittest.TestCase):
 
     def test_the_parts_ci_runs_are_even(self):
         """By the times on file, no part is far over the mean: past that, write the times again."""
-        at_once = int(re.search(r"^at_once=(\d+)$", (HERE / "ci-gate-browser.sh").read_text(), re.M)[1])
+        at_once = {s: int(n) for s, n in re.findall(r"\[(\w+)\]=(\d+)", re.search(r"^declare -A at_once=\((.*)\)$", (HERE / "ci-gate-browser.sh").read_text(), re.M)[1])}
+        self.assertEqual(at_once.keys(), CUT.keys())
         for suite, (names, seconds) in CUT.items():
             plan = [s for s in json.loads(script("--plan").stdout) if s.startswith(f"{suite} ")]
             usual = sorted(seconds.values())[len(seconds) // 2]
-            load = [sum(seconds.get(n, usual) for n in part) for part in browser_suite.split(names, len(plan) * at_once, seconds)]
+            load = [sum(seconds.get(n, usual) for n in part) for part in browser_suite.split(names, len(plan) * at_once[suite], seconds)]
             self.assertLess(max(load), 1.25 * sum(load) / len(load), (suite, load))
 
     def test_a_case_nobody_lists_is_found(self):
