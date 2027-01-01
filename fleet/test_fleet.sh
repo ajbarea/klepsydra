@@ -2812,11 +2812,100 @@ jq -n '{usage: [{observed_at: 1000, label: "RIT"}]}' >"$work/fleet.json"
 out=$(DOC_UP=http doctor)
 check "#246: old readings with no turn running are not a failure: the wall answers" \
   "$(grep -c '^ok   phone wall: answers' <<<"$out") $(grep '^ok   usage readings' <<<"$out" | grep -c 'no pane runs a turn')" "1 1"
+# #1262: a reading is as old as its account's last answer, so a long command ages a healthy one. Only an
+# answer that came and is in no reading is a fault, judged by the busy session's own account.
+rd_wall() { # RIT_AGE PERSONAL_AGE [JQ]: the wall's readings (- for none), with the worker on RIT and the orchestrator on Personal
+  jq -n --argjson now "$(date +%s)" --arg r "$1" --arg p "$2" --arg w "$(sid_of w1)" --arg o "$(sid_of o1)" '
+    def rd($a; $l; $age): if $age == "-" then empty else {account: $a, label: $l, observed_at: ($now - ($age | tonumber))} end;
+    {usage: [rd("a2"; "RIT"; $r), rd("a2"; "RIT"; "9000"), rd("a1"; "Personal"; $p)],
+     sessions: [{session_id: $w, engine: "claude", account: {id: "a2", label: "RIT"}}, {session_id: $o, engine: "claude", account: {id: "a1", label: "Personal"}}]}
+    | '"${3:-.}" >"$work/fleet.json"
+}
+rd_answers() { # w1|o1 [AGE ID JQ]...: the session's transcript, oldest first, and a command's output after the last answer
+  local who=$1 now f tp card
+  now=$(date +%s) f="$work/rd-$1.jsonl" card="$KLEPSYDRA_DIR/fleet/$(sid_of "$1").json"; shift
+  : >"$f"
+  while (( $# )); do
+    jq -cn --argjson at "$((now - $1))" --arg id "$2" '{type: "assistant", timestamp: ($at | todate | sub("Z$"; ".250Z")), message: {id: $id, model: "claude-opus-5-6", stop_reason: "tool_use", content: []}} | '"$3" >>"$f"
+    shift 3
+  done
+  jq -cn --argjson at "$now" '{type: "user", timestamp: ($at | todate), message: {content: "what the command printed"}}' >>"$f"
+  tp=$(jq -c --arg tp "$f" '.transcript_path = $tp' "$card"); printf '%s\n' "$tp" >"$card"
+}
+rd_said() { DOC_UP=http doctor | grep -E '^[A-Za-z]+ +usage readings:' | sed -E 's/[0-9]+ s ago/N s ago/g'; }
+mkdir -p "$work/rd-cards"; cp -- "$KLEPSYDRA_DIR/fleet/$(sid_of w1).json" "$KLEPSYDRA_DIR/fleet/$(sid_of o1).json" "$work/rd-cards/" # as they were, put back below
 state wpane '{"above":["⏺ working"],"busy":true}'
-out=$(DOC_UP=http doctor)
-check "#246: while a pane runs a turn, old readings are a warning naming it" "$(grep '^warn usage readings' <<<"$out" | grep -c "while $w runs a turn")" "1"
-check "#246: logged with the values it was decided on" \
-  "$(jq -r 'select(.message == "doctor: usage readings") | [.observed_at, .max_s, .account, .mid_turn] | join(" ")' "$FLEET_LOG" | tail -1)" "1000 120 RIT $w"
+rd_wall 400 500; rd_answers w1 900 m1 . 410 m2 .
+check "#1262: a pane inside one long command is no fault, though its reading grows old" \
+  "$(rd_said)" "ok   usage readings: observed N s ago; they hold every settled answer in the transcript of $w"
+rd_wall 400 20
+check "#1262: nor is it when another account has the newest reading" "$(rd_said)" "ok   usage readings: observed N s ago (Personal)"
+rd_wall 400 500; rd_answers w1 410 m2 . 15 m3 .
+check "#1262: nor while a new answer is on its way to the readings" "$(rd_said | cut -c1-4)" "ok  "
+rd_wall 400 500; rd_answers w1 410 m2 . 100 m3 . 15 m3 .
+check "#1262: an answer that took a while counts from its end" "$(rd_said | cut -c1-4)" "ok  "
+rd_wall 400 500; rd_answers w1 410 m2 . 100 m3 '.isApiErrorMessage = true' 95 m4 '.message.model = "<synthetic>"' 90 m5 '.type = "system"'
+check "#1262: an API error, or words Claude Code wrote itself, are no answer" "$(rd_said | cut -c1-4)" "ok  "
+: >"$FLEET_LOG"
+rd_wall 400 500; rd_answers w1 410 m2 . 100 m3 . 15 m4 .
+check "#1262: an answer that never reached its account's reading is a warning, naming both" \
+  "$(rd_said)" "warn usage readings: stale: RIT observed N s ago, though $w got an answer N s ago"
+check "#1262: logged with the values it was decided on" \
+  "$(jq -r 'select(.message == "doctor: usage readings") | [.max_s, .account, .mid_turn, (.behind | gsub("[0-9]{10}"; "T"))] | join(" ")' "$FLEET_LOG" | tail -1)" "120 RIT $w $w:RIT:T:T"
+rd_wall 80 500; rd_answers w1 410 m2 . 65 m3 .
+check "#1262: a reading under two minutes old is fresh, as before" "$(rd_said)" "ok   usage readings: observed N s ago (RIT)"
+# After a /login the card names the old account until the next prompt: the session's own file says where its answers go.
+rd_own() { mkdir -p "$KLEPSYDRA_DIR/accounts/b"; jq -n --argjson at "$(( $(date +%s) - $2 ))" --arg l "$1" '{label: $l, observed_at: $at}' >"$KLEPSYDRA_DIR/accounts/b/$(sid_of w1).json"; } # LABEL AGE
+rd_behind="warn usage readings: stale: RIT observed N s ago, though $w got an answer N s ago"
+rd_wall 400 80; rd_answers w1 410 m2 . 100 m3 .; rd_own Personal 80
+check "#1262: nor is an answer missed that the wall shows under the account the session is on since" "$(rd_said)" "ok   usage readings: observed N s ago (Personal)"
+rd_wall 400 80; rd_own Personal 300
+check "#1262: but another session's new reading there does not stand for it" "$(rd_said)" "$rd_behind"
+rd_wall 400 500; rd_own Personal 80
+check "#1262: nor does a file the wall does not show" "$(rd_said)" "$rd_behind"
+rd_wall 400 80; rd_own RIT 80
+check "#1262: nor one of the same account, when the wall has stopped reading it" "$(rd_said)" "$rd_behind"
+rm -f -- "$KLEPSYDRA_DIR/accounts/b/$(sid_of w1).json"
+state opane '{"above":["⏺ working"],"busy":true}'
+rm -f -- "$FLEET_STATE/doctor-told.json"
+rd_answers o1; rm -f -- "$work/rd-o1.jsonl"
+rd_wall 400 400; doc_prefs; DOC_UP=http doc_run --json "$KLEPSYDRA_DIR/fleet-health.json" >/dev/null 2>&1
+check "#1262: what is kept of it for the orchestrator is the account, and that one could not be read" \
+  "$(jq -r '[.[] | select(.check == "usage readings") | .about] | sort | join("|")' "$FLEET_STATE/doctor-told.json")" "RIT|unread"
+rm -f -- "$FLEET_STATE/doctor-told.json" "$KLEPSYDRA_DIR/fleet-health.json" "$KLEPSYDRA_DIR/prefs.json"
+rd_wall 400 20; rd_answers o1 300 n1 .
+check "#1262: of two busy accounts only the one behind is named, though the other's reading is new" \
+  "$(rd_said)" "warn usage readings: stale: RIT observed N s ago, though $w got an answer N s ago"
+rd_wall 20 400; rd_answers o1 100 n1 .
+check "#1262: and the other one, when it is the one behind" \
+  "$(rd_said)" "warn usage readings: stale: Personal observed N s ago, though $o got an answer N s ago"
+rd_wall 400 20 '.sessions[1].account = .sessions[0].account'
+check "#1262: two busy panes of one account are each named" \
+  "$(rd_said)" "warn usage readings: stale: RIT observed N s ago, though $o got an answer N s ago; stale: RIT observed N s ago, though $w got an answer N s ago"
+state opane '{"above":["idle"]}'
+rd_wall - 20 '.sessions[0].account.id = "x1" | .usage |= map(select(.account != "a2"))'
+check "#1262: an account with no reading at all is behind too" \
+  "$(rd_said)" "warn usage readings: stale: RIT has no reading, though $w got an answer N s ago"
+rd_wall 400 20; rm -f -- "$work/rd-w1.jsonl"
+check "#1262: a transcript that is missing is unknown, never fine" "$(rd_said)" "warn usage readings: unknown for $w: its transcript is not found"
+printf 'not json\n{"type": "assist' >"$work/rd-w1.jsonl"
+check "#1262: nor one that does not read" "$(rd_said)" "warn usage readings: unknown for $w: its transcript does not read"
+rd_answers w1 410 m2 . 100 m3 '.timestamp |= sub("Z$"; "+00:00")'
+check "#1262: nor one whose answer has a time that does not read" "$(rd_said)" "warn usage readings: unknown for $w: its transcript does not read"
+rd_answers w1
+check "#1262: one with no answer yet has none to miss" "$(rd_said | cut -c1-4)" "ok  "
+rd_wall 400 20 'del(.sessions[0])'
+mkdir -p "$work/rd-bin"
+# shellcheck disable=SC2016 # the stub's own $2: a read that is cut short
+printf '#!/bin/sh\ncat -- "$2"; exit 1\n' >"$work/rd-bin/tac"
+chmod +x "$work/rd-bin/tac"
+check "#1262: none found is no answer only when the whole transcript was read" \
+  "$(answer_by "$work/rd-w1.jsonl" "$(date +%s)"; echo "$?"; PATH="$work/rd-bin:$PATH" answer_by "$work/rd-w1.jsonl" "$(date +%s)"; echo "$?")" $'0\n0\n1'
+check "#1262: a session the wall does not show is unknown" "$(rd_said)" "warn usage readings: unknown for $w: the wall names no account for it"
+rd_wall 400 500 '.sessions[0].engine = "agy"'; rm -f -- "$work/rd-w1.jsonl"
+check "#1262: another engine's session has no transcript to compare" \
+  "$(rd_said)" "ok   usage readings: observed N s ago; $w runs another engine, so its answers are not compared"
+cp -- "$work/rd-cards/"*.json "$KLEPSYDRA_DIR/fleet/"
 state wpane '{"above":["idle"]}'
 jq -n '{usage: []}' >"$work/fleet.json"
 check "#246: no readings at all are unknown, a warning" "$(DOC_UP=http doctor | grep -c '^warn usage readings: fleet.json holds none')" "1"

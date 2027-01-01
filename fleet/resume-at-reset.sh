@@ -326,7 +326,7 @@ heph_move_note() { # PANE TO WHY NOTE OSID
   text=$(
     heph_note "$why" "$osid" "$HEPH" "the resume service started you on $to and the agents run on meanwhile."
     [[ -n $face ]] && printf '\nYou wear %s'"'"'s face. The fleet writes orchestrator.pane, .session, .face and .config for you once you have started, and closes the last pane itself.\n' "$face"
-    printf '\nYour first step: fleet handoff --resume (klepsydra#582). It checks the records, closes the last pane, adds the last session'"'"'s crons to fleet schedule, starts the pane watcher unit and writes handoff.json; it is safe to run again.\n'
+    printf '\nYour first step: fleet handoff --resume (klepsydra#582). It checks the records, closes the last pane, adds the last session'"'"'s crons to fleet schedule, starts the pane watcher unit, names each report the last one did not get and writes handoff.json; it is safe to run again.\n'
     if "${FLEET_SYSTEMCTL:-systemctl}" --user is-active --quiet fleet-watch.service 2>/dev/null; then
       printf '\nThe fleet-watch unit watches every agent pane and wakes you by fleet send (klepsydra#558): no pane watcher to start, and none to re-arm after a wake.\n'
     elif [[ -n ${live_panes// /} ]]; then

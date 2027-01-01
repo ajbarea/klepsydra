@@ -6,7 +6,7 @@
 # live session's fleet file holds, which is what the phone wall's Open in
 # Claude uses); the phone wall answers on 127.0.0.1:8318 and through
 # Tailscale Serve, unless prefs.json has it off; its usage readings are fresh (observed in the last 2
-# minutes) while some pane is mid-turn, the only time a session refreshes them;
+# minutes), or hold every settled answer in a busy session's transcript;
 # a pane watcher is running, unless no agent runs (ok) or every live agent waits out a usage limit;
 # paused agents (paused.tsv) are listed; each registered agent gets one verdict
 # (running, finished, gone), and a finish is recorded in finished.tsv the first
@@ -790,38 +790,70 @@ if [[ $pw == true ]]; then
   [[ -z $answers ]] || echo "usage readings" 2>/dev/null >"$answers/usage readings.asked"
 fi
 
-# The usage readings' age. Only a session's status line refreshes them,
-# so they age while no turn runs (every agent limited, Heph between turns) and
-# nothing is broken: stale is a warning only while some pane is mid-turn.
-# Missing readings are unknown, never fresh.
+# The usage readings' age. Only an API answer refreshes its account's reading, so one ages while no turn
+# runs, and all through a long command, with nothing broken (#1262). So an old reading is a warning only
+# when a busy session of that account got an answer that is not in it. Missing readings, and a session
+# that cannot be compared, are unknown, never fresh. A subagent's answers are in files of their own, not looked at.
+# An answer counts once ANSWER_SETTLE_S old: the status line runs each 30 s, and brought the last answer
+# of 52 real sessions in at most 36 s after it came (2026-12-31).
+ANSWER_SETTLE_S=60
 usage_check() { # after both walls: either's fleet.json will do
-  local phone_body=${phone_body:-} newest by mid p age vals
+  local phone_body=${phone_body:-} newest="" by="" rows mid="" p age vals live sid tp got
+  local acct label engine seen behind="" stale="" unknown="" other="" about="" said
   [[ -z $answers ]] || phone_body=$(cat -- "$answers/phone wall.body" 2>/dev/null || cat -- "$answers/phone wall over Tailscale.body" 2>/dev/null)
   if [[ -z $phone_body ]]; then
     [[ -z $wall_lost && ! -e $answers/body.lost ]] || report warn "usage readings" "unknown: no wall's answer came" about=unread
     return 0
   fi
-  newest=$(jq -r '[.usage[]?.observed_at // empty] | max // empty' <<<"$phone_body" 2>/dev/null)
-  by=$(jq -r '[.usage[]? | select(.observed_at != null)] | max_by(.observed_at) | .label // .account // "" ' <<<"$phone_body" 2>/dev/null)
-  mid=""
+  # First the newest reading and its account, then each session's account, engine, that account's newest reading (0: none) and its name.
+  rows=$(jq -r '[.usage[]? | select(.observed_at | type == "number")] as $u | ($u | max_by(.observed_at)) as $n
+    | ([$n.observed_at // "", $n.label // $n.account // ""] | @tsv),
+      (.sessions[]? | (.account | objects) as $a | [.session_id, $a.id // "-", .engine // "claude",
+        ([$u[] | select(.account == $a.id) | .observed_at] | max // 0 | floor), $a.label // $a.id] | @tsv)' <<<"$phone_body" 2>/dev/null)
+  IFS=$'\t' read -r newest by <<<"$rows"
+  live=$(fleet_panes)
   for p in $orch $panes; do
-    fleet_panes | grep -qx -- "$p" && busy "$(screen "$p")" && mid+="$p "
+    grep -qx -- "$p" <<<"$live" && busy "$(screen "$p")" && mid+="$p "
   done
   mid=${mid% }
   if [[ -z $newest ]]; then
     report warn "usage readings" "fleet.json holds none: their age is unknown" now="$now" mid_turn="$mid"
+    return 0
+  fi
+  age=$((now - ${newest%.*}))
+  vals=(observed_at="${newest%.*}" now="$now" max_s="$FRESH_MAX_S" account="$by" mid_turn="$mid")
+  if (( age < -FRESH_MAX_S )); then
+    report warn "usage readings" "observed $((-age)) s in the future: a clock is off" "${vals[@]}"
+    return 0
+  fi
+  for p in $mid; do
+    acct="" label="" engine="" seen=""
+    sid=$(live_session "$p") || { unknown+="; unknown for $p: it has no live session file"; continue; }
+    IFS=$'\t' read -r _ acct engine seen label < <(grep -m1 -- "^$sid"$'\t' <<<"$rows")
+    if [[ -n $engine && $engine != claude ]]; then other+="$p "; continue; fi
+    if [[ -z $acct || $acct == - ]]; then unknown+="; unknown for $p: the wall names no account for it"; continue; fi
+    (( now - seen > FRESH_MAX_S )) || continue
+    tp=$(orch_transcript "$sid" | grep -m1 .) || { unknown+="; unknown for $p: its transcript is not found"; continue; }
+    got=$(answer_by "$tp" "$((now - ANSWER_SETTLE_S))") || { unknown+="; unknown for $p: its transcript does not read"; continue; }
+    (( got > seen )) || continue
+    answer_moved "$sid" "$got" <<<"$phone_body" && continue
+    if (( seen )); then said="observed $((now - seen)) s ago"; else said="has no reading"; fi
+    stale+="; stale: $label $said, though $p got an answer $((now - got)) s ago"
+    behind+="$p:$label:$seen:$got "
+    [[ $SEP$about == *"$SEP$label$SEP"* ]] || about+=$label$SEP
+  done
+  [[ -z $unknown ]] || about+=unread
+  if [[ -n $stale$unknown ]]; then
+    stale+=$unknown
+    report warn "usage readings" "${stale#; }" "${vals[@]}" behind="${behind% }" about="$about"
+  elif (( age <= FRESH_MAX_S )); then
+    report ok "usage readings" "observed $age s ago ($by)" "${vals[@]}"
+  elif [[ -z $mid ]]; then
+    report ok "usage readings" "observed $age s ago; no pane runs a turn, so none refreshes them" "${vals[@]}"
+  elif [[ -n $other ]]; then
+    report ok "usage readings" "observed $age s ago; ${other% } runs another engine, so its answers are not compared" "${vals[@]}"
   else
-    age=$((now - ${newest%.*}))
-    vals=(observed_at="${newest%.*}" now="$now" max_s="$FRESH_MAX_S" account="$by" mid_turn="$mid")
-    if (( age < -FRESH_MAX_S )); then
-      report warn "usage readings" "observed $((-age)) s in the future: a clock is off" "${vals[@]}"
-    elif (( age <= FRESH_MAX_S )); then
-      report ok "usage readings" "observed $age s ago ($by)" "${vals[@]}"
-    elif [[ -n $mid ]]; then
-      report warn "usage readings" "stale: observed $age s ago while $mid runs a turn" "${vals[@]}" about=stale
-    else
-      report ok "usage readings" "observed $age s ago; no pane runs a turn, so none refreshes them" "${vals[@]}"
-    fi
+    report ok "usage readings" "observed $age s ago; they hold every settled answer in the transcript of $mid" "${vals[@]}"
   fi
 }
 
