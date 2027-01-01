@@ -254,9 +254,10 @@ def first_three(t):
                 end(page, game, n)
                 if n == 2:
                     break
+                at, kept_words = page.evaluate(PLACES), state(page)["foot"]
                 press(page, "Large")
                 s = state(page)
-                t.check(s["foot"].startswith(f"{REFUSED} This is board {n + 1} of 3. Next board"), f"{tag}: after a solved one the way on stays beside the words", s["foot"])
+                t.check(s["foot"] == f"{kept_words} {REFUSED} This is board {n + 1} of 3." and page.evaluate(PLACES) == at and told(page, REFUSED), f"{tag}: after a solved one the words unfold under the row, and no button moves", s["foot"])
                 if name == "a first visit":
                     page.get_by_role("button", name="Score").click()
                     t.check(page.locator("#box-score").evaluate("(e) => getComputedStyle(e).visibility") == "visible", f"{tag}: with its score")
@@ -313,6 +314,26 @@ def close_alone(t):
                 rows = page.evaluate("[...document.querySelectorAll('.box-head button')].filter((e) => e.checkVisibility()).map((e) => { const r = e.getBoundingClientRect(); return (r.top + r.bottom) / 2; }).sort((a, b) => a - b).filter((y, i, all) => !i || y - all[i - 1] > 12).length")
                 t.check(not cut and rows <= (1 if h < 480 else 3 if w < 360 else 2), f"{game} at {w}x{h}: the bar takes no more rows than it did, and cuts no word", [cut, rows])
                 t.done(page, f"{game} at {w}x{h}")
+    for w, h in ((844, 390), (568, 320), (360, 640)):
+        for game in ("pour", "escape"):
+            page = t.play(w, h, box={"game": game}, has_touch=True, is_mobile=True)
+            if game == "pour":
+                solve(page, way(page, "lesson", 0))
+            else:
+                b, go = order(page, "lesson", 0)
+                for i in go:
+                    page.touchscreen.tap(*spot(page, b, i, 0))
+            wait_until(page, "document.querySelector('.box-word')", 12)
+            at = page.evaluate(PLACES)
+            r = page.get_by_role("radio", name="Large").bounding_box()
+            page.touchscreen.tap(r["x"] + r["width"] / 2, r["y"] + r["height"] / 2)
+            fits = page.evaluate("""() => {
+              const r = (e) => e.getBoundingClientRect(), p = r(document.getElementById('box-score')), f = r(document.querySelector('.box-foot'));
+              const clear = [...document.querySelectorAll('.box-foot button')].filter((b) => b.checkVisibility({ visibilityProperty: true })).every((b) => r(b).right <= p.left + 1 || r(b).left >= p.right - 1 || r(b).bottom <= p.top + 1 || r(b).top >= p.bottom - 1);
+              return clear && p.top >= f.top - 1 && p.bottom <= f.bottom + 1 && p.left >= 0 && p.right <= innerWidth;
+            }""")
+            t.check(REFUSED in state(page)["foot"] and page.evaluate(PLACES) == at and fits, f"{game} at {w}x{h}: what opens the sizes has its room at the end of a board, and moves nothing", [state(page)["foot"], fits])
+            t.done(page, f"{game} at {w}x{h}, a refusal at the end")
     for game in ("pour", "escape"):
         day = {"lessons": 3, "tab": "day"}
         page = t.play(360, 640, box={"game": game, **(day if game == "pour" else {"escape": day})}, has_touch=True, is_mobile=True)
@@ -1829,8 +1850,8 @@ def asked_sounds(t):
         page = play(box={"game": "escape", "escape": {"lessons": 3, "tab": "middle", "boards": {"middle": {"number": 5}}}}, reduced_motion=motion)
         b, go = order(page, "middle", 5)
         page.mouse.click(*spot(page, b, b["marked"], 1))
-        [(name, kind, wait)] = page.evaluate("window.__heard")
-        t.check((name, kind) == ("clay", "bump") and abs(wait - meets) < 0.002, f"{motion}: a stream that is stopped knocks when it gets there", wait)
+        got = page.evaluate("window.__heard")
+        t.check(len(got) == 1 and got[0][:2] == ["clay", "bump"] and abs(got[0][2] - meets) < 0.002, f"{motion}: a stream that is stopped knocks once, when it gets there", got)
         for i in go:
             page.mouse.click(*spot(page, b, i, 0))
         got = page.evaluate("window.__heard")[1:]
@@ -1849,11 +1870,15 @@ HEAR = """async ([rows, secs]) => {
   const sound = createSound();
   sound.wake();
   sound.on = true;
-  const later = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  let [made, due] = [0, 0]; // samples played, and asked for: one that is not ready yet is made after a frame
+  const source = ctx.createBufferSource.bind(ctx);
+  ctx.createBufferSource = () => (made += 1, source());
+  const there = async () => { for (let i = 0; i < 250 && made < due; i += 1) await new Promise((ok) => setTimeout(ok, 20)); };
   const at = Map.groupBy(rows, ([s]) => Math.floor((s * rate) / 128) * 128 / rate);
   for (const [s, all] of at) ctx.suspend(s).then(async () => {
+    due += all.filter(([, name]) => name === "clay" || name === "water").length;
     for (const [, name, ...args] of all) sound[name](...args);
-    await later(80);
+    await there();
     ctx.resume();
   });
   const out = (await ctx.startRendering()).getChannelData(0);
@@ -1866,7 +1891,7 @@ HEAR = """async ([rows, secs]) => {
   for (let i = 0; i + 4800 <= k.length; i += 480) { let sum = 0; for (let j = i; j < i + 4800; j += 1) sum += k[j] ** 2; loud.push(-0.691 + 10 * Math.log10(sum / 4800 + 1e-12)); }
   let [peak, leap] = [0, 0];
   for (let i = 0; i < out.length; i += 1) { peak = Math.max(peak, Math.abs(out[i])); if (i) leap = Math.max(leap, Math.abs(out[i] - out[i - 1])); }
-  return { peak, leap, loud: Math.max(...loud) };
+  return { peak, leap, loud: Math.max(...loud), lost: due - made };
 }"""
 
 
@@ -1883,7 +1908,7 @@ def loudness(t):
     alone = hear(4, [0, "solved", 8])
     for _ in range(3):
         got = hear(4, *fast, *last)
-        t.check(got["peak"] < 0.6 and got["leap"] < 0.06 and got["loud"] < alone["loud"] + 1, "ten fast taps, five pours and the finish together: no clipping, no click, and no louder than the finish", [got, alone])
+        t.check(got["peak"] < 0.6 and got["leap"] < 0.06 and got["lost"] == 0 and got["loud"] < alone["loud"] + 1, "ten fast taps, five pours and the finish together: no clipping, no click, and no louder than the finish", [got, alone])
     t.done(page, "loudness")
 
 

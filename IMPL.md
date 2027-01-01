@@ -7,7 +7,7 @@
 - **Escape** (`escape.js` `look`, `met`): on Middle, Large and Today only the stream lights up; after a bounce what stopped it stays marked until the next move, wherever the pointer goes (`mark` in the scene). `spent` takes "Clear the board" away with its place kept.
 - **Verify**: `node --test src/games-samples.test.js src/games-sound.test.js src/guards.test.js`; `scripts/test_games_browser.py first_three close_alone asked_sounds loudness escape_no_peek escape_board day_board`.
 - **Seen**: three fresh players solved a Middle and a Large board by looking alone; none sent a stream at random (#1325).
-- **Review**: round 1 (fresh Opus, def3fbd0): no Blocking, 5 Should-fix, 5 Nits, all fixed. Next: round 2, `make pre-push`, push, PR. Never merge from here.
+- **Review**: round 1 (fresh Opus, def3fbd0): no Blocking, 5 Should-fix, 5 Nits. Round 2 (another, 35741558): 2 Should-fix (a refusal broke the strip of a phone on its side; the wait for the frame had no test), 2 Nits. All fixed. Next: round 3, `make pre-push`, push, PR. Never merge from here.
 - Left to others: the lyre, the speaker button and Settings (#1316), medals and the finish (#1314), the calendar (#1313).
 
 ## Branch feat/pour-rows-1315 (#1315, #1318, #1319): two rows of jars, buttons that look like buttons, sound that plays

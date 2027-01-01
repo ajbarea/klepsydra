@@ -176,6 +176,34 @@ test("a sound that has to be made first is made after the move, and is on time i
   assert.deepEqual([buffers, played[0].t], [1, 1.18]);
 });
 
+test("a sound that has to be made waits for the move to be drawn, and one that comes too late is left out", async (t) => {
+  const frames = [];
+  globalThis.requestAnimationFrame = (f) => frames.push(f);
+  t.after(() => delete globalThis.requestAnimationFrame);
+  let clock = 1;
+  globalThis.AudioContext = class extends Context {
+    constructor() {
+      super();
+      Object.defineProperty(this, "currentTime", { get: () => clock });
+    }
+  };
+  const sound = box();
+  sound.on = true;
+  await quiet(t);
+  sound.clay("lift");
+  await quiet(t);
+  assert.equal(played.length, 0, "no frame yet");
+  frames.shift()();
+  t.mock.timers.tick(1);
+  assert.equal(played.length, 1);
+  sound.clay("bump");
+  await quiet(t);
+  clock = 1.6;
+  frames.shift()();
+  t.mock.timers.tick(1);
+  assert.equal(played.length, 1, "more than half a second after the knock");
+});
+
 test("a stream that is stopped sounds when it gets there, and a sound still to be made goes with its audio", async (t) => {
   const sound = box();
   sound.on = true;
