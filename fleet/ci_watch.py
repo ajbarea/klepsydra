@@ -607,6 +607,8 @@ def run_triage(user: str, repo: str, run_id: int, script: Path) -> dict:
                 timeout=TRIAGE_S + 30,
                 env=env,
             )
+            if got.returncode and (held := halted()):  # the stop ended it: no fault of the triage
+                return held
             if got.returncode and limited(out):
                 tried.append(account)
                 continue

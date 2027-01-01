@@ -696,7 +696,7 @@ class Stop(Case):
         self.assertStopped(r)
         self.assertIn("ending: triage r-1", r.stdout)
         out, _ = p.communicate(timeout=20)
-        self.assertEqual((p.returncode, json.loads(out)["state"]), (0, "failed"))
+        self.assertEqual((p.returncode, json.loads(out)["state"]), (0, "waiting"), "triaged again once fleet start ended the stop")
         self.assertFalse(running(int((self.top / "triage").read_text())))
         self.assertEqual(list((self.state / "ci").glob("triaging-*")), [])
 
@@ -1791,6 +1791,7 @@ MUTANTS = {
         ("a triage stays", STOP, "  look_triages\n", ""),
         ("the watch ends too", STOP, '[[ $kind != triage ]] || TREE=', "true || TREE="),
         ("no record of a triage", "fleet/ci_watch.py", "    mark.write_text(", "    str("),
+        ("the one it ended has failed", "fleet/ci_watch.py", "if got.returncode and (held := halted()):", "if got.returncode and (held := None):"),
     ],
     "Who.test_a_server_that_an_agents_shell_started_makes_no_window_an_agents": [
         ("the server's names are the caller's", STOP, "[[ -z ${!v:-} || $env == ", "[[ -z ${!v:-} || x == "),
