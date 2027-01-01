@@ -3137,7 +3137,10 @@ jq -c 'del(.tmux.socket)' "$wfile" >"$wfile.t" && mv "$wfile.t" "$wfile"
 check "#379: idle past FLEET_BROWSER_IDLE_MIN warns" \
   "$(FLEET_BROWSER_IDLE_MIN=5 doctor | grep -c '^warn MCP browsers: pid 4301 (session dddddddd, idle 5 min, past 5 min)')" "1"
 # #1343: --list's last column says a window waits for the user (its session's mark).
-printf '#!/usr/bin/env bash\nprintf "4301\\t4300\\t4242\\t2400\\t/x/mcp-chrome-aa\\t%%s\\n" "$BWAIT"\n' >"$work/bwait.sh"
+cat >"$work/bwait.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '4301\t4300\t4242\t2400\t/x/mcp-chrome-aa\t%s\n' "$BWAIT"
+EOF
 bwait() { BWAIT=$1 FLEET_BROWSER_SCRIPT="$work/bwait.sh" doctor | grep 'MCP browsers'; }
 check "#1343: marked and idle: no warning, and the line says so" "$(bwait waiting)" \
   "ok   MCP browsers: pid 4301 (session dddddddd, idle 40 min, waiting for the user)"
