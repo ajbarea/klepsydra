@@ -61,6 +61,41 @@ const sameLiquids = (v, start) => Array.isArray(v) && v.length === start.length 
 /** The most steps back that are kept. */
 const KEPT = 500;
 
+/** The jars as they stand, in one word. */
+const word = (jars) => jars.map((j) => j.join()).join("|");
+/** The one pour that makes `b` of the jars `a`, or null. */
+function pourOf(a, b) {
+  const from = a.findIndex((j, i) => b[i].length < j.length);
+  const to = a.findIndex((j, i) => b[i].length > j.length);
+  return from >= 0 && to >= 0 && fits(a, from, to) && word(poured(a, from, to)) === word(b) ? [from, to] : null;
+}
+/**
+ * The pours that made the board of `state` (a Round's) of its start, [[from, to]]: what was undone, or left by a restart or a way back, is not
+ * among them. Null when the steps kept do not go back to the start.
+ */
+export function wayOf({ jars, pours: made, past }) {
+  const ways = [];
+  for (const [i, now] of [...past, { jars, pours: made }].entries()) {
+    const was = past[i - 1];
+    const pour = was && now.pours === was.pours + 1 ? pourOf(was.jars, now.jars) : null;
+    if (pour) ways.push(ways[i - 1] && [...ways[i - 1], pour]);
+    else if (now.pours === 0) ways.push([]);
+    else ways.push(ways[past.slice(0, i).findLastIndex((p) => p.pours === now.pours && word(p.jars) === word(now.jars))]); // a way back to a good spot
+  }
+  return ways.at(-1) ?? null;
+}
+/** What a Round of `start` is once the pours `way` are made, and they solve it; null when they do not. */
+export function played(start, way) {
+  const past = [];
+  let jars = start;
+  for (const [a, b] of way) {
+    if (!jars[a] || !jars[b] || !fits(jars, a, b)) return null;
+    past.push({ jars, pours: past.length });
+    jars = poured(jars, a, b);
+  }
+  return solved(jars) ? { jars, pours: way.length, past } : null;
+}
+
 /**
  * One board being played. Every change is one step that `undo` takes back, a restart and a way back too. `tell(event)` hears of
  * each: { kind: "pick" | "drop" | "no" | "pour" | "set", ... }. `saved` is what `state` gave earlier.

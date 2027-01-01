@@ -7,12 +7,14 @@ Needs what test_phone_browser.py and test_wall_browser.py need. The engine's own
 rules (games/rules.js) and the engine's (pour.rs) agree is seen, not said.
 """
 
+import contextlib
 import functools
 import http.server
 import itertools
 import json
 import os
 import pathlib
+import signal
 import sys
 import tempfile
 import threading
@@ -141,6 +143,46 @@ def at_rest(page):
 def told(page, words):
     """Whether a screen reader hears `words`: the live region of the box holds them."""
     return wait_until(page, f"[...document.querySelectorAll('#box [aria-live], #box [role=status]')].some((e) => e.textContent.includes({json.dumps(words)}))", 5)
+
+
+# The calendar as a person has it: its month, the day picked and what is said of it, and each day's own words.
+DAYS = """() => {
+  const box = document.getElementById('box'), q = (s) => box.querySelector(s), text = (s) => q(s).innerText.replace(/\\s+/g, ' ').trim();
+  if (!q('.box-days')?.checkVisibility()) return null;
+  return {
+    month: q('.box-tablet .box-month').textContent, count: q('.box-count').textContent, picked: q('.box-date strong').textContent, says: q('.box-date span').textContent,
+    row: [...box.querySelectorAll('.box-pick button')].filter((b) => b.checkVisibility()).map((b) => b.textContent), year: q('.box-shelf').checkVisibility() ? q('.box-shelf h3').textContent : null,
+    days: Object.fromEntries([...box.querySelectorAll('.box-date-of')].map((b) => [b.dataset.day, b.getAttribute('aria-label')])), said: q(':scope > [aria-live]').textContent,
+    focus: document.activeElement.getAttribute('aria-label') ?? document.activeElement.textContent, tab: q('.box-tab:last-child').textContent,
+  };
+}"""
+TODAY = "(() => { const d = new Date(); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); })()"
+
+
+def days(page):
+    return page.evaluate(DAYS)
+
+
+def calendar(page):
+    """Open the calendar by its tab, and wait until it is there."""
+    page.locator(".box-tab").last.click()
+    wait_until(page, "document.querySelector('.box-days').checkVisibility()", 5)
+
+
+def choose(page, day):
+    """Pick `day` of the month on screen; a press on the one that is picked would open it."""
+    cell = page.locator(f"[data-day='{day}']")
+    if cell.get_attribute("tabindex") != "0":
+        cell.click()
+
+
+def play_day(page):
+    """Play the day the calendar has picked: its board, and the number the engine was asked for."""
+    asked = len([u for u in page.asked_for if "/pour/middle/" in u])
+    page.locator(".box-pick .box-go").click()
+    wait_until(page, "document.querySelector('.box-stage')?.checkVisibility() && document.querySelectorAll('.box-jar').length === 8", 15)
+    page.wait_for_timeout(100)
+    return int([u for u in page.asked_for if "/pour/middle/" in u][asked:][-1].split("/")[-1])
 
 
 def tap(page, i):
@@ -282,7 +324,8 @@ def first_three(t):
                 page.get_by_role("button", name="Next board").click()
                 t.check(wait_until(page, "document.querySelector('.box-tab[aria-checked=\"true\"]')?.textContent === 'Small'", 5), f"{tag}: the next board is a small one", state(page)["tab"])
                 press(page, "Today")
-                t.check(wait_until(page, "document.querySelector('.box-tab[aria-checked=\"true\"]')?.textContent === 'Today'", 5), f"{tag}: and the day's board opens", state(page)["tab"])
+                there = "document.querySelector('.box-days').checkVisibility()" if game == "pour" else "!document.querySelector('.box-word')"
+                t.check(wait_until(page, f"document.querySelector('.box-tab[aria-checked=\"true\"]')?.textContent === 'Today' && {there}", 5), f"{tag}: and the day's board opens, or Pour's calendar", state(page)["tab"])
             page.get_by_role("button", name="Menu").click()
             page.get_by_role("menuitem", name="Play the first three boards").click()
             wait_until(page, "document.querySelector('.box-foot').innerText.trim() === 'Board 1 of 3'", 5)
@@ -342,9 +385,21 @@ def close_alone(t):
             t.done(page, f"{game} at {w}x{h}, a refusal at the end")
     for game in ("pour", "escape"):
         day = {"lessons": 3, "tab": "day"}
-        page = t.play(360, 640, box={"game": game, **(day if game == "pour" else {"escape": day})}, has_touch=True, is_mobile=True)
+        kept = {"game": game, **(day if game == "pour" else {"escape": day})}
+        if game == "pour":  # its day ends in the calendar
+            page = t.page(360, 640, box=kept, has_touch=True, is_mobile=True)
+            page.locator(POOL).click()
+            wait_until(page, "document.querySelector('.box-days')?.checkVisibility()", 10)
+            t.check(page.evaluate(ALONE) >= 12, "pour: in the calendar Close stands 12 px or more from any other button", page.evaluate(ALONE))
+            play_day(page)
+        else:
+            page = t.play(360, 640, box=kept, has_touch=True, is_mobile=True)
         end_day(page, game)
         s = state(page)
+        if game == "pour":
+            t.check(s["foot"].endswith("Calendar Show me") and s["focus"] == "Calendar" and page.evaluate(ALONE) >= 12, "pour: and at the end of the day's board, where the calendar is the way on", [s["foot"], s["focus"]])
+            t.done(page, "pour, the end of the day")
+            continue
         t.check("Another board" in s["foot"] and "Close" not in s["foot"] and page.evaluate("document.activeElement.matches('.box-shut')") and page.evaluate(ALONE) >= 12, f"{game}: and at the end of the day's board it is the only one, with the focus", [s["foot"], page.evaluate(ALONE)])
         t.done(page, f"{game}, the end of the day")
 
@@ -855,16 +910,17 @@ def no_motion(t):
 
 
 def day_board(t):
-    """Today's board is the same for the whole day, ends without a push to the next, and the switches are kept."""
-    page = t.play(box=SMALL)
+    """Escape's board of the day has no calendar yet: the same for the whole day, it ends without a push to the next. And the switches are kept."""
+    page = t.play(box={"game": "escape", "escape": {"lessons": 3, "tab": "small", "boards": {"small": {"number": 12}}}})
     page.get_by_role("radio", name="Today").click()
-    page.wait_for_timeout(500)
-    number = state(page)["kept"]["boards"]["day"]["number"]
-    first = state(page)["jars"]
-    t.check(number == page.evaluate("(() => { const d = new Date(); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); })()"), "its number is the date", number)
-    solve(page, way(page, "middle", number))
+    wait_until(page, "JSON.parse(localStorage['klepsydra.box']).escape.boards.day", 10)
+    number = state(page)["kept"]["escape"]["boards"]["day"]["number"]
+    t.check(number == page.evaluate(TODAY), "its number is the date", number)
+    b, go = order(page, "middle", number)
+    for i in go:
+        page.mouse.click(*spot(page, b, i, 0))
     wait_until(page, "document.querySelector('.box-word')", 20)
-    t.check(state(page)["foot"] == f"{PERFECT} Another board Show me Close" and state(page)["focus"] == "Close", "it ends there: Close has the focus, and not the place of Next board", state(page)["foot"])
+    t.check(state(page)["foot"].startswith("Olympian!") and "Another board" in state(page)["foot"] and state(page)["focus"] == "Close", "it ends there: Close has the focus, and not the place of Next board", state(page)["foot"])
     page.keyboard.press("s")
     wait_until(page, "document.activeElement.textContent === 'Stop'", 5)
     page.keyboard.press("Enter")
@@ -873,7 +929,7 @@ def day_board(t):
     page.wait_for_timeout(400)
     page.get_by_role("radio", name="Today").click()
     page.wait_for_timeout(400)
-    t.check(state(page)["foot"].startswith("Olympian!") and state(page)["jars"] != first, "solved it stays")
+    t.check(state(page)["foot"].startswith("Olympian!"), "solved it stays", state(page)["foot"])
     page.get_by_role("button", name="Menu").click()
     page.get_by_role("menuitemcheckbox", name="Symbols").click()
     t.check(state(page)["kept"]["symbols"] is False, "a switch is kept")
@@ -954,13 +1010,10 @@ def nearly(page, size, number):
 
 def nothing_lost(t):
     """What a reviewer broke: a board half played is never lost unasked, a solved one says so when the box opens again, and two thumbs both count."""
-    half = {"lessons": 3, "tab": "day", "boards": {"small": {"number": 12}}}
-    page = t.play(box=half)
-    today = state(page)["kept"]["boards"]["day"]["number"]
+    page = t.play(box=SMALL)
+    today = page.evaluate(TODAY)
     kept, last = nearly(page, "middle", today)
     a, b = way(page, "small", 12)[0]
-    page.get_by_role("radio", name="Small").click()
-    page.wait_for_timeout(400)
     solve(page, [(a, b)])
     mine = state(page)["jars"]
     page.evaluate("(day) => { const k = JSON.parse(localStorage['klepsydra.box']); k.boards.day = day; k.tab = 'day'; sessionStorage.next = JSON.stringify(k); }", kept)
@@ -975,11 +1028,12 @@ def nothing_lost(t):
     page.keyboard.press("Escape")
     page.locator(POOL).click()
     page.wait_for_timeout(300)
-    t.check("! " in state(page)["foot"] and state(page)["foot"].endswith("Another board Try again Show me Close"), "solved and shut at once, it says so when it opens again", state(page)["foot"])
-    page.get_by_text("Another board").click()
+    d = days(page)
+    t.check(d and "solved" in d["days"][str(today)] and d["count"].startswith("1 of "), "solved and shut at once, the day is in the calendar when it opens again", d)
+    page.get_by_role("radio", name="Small").click()
     page.wait_for_timeout(600)
     s = state(page)
-    t.check(s["tab"] == "Small" and s["jars"] == mine, "another board is the one half played", s["foot"])
+    t.check(s["tab"] == "Small" and s["jars"] == mine, "and the small board is the one half played", s["foot"])
     page.get_by_role("button", name="Menu").click()
     page.get_by_role("menuitem", name="Play the first three boards").click()
     page.wait_for_timeout(400)
@@ -1238,6 +1292,453 @@ def bad_days(t):
         r.abort()
     page.wrong = [w for w in page.wrong if "ERR_FAILED" not in w]  # the request this test stopped
     t.done(page, "bad days")
+
+
+# The records of the calendar as the database has them.
+KEPT = """() => new Promise((ok, no) => {
+  const ask = indexedDB.open('klepsydra.box');
+  ask.onerror = () => no(ask.error);
+  ask.onsuccess = () => {
+    const got = ask.result.transaction('days').objectStore('days').getAll();
+    got.onsuccess = () => { ask.result.close(); ok(Object.fromEntries(got.result.map((r) => [`${r.game} ${r.day}`, r]))); };
+  };
+})"""
+# Puts records there, as an older page left them.
+PUT = """(rows) => new Promise((ok, no) => {
+  const ask = indexedDB.open('klepsydra.box');
+  ask.onupgradeneeded = () => { for (const name of ['days', 'half']) ask.result.createObjectStore(name, { keyPath: ['game', 'day'] }); };
+  ask.onerror = () => no(ask.error);
+  ask.onsuccess = () => {
+    const work = ask.result.transaction('days', 'readwrite');
+    for (const r of rows) work.objectStore('days').put({ game: 'pour', ...r });
+    work.oncomplete = () => { ask.result.close(); ok(); };
+  };
+})"""
+DAILY = {"lessons": 3, "tab": "day"}
+
+
+def at_calendar(t, *size, rows=(), box=DAILY, at=None, **more):
+    """A page on which the box opens at the calendar, with `rows` solved before. `at`: the time it is there."""
+    page = t.page(*size, box=box, **more)
+    if at:
+        page.clock.install(time=at)
+    if rows:
+        page.evaluate(PUT, list(rows))
+    page.locator(POOL).click()
+    wait_until(page, "document.querySelector('.box-days')?.checkVisibility()", 10)
+    page.wait_for_timeout(200)
+    return page
+
+
+def solved_days(*numbers, moves=14, fewest=13):
+    return [{"day": n, "moves": moves, "fewest": fewest, "hints": 0, "way": "01" * moves, "on": n} for n in numbers]
+
+
+def calendar_days(t):
+    """A day is picked, played, solved and seen again; the month counts it and the year has it; all of it by keys, and said aloud (#1313)."""
+    page = at_calendar(t, box={**DAILY, "sound": False})
+    today = page.evaluate(TODAY)
+    d = days(page)
+    t.check(d["picked"] and str(today) in d["days"] and ", today" in d["days"][str(today)] and d["says"] == "Today" and d["row"] == ["The year", "Play"] and d["focus"] == "Play", "it opens at the present day, with Play under the keys", d)
+    t.check(d["count"].startswith("0 of ") and d["picked"] in d["said"], "a screen reader hears the month and the day", d["said"])
+    page.keyboard.press("PageUp")
+    was = days(page)
+    t.check(was["month"] != d["month"] and was["focus"].startswith(was["picked"]), "Page Up turns to the month before, and the keys are on its day", [was["month"], was["focus"]])
+    for key, by in (("ArrowLeft", -1), ("ArrowUp", -7), ("ArrowRight", 1), ("ArrowDown", 7)):
+        before = page.evaluate("document.activeElement.dataset.day")
+        page.keyboard.press(key)
+        moved = page.evaluate("(b) => { const t = (n) => Date.UTC(n.slice(0, 4), n.slice(4, 6) - 1, n.slice(6)); return (t(document.activeElement.dataset.day) - t(b)) / 864e5; }", before)
+        t.check(moved == by, f"{key} goes {by} days on", moved)
+    page.keyboard.press("Home")
+    t.check(page.evaluate("document.activeElement.closest('td').cellIndex") == 0, "Home goes to the week's first day")
+    page.keyboard.press("End")
+    t.check(page.evaluate("document.activeElement.closest('td').cellIndex") == 6, "End to its last")
+    t.check(page.evaluate("document.querySelectorAll('.box-grid [tabindex=\"0\"]').length === 1 && document.querySelectorAll('.box-grid [aria-selected=\"true\"]').length === 1"), "one day of the month is a stop of the Tab key, and one is picked")
+    day = int(page.evaluate("document.activeElement.dataset.day"))
+    page.keyboard.press("Enter")  # on the day picked: it opens
+    wait_until(page, "document.querySelectorAll('.box-jar').length === 8 && document.querySelector('.box-stage').checkVisibility()", 10)
+    t.check(page.evaluate("document.querySelector('.box-tab:last-child').textContent") == page.evaluate("(n) => new Date(Math.floor(n / 1e4), Math.floor(n / 100) % 100 - 1, n % 100).toLocaleString('en-US', { month: 'short', day: 'numeric' })", day), "the tab says which day is on screen")
+    go = way(page, "middle", day)
+    solve(page, go[:3])
+    page.keyboard.press("c")
+    d = days(page)
+    t.check(d and "half played" in d["days"][str(day)] and d["row"][-1] == "Go on" and d["count"].startswith("0 of "), "C comes back to the calendar: the day is half played", d)
+    page.keyboard.press("Enter")
+    wait_until(page, "document.querySelector('.box-stage').checkVisibility()", 10)
+    page.wait_for_timeout(200)
+    t.check(state(page)["kept"]["boards"]["day"]["pours"] == 3, "and goes on where it was")
+    solve(page, go[3:])
+    wait_until(page, "document.querySelector('.box-word')", 20)
+    t.check(state(page)["foot"] == f"{PERFECT} Calendar Show me" and state(page)["focus"] == "Calendar", "solved, the calendar is the way on", state(page)["foot"])
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(100)
+    d = days(page)
+    t.check(d["count"].startswith("1 of ") and ", solved, Olympian" in d["days"][str(day)] and page.locator(f"[data-day='{day}'] .box-medal[data-medal='olympian']").count() == 1, "the month counts it, and the day has its medal", d["days"][str(day)])
+    t.check(page.evaluate("window.__frames") > 0 and at_rest(page)[-1] <= 2, "its drop has fallen, and then nothing moves")
+    got = page.evaluate(KEPT)[f"pour {day}"]
+    t.check(got == {"game": "pour", "day": day, "moves": len(go), "fewest": len(go), "hints": 0, "way": "".join(f"{a}{b}" for a, b in go), "on": today}, "its pours are kept, the count, the hints and the day it was solved", got)
+    choose(page, day)
+    d = days(page)
+    t.check(d["row"] == ["The year", "Play anew", "See it again"] and d["says"].startswith(f"Olympian: {len(go)} pours."), "a solved day can be seen or played anew", [d["row"], d["says"]])
+    page.reload()
+    wait_until(page, "document.querySelectorAll('.card').length > 0", 15)
+    page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
+    page.locator(POOL).click()
+    wait_until(page, "document.querySelector('.box-days')?.checkVisibility()", 10)
+    page.wait_for_timeout(300)
+    while days(page) and str(day) not in days(page)["days"]:
+        page.get_by_role("button", name="Month before").click()
+    choose(page, day)
+    page.get_by_role("button", name="See it again").click()
+    wait_until(page, "document.querySelector('.box-word')", 10)
+    t.check(state(page)["foot"] == f"{PERFECT} Calendar My pours Show me" and all(j.endswith(": empty") or j.endswith(", full") for j in state(page)["jars"]), "on a page loaded again it is there as it was solved", state(page)["foot"])
+    page.get_by_role("button", name="My pours").click()
+    t.check(told(page, f"Pour 1 of {len(go)}: ") and "Stop" in state(page)["foot"], "its own pours are played again", state(page)["said"])
+    page.get_by_role("button", name="Stop").click()
+    page.keyboard.press("n")
+    t.check(days(page) is not None, "N goes on to the calendar, too")
+    page.get_by_role("button", name="Play anew").click()
+    wait_until(page, "document.querySelector('.box-stage').checkVisibility()", 10)
+    page.wait_for_timeout(200)
+    t.check(state(page)["kept"]["boards"]["day"]["pours"] == 0 and state(page)["foot"] == "", "played anew it begins at its start", state(page)["foot"])
+    a, b = next((a, b) for a in range(8) for b in range(8) if [a, b] not in go and page.evaluate("([a, b]) => { const n = (i) => document.querySelectorAll('.box-jar')[i].getAttribute('aria-label'); return !n(a).endsWith('empty') && n(b).endsWith('empty'); }", [a, b]))
+    solve(page, [(a, b)])
+    calendar(page)
+    d = days(page)
+    t.check(", solved, Olympian" in d["days"][str(day)], "half played anew, it is still solved", d["days"][str(day)])
+    page.get_by_role("button", name="The year").click()
+    d = days(page)
+    month = day // 100
+    t.check(d["year"] == str(day // 10000) and page.locator(f"[data-month='{month}']").get_attribute("aria-label").endswith(f"1 of {page.evaluate('(m) => new Date(Math.floor(m / 100), m % 100, 0).getDate()', month)}") and page.locator(".box-vessel").count() == 12, "the year's twelve vessels stand one press away", page.locator(f"[data-month='{month}']").get_attribute("aria-label"))
+    t.check(page.evaluate("document.activeElement.dataset.month") == str(month), "the keys are on the month they came from")
+    page.keyboard.press("Escape")
+    t.check(state(page)["open"] and days(page)["year"] is None, "Escape goes back to the month")
+    page.keyboard.press("Escape")
+    t.check(not state(page)["open"], "and then shuts the box")
+    t.done(page, "the calendar's days")
+
+    # Only what is there can be turned to, and no day opens before it is there.
+    page = at_calendar(t, at="2027-02-10T12:00:00")
+    d = days(page)
+    t.check(d["month"] == "February 2027" and d["picked"] == "February 10" and len(d["days"]) == 28, "a month has its own days", [d["month"], len(d["days"])])
+    t.check(page.get_by_role("button", name="Month after").get_attribute("aria-disabled") == "true", "there is no month after the present one")
+    page.keyboard.press("PageDown")
+    choose(page, 20270211)
+    asked = len(page.asked_for)
+    page.locator("[data-day='20270211']").click()
+    page.keyboard.press("Enter")
+    d = days(page)
+    t.check(d and d["says"] == "Opens on its day." and not [u for u in page.asked_for[asked:] if "/pour/" in u] and "not open yet" in d["days"]["20270211"], "a later day stays shut, and says so", d and d["says"])
+    for _ in range(2):
+        page.keyboard.press("Shift+PageUp")
+    d = days(page)
+    t.check(d["month"] == "January 2026" and page.get_by_role("button", name="Month before").get_attribute("aria-disabled") == "true", "and the first month is January 2026", d["month"])
+    t.done(page, "the calendar's ends")
+
+    # One lock for all of them (#1331).
+    page = t.play(box={"lessons": 1})
+    page.keyboard.press("c")
+    t.check(days(page) is None and REFUSED in state(page)["foot"], "the calendar opens once the first three are solved, and says so", state(page)["foot"])
+    t.done(page, "the calendar locked")
+
+
+def solve_day(page, day):
+    """Play the picked day to its end."""
+    solve(page, way(page, "middle", day))
+    wait_until(page, "document.querySelector('.box-word')", 20)
+
+
+def calendar_kept(t):
+    """No solve is ever lost: an app that is killed, two windows, a store that is full or refuses, and what is broken or from before (#1313)."""
+    # Killed the moment a day is solved.
+    with tempfile.TemporaryDirectory() as home:
+        kind = t.browser.browser_type
+        day = 0
+        for run in range(2):
+            ctx = kind.launch_persistent_context(home, executable_path=os.environ.get("KLEPSYDRA_CHROME") or None, viewport={"width": 1280, "height": 800}, args=["--remote-debugging-port=0"])
+            page = ctx.new_page()
+            if not run:
+                page.add_init_script(f"localStorage['klepsydra.box'] ??= {json.dumps(json.dumps(DAILY))}")
+            page.goto(f"http://{t.addr}/")
+            page.asked_for = []
+            page.on("request", lambda r, to=page.asked_for: to.append(r.url))
+            wait_until(page, "document.querySelectorAll('.card').length > 0", 15)
+            page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
+            if run:
+                kept = page.evaluate(KEPT)
+                t.check(f"pour {day}" in kept and kept[f"pour {day}"]["way"], "killed the moment it was solved, the day is there again, with its pours", kept)
+                ctx.close()
+                break
+            page.wait_for_timeout(6000)  # the store of the page itself has been written once, and waits longer for its next time
+            page.locator(POOL).click()
+            wait_until(page, "document.querySelector('.box-days')?.checkVisibility()", 10)
+            day = play_day(page)
+            solve(page, way(page, "middle", day))
+            wait_until(page, "JSON.parse(localStorage['klepsydra.box']).boards.day?.mine", 5)
+            page.wait_for_timeout(100)
+            pid = next(int(p.name) for p in pathlib.Path("/proc").iterdir() if p.name.isdigit() and home in read(p / "cmdline") and "--type=" not in read(p / "cmdline"))
+            os.kill(pid, signal.SIGKILL)
+            with contextlib.suppress(Exception):
+                ctx.close()
+
+    # Two windows, each with a day of its own, and then both with one.
+    one = at_calendar(t, at="2027-02-10T12:00:00")
+    two = one.context.new_page()
+    two.asked_for = []
+    two.on("request", lambda r: two.asked_for.append(r.url))
+    two.clock.install(time="2027-02-10T12:00:00")
+    two.goto(f"http://{t.addr}/")
+    wait_until(two, "document.querySelectorAll('.card').length > 0", 15)
+    two.evaluate("document.querySelector('[data-view=\"day\"]').click()")
+    two.locator(POOL).click()
+    wait_until(two, "document.querySelector('.box-days')?.checkVisibility()", 10)
+    choose(two, 20270203)
+    for page, n in ((one, 20270210), (two, 20270203)):
+        t.check(play_day(page) == n, f"{n} is opened in a window of its own")
+    solve_day(one, 20270210)
+    solve_day(two, 20270203)
+    t.check(set(one.evaluate(KEPT)) == {"pour 20270210", "pour 20270203"}, "two windows, a day each: both are kept", list(one.evaluate(KEPT)))
+    calendar(one)
+    t.check(wait_until(one, "document.querySelector('.box-count').textContent === '2 of 28'", 5), "and the one has the other's", days(one)["count"])
+    for page in (one, two):  # both open the 1st; the one that is done last took more pours
+        if page is two:
+            calendar(page)
+        choose(page, 20270201)
+        play_day(page)
+    go = way(one, "middle", 20270201)
+    solve(one, go)
+    wait_until(one, "document.querySelector('.box-word')", 20)
+    solve(two, go[:1])
+    two.get_by_role("button", name="Hint").click()
+    wait_until(two, "document.querySelector('.box-foot').innerText.includes('arrow')", 5)
+    solve(two, [(a, b) for a, b in way(two, jars=two.evaluate("JSON.parse(localStorage['klepsydra.box']).boards.day.jars"))])
+    two.wait_for_timeout(1500)
+    got = one.evaluate(KEPT)["pour 20270201"]
+    t.check(got["moves"] == len(go) and got["hints"] == 0, "both with one day: the better solve stays, whichever comes last", got)
+    one.evaluate("localStorage['klepsydra.box'] = JSON.stringify({ ...JSON.parse(localStorage['klepsydra.box']), lessons: 0 })")
+    two.keyboard.press("u")
+    t.check(two.evaluate("JSON.parse(localStorage['klepsydra.box']).lessons") == 3, "and a window with an older count locks nothing again")
+    t.done(one, "two windows")
+
+    # Both stores refuse.
+    refuse = """(what) => {
+      const no = () => { throw new DOMException('full', 'QuotaExceededError'); };
+      window.__put ??= [IDBObjectStore.prototype.put, Storage.prototype.setItem];
+      IDBObjectStore.prototype.put = what.includes('base') ? function () { this.transaction.abort(); } : window.__put[0];
+      Storage.prototype.setItem = what.includes('page') ? no : window.__put[1];
+    }"""
+    page = at_calendar(t, at="2027-02-10T12:00:00")
+    page.evaluate(refuse, ["base"])
+    day = play_day(page)
+    solve_day(page, day)
+    page.wait_for_timeout(300)
+    t.check("not saved" not in state(page)["foot"] and page.evaluate("(d) => localStorage[`klepsydra.day.pour.${d}`]", day), "the database refuses: the day has an entry beside it, and nobody is troubled", state(page)["foot"])
+    page.evaluate(refuse, ["base", "page"])
+    calendar(page)
+    for n in (2, 3):
+        nth = play_day(page)
+        solve_day(page, nth)
+        page.wait_for_timeout(400)
+        said = "not saved" in state(page)["foot"] and page.locator("#box-line").evaluate("(e) => e.classList.contains('is-on')")
+        t.check(said == (n == 2), "both refuse: the player is told" if n == 2 else "and is told once", state(page)["foot"])
+        calendar(page)
+        t.check(days(page)["count"] == f"{n} of 28", "and the day counts while the page is there", days(page)["count"])
+    page.evaluate(refuse, [])
+    page.get_by_role("radio", name="Small").click()
+    wait_until(page, "document.querySelectorAll('.box-jar').length === 6", 10)
+    calendar(page)
+    t.check(wait_until(page, "!Object.keys(localStorage).some((k) => k.startsWith('klepsydra.day.'))", 5) and len(page.evaluate(KEPT)) == 3, "once there is room again, all of them are saved", list(page.evaluate(KEPT)))
+    t.done(page, "refused")
+
+    # What is broken costs its own day's details, and no other day.
+    first = t.page()
+    go = way(first, "middle", 20270102)
+    first.context.close()
+    rows = [*solved_days(20270101, 20270103, 20270104), {"day": 20270105, "moves": "x", "way": [1], "on": {}}, {"day": "20270106"}, {"day": 20270199}, {"day": 20270107, "moves": 3, "fewest": 13, "hints": 0, "way": "010203", "on": 20270107}]
+    old = {**DAILY, "boards": {"day": {"number": 20270102, "mine": "solved", "won": len(go) + 2, "jars": [[0], [0]], "pours": 0, "past": []}}}
+    page = at_calendar(t, rows=rows, box=old, at="2027-01-20T12:00:00")
+    t.check(wait_until(page, "document.querySelector('[data-day=\"20270102\"]').ariaLabel.includes('solved')", 5), "a day solved before there was a calendar is taken over", days(page)["days"]["20270102"])
+    d = days(page)
+    t.check([n for n in range(20270101, 20270121) if "solved" in d["days"][str(n)]] == [20270101, 20270102, 20270103, 20270104, 20270105, 20270107], "what is broken is solved all the same, and costs no other", d["count"])
+    t.check(wait_until(page, "document.querySelector('[data-day=\"20270102\"] .box-medal')", 5), "its medal is found out")
+    choose(page, 20270105)
+    t.check(days(page)["row"] == ["The year", "Play anew"] and days(page)["says"] == "Solved.", "one whose pours are unknown can be played anew", days(page))
+    choose(page, 20270107)
+    page.get_by_role("button", name="See it again").click()
+    wait_until(page, "document.querySelector('.box-stage').checkVisibility()", 10)
+    page.wait_for_timeout(200)
+    t.check(state(page)["foot"] == "" and state(page)["kept"]["boards"]["day"]["pours"] == 0, "and so can one whose pours do not solve it", state(page)["foot"])
+    t.done(page, "broken days")
+    jars = {c: [c] * 4 for c in range(8)}
+    mine = {"number": 20270108, "mine": "clean", "won": 1, "pours": 1, "hints": 0, "jars": [*[jars[c] for c in range(5)], [5] * 4, [], []], "past": [{"jars": [*[jars[c] for c in range(5)], [5, 5], [5, 5], []], "pours": 0}]}
+    page = t.page(box={**DAILY, "boards": {"day": mine}})
+    page.evaluate(refuse, ["base", "page"])
+    page.locator(POOL).click()
+    t.check(wait_until(page, "document.querySelector('.box-pick').innerText.includes('not saved')", 10), "one that no store takes is told, too")
+    page.context.close()
+    page = at_calendar(t, box={**DAILY, "boards": {"day": mine}}, at="2027-01-20T12:00:00")
+    wait_until(page, "document.querySelector('[data-day=\"20270108\"]').ariaLabel.includes('solved')", 5)
+    t.check(page.evaluate(KEPT)["pour 20270108"]["way"] == "65", "the pours of the old one are kept with it", page.evaluate(KEPT))
+    t.done(page, "a day from before")
+
+    # Half played, a day waits while others are played.
+    page = at_calendar(t, at="2027-01-20T12:00:00")
+    left = {}
+    for n in (20270120, 20270104, 20270109):
+        choose(page, n)
+        t.check(play_day(page) == n, f"{n} is opened")
+        solve(page, way(page, "middle", n)[:2])
+        left[n] = state(page)["jars"]
+        calendar(page)
+    for n, was in left.items():
+        choose(page, n)
+        t.check(days(page)["row"][-1] == "Go on", f"{n} is half played", days(page)["row"])
+        page.locator(".box-go").locator("visible=true").click()
+        wait_until(page, "document.querySelector('.box-stage').checkVisibility()", 10)
+        page.wait_for_timeout(200)
+        t.check(state(page)["jars"] == was, f"{n} goes on where it was")
+        calendar(page)
+    t.done(page, "half played")
+
+
+def read(path):
+    try:
+        return path.read_text().replace("\0", " ")
+    except OSError:
+        return ""
+
+
+def calendar_clock(t):
+    """The days are the player's own: midnight, a new year, another time zone and the change of the clock lose nothing and open no later day (#1313)."""
+    page = at_calendar(t, at="2026-12-31T23:58:00", timezone_id="America/New_York")
+    t.check(days(page)["picked"] == "December 31", "the last day of a year", days(page)["picked"])
+    page.clock.fast_forward("03:00")
+    t.check(wait_until(page, "document.querySelector('.box-tablet .box-month').textContent === 'January 2027'", 5) and days(page)["picked"] == "January 1", "midnight passes: the new year is there, and nothing was pressed", days(page)["month"])
+    page.keyboard.press("PageUp")
+    choose(page, 20261231)
+    t.check("solved" not in days(page)["days"]["20261231"] and play_day(page) == 20261231, "the day before can still be played")
+    t.done(page, "the new year")
+
+    page = t.page(box=DAILY)
+    clock = page.context.new_cdp_session(page)
+    clock.send("Emulation.setTimezoneOverride", {"timezoneId": "America/New_York"})
+    page.clock.install(time="2027-03-13T23:50:00-05:00")
+    page.locator(POOL).click()
+    wait_until(page, "document.querySelector('.box-days')?.checkVisibility()", 10)
+    day = play_day(page)
+    page.clock.fast_forward("10:00:00")  # past midnight, and past the hour that the clock leaves out
+    solve_day(page, day)
+    got = page.evaluate(KEPT)
+    t.check(day == 20270313 and got[f"pour {day}"]["on"] == 20270314, "a board that is open over midnight is solved as its own day, and keeps when", got)
+    page.keyboard.press("Escape")
+    page.locator(POOL).click()
+    page.wait_for_timeout(200)
+    d = days(page)
+    t.check(", today" in d["days"]["20270314"] and "solved" in d["days"]["20270313"] and len(d["days"]) == 31, "the day the clock changes is one day, as every other", d["days"]["20270314"])
+    for zone, now in (("Pacific/Auckland", 20270315), ("Pacific/Honolulu", 20270314)):
+        clock.send("Emulation.setTimezoneOverride", {"timezoneId": zone})
+        page.evaluate("window.dispatchEvent(new Event('focus'))")
+        t.check(wait_until(page, f"document.querySelector('.box-date-of[aria-current]')?.dataset.day === '{now}'", 5) and "solved" in days(page)["days"]["20270313"], f"in {zone} it is another day, and what is solved stays", days(page)["days"][str(now)])
+    t.done(page, "the clock")
+
+    # Solved in Auckland, and then flown to Honolulu: that day is later than the present one.
+    page = at_calendar(t, rows=solved_days(20270401), at="2027-03-31T12:00:00Z", timezone_id="Pacific/Honolulu")
+    page.get_by_role("button", name="Month after").click()
+    d = days(page)
+    t.check("solved" in d["days"]["20270401"] and "not open yet" in d["days"]["20270402"], "a solve of a later day is not hidden, and opens no other", [d["days"]["20270401"], d["days"]["20270402"]])
+    t.done(page, "flown west")
+
+    # A month is whole with its last day and not before, whatever its length. (That the vessel is then full, and only then, is src/games-calendar.test.js's.)
+    ends = {202601: 31, 202602: 28, 202604: 30, 202802: 29}
+    for short in (1, 0):
+        page = at_calendar(t, rows=solved_days(*(m * 100 + d for m, n in ends.items() for d in range(1, n + 1 - short))), at="2028-03-15T12:00:00")
+        for month, n in reversed(ends.items()):
+            while page.evaluate("Math.floor(document.querySelector('.box-date-of').dataset.day / 100)") > month:
+                page.keyboard.press("PageUp")
+            last = f"[data-day='{month * 100 + n}']"
+            whole = wait_until(page, f"document.querySelector('.box-count').textContent === '{n - short} of {n}'", 5)
+            t.check(whole and ("solved" in page.locator(last).get_attribute("aria-label")) == (not short), f"{month}: {n - short} of {n}", days(page)["count"])
+        t.done(page, f"months {'a day short' if short else 'whole'}")
+
+
+SPILLS = """() => {
+  const box = document.getElementById('box'), r = (e) => e.getBoundingClientRect(), all = [...box.querySelectorAll('button, .box-date, .box-date > *, .box-count, .box-month, .box-pot-name, .box-use')].filter((e) => e.checkVisibility());
+  const out = all.filter((e) => r(e).right > innerWidth + 0.5 || r(e).bottom > innerHeight + 0.5 || r(e).left < -0.5 || r(e).top < -0.5 || e.scrollWidth > e.clientWidth + 1 && e.clientWidth).map((e) => e.textContent || e.ariaLabel);
+  const apart = [...box.querySelectorAll('.box-tablet, .box-date, .box-pick .box-row, .box-pot-name, .box-use, .box-head, .box-pot, .box-shelf .box-page, .box-twelve')].filter((e) => e.checkVisibility());
+  const meet = apart.flatMap((a, i) => apart.slice(i + 1).filter((b) => Math.min(r(a).right, r(b).right) - Math.max(r(a).left, r(b).left) > 1 && Math.min(r(a).bottom, r(b).bottom) - Math.max(r(a).top, r(b).top) > 1).map((b) => `${a.className} ${b.className}`));
+  const t = box.querySelector('.box-tablet'), page = t.checkVisibility() && r(t.querySelector('.box-month')).right > r(t.querySelector('.box-count')).left - 2;
+  const marks = [...box.querySelectorAll('.box-date-of')].filter((b) => b.checkVisibility() && (() => { const [n, m] = [...b.children].map(r), c = r(b); return m.right > c.right + 1 || m.bottom > c.bottom + 1 || n.left < c.left - 1 || Math.min(n.right, m.right) - Math.max(n.left, m.left) > 1 && m.top < n.top + 8; })()).map((b) => b.dataset.day);
+  const small = all.filter((e) => e.matches('button') && (r(e).width < 24 || r(e).height < 24)).map((e) => e.textContent);
+  return { out, meet, page, marks, small };
+}"""
+
+
+def calendar_sizes(t):
+    """The calendar and the year at every size, upright, on its side and in half a window; with no motion, and with words that hold in both schemes (#1313)."""
+    clear = {"out": [], "meet": [], "page": False, "marks": [], "small": []}
+    rows = [{**r, "moves": 13 + n % 9, "way": "01" * (13 + n % 9), "on": 20270110} for n, r in enumerate(solved_days(*(20261200 + d for d in range(1, 31))))]
+    for touch, sizes in ((False, ((1920, 1080), (1440, 900), (1280, 720), (1280, 600), (1021, 700), (1020, 700), (960, 1000), (960, 600), (701, 900), (701, 790), (701, 520), (701, 481))), (True, ((430, 932), (390, 844), (360, 740), (360, 640), (320, 568), (932, 430), (844, 390), (740, 360), (667, 375), (640, 360), (568, 320)))):
+        page = at_calendar(t, *sizes[0], rows=rows, at="2027-01-15T12:00:00", has_touch=touch)
+        for month, day in (("January 2027", "20270115"), ("December 2026", "20261224"), ("August 2026", "20260830")):  # six weeks, the longest words, six weeks from a Saturday on
+            while days(page)["month"] != month:
+                page.keyboard.press("PageUp")
+            choose(page, day)
+            for w, h in sizes:
+                page.set_viewport_size({"width": w, "height": h})
+                page.wait_for_timeout(60)
+                got = page.evaluate(SPILLS)
+                t.check(got == clear, f"{month} at {w}x{h}: all of it is in its place", got)
+                if month == "December 2026":
+                    pot = page.locator(".box-pot").bounding_box()
+                    t.check(min(pot["width"], pot["height"]) >= 64, f"at {w}x{h} the vessel can be seen", pot)
+        page.get_by_role("button", name="The year").click()
+        for w, h in sizes:
+            page.set_viewport_size({"width": w, "height": h})
+            page.wait_for_timeout(60)
+            got = page.evaluate(SPILLS)
+            t.check(got == clear, f"the year at {w}x{h}: all of it is in its place", got)
+        t.done(page, f"the calendar's sizes, {'touch' if touch else 'mouse'}")
+    words = FAINT.replace(".box-which, ", ".box-month, .box-count, .box-use, .box-pot-name, .box-date strong, .box-date span, .box-date-of, .box-grid abbr, .box-vessel strong, .box-vessel span, .box-which, ")
+    page = at_calendar(t, rows=rows, at="2027-01-15T12:00:00", reduced_motion="reduce")
+    for scheme in ("dark", "light"):
+        page.evaluate("(s) => { document.documentElement.dataset.scheme = s; }", scheme)
+        faint = page.evaluate(words)
+        t.check(faint == [], f"{scheme}: every word of the calendar holds 4.5:1", faint)
+        edges = page.evaluate(EDGES)
+        t.check(edges == [], f"{scheme}: and every button's edge 3:1", edges)
+    page.keyboard.press("PageUp")
+    choose(page, 20261231)
+    day = play_day(page)
+    solve_day(page, day)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(50)
+    before = page.evaluate("window.__frames")
+    page.wait_for_timeout(500)
+    t.check(days(page)["count"] == "31 of 31" and page.evaluate("window.__frames") - before <= 2 and not page.evaluate("document.querySelector('.box-days').getAnimations({ subtree: true }).length"), "no motion: the day is in its month at once", [days(page)["count"], page.evaluate("window.__frames") - before])
+    page.get_by_role("button", name="Menu").click()
+    page.get_by_role("menuitemcheckbox", name="Medals and count").click()
+    page.keyboard.press("Escape")
+    choose(page, 20261224)
+    t.check(page.locator(".box-date-of .box-medal").count() == 0 and page.locator(".box-date-of .box-hole.is-full").count() == 31 and days(page)["says"].startswith("Solved in "), "with the medals off a solved day has a tick", days(page)["says"])
+    t.done(page, "the calendar, no motion")
+
+    # A finger turns the page; the tap that ends a swipe picks nothing.
+    page = at_calendar(t, 390, 844, at="2027-01-15T12:00:00", has_touch=True, is_mobile=True)
+    cdp = page.context.new_cdp_session(page)
+
+    def swipe(x0, x1, y0=600, y1=604):
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x0, "y": y0}]})
+        for k in range(1, 6):
+            cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x0 + (x1 - x0) * k / 5, "y": y0 + (y1 - y0) * k / 5}]})
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        page.wait_for_timeout(120)
+        return days(page)["month"]
+
+    t.check(swipe(100, 300) == "December 2026" and days(page)["picked"] == "December 15", "a swipe to the right is the month before", days(page))
+    t.check(swipe(300, 100) == "January 2027", "one to the left the month after", days(page)["month"])
+    t.check(swipe(300, 100) == "January 2027", "and there is none after the present one", days(page)["month"])
+    t.check(swipe(200, 210, 500, 640) == "January 2027", "nor does a finger that goes down turn it")
+    t.done(page, "the calendar, by finger")
 
 
 # Escape as a person has it: each stream by its place in the page, what is said of it, and where its squares are.
@@ -2450,7 +2951,7 @@ def in_the_app(t):
     server.shutdown()
 
 
-CASES = [first_time, first_three, close_alone, fast_hands, two_rows, both_pools, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_no_peek, escape_mouse, escape_keys, escape_touch, escape_first, escape_sizes, asked_sounds, loudness, medals, finishes, tight_ends]
+CASES = [first_time, first_three, close_alone, fast_hands, two_rows, both_pools, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_no_peek, escape_mouse, escape_keys, escape_touch, escape_first, escape_sizes, asked_sounds, loudness, medals, finishes, tight_ends, calendar_days, calendar_kept, calendar_clock, calendar_sizes]
 
 
 def main() -> int:

@@ -1,0 +1,181 @@
+// The calendar of the daily boards (#1313): its days, the solves that are kept, and the vessels they fill.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { FIRST, createDays, dayAfter, daysIn, isDay, joined, monthAfter, newestOpen, readDay, weekdayOf } from "./fleet/games/days.js";
+import { Round, played, wayOf } from "./fleet/games/rules.js";
+import { VESSELS, drawVessel, heightOf, sizeIn } from "./fleet/games/vessels.js";
+
+const quiet = { warn() {}, warnRepeat() {} };
+/** A browser's store that takes `room` characters. */
+function store(room = Infinity, first = {}) {
+  const all = new Map(Object.entries(first));
+  const s = { getItem: (k) => all.get(k) ?? null, removeItem: (k) => (all.delete(k), delete s[k]) };
+  s.setItem = (k, v) => {
+    if (v.length > s.room) throw new DOMException("full", "QuotaExceededError");
+    all.set(k, v);
+    s[k] = v;
+  };
+  s.room = Infinity;
+  for (const [k, v] of Object.entries(first)) s.setItem(k, v);
+  s.room = room;
+  for (const k of ["getItem", "setItem", "removeItem", "room"]) Object.defineProperty(s, k, { enumerable: false });
+  return s;
+}
+
+test("the days follow each other through months, leap years and changes of the clock", () => {
+  const zone = process.env.TZ;
+  for (const tz of ["UTC", "America/New_York", "Pacific/Auckland", "America/Sao_Paulo", "Pacific/Apia"]) {
+    process.env.TZ = tz;
+    let many = 0;
+    for (let d = FIRST, was = 0; d < 20310101; was = d, d = dayAfter(d, 1)) {
+      assert.ok(isDay(d) && d > was, `${d} in ${tz}`);
+      if (was) assert.equal(weekdayOf(d), (weekdayOf(was) + 1) % 7, `${d} in ${tz}`);
+      assert.equal(dayAfter(dayAfter(d, 1), -1), d);
+      many += 1;
+    }
+    assert.equal(many, 365 * 5 + 1, tz);
+  }
+  if (zone === undefined) delete process.env.TZ;
+  else process.env.TZ = zone;
+  assert.equal(weekdayOf(20270101), 5);
+  assert.deepEqual([202602, 202802, 202604, 202612].map(daysIn), [28, 29, 30, 31]);
+  assert.deepEqual([monthAfter(202612, 1), monthAfter(202701, -1), monthAfter(202603, -12)], [202701, 202612, 202503]);
+  for (const no of [20251231, 20260229, 20261301, 20260100, 2026, null, "20260101", 20260101.5, NaN]) assert.equal(isDay(no), false, String(no));
+});
+
+test("a record is read piece by piece: what is broken is unknown, and the day is solved all the same", () => {
+  const good = { moves: 3, fewest: 2, hints: 1, way: "0120", on: 20270103 };
+  assert.deepEqual(readDay(good), good);
+  const none = { moves: null, fewest: null, hints: null, way: null, on: null };
+  for (const bad of [null, undefined, 7, "x", [], {}, { moves: -1, fewest: "2", hints: {}, way: 5, on: 20270230 }]) assert.deepEqual(readDay(bad), none, JSON.stringify(bad));
+  assert.equal(readDay({ ...good, way: "01" }).way, null, "a way that is cut is not theirs");
+  assert.equal(readDay({ ...good, way: "01x0" }).way, null);
+  assert.equal(readDay({ ...good, hints: 9 }).hints, null);
+});
+
+test("two records of a day join to one, in any order and however often", () => {
+  const all = [{ moves: 15, fewest: 13, hints: 0, way: "01".repeat(15), on: 20270105 }, { moves: 14, fewest: null, hints: 1, way: "02".repeat(13), on: 20270107 }, { moves: 14, fewest: 13, hints: 0, way: "03".repeat(14), on: 20270106 }, { moves: 14, hints: 0, way: null }, { moves: 14, hints: 0, way: "04".repeat(14) }, null].map(readDay);
+  for (const a of all) {
+    assert.deepEqual(joined(a, a), a);
+    for (const b of all) {
+      assert.deepEqual(joined(a, b), joined(b, a));
+      for (const c of all) assert.deepEqual(joined(joined(a, b), c), joined(a, joined(b, c)));
+    }
+  }
+  assert.deepEqual(all.reduce(joined), { moves: 14, fewest: 13, hints: 0, way: "03".repeat(14), on: 20270105 }, "the fewest moves, with the fewest hints, and the day it was first solved");
+});
+
+test("where there is no database, each solve has an entry of its own beside it; a full store says no once, and the next save takes it along", async () => {
+  const kept = store();
+  const days = createDays("pour", { storage: () => kept, log: quiet });
+  const solve = { moves: 14, fewest: 13, hints: 0, way: "01".repeat(14), on: 20270102 };
+  assert.equal(await days.keep(20270102, solve), true);
+  assert.deepEqual(JSON.parse(kept.getItem("klepsydra.day.pour.20270102")), solve);
+  kept.room = 10;
+  assert.equal(await days.keep(20270103, solve), false, "full: it is told");
+  assert.equal(days.solved(20270103), true, "and counts all the same");
+  kept.room = Infinity;
+  assert.equal(await days.keep(20270104, solve), true);
+  assert.ok(kept.getItem("klepsydra.day.pour.20270103"), "the one that was owed went with it");
+
+  // another window: each day is read alone, and one that is broken costs no other
+  kept.setItem("klepsydra.day.pour.20270105", "{\"moves\":1");
+  kept.setItem("klepsydra.day.pour.20279999", "{}");
+  kept.setItem("klepsydra.day.escape.20270106", "{}");
+  const other = createDays("pour", { storage: () => kept, log: quiet });
+  await other.read();
+  assert.deepEqual([2, 3, 4, 5, 6].map((d) => other.solved(20270100 + d)), [true, true, true, true, false]);
+  assert.deepEqual(other.get(20270102), solve);
+  assert.equal(other.get(20270105).moves, null);
+  assert.equal(other.count(202701), 4);
+  // both windows solve one day: neither write loses the better one
+  await other.keep(20270102, { ...solve, moves: 13, way: "02".repeat(13) });
+  await days.keep(20270102, { ...solve, moves: 16, way: "03".repeat(16) });
+  assert.equal(JSON.parse(kept.getItem("klepsydra.day.pour.20270102")).moves, 13);
+});
+
+test("a store that is denied stops nothing", async () => {
+  const days = createDays("pour", { storage: () => { throw new DOMException("denied", "SecurityError"); }, log: quiet });
+  await days.read();
+  assert.equal(await days.keep(20270102, { moves: 3 }), false);
+  assert.equal(days.solved(20270102), true);
+});
+
+test("the day to begin with is the newest that is not solved, and never a later one", () => {
+  const days = createDays("pour", { storage: () => store(), log: quiet });
+  days.keep(20270103, { moves: 3 });
+  days.keep(20270102, { moves: 3 });
+  assert.equal(newestOpen(days, 20270103), 20270101);
+  assert.equal(newestOpen(days, 20270104), 20270104);
+  days.keep(20270101, { moves: 3 });
+  assert.equal(newestOpen(days, 20270103), 20261231, "over the new year");
+  assert.equal(newestOpen(days, 20270103, 20270101), null);
+  assert.equal(days.last, 20270103);
+});
+
+// ------------------------------------------------------------ the pours of a solve
+const START = [[0, 1, 0, 1], [1, 0, 1, 0], [], []];
+/** Play `pours` on `round`. */
+const play = (round, ...pours) => {
+  for (const [a, b] of pours) {
+    round.tap(a);
+    round.tap(b);
+  }
+};
+const WAY = [[0, 2], [1, 3], [0, 3], [1, 2], [0, 2], [1, 3], [0, 3], [1, 2]];
+
+test("the player's own pours are found among the steps: not what was undone, left by a restart, or by a way back", () => {
+  const round = new Round(START, () => {});
+  play(round, [0, 2]);
+  round.undo();
+  play(round, WAY[0], WAY[1], WAY[2]);
+  round.restart();
+  play(round, [1, 2], [0, 3]);
+  round.back(round.past.findLastIndex((p) => p.pours === 2 && p.jars[0].length === 3 && p.jars[2][0] === 1)); // the two before the third, in the first try
+  play(round, ...WAY.slice(2));
+  assert.equal(round.solved, true);
+  assert.deepEqual(wayOf(round.state), WAY);
+  assert.deepEqual(wayOf(JSON.parse(JSON.stringify(round.state))), WAY, "as it is kept, too");
+  const again = played(START, WAY);
+  assert.deepEqual([again.jars, again.pours], [round.jars, WAY.length]);
+  assert.equal(new Round(START, () => {}, again).solved, true, "and laid out again it is solved");
+});
+
+test("steps that do not go back to the start give no way, and pours that solve nothing are not theirs", () => {
+  const round = new Round(START, () => {});
+  play(round, ...WAY);
+  const { jars, pours, past } = round.state;
+  assert.equal(wayOf({ jars, pours, past: past.slice(2) }), null);
+  assert.equal(played(START, WAY.slice(0, -1)), null);
+  assert.equal(played(START, [[0, 1]]), null);
+  assert.equal(played(START, [[9, 1]]), null);
+  assert.equal(played(START, [[0, 0]]), null);
+});
+
+// ------------------------------------------------------------ the vessels
+/** A canvas that only counts. */
+const pen = () => new Proxy({}, { get: (_, k) => (k === "createLinearGradient" ? () => ({ addColorStop() {} }) : () => {}), set: () => true });
+
+test("a month of 28, 29, 30 or 31 days fills its vessel to the brim, and never looks full a day early", () => {
+  assert.equal(VESSELS.length, 12);
+  assert.equal(new Set(VESSELS.map((v) => v.name)).size, 12);
+  for (const n of [28, 29, 30, 31]) {
+    assert.equal(heightOf(0, n), 0);
+    assert.equal(heightOf(n, n), 1);
+    for (let d = 1; d <= n; d += 1) assert.ok(heightOf(d, n) > heightOf(d - 1, n), `day ${d} of ${n} is seen`);
+    for (const [m, v] of VESSELS.entries()) for (const [w, h] of [[560, 620], [374, 245], [128, 111], [72, 80]]) {
+      const at = (d) => drawVessel(pen(), m, { x: 0, y: 0, w, h }, { up: heightOf(d, n), days: n });
+      const [full, early] = [at(n), at(n - 1)];
+      assert.ok(Math.abs(full.surface.y - full.mouth.y) < 1e-9, `${v.name}, ${n} days: to the brim`);
+      assert.ok(early.surface.y - early.mouth.y >= 0.05 * sizeIn(m, w, h) && early.surface.y - early.mouth.y > 1.5, `${v.name}, ${n - 1} of ${n} at ${w}x${h}: ${early.surface.y - early.mouth.y} px are left`);
+    }
+  }
+});
+
+test("a vessel's room lies inside its clay", () => {
+  for (const v of VESSELS) for (const [y, w] of v.in) {
+    const i = Math.max(1, v.out.findIndex((p) => p[0] >= y));
+    const [[y0, w0], [y1, w1]] = [v.out[i - 1], v.out[i]];
+    assert.ok(w < w0 + ((w1 - w0) * (y - y0)) / (y1 - y0), `${v.name} at ${y}`);
+  }
+});

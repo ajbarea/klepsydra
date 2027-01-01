@@ -136,8 +136,61 @@
 .box-mark span { font-size: 13px; color: var(--text-dim); }
 .box-goals .box-say { font-size: 14px; color: var(--text-dim); }
 /* Motion off in the box's own menu; the system's setting is the wall's own rule. */
-.box[data-still] .box-guest { animation: none; }
+.box[data-still] :is(.box-guest, .box-date-of.is-new > :last-child) { animation: none; }
 .box[data-still] .box-guest img { transition: none; }
+
+/* The calendar of the daily boards (#1313): the month's vessel, and beside it a tablet of clay with a hole for each day. */
+.box-days { --clay: #8a5534; /* raw-ok: painted clay, a picture and not a surface of the app */ --pit: #0b0908; /* raw-ok: the dark in a hole of the tablet */ flex: 1; min-height: 0; touch-action: pan-y; }
+.box-one { --day: clamp(66px, 4.4vw, 84px); --rim: var(--space-7); display: grid; grid: "vase tablet" auto "vase pick" auto / minmax(0, 560px) calc(7 * var(--day) + 2 * var(--rim)); align-content: center; justify-content: center; gap: var(--space-7) clamp(32px, 6vw, 120px); height: 100%; padding: 0 var(--space-7) var(--space-8); }
+.box-vase { grid-area: vase; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: var(--space-3); align-self: stretch; justify-items: center; text-align: center; }
+.box-pot { position: relative; width: 100%; min-height: 0; height: min(62vh, 620px); }
+.box-pot canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.box-pot-name, .box-month { font: 600 30px/1.1 var(--title); letter-spacing: .02em; }
+.box-use { max-width: 40ch; margin-top: var(--space-2) !important; color: var(--text-dim); text-wrap: balance; }
+.box-tablet { grid-area: tablet; align-self: end; padding: var(--space-6) var(--rim) var(--space-7); border-radius: 14px; background: color-mix(in oklab, var(--card-bg) 82%, var(--clay)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--clay) 60%, transparent); }
+.box-page { display: flex; align-items: center; gap: var(--space-3); }
+.box-page .box-month { white-space: nowrap; }
+.box-count { margin-left: auto; color: var(--text-dim); font-size: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.box-turn { flex: none; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; cursor: pointer; }
+.box .box-turn:hover { background: var(--button-hover); }
+.box-turn::before { content: ""; width: 9px; height: 9px; border: solid currentColor; border-width: 0 0 2px 2px; rotate: 45deg; translate: 2px; }
+.box-turn.is-after::before { rotate: 225deg; translate: -2px; }
+.box .box-turn[aria-disabled="true"] { background: none; color: var(--text-faint); opacity: .5; cursor: default; }
+.box-grid { --week: clamp(32px, (100dvh - 280px) / 6, 70px); --mark: clamp(18px, var(--week) - 28px, 30px); width: 100%; margin-top: var(--space-3) !important; border-collapse: collapse; table-layout: fixed; }
+.box-grid :is(th, td) { padding: 0; text-align: center; }
+.box-grid th { height: 24px; color: var(--text-dim); font: 500 13px/1 var(--font); }
+.box-grid abbr { text-decoration: none; }
+.box-date-of { position: relative; display: grid; grid-template-rows: auto 1fr; place-items: center; width: 100%; height: var(--week); padding: 6px 0 4px; border: 0; border-radius: 10px; background: none; color: var(--text); font: 600 17px/1 var(--font); font-variant-numeric: tabular-nums; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.box .box-date-of:hover { background: var(--button-hover); }
+td[aria-selected="true"] .box-date-of { box-shadow: inset 0 0 0 2px var(--text); }
+.box-date-of[aria-current] > span:first-child { text-decoration: underline 2px; text-underline-offset: 3px; }
+.box .box-date-of.is-later { background: none; color: var(--text-dim); font-weight: 400; }
+.box-date-of.is-later .box-hole { opacity: .4; }
+.box-date-of .box-medal { --px: var(--mark) !important; }
+.box-hole { width: calc(var(--mark) * .74); height: calc(var(--mark) * .74); border-radius: 50%; background: var(--pit); box-shadow: inset 0 2px 3px #000, 0 1px 0 color-mix(in oklab, var(--clay) 60%, transparent); /* raw-ok: the shade in a hole */ }
+/* Solved with no medal to show: the peg is in, with a tick. Half played: half full. */
+.box-hole.is-full { background: var(--text); box-shadow: none; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Cmask id='m'%3E%3Cpath d='M0 0h22v22H0z' fill='white'/%3E%3Cpath d='m6 11.5 3.5 3.5L16 7.5' fill='none' stroke='black' stroke-width='2.6'/%3E%3C/mask%3E%3Ccircle cx='11' cy='11' r='11' mask='url(%23m)'/%3E%3C/svg%3E") center / contain no-repeat; }
+.box-hole.is-half { background: linear-gradient(var(--pit) 50%, var(--text-dim) 50%); }
+.box-date-of.is-new > :last-child { animation: box-lands 380ms 440ms cubic-bezier(.3, 1.4, .5, 1) backwards; }
+.box-pick { grid-area: pick; align-self: start; display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); min-height: 64px; }
+.box-date { flex: 1; display: grid; gap: 2px; min-height: 3em; align-content: center; text-align: left; }
+.box-date strong { font-size: 16px; font-weight: 600; }
+.box-date span { max-width: 34ch; color: var(--text-dim); text-wrap: pretty; }
+.box-pick .box-row { flex-wrap: nowrap; }
+.box-pick .box-go { min-width: 118px; }
+
+/* The year: its twelve vessels on shelves. */
+.box-shelf { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; padding: 0 var(--space-7) var(--space-6); }
+.box-shelf .box-page { justify-content: center; }
+.box-twelve { display: grid; grid: repeat(2, minmax(0, 1fr)) / repeat(6, minmax(0, 1fr)); gap: var(--space-5) var(--space-3); width: 100%; max-width: 1560px; max-height: 860px; margin: auto !important; height: 100%; padding: 0; list-style: none; }
+.box-vessel { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; justify-items: center; gap: 3px; width: 100%; height: 100%; padding: var(--space-3) var(--space-2); border: 0; border-radius: 14px; background: none; color: var(--text); font: inherit; cursor: pointer; }
+.box .box-vessel:hover { background: var(--card-quiet); }
+.box-vessel canvas { width: 100%; height: 100%; min-height: 0; }
+.box-vessel strong { font: 600 18px/1.2 var(--title); }
+.box-vessel span { color: var(--text-dim); font-size: 13px; font-variant-numeric: tabular-nums; }
+.box .box-vessel[aria-disabled="true"] { background: none; cursor: default; }
+.box-vessel[aria-disabled="true"] canvas { opacity: .35; }
+.box-vessel[aria-disabled="true"] strong { color: var(--text-dim); }
 
 /* Someone waits on the person: the board stays, in the dark behind the card. */
 .box-pause { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; background: color-mix(in oklab, var(--wall-bg) 78%, transparent); }
@@ -319,7 +372,106 @@
   .box-goals li .box-medal { --px: 20px !important; }
   .box-goals .box-say { font-size: 11.5px; line-height: 1.1; }
 }
+/* The calendar in less room. Half a window: the words stand over the buttons. */
+@media (max-width: 1020px) {
+  .box-one { --day: clamp(48px, 6.6vw, 66px); }
+  .box-month { font-size: 24px; }
+  .box-pick { flex-direction: column; align-items: stretch; gap: var(--space-2); }
+  .box-pick .box-row { justify-content: flex-start; }
+  .box-date { flex: none; }
+  .box-date span { max-width: none; }
+  .box-grid { --week: clamp(30px, (100dvh - 300px) / 6, 70px); }
+}
+/* A narrow screen: the vessel over the tablet. */
+@media (max-width: 1020px) and (min-height: 800px), (max-width: 700px) and (min-height: 481px) {
+  .box-one { grid: "vase" minmax(0, 1fr) "tablet" auto "pick" auto / minmax(0, 620px); gap: var(--space-3); padding: 0 var(--space-5) max(var(--space-5), env(safe-area-inset-bottom)); align-content: stretch; }
+  .box-pot { height: 100%; }
+  .box-vase { min-height: 0; }
+  .box-tablet { padding: var(--space-4) var(--space-5); }
+  .box-grid { --week: clamp(40px, 6vh, 62px); }
+  .box-pick .box-go { flex: 1; }
+}
+@media (max-width: 1020px) and (min-height: 481px) {
+  .box-twelve { grid: repeat(3, minmax(0, 1fr)) / repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) and (min-height: 481px) {
+  .box[data-page] .box-tabs { flex-basis: 100%; } /* in their own row, where they are over a board */
+  .box-one { padding-inline: var(--space-3); }
+  .box-pot-name { font-size: 20px; }
+  .box-month { font-size: 21px; }
+  .box-tablet { padding: 2px var(--space-2) var(--space-2); }
+  .box-turn { width: 44px; height: 44px; }
+  .box-page { gap: 0; }
+  .box-count { padding-right: var(--space-2); font-size: 14px; }
+  .box-grid { --week: clamp(37px, 5.6vh, 50px); --mark: clamp(18px, var(--week) - 19px, 24px); margin-top: 0 !important; }
+  .box-grid th { height: 18px; }
+  .box-date-of { padding: 3px 0 1px; font-size: 14px; }
+  .box-date { display: block; min-height: 2.9em; text-align: center; }
+  .box-date strong { font-size: 14px; }
+  .box-date strong::after { content: ". "; }
+  .box-pick .box-act { padding: 0 var(--space-4); font-size: 13.5px; }
+  .box-shelf { padding: 0 var(--space-2) max(var(--space-2), env(safe-area-inset-bottom)); }
+  .box-twelve { grid: repeat(4, minmax(0, 1fr)) / repeat(3, minmax(0, 1fr)); gap: 0; }
+  .box-vessel { padding: 4px 2px; }
+  .box-vessel strong { font-size: 14px; }
+}
+/* A short phone: the vessel beside the day's words, over the tablet. */
+@media (max-width: 700px) and (min-height: 481px) and (max-height: 720px) {
+  .box-one { grid: "vase date" minmax(0, 1fr) "tablet tablet" auto "row row" auto / minmax(0, 2fr) minmax(0, 3fr); gap: 6px var(--space-3); }
+  .box-pick { display: contents; }
+  .box-date { grid-area: date; align-self: center; display: grid; text-align: left; }
+  .box-date strong::after { content: none; }
+  .box-pick .box-row { grid-area: row; }
+  .box-vase { gap: 0; }
+  .box-pot-name { font-size: 15px; }
+  .box-use { display: none; }
+}
+@media (max-width: 340px) {
+  .box-month { font-size: 17px; }
+  .box-count { font-size: 13px; }
+  .box-pot-name { font-size: 13px; }
+}
+/* No height to spare: a day's number and its mark stand side by side. */
+@media (max-height: 560px) and (min-width: 701px), (max-height: 480px) {
+  .box-grid { --mark: clamp(18px, var(--week) - 10px, 22px); }
+  .box-date-of { grid-template: 1fr / 1fr 1fr; gap: 2px; padding: 0 3px; font-size: 13px; }
+  .box-use { font-size: 12px; line-height: 1.3; }
+  .box-pot-name { font-size: 20px; }
+}
+/* A phone on its side: vessel, tablet, and the day's words and buttons. */
+@media (max-height: 480px) {
+  .box-one { grid: "vase tablet pick" minmax(0, 1fr) / minmax(0, 1fr) calc(7 * var(--day) + 2 * var(--rim)) minmax(0, 1fr); --day: clamp(41px, 6.4vw, 56px); --rim: var(--space-3); gap: var(--space-4); padding: 0 var(--space-4) 4px; }
+  .box-pot { height: 100%; }
+  .box-vase { min-height: 0; gap: 0; }
+  .box-use { margin: 0 !important; }
+  .box-pot-name { font-size: 16px; }
+  .box-tablet { align-self: stretch; padding: 0 var(--rim) 4px; }
+  .box-month { font-size: 17px; }
+  .box-turn { width: 44px; height: 36px; }
+  .box-count { font-size: 13px; }
+  .box-grid { --week: calc((100dvh - var(--cap-top, 0px) - 114px) / var(--weeks, 6)); margin-top: 0 !important; }
+  .box-grid th { height: 16px; font-size: 12px; }
+  .box-pick { align-self: center; min-width: 0; }
+  .box-pick .box-row { flex-direction: column; align-items: stretch; }
+  .box-pick :is(.box-act, .box-go) { min-width: 0; min-height: 44px; }
+  .box-shelf { padding: 0 var(--space-4) 2px; }
+  .box-twelve { grid: repeat(2, minmax(0, 1fr)) / repeat(6, minmax(0, 1fr)); gap: 0; }
+  .box-vessel { padding: 2px; gap: 0; }
+  .box-vessel strong { font-size: 14px; }
+  .box-vessel span { font-size: 12px; }
+}
+@media (max-height: 480px) and (max-width: 700px) {
+  .box-one { --day: 40px; --rim: 4px; gap: var(--space-2); padding-inline: var(--space-2); }
+  .box-page { gap: 0; }
+  .box-month { font-size: 15px; }
+  .box-count { font-size: 12px; }
+  .box-turn { width: 36px; }
+  .box-date-of { gap: 0; padding: 0 1px; font-size: 12px; }
+  .box-pot-name { font-size: 12.5px; letter-spacing: 0; }
+  .box-date { font-size: 12.5px; line-height: 1.3; }
+  .box-use { display: none; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .box-guest.is-served, .box-lead.is-new :is(.box-word, .box-far) { animation: none; }
+  .box-date-of.is-new > :last-child, .box-guest.is-served, .box-lead.is-new :is(.box-word, .box-far) { animation: none; }
   .box-guest img { transition: none; }
 }

@@ -1,7 +1,7 @@
 // What the hidden box remembers on this device (#1000), as other views keep their own small choices: in the page's own
 // storage, never on the PC's disk by the app. Read with care: a board from an older version is dropped, not trusted.
 
-const NAME = "klepsydra.box";
+export const NAME = "klepsydra.box";
 /** What is kept of one game. */
 const OWN = { lessons: 0, tab: null, boards: {}, left: {}, tally: {} };
 /** The whole entry. Pour's own stands at its top, as it did when Pour was the only game. */

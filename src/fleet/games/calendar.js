@@ -1,0 +1,418 @@
+// The calendar of the daily boards (#1313): a month as a tablet of clay with a hole for each day, as a Greek parapegma had
+// them (https://www.attalus.org/docs/seg/s55_1264bis.html), beside the vessel that its solves fill, and the year's twelve
+// vessels on a shelf. What is solved it asks of days.js; the vessels are vessels.js's. It takes no time while it is not shown.
+import { setOff } from "../dom.js";
+import { FIRST, dayAfter, daysIn, monthAfter, monthOf, newestOpen, partsOf, weekdayOf } from "./days.js";
+import { LIQUIDS } from "./liquids.js";
+import { NAMES, many, medalFor, medalIcon } from "./medals.js";
+import { VESSELS, drawVessel, heightOf } from "./vessels.js";
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const WEEK = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const monthName = (month) => MONTHS[(month % 100) - 1];
+const yearOf = (month) => Math.floor(month / 100);
+/** "January 5". */
+const nameOf = (day) => `${monthName(monthOf(day))} ${day % 100}`;
+/** "Jan 5": what the tab says of a board that is not today's. */
+export const shortName = (day) => `${monthName(monthOf(day)).slice(0, 3)} ${day % 100}`;
+const SWIPE = 48; // px to the side that turn the page
+/** Seconds: a solved day's drop falls, the liquid rises, and its surface comes to rest. */
+const FALL = 0.42;
+const RISE = 0.7;
+const REST = 1.9;
+
+/**
+ * The calendar for the frame `box` (its `el`, `button`, `say`, `still`, `sound`): `days` has the solves, `today()` is the day now, `begun(day)` whether
+ * a board of it is half played, `graded()` whether medals are shown, `light()` the scheme, `open(day, how)` opens a board: "play", "see" or "anew".
+ */
+export function createCalendar({ el, button, say, still, sound, days, today, begun, graded, light, open }) {
+  let month = monthOf(FIRST);
+  let day = FIRST; // the one picked
+  let moved = false; // the player has picked it
+  let fresh = null; // a day just solved, whose drop is still to fall
+  let fall = null; // the one on screen: { day, t0 }
+  let raf = 0;
+  let clock = 0;
+  let pressed = null;
+  let swiped = false;
+
+  // ------------------------------------------------------------ the parts
+  const arrow = (to, words, act) => {
+    const b = button(`box-turn is-${to}`, "", act);
+    b.setAttribute("aria-label", words);
+    return b;
+  };
+  const before = arrow("before", "Month before", () => turn(-1));
+  const after = arrow("after", "Month after", () => turn(1));
+  const title = el("h3", "box-month");
+  title.id = "box-month";
+  const count = el("span", "box-count");
+  const body = el("tbody");
+  const names = WEEK.map((w) => {
+    const th = el("th", "", el("abbr", "", w[0]));
+    th.scope = "col";
+    th.firstChild.setAttribute("aria-label", w);
+    return th;
+  });
+  const grid = el("table", "box-grid", el("thead", "", el("tr", "", ...names)), body);
+  grid.setAttribute("role", "grid");
+  grid.setAttribute("aria-labelledby", title.id);
+  const tablet = el("div", "box-tablet", el("div", "box-page", before, title, count, after), grid);
+  const picture = el("canvas");
+  const holder = el("div", "box-pot", picture);
+  holder.setAttribute("role", "img");
+  const pot = el("h4", "box-pot-name");
+  const use = el("p", "box-use");
+  const date = el("strong");
+  const detail = el("span");
+  const year = button("box-act", "The year", () => shelf());
+  const anew = button("box-act", "", () => start("anew"));
+  const go = button("box-go", "", () => start());
+  const row = el("div", "box-pick", el("p", "box-date", date, detail), el("div", "box-row", year, anew, go));
+  const one = el("div", "box-one", el("div", "box-vase", holder, el("div", "", pot, use)), tablet, row);
+
+  const earlier = arrow("before", "Year before", () => shelf(yearOf(month) - 1));
+  const later = arrow("after", "Year after", () => shelf(yearOf(month) + 1));
+  const number = el("h3", "box-month");
+  const twelve = el("ol", "box-twelve");
+  const all = el("div", "box-shelf", el("div", "box-page", earlier, number, later), twelve);
+  all.hidden = true;
+  const page = el("div", "box-days", one, all);
+  page.hidden = true;
+
+  // ------------------------------------------------------------ what there is
+  const may = (d) => d <= today() || days.solved(d);
+  /** The last month to turn to: the present one, or a later one that has a solve, for who has flown west. */
+  const last = () => monthOf(Math.max(today(), days.last));
+  /** The months from the first one to the last are all there is. */
+  const held = (m) => Math.min(Math.max(m, monthOf(FIRST)), last());
+  function medalOf(d) {
+    const { moves, fewest } = days.get(d) ?? {};
+    return graded() && moves && fewest ? medalFor(moves, fewest) : null;
+  }
+  const solvedIn = (m) => `${days.count(m)} of ${daysIn(m)}`;
+  /** What the strip says of the picked day. */
+  function wordsOf(d) {
+    const r = days.get(d);
+    if (!r) return d > today() ? "Opens on its day." : begun(d) ? "Half played." : d === today() ? "Today" : "";
+    const medal = medalOf(d);
+    const hints = r.hints ? `, ${r.hints === 1 ? "a hint" : `${r.hints} hints`} among them` : "";
+    const how = r.moves ? `${medal ? `${NAMES[medal]}: ` : "Solved in "}${many(r.moves, "pour")}${hints}.` : "Solved.";
+    const perfect = r.moves > r.fewest && r.fewest ? ` ${r.fewest} is perfect.` : "";
+    const on = r.on && r.on !== d ? ` Solved ${nameOf(r.on)}${partsOf(r.on)[0] === partsOf(d)[0] ? "" : `, ${partsOf(r.on)[0]}`}.` : "";
+    return how + perfect + on;
+  }
+
+  // ------------------------------------------------------------ the month
+  function cell(d) {
+    const solved = days.solved(d);
+    const medal = medalOf(d);
+    const b = button("box-date-of", "", () => {
+      if (swiped) return;
+      if (d === day) start();
+      else choose(d);
+    });
+    const mark = medal ? medalIcon(medal, 30) : el("span", `box-hole${solved ? " is-full" : begun(d) ? " is-half" : ""}`);
+    b.append(el("span", "", String(d % 100)), mark);
+    b.dataset.day = d;
+    b.setAttribute("aria-label", `${nameOf(d)}${d === today() ? ", today" : ""}${solved ? `, solved${medal ? `, ${NAMES[medal]}` : ""}` : d > today() ? ", not open yet" : begun(d) ? ", half played" : ""}`);
+    if (d === today()) b.setAttribute("aria-current", "date");
+    b.classList.toggle("is-later", !may(d));
+    b.classList.toggle("is-new", fall?.day === d);
+    const td = el("td", "", b);
+    td.setAttribute("role", "gridcell");
+    return td;
+  }
+  /** Draw the month as it stands now. */
+  function draw() {
+    const focus = body.contains(document.activeElement);
+    const n = daysIn(month);
+    const { name, use: what } = VESSELS[(month % 100) - 1];
+    title.textContent = `${monthName(month)} ${yearOf(month)}`;
+    count.textContent = solvedIn(month);
+    pot.textContent = name;
+    use.textContent = what;
+    holder.setAttribute("aria-label", `${name}, ${solvedIn(month)} days in it`);
+    setOff(before, month <= monthOf(FIRST));
+    setOff(after, month >= last());
+    const cells = Array.from({ length: weekdayOf(month * 100 + 1) }, () => el("td"));
+    for (let d = 1; d <= n; d += 1) cells.push(cell(month * 100 + d));
+    while (cells.length % 7) cells.push(el("td"));
+    body.replaceChildren(...Array.from({ length: cells.length / 7 }, (_, i) => el("tr", "", ...cells.slice(i * 7, i * 7 + 7))));
+    grid.style.setProperty("--weeks", cells.length / 7);
+    mark();
+    if (focus) body.querySelector("[tabindex='0']")?.focus();
+    paint();
+  }
+  /** Show which day is picked, and what can be done with it. */
+  function mark() {
+    for (const b of body.querySelectorAll("button")) {
+      const on = Number(b.dataset.day) === day;
+      b.parentNode.setAttribute("aria-selected", String(on));
+      b.tabIndex = on ? 0 : -1;
+    }
+    const r = days.get(day);
+    const half = begun(day);
+    date.textContent = nameOf(day);
+    detail.textContent = wordsOf(day);
+    go.textContent = r?.way ? "See it again" : half ? "Go on" : r ? "Play anew" : "Play";
+    anew.textContent = half ? "Go on" : "Play anew";
+    anew.hidden = !r?.way;
+    setOff(go, !may(day));
+  }
+  function choose(d) {
+    moved = true;
+    day = d;
+    if (monthOf(d) !== month) {
+      fall = null;
+      month = monthOf(d);
+      draw();
+    } else mark();
+  }
+  /** Turn `by` months, to the same day of that one, or to its last. */
+  function turn(by) {
+    const to = held(monthAfter(month, by));
+    if (to === month) return;
+    choose(to * 100 + Math.min(day % 100, daysIn(to)));
+    say(`${title.textContent}, ${count.textContent}.`);
+  }
+  function start(how = null) {
+    if (!may(day)) {
+      say(`${nameOf(day)} opens on its day.`);
+      return;
+    }
+    const r = days.get(day);
+    open(day, begun(day) && (how || !r?.way) ? "play" : how ?? (r?.way ? "see" : r ? "anew" : "play"));
+  }
+
+  // ------------------------------------------------------------ the year
+  /** Put the shelf up, at `y`. */
+  function shelf(y = yearOf(month)) {
+    const at = y === yearOf(month) ? month : held(y * 100 + (month % 100));
+    if (yearOf(at) !== y) return;
+    month = at;
+    moved = true;
+    if (monthOf(day) !== month) day = month * 100 + Math.min(day % 100, daysIn(month));
+    fall = null;
+    const focus = all.hidden || twelve.contains(document.activeElement);
+    one.hidden = true;
+    all.hidden = false;
+    number.textContent = String(y);
+    setOff(earlier, y <= yearOf(monthOf(FIRST)));
+    setOff(later, y >= yearOf(last()));
+    twelve.replaceChildren(...VESSELS.map((v, i) => {
+      const m = y * 100 + i + 1;
+      const n = m <= last() ? days.count(m) : 0;
+      const b = button("box-vessel", "", () => swiped || fromShelf(m));
+      b.append(el("canvas"), el("strong", "", MONTHS[i]), el("span", "", n ? solvedIn(m) : v.name));
+      b.dataset.month = m;
+      b.setAttribute("aria-label", `${MONTHS[i]}, ${v.name}${n ? `, ${solvedIn(m)}` : ""}`);
+      b.tabIndex = m === month ? 0 : -1;
+      setOff(b, m > last());
+      return el("li", "", b);
+    }));
+    paintShelf();
+    if (focus) twelve.querySelector("[tabindex='0']").focus({ preventScroll: true });
+    say(`The vessels of ${y}.`);
+  }
+  function paintShelf() {
+    for (const b of twelve.querySelectorAll("button")) {
+      const m = Number(b.dataset.month);
+      const c = b.querySelector("canvas");
+      const { width: w, height: h } = c.getBoundingClientRect();
+      if (w) drawVessel(ready(c, w, h), (m % 100) - 1, { x: 3, y: 3, w: w - 6, h: h - 6 }, { up: m <= last() ? heightOf(days.count(m), daysIn(m)) : 0, light: light() });
+    }
+  }
+  function fromShelf(m) {
+    all.hidden = true;
+    one.hidden = false;
+    if (m !== month || monthOf(day) !== m) day = dayFor(m);
+    month = m;
+    draw();
+    go.focus({ preventScroll: true });
+    say(`${title.textContent}, ${count.textContent}.`);
+  }
+  /** The day to begin with in `m`: the newest that is not solved, else the last there is. */
+  const dayFor = (m) => newestOpen(days, Math.min(today(), m * 100 + daysIn(m)), m * 100 + 1) ?? Math.min(Math.max(today(), days.last), m * 100 + daysIn(m));
+
+  // ------------------------------------------------------------ the picture
+  function ready(c, w, h) {
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    c.width = Math.round(w * dpr);
+    c.height = Math.round(h * dpr);
+    const g = c.getContext("2d");
+    g.scale(dpr, dpr);
+    return g;
+  }
+  function paint() {
+    cancelAnimationFrame(raf);
+    const { width: w, height: h } = holder.getBoundingClientRect();
+    if (!w || !h) return;
+    const g = ready(picture, w, h);
+    const n = daysIn(month);
+    const s = fall ? (performance.now() - fall.t0) / 1000 : REST;
+    const rise = Math.min(1, Math.max(0, (s - FALL) / RISE));
+    const at = days.count(month) - (fall ? 1 - rise * (2 - rise) : 0);
+    const wave = s < FALL ? 0 : Math.max(0, 1 - (s - FALL) / (REST - FALL)) ** 2;
+    const top = Math.min(46, h * 0.14); // room for the drop over the mouth
+    const { surface } = drawVessel(g, (month % 100) - 1, { x: 4, y: top, w: w - 8, h: h - top - 4 }, { up: heightOf(at, n), days: n, light: light(), wave, t: s });
+    if (s < FALL) drop(g, surface.x, 8 + (surface.y - 8) * (s / FALL) ** 2, Math.max(5, h * 0.016));
+    if (s < REST) raf = requestAnimationFrame(paint);
+    else fall = null;
+  }
+  function drop(g, x, y, r) {
+    const { color, lit } = LIQUIDS[VESSELS[(month % 100) - 1].liquid];
+    g.beginPath();
+    g.moveTo(x, y - r * 2.4);
+    g.bezierCurveTo(x + r * 0.3, y - r * 1.3, x + r, y - r * 0.7, x + r, y);
+    g.arc(x, y, r, 0, Math.PI);
+    g.bezierCurveTo(x - r, y - r * 0.7, x - r * 0.3, y - r * 1.3, x, y - r * 2.4);
+    g.fillStyle = color;
+    g.fill();
+    g.strokeStyle = lit;
+    g.lineWidth = Math.max(1, r * 0.22);
+    g.stroke();
+  }
+  /** Draw again what is on screen. */
+  function repaint() {
+    if (page.hidden) return;
+    if (one.hidden) paintShelf();
+    else paint();
+  }
+  new ResizeObserver(repaint).observe(holder);
+  new ResizeObserver(repaint).observe(twelve);
+
+  // ------------------------------------------------------------ the day changes
+  /** Look at the date and the solves again, now and at the next midnight. A page that slept through it looks when it is back (`look`). */
+  function refresh() {
+    clearTimeout(clock);
+    if (page.hidden) return;
+    const now = new Date();
+    clock = setTimeout(refresh, Math.max(1000, new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1) - now + 200));
+    if (!moved) aim();
+    month = held(month);
+    if (monthOf(day) !== month) day = dayFor(month);
+    if (!one.hidden) draw();
+    else shelf();
+  }
+  function look() {
+    if (page.checkVisibility() && !document.hidden) days.read().then(refresh);
+  }
+  document.addEventListener("visibilitychange", look);
+  window.addEventListener("focus", look);
+  /** Nothing of it runs on: it was put away, or the box was shut on it. */
+  function rest() {
+    cancelAnimationFrame(raf);
+    clearTimeout(clock);
+    fall = null;
+  }
+  /** Pick the day to begin with: the newest one that is not solved. */
+  function aim() {
+    day = newestOpen(days, today()) ?? today();
+    month = monthOf(day);
+  }
+
+  // ------------------------------------------------------------ the keys and the finger
+  const STEPS = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
+  /** The keys of a date grid (https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/examples/datepicker-dialog/), from the way on, too. Returns whether `e` is one. */
+  function key(e) {
+    if (e.ctrlKey || e.altKey || e.metaKey) return false;
+    const months = { PageUp: -1, PageDown: 1 }[e.key];
+    if (one.hidden) return months ? (shelf(yearOf(month) + months), true) : along(e.key);
+    const at = weekdayOf(day);
+    const by = STEPS[e.key] ?? { Home: -at, End: 6 - at }[e.key];
+    if (by === undefined && !months) return false;
+    if (months) turn(months * (e.shiftKey ? 12 : 1));
+    else {
+      const to = dayAfter(day, by);
+      if (to >= FIRST && monthOf(to) <= last()) choose(to);
+    }
+    body.querySelector("[tabindex='0']").focus();
+    return true;
+  }
+  /** An arrow key on the shelf goes to the next vessel, or the one under it. */
+  function along(to) {
+    const list = [...twelve.querySelectorAll("button")];
+    const at = list.findIndex((b) => b.tabIndex === 0);
+    const top = (b) => b.getBoundingClientRect().top;
+    const wide = list.filter((b) => top(b) === top(list[0])).length;
+    const by = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -wide, ArrowDown: wide }[to];
+    if (!by) return false;
+    const next = list[at + by];
+    if (next) {
+      list[at].tabIndex = -1;
+      next.tabIndex = 0;
+    }
+    (next ?? list[at]).focus();
+    return true;
+  }
+  page.addEventListener("pointerdown", (e) => {
+    swiped = false;
+    if (e.isPrimary) pressed = { x: e.clientX, y: e.clientY };
+  });
+  page.addEventListener("pointerup", (e) => {
+    if (!pressed || !e.isPrimary) return;
+    const [x, y] = [e.clientX - pressed.x, e.clientY - pressed.y];
+    pressed = null;
+    if (e.pointerType === "mouse" || Math.abs(x) < SWIPE || Math.abs(x) < 1.5 * Math.abs(y)) return;
+    swiped = true; // the click of this touch, if one comes, picks nothing
+    setTimeout(() => (swiped = false), 60);
+    const by = x < 0 ? 1 : -1;
+    if (one.hidden) shelf(yearOf(month) + by);
+    else turn(by);
+  });
+  page.addEventListener("pointercancel", () => (pressed = null));
+
+  return {
+    page,
+    get shown() {
+      return !page.hidden;
+    },
+    /** Where the keys begin: the way on. */
+    get home() {
+      return one.hidden ? twelve.querySelector("[tabindex='0']") : go;
+    },
+    /** `d` was just solved for the first time: its drop falls when the calendar is next seen. */
+    filled(d) {
+      fresh = d;
+    },
+    /** Show the month of `at`, with that day picked, or the newest day that is not solved. */
+    show(at = null) {
+      page.hidden = false;
+      one.hidden = false;
+      all.hidden = true;
+      moved = at !== null;
+      if (at !== null) {
+        month = monthOf(at);
+        day = fresh === at ? newestOpen(days, Math.min(today(), month * 100 + daysIn(month)), month * 100 + 1) ?? at : at;
+      }
+      if (fresh !== null && monthOf(fresh) === month && !still()) {
+        fall = { day: fresh, t0: performance.now() };
+        sound.full(Math.ceil((days.count(month) / daysIn(month)) * 5), 5);
+      }
+      fresh = null;
+      refresh();
+      say(`${title.textContent}, ${count.textContent}. ${nameOf(day)}. ${detail.textContent}`);
+      days.read();
+    },
+    hide() {
+      page.hidden = true;
+      rest();
+    },
+    rest,
+    refresh,
+    repaint,
+    key,
+    /** From the shelf back to the month; false when the month is what is shown. */
+    back() {
+      if (one.hidden) fromShelf(month);
+      else return false;
+      return true;
+    },
+    /** `text` in the place of what is said of the day, until another one is picked. */
+    tell(text) {
+      detail.textContent = text;
+      say(text);
+    },
+  };
+}
