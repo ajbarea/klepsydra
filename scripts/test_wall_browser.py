@@ -8686,6 +8686,23 @@ def needs_reflows_at_every_size(wall):
         return page
 
     side_panel_reflows(wall, "needs", opened)
+    for scheme in ("dark", "light"):
+        page = open_app(wall, 1920, 1000, motion="reduce", init="window.__layout = 'E';", scheme=scheme)
+        page.evaluate("(text) => window.__needs.onmessage({ path: 'C:/demo/needs-you.md', text, problem: null })", (ROOT / "scripts/fixtures/needs-demo.md").read_text())
+        page.click("#needs-pill")
+        page.wait_for_selector("#needs[open] .ny-answer")
+        answer = page.locator("#needs .ny-answer").first
+        pair = page.evaluate("""() => { const e = document.querySelector('#needs .ny-answer'); const c = getComputedStyle(e); return [c.color, c.backgroundColor]; }""")
+        shot = os.environ.get("KLEPSYDRA_ANSWER_SHOT")
+        if shot:
+            page.screenshot(path=f"{shot}-before-{scheme}.png")
+        answer.hover()
+        page.wait_for_timeout(200)
+        hovered = page.evaluate("""() => { const e = document.querySelector('#needs .ny-answer'); const c = getComputedStyle(e); return [c.color, c.backgroundColor]; }""")
+        ratio = contrast_of(*hovered)
+        wall.check(ratio >= 4.5, f"{scheme}: Answer stays at 4.5:1 or more under a pointer", [pair, hovered, ratio])
+        if shot:
+            page.screenshot(path=f"{shot}-after-{scheme}.png")
 
 
 def work_reflows_at_every_size(wall):
