@@ -46,6 +46,7 @@
 
   /* A chip's mark and its pips: the lead window's pip, and every other window's. */
   --mark-size: 17px;
+  --mark-rest: 15px;    /* the mark of an account that is out */
   --pip-w: 4px;
   --pip-h: 11px;
   --pip-lead-w: 5px;
@@ -199,7 +200,7 @@ html, body {
 }
 .chip .body { display: inline-flex; align-items: center; gap: calc(7px * var(--scale)); }
 /* A thin bar between accounts, not boxes or pills. */
-#chips[data-layout="linear"] .chip + .chip::before {
+#chips[data-layout="linear"] > .chip + .chip::before {
   content: "";
   position: absolute;
   left: 0;
@@ -296,6 +297,31 @@ html, body {
 .chip[data-stale] :is(.pips, .mark svg) { opacity: 0.5; }
 .chip[data-stale] .pip i, .pip.old i { background-color: var(--text-dim) !important; }
 
+/* Accounts that are out rest at the end until their reset (#1274): the mark and
+   when it is back, smaller and in the faint ink, which every palette and opacity
+   keeps readable; never faded, so the words hold 4.5:1 and the marks 3:1. Their
+   sessions' portraits keep their full strength: they may be stuck. */
+.resting { position: relative; display: inline-flex; align-items: center; flex-wrap: wrap; }
+.resting .chip:not([data-next]) .mark svg { width: calc(var(--mark-rest) * var(--scale)); height: calc(var(--mark-rest) * var(--scale)); }
+.resting .mark { min-width: 0; height: auto; } /* a monogram is taller than a logo: in the mark's own height it would hang below the line */
+.resting .chip { gap: calc(5px * var(--scale)); padding: calc(5px * var(--scale)) calc(6px * var(--scale)); color: var(--text-dim); }
+.resting .chip .body { gap: calc(5px * var(--scale)); }
+.resting .who { font-weight: 500; }
+/* With no account left to work, the first one back reads at full strength. */
+.resting .chip[data-next] { color: var(--text); }
+.resting .chip[data-next] .when { font-weight: 700; }
+/* The divider, only after an account with room: taller and stronger than the bar between two accounts, with room around it. */
+#chips[data-layout="linear"] > .chip + .resting { margin-left: calc(8px * var(--scale)); padding-left: calc(8px * var(--scale)); flex-wrap: nowrap; }
+#chips[data-layout="linear"] > .chip + .resting::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 8%;
+  height: 84%;
+  width: calc(1.5px * var(--scale));
+  background: var(--text-dim);
+}
+
 /* Stacked (Compact off in Settings): a line per account, every window shown, the
    values right-aligned like NVIDIA's stacked HUD. */
 #chips[data-layout="stacked"] {
@@ -303,15 +329,20 @@ html, body {
   grid-template-columns: auto minmax(calc(130px * var(--scale)), auto) repeat(var(--cells, 3), auto) auto;
   column-gap: calc(14px * var(--scale));
 }
-#chips[data-layout="stacked"] .chip {
+#chips[data-layout="stacked"] > .chip {
   display: grid;
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
   padding: calc(5px * var(--scale)) calc(2px * var(--scale));
   font-size: calc(14px * var(--scale));
 }
-#chips[data-layout="stacked"] .chip + .chip { border-top: calc(1px * var(--scale)) solid color-mix(in srgb, var(--text-dim) 25%, transparent); }
-#chips[data-layout="stacked"] .chip .body { display: contents; }
+#chips[data-layout="stacked"] > .chip + .chip { border-top: calc(1px * var(--scale)) solid color-mix(in srgb, var(--text-dim) 25%, transparent); }
+#chips[data-layout="stacked"] > .chip > .body { display: contents; }
+/* The resting accounts share one line, as wide as the lines above it at most; alone, they need no columns. */
+#chips[data-layout="stacked"] > .resting { grid-column: 1 / -1; column-gap: calc(8px * var(--scale)); }
+#chips[data-layout="stacked"] > .chip + .resting { width: 0; min-width: 100%; border-top: calc(1.5px * var(--scale)) solid var(--text-dim); }
+#chips[data-layout="stacked"] > .resting .chip { padding-inline: calc(2px * var(--scale)); }
+#chips[data-layout="stacked"]:not(:has(> .chip)) { display: flex; }
 #chips[data-layout="stacked"] .faces { grid-column: -2; }
 .nm { display: inline-flex; gap: calc(8px * var(--scale)); align-items: baseline; font-size: calc(var(--size-label) * var(--scale)); white-space: nowrap; }
 .chip[data-route] .nm { font-weight: 600; }

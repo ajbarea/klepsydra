@@ -404,7 +404,7 @@ async function startFleet() {
         inTauri && window.__TAURI__.core.invoke("open_wall", { focus: id ?? "" }).catch((err) => log.error(`open_wall for ${id ? `session ${id}` : "the keeper"} failed`, err, { session_id: id ?? null })),
       cast: () => theme,
       // Each portrait docks beside its account's chip; the clicks reach them there.
-      dock: { slots: () => dockSlots(chipsEl), of: (item) => dockKey(item, chips), hides: facesHidden },
+      dock: { slots: () => dockSlots(chipsEl), of: (item) => dockKey(item, allChips), hides: facesHidden },
       root: panel,
     });
     subscribe(receiveFleet);

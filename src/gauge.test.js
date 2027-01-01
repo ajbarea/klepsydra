@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { WINDOW_ORDER, ROUTE_ORDER, FLEET_ROOM_PCT, rampColor, rampPosition, formatCountdown, formatCountdownShort, formatAge, formatAgeShort, evaluate, formatPct, formatPctShort, ringDash, ringCap, ringStyle, entryText, usageRows, toRows, SHOW_AGE_AFTER_MS, STALE_AFTER_MS, DROP_AFTER_MS, WAITING, harnessOf, harnessGroups, routeLane } from "./gauge.js";
+import { WINDOW_ORDER, ROUTE_ORDER, FLEET_ROOM_PCT, rampColor, rampPosition, formatCountdown, formatCountdownShort, formatAge, formatAgeShort, evaluate, formatPct, formatPctShort, ringDash, ringCap, ringStyle, entryText, usageRows, toRows, SHOW_AGE_AFTER_MS, STALE_AFTER_MS, DROP_AFTER_MS, WAITING, harnessOf, harnessGroups, routeLane, backOf, restingLast } from "./gauge.js";
 
 const STOPS = { low: "#3b82f6", mid: "#eab308", high: "#ef4444", midAt: 60, highAt: 85 };
 const NOW = 1_800_000_000_000; // fixed clock
@@ -721,4 +721,64 @@ test("a reading marked hidden marks its account's rows and changes no other word
   assert.deepEqual([...new Set(marked.filter((x) => x.hidden).map((x) => x.account))], ["a"]);
   assert.deepEqual(marked.map(({ hidden, ...x }) => x), plain.map(({ hidden, ...x }) => x), "the route and every number stand");
   assert.ok(marked.some((x) => x.account === "a" && x.isBestRoute), "the hidden account still holds the route");
+});
+
+// ── accounts that are out (#1274) ───────────────────────────────────────────
+const restSec = NOW / 1000;
+const restReading = (account, windows, extra = {}) => ({
+  account, label: account, written_at: restSec - 60, observed_at: restSec - 60,
+  windows: Object.fromEntries(Object.entries(windows).map(([k, [pct, inSec]]) => [k, { used_percentage: pct, resets_at: restSec + inSec }])), ...extra,
+});
+/** `payload`'s accounts by id at `now`, split as the meter splits them: "a b | c" with "*" on one at full strength. */
+const restSplit = (payload, now = NOW, order = [...new Set(payload.map((r) => r.account))]) => {
+  const rows = toRows(payload, now);
+  const { open, resting } = restingLast(order, (id) => rows.filter((r) => r.account === id));
+  return [open.join(" "), resting.map((r) => `${r.item}${r.next ? "*" : ""}`).join(" ")].join(" | ");
+};
+const DAY = 86_400;
+
+test("an account is out only when every lane it has holds a spent window (#1274)", () => {
+  const back = (payload, now = NOW) => backOf(toRows([payload], now))?.window ?? null;
+  const agy = { harness: "agy" };
+  for (const [what, payload, want] of [
+    ["room in both", restReading("me", { five_hour: [99.9, 60], seven_day: [99, DAY] }), null],
+    ["a spent session", restReading("me", { five_hour: [100, 60], seven_day: [10, DAY] }), "five_hour"],
+    ["a spent week", restReading("me", { five_hour: [5, 60], seven_day: [100, DAY] }), "seven_day"],
+    ["both spent: the later one keeps the lane shut", restReading("me", { five_hour: [100, 60], seven_day: [100, DAY] }), "seven_day"],
+    ["a spend limit past 100", restReading("me", { five_hour: [5, 60], spend_limit: [130, DAY] }), "spend_limit"],
+    ["one lane of two spent", restReading("agy", { five_hour: [5, 60], seven_day: [100, DAY], claude_gpt: [99, 60] }, agy), null],
+    ["two lanes of two spent: the first back", restReading("agy", { seven_day: [100, DAY], claude_gpt: [100, 60] }, agy), "claude_gpt"],
+    ["a stale reading with room", restReading("copilot", { ai_credits: [40, DAY] }, { harness: "copilot", written_at: restSec - 9 * 3600, observed_at: restSec - 9 * 3600 }), null],
+    ["a reading of no known age", restReading("me", { five_hour: [40, 60] }, { observed_at: null }), null],
+  ]) assert.equal(back(payload), want, what);
+  assert.equal(backOf([]), null, "no reading is not out");
+});
+
+test("accounts that are out rest last, soonest back first; the others keep their order (#1274)", () => {
+  const room = (id) => restReading(id, { five_hour: [10, 3600] });
+  const out = (id, inSec) => restReading(id, { seven_day: [100, inSec] });
+  assert.equal(restSplit([room("a"), room("b")]), "a b | ", "none out");
+  assert.equal(restSplit([room("a"), out("b", 60), room("c")]), "a c | b", "one out");
+  assert.equal(restSplit([out("a", 9000), room("b"), out("c", 60), out("d", 5000)]), "b | c d a", "never marked while one has room");
+  assert.equal(restSplit([out("a", 9000), out("b", 60)]), " | b* a", "all out: the first back at full strength");
+  assert.equal(restSplit([out("a", 9000)], NOW, ["copilot:placeholder", "a"]), "copilot:placeholder | a*", "an engine with no reading has no room we know of");
+  assert.deepEqual(restingLast([], () => []), { open: [], resting: [] });
+});
+
+test("two readings of one reset a second apart never trade places; a missing reset time comes last (#1274)", () => {
+  const minute = Math.ceil(restSec / 60) * 60 - restSec + 3600;
+  const at = (a, b) => restSplit([restReading("a", { seven_day: [100, minute + a] }), restReading("b", { seven_day: [100, minute + b] })]);
+  for (const [a, b] of [[0, 0], [0, -1], [-1, 0], [1, 0]]) assert.equal(at(a, b), " | a* b*", `${a} ${b}`);
+  assert.equal(at(60, 0), " | b* a");
+  const row = (account, resetsAt) => ({ account, window: "seven_day", harness: "claude", isCapped: true, pct: 100, resetsAt });
+  const rows = { a: row("a", Number.NaN), b: row("b", Number.NaN), c: row("c", restSec + 60) };
+  assert.deepEqual(restingLast(["a", "b", "c"], (id) => [rows[id]]).resting.map((r) => [r.item, r.next]), [["c", true], ["a", false], ["b", false]]);
+});
+
+test("at its reset an account is back in its place with no new reading, two at once too (#1274)", () => {
+  const all = [restReading("a", { five_hour: [100, 3600], seven_day: [20, DAY] }), restReading("b", { five_hour: [10, 7200] }), restReading("c", { five_hour: [100, 3600] }), restReading("d", { seven_day: [100, DAY] })];
+  const order = ["a", "b", "c", "d"];
+  assert.equal(restSplit(all, NOW + 3_599_000, order), "b | a c d");
+  assert.equal(restSplit(all, NOW + 3_600_000, order), "a b c | d", "the second it resets");
+  assert.equal(restSplit(all, NOW + 9 * 3_600_000, order), "a b c | d", "and when the PC slept past it");
 });

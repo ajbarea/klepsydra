@@ -42,7 +42,7 @@ import { setTip, wireTips } from "./tips.js";
 import { resting, setBehind, setCovered } from "./rest.js";
 import { backlogView, ciView } from "./ci.js";
 import { healthView } from "./health.js";
-import { isOld, phoneCounts, taskNow, usageSplit } from "./phonebar.js";
+import { isOld, phoneCounts, restRows, taskNow, usageSplit } from "./phonebar.js";
 import { createStatus, createUsage } from "./phonetop.js";
 import { createWhatsNew, later } from "./whatsnew.js";
 import { decoded, fillLeft, fillTold, growFrom, isWholeOf } from "./sessionview.js";
@@ -1079,15 +1079,13 @@ function paintLimits(now) {
   limitWait.textContent = WAITING;
   const look = { compact: true, stops: readStops(), mode: readMode() };
   if (!usageSheet) {
-    syncEntries(limitRows, rows, look, true);
+    syncEntries(limitRows, restRows(rows, rows, now), look, true);
     return;
   }
   // The phone's page shows the account in use, and its sheet every one.
   const split = usageSplit(rows, roleHolder(sessions), now);
-  for (const [list, some] of [[limitRows, split.now], [usageSheet.rows, split.all]]) {
-    syncEntries(list, some, look, true);
-    some.forEach((r, i) => list.children[i].toggleAttribute("data-old", isOld(r, now)));
-  }
+  look.old = (r) => isOld(r, now);
+  for (const [list, some] of [[limitRows, split.now], [usageSheet.rows, split.all]]) syncEntries(list, restRows(some, rows, now), look, true);
   usageSheet.paint(split.all.length > split.now.length);
 }
 

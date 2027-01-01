@@ -140,7 +140,7 @@ test("no word fades: every opacity under 1 in the stylesheet dims a part that is
     .filter(([, , body]) => [...body.matchAll(/(?:^|[;\s])opacity:\s*([^;]+)(?:;|$)/g)].some(([, v]) => v.trim() !== "1"))
     .map(([, sel]) => sel.trim().replace(/\s+/g, " "));
   assert.deepEqual(fades.sort(), [
-    "#chips[data-layout=\"linear\"] .chip + .chip::before", // the bar between accounts
+    "#chips[data-layout=\"linear\"] > .chip + .chip::before", // the bar between accounts
     "#chips[data-layout=\"stacked\"] .chip[data-stale] .cell .pip", // a stale window's pip
     "#panel[data-state=\"waiting\"] > :is(#grip, #content)", // no reading at all yet
     "#zoom", // the size readout, hidden until a scroll

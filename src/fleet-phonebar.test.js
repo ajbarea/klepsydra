@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { accountInUse, isOld, openRows, phoneCounts, statusView, taskNow, usageSplit } from "./fleet/phonebar.js";
+import { accountInUse, isOld, openRows, phoneCounts, statusView, taskNow, restRows, usageSplit } from "./fleet/phonebar.js";
+import { clockAt } from "./fleet/chips.js";
 import { ciView } from "./fleet/ci.js";
 import { healthView } from "./fleet/health.js";
 import { toRows } from "./gauge.js";
@@ -140,4 +141,32 @@ test("a card's title is its last brief, the orchestrator's is his standing job, 
   assert.equal(taskNow({ name: "first" }, true), "Running the fleet");
   assert.equal(taskNow({ name: "first", task: "a brief" }, true), "a brief");
   assert.equal(taskNow({}), null);
+});
+
+// ── accounts that are out (#1274) ───────────────────────────────────────────
+test("the phone's rows: accounts that are out last, soonest back first, each with every window (#1274)", () => {
+  const at = NOW / 1000;
+  const one = (account, ago, windows) => ({ account, label: account, written_at: at - ago, observed_at: at - ago,
+    windows: Object.fromEntries(Object.entries(windows).map(([k, [pct, left]]) => [k, { used_percentage: pct, resets_at: at + left }])) });
+  const payload = (agoB = 20) => [one("a", 9000, { five_hour: [4, 90], seven_day: [100, 90_000] }), one("b", agoB, { five_hour: [100, 7200], seven_day: [30, 90_000] }), one("c", 50, { five_hour: [5, 90] })];
+  const keys = (list) => list.map((r) => r.key);
+  const rows = toRows(payload(), NOW);
+  const rest = restRows(rows, rows, NOW);
+  assert.deepEqual(keys(rest.open), ["c:five_hour"]);
+  assert.deepEqual(keys(rest.resting), ["b:five_hour", "b:seven_day", "a:seven_day", "a:five_hour"], "the window it waits for first");
+  assert.equal(rest.open.length + rest.resting.length, rows.length, "nothing lost");
+  const said = Object.fromEntries(rest.resting.map((r) => [r.key, r.short]));
+  assert.equal(said["b:five_hour"], clockAt(at + 7200, NOW, { brief: true }));
+  assert.equal(said["a:seven_day"], `${clockAt(at + 90_000, NOW, { brief: true })} · 2h old`, "an old reading still says so");
+  assert.equal(said["b:seven_day"], "1d 1h", "a window with room keeps its countdown");
+  const only = rows.filter((r) => r.account === "b");
+  const page = restRows(only, rows, NOW);
+  assert.deepEqual([keys(page.resting), page.resting.some((r) => r.next)], [["b:five_hour", "b:seven_day"], false], "on the page alone, yet another account has room");
+  assert.ok(restRows(only, only, NOW).resting.every((r) => r.next), "no account has room: the first back reads whole");
+  assert.deepEqual(restRows([], [], NOW), { open: [], resting: [] });
+  // Back in one minute, whichever was read last.
+  for (const ago of [1, 9999]) {
+    const twins = toRows([one("x", 50, { five_hour: [100, 7200] }), one("y", ago, { five_hour: [100, 7200] })], NOW);
+    assert.deepEqual(keys(restRows(twins, twins, NOW).resting), ["x:five_hour", "y:five_hour"]);
+  }
 });

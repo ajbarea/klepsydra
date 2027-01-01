@@ -131,3 +131,78 @@ test("a chip's name is drawn after its mark, and leaves when the other Claude ac
   assert.deepEqual(names(["copilot-primary", "rit"], "linear"), [null], "redrawn though its numbers did not change");
   assert.deepEqual(names(["copilot-primary"], "linear"), ["Personal", "RIT"]);
 });
+
+// ── accounts that are out (#1274) ───────────────────────────────────────────
+globalThis.matchMedia = () => ({ matches: true }); // reduced motion: the glide is fleet-groups.test.js's
+document.documentElement = { dataset: {} };
+
+test("an account that runs out moves, faces and all, to a named group at the end, and back at its reset (#1274)", () => {
+  for (const layout of ["linear", "stacked"]) {
+    const box = new El("div");
+    const payload = (pct) => [reading("me", "Personal", { five_hour: win(pct, 3600) }), reading("rit", "RIT", { five_hour: win(5, 9000) })];
+    const at = (pct, now = NOW) => syncChips(box, shownChips(toChips(toRows(payload(pct), now), now, [])), { ...OPTS, now, layout });
+    const ids = (el) => el.children.map((c) => c.dataset.key);
+    at(40);
+    assert.deepEqual(ids(box), ["me", "rit"], "none out: no group");
+    const me = box.children[0];
+    const faces = me.children[1];
+    at(100);
+    assert.deepEqual(ids(box), ["rit", ":resting"], layout);
+    const group = box.children[1];
+    assert.deepEqual([group.attrs.role, group.attrs["aria-label"]], ["group", "Out until reset"]);
+    assert.equal(group.children[0], me, "the same element");
+    assert.equal(me.children[1], faces, "with its portraits");
+    assert.deepEqual(me.children[0].children.map((c) => c.className), ["mark", "when"], "its mark and when it is back, no number");
+    assert.match(me.title, /Current session 100% · out until/, "the hover has the window");
+    assert.ok(me.attrs["aria-label"].includes("100%"));
+    at(100, NOW + 3_600_000);
+    assert.deepEqual(ids(box), ["me", "rit"], "back in its place, and no group left");
+    assert.equal(box.children[0], me);
+    assert.ok(pips(me).length > 0);
+  }
+});
+
+test("a resting chip is never marked stale, whose fade would cost its mark the contrast (#1274)", () => {
+  const old = reading("me", "Personal", { seven_day: win(100, 86_400) }, { written_at: S - 9 * 3600, observed_at: S - 9 * 3600 });
+  const box = new El("div");
+  syncChips(box, shownChips(toChips(toRows([old], NOW), NOW, [])), { ...OPTS, layout: "linear" });
+  const [me] = box.children[0].children;
+  assert.deepEqual(["stale" in me.dataset, "next" in me.dataset], [false, true]);
+  assert.match(me.title, /read 9h ago/, "its age is in the hover");
+});
+
+test("the stacked form keeps no column for a resting account's windows (#1274)", () => {
+  const box = new El("div");
+  const agy = reading("agy", "Google AI Pro", { five_hour: win(7, 6720), seven_day: win(100, 590_000), claude_gpt: win(100, 7740) }, { harness: "agy" });
+  syncChips(box, shownChips(toChips(toRows([agy, PERSONAL], NOW), NOW, [])), { ...OPTS, layout: "stacked" });
+  assert.equal(box.style["--cells"], "2");
+});
+
+test("a resting chip reads whole the moment no shown account has room, though nothing else about it changed (#1274)", () => {
+  const box = new El("div");
+  const all = toChips(toRows([reading("me", "Personal", { five_hour: win(100, 3600) }), reading("rit", "RIT", { five_hour: win(5, 9000) })], NOW), NOW, []);
+  const at = (hidden) => { syncChips(box, shownChips(all, hidden), { ...OPTS, layout: "linear" }); return "next" in box.children.at(-1).children[0].dataset; };
+  assert.deepEqual([at([]), at(["rit"]), at([])], [false, true, false]);
+});
+
+test("a change of layout jumps, even when an account runs out in the same draw (#1274)", () => {
+  globalThis.matchMedia = () => ({ matches: false });
+  let measured = 0;
+  El.prototype.getBoundingClientRect = () => (measured++, { left: 0, top: 0, width: 10 });
+  El.prototype.getAnimations = () => [];
+  const box = new El("div");
+  const at = (pct, layout) => { measured = 0; syncChips(box, shownChips(toChips(toRows([reading("me", "Personal", { five_hour: win(pct, 3600) }), PERSONAL_2], NOW), NOW, [])), { ...OPTS, layout }); return measured > 0; };
+  const PERSONAL_2 = reading("rit", "RIT", { five_hour: win(5, 9000) });
+  at(40, "linear");
+  assert.deepEqual([at(100, "stacked"), at(40, "stacked")], [false, true]);
+  globalThis.matchMedia = () => ({ matches: true });
+});
+
+test("an account whose id is the word for the group is an account like any other (#1274)", () => {
+  const box = new El("div");
+  const at = (pct) => { syncChips(box, shownChips(toChips(toRows([reading("resting", "Personal", { five_hour: win(pct, 3600) })], NOW), NOW, [])), { ...OPTS, layout: "linear" }); return box.children.map((c) => [c.dataset.key, c.children.length]); };
+  const [[key], ...others] = at(5);
+  assert.deepEqual([key, others.some(([k]) => k === "resting" || k === ":resting")], ["resting", false]);
+  const last = at(100).at(-1);
+  assert.deepEqual([last, box.children.at(-1).children[0].dataset.key], [[":resting", 1], "resting"]);
+});
