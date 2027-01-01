@@ -86,7 +86,8 @@ Use the lanes in this order:
 2. It ends the workers, headless and delegate jobs and a running CI triage, then the orchestrator. Each gets TERM and
    `FLEET_STOP_WAIT_S` (15) seconds to go, then KILL.
 3. It looks again until one whole pass finds no agent, `FLEET_STOP_PASSES` (6) times at most, and names what it
-   could not end. Exit 0 means that nothing is left and the stop file is there: one that vanished meanwhile is
+   could not end. An agent that outlived its tmux server is ended too; a recorded session that a person took up in
+   a window of their own stays, and is named with exit 1. Exit 0 means that nothing is left and the stop file is there: one that vanished meanwhile is
    written again, and then it looks once more.
 
 `--dry-run` lists what would end and what would stay, and changes nothing.

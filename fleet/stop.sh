@@ -12,7 +12,8 @@
 # fleet/launch.sh's and whose processes have that agent's variables, a fleet delegate's lane by the process on
 # record, a pane on record that still runs its recorded session, a job's runner or scope, and what the CI watch
 # triages with. Every other pane stays, such as a Claude window of your own; so does the tmux server. A pane that
-# names an agent and whose environment does not read stays too, and the stop says so and exits 1.
+# names an agent and whose environment does not read stays too, and the stop says so and exits 1. A session on record
+# that outlived its pane ends when its process has that agent's variables; without them it stays, named, exit 1.
 # Nothing is deleted: worktrees, branches, rows, briefs and transcripts stay for fleet recover. Slurm jobs and
 # GitHub runs are outside it.
 # A terminal and the orchestrator may stop the fleet; only a terminal may start it. --dry-run changes nothing.
@@ -187,6 +188,7 @@ look() {
   look_headless
   look_delegates
   look_triages
+  look_loose
   look_ended
 }
 AGENT_RE='(^|[ "])KLEPSYDRA_AGENT=([^ ]+) KLEPSYDRA_SESSION=([0-9a-f-]{36}) '
@@ -333,6 +335,37 @@ look_triages() {
   return 0
 }
 
+# A session on record that runs in none of what was found: its tmux server is gone and it stayed, or it goes on
+# somewhere else. Its own process says whose it is, by the names launch.sh gave it. Without them a person may have
+# taken it up in a window of their own: it stays, and is a doubt while its row is in the registry.
+look_loose() {
+  local rec name sid pid p it env kind found=""
+  while IFS=$'\t' read -r rec name sid; do
+    pid=$(session_pid "$sid") || continue
+    if [[ -z $found ]]; then
+      found=" "
+      for it in "${ITEMS[@]}"; do
+        IFS=$SEP read -r _ _ _ p _ <<<"$it"
+        [[ $p != - ]] && tree "$p" && found+="${TREE[*]%%:*} "
+      done
+    fi
+    [[ $found != *" $pid "* ]] || continue
+    found+="$pid "
+    env=$'\n'$(proc_env "$pid" /proc)$'\n'
+    if [[ $env == *$'\n'"KLEPSYDRA_AGENT=$name"$'\n'* && $env == *$'\n'"KLEPSYDRA_SESSION=$sid"$'\n'* ]]; then
+      kind=worker
+      [[ $name != "$FLEET_ORCH_NAME" ]] || kind=orchestrator
+      item "$kind" "$name" - "$pid" -
+    elif [[ $rec == over ]]; then OTHERS+=("$name's old session (pid $pid)")
+    else trouble "the session of $name runs on outside its pane (pid $pid) and was left: its process does not carry that agent's names, so it may be in a window of your own"; fi
+  done < <({
+    printf 'now\t%s\t%s\n' "$FLEET_ORCH_NAME" "$(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)"
+    awk -F'\t' '$4 != "" { print "now\t" $2 "\t" $4 }' "$REGISTRY" 2>/dev/null
+    awk -F'\t' '$4 != "" { print "over\t" $2 "\t" $4 }' "$FLEET_FINISHED" 2>/dev/null
+  })
+  return 0
+}
+
 # The scopes already told to stop, asked about until they are empty: their pane or record may be gone before they are.
 ENDED=()
 look_ended() {
@@ -363,6 +396,17 @@ any_alive() { # PID:START...
   for p in "$@"; do alive "$p" && return 0; done
   return 1
 }
+# Takes the scope that holds the fleet's tmux server out of `units`: every window would end with it, a person's too.
+spare_server() {
+  local srv u
+  local -a kept=()
+  srv=$(t display-message -p '#{pid}' 2>/dev/null) && srv=$(FLEET_PROC=/proc proc_cgroup "$srv") || return 0
+  for u in "${units[@]}"; do
+    if [[ $u == "${srv##*/}" ]]; then say "not stopped as a whole: $u, since the fleet's tmux server and every window run in it"
+    else kept+=("$u"); fi
+  done
+  units=("${kept[@]}")
+}
 # End the agents given: TERM, the wait, then KILL for what stays. Their panes close with them.
 end_all() { # ITEM...
   local it kind name pane pid unit u p until
@@ -382,6 +426,7 @@ end_all() { # ITEM...
       t if-shell -t "$pane" -F "#{==:#{pane_pid},$pid}" "set-option -p -t $pane remain-on-exit off" 2>/dev/null
     fi
   done
+  (( ${#units[@]} == 0 )) || spare_server
   for u in "${units[@]}"; do [[ " ${ENDED[*]} " == *" $u "* ]] || ENDED+=("$u"); done
   (( ${#units[@]} == 0 )) || timeout 20 "$SC" --user stop --no-block "${units[@]}" 2>/dev/null
   send_sig TERM "${procs[@]}"

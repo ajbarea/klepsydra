@@ -371,6 +371,54 @@ class Stop(Case):
         self.assertIn("ending: worker w1", r.stdout)
         self.assertIn("ending: worker w2", r.stdout)
 
+    def test_agents_that_outlive_their_tmux_server_end_too(self):
+        pids = []
+        for n, name in enumerate(("heph", "w1")):
+            pane, pid = self.agent(name, n, "trap '' HUP")
+            self.session(SIDS[n], pane, pid)
+            pids.append(pid)
+        server = int(self.tmux("display-message", "-p", "#{pid}"))
+        os.kill(server, signal.SIGKILL)
+        self.assertTrue(wait_for(lambda: not running(server)))
+        self.assertEqual([running(p) for p in pids], [True, True])
+        r = self.stop("--dry-run")
+        for said in (f"orchestrator (pid {pids[0]})", f"worker w1 (pid {pids[1]})"):
+            self.assertIn(said, r.stdout)
+        r = self.stop()
+        self.assertStopped(r)
+        self.assertEqual([running(p) for p in pids], [False, False], r.stdout)
+
+    def test_a_recorded_session_taken_up_elsewhere_is_left_and_named(self):
+        """No names of an agent in its process: it may be a person's own window."""
+        _, worker = self.agent("w1", 1)
+        p = subprocess.Popen(["setsid", "sleep", "1000"], env=self.env, stdin=subprocess.DEVNULL)
+        self.reap(p)
+        self.session(SIDS[2], "%77", p.pid)
+        row = f"%7\tw2\t{self.brief('w2')}\t{SIDS[2]}\t{self.top}\t\n"
+        with (self.state / "panes.tsv").open("a") as f:
+            f.write(row)
+        r = self.stop(FLEET_STOP_PASSES="2")
+        self.assertEqual((r.returncode, running(p.pid), running(worker)), (1, True, False), r)
+        self.assertIn(f"the session of w2 runs on outside its pane (pid {p.pid}) and was left", r.stderr)
+        # Once w2 is finished its session is nobody's agent: it is listed, and no doubt.
+        (self.state / "panes.tsv").write_text("")
+        (self.state / "finished.tsv").write_text(row)
+        r = self.stop()
+        self.assertStopped(r)
+        self.assertEqual((running(p.pid), f"w2's old session (pid {p.pid})" in r.stdout), (True, True), r.stdout)
+
+    def test_the_scope_of_the_tmux_server_is_not_stopped(self):
+        """It may be a job's, when a delegate of that job started the server: every window would end with it."""
+        code = (SRC / "fleet/stop.sh").read_text()
+        self.assertIn('|| spare_server\n  for u in "${units[@]}"; do [[ " ${ENDED[*]} "', code)
+        code = code[code.index("spare_server() {") :]
+        code = code[: code.index("\n}\n") + 3]
+        fake = 'say() { echo "$1" >&2; }; t() { echo 7; }; proc_cgroup() { [[ $1 == 7 ]] && echo /user.slice/fleet-headless-a-7.scope; }; '
+        fake += "units=(fleet-headless-a-7.scope fleet-headless-a-17.scope); "
+        r = subprocess.run(["bash", "-uc", fake + code + 'spare_server; echo "${units[*]}"'], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.stdout, "fleet-headless-a-17.scope\n", r.stderr)
+        self.assertIn("not stopped as a whole: fleet-headless-a-7.scope", r.stderr)
+
     def test_a_lane_is_the_process_on_record(self):
         line = "env FLEET_DEFAULT_CONFIG=x bash /x/delegate.sh __engine sleep 1000; sleep 1000"
         lanes = [self.window(line, f"eng-agy-0101-13000{n}-beef", "engines") for n in range(2)]
@@ -1045,7 +1093,8 @@ class Reader(Case):
 
     def test_fleet_install_puts_each_reader_where_its_programs_look(self):
         lib, install = (SRC / "fleet/lib.sh").read_text(), (SRC / "fleet/install.sh").read_text()
-        self.assertIn('  "fleet/stopped.sh klepsydra-stopped.sh"\n', lib[lib.index("HOOK_COPIES=(") :])
+        # The reader goes first: a launcher that finds none beside it starts nothing.
+        self.assertIn('  "fleet/stopped.sh klepsydra-stopped.sh"\n  "hooks/klepsydra-launch.sh klepsydra-launch.sh"\n', lib[lib.index("HOOK_COPIES=(") :])
         for name in ("stop.sh", "stopped.sh", "stopped.py"):
             self.assertRegex(install, rf"(?m)^SCRIPTS=\(.* {re.escape(name)} ")
 
@@ -1529,6 +1578,18 @@ MUTANTS = {
     ],
     "Stop.test_a_window_that_names_one_agent_and_has_the_names_of_another_stays": [
         ("any agent's names do", STOP, """ && $env == *$'\\n'"KLEPSYDRA_SESSION=$2"$'\\n'*""", ""),
+    ],
+    "Stop.test_agents_that_outlive_their_tmux_server_end_too": [
+        ("only panes are looked at", STOP, "  look_triages\n  look_loose\n", "  look_triages\n"),
+    ],
+    "Stop.test_a_recorded_session_taken_up_elsewhere_is_left_and_named": [
+        ("a record is enough", STOP, """ && $env == *$'\\n'"KLEPSYDRA_SESSION=$sid"$'\\n'* ]]; then\n      kind=""", " || 1 == 1 ]]; then\n      kind="),
+        ("left without a word", STOP, '    else trouble "the session of', '    else : "the session of'),
+        ("an old session is a doubt", STOP, "    elif [[ $rec == over ]]; then OTHERS", "    elif false; then OTHERS"),
+    ],
+    "Stop.test_the_scope_of_the_tmux_server_is_not_stopped": [
+        ("stops it", STOP, '    if [[ $u == "${srv##*/}" ]]; then say', "    if false; then say"),
+        ("nobody asks", STOP, "  (( ${#units[@]} == 0 )) || spare_server\n", ""),
     ],
     "Stop.test_a_window_whose_environment_does_not_read_is_left_and_named": [
         ("unread is an agent", STOP, "[[ -z $UNREAD ]] || return 2", "[[ -z $UNREAD ]] || return 0"),
