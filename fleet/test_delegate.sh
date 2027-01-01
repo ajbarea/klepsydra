@@ -34,6 +34,7 @@ has() { grep -q -- "$2" <<<"$1" && echo yes || echo no; } # TEXT PATTERN
 
 mkdir -p "$work/bin" "$work/state" "$work/rec"
 export FLEET_STATE="$work/state" FLEET_HOOK_DIR="$root/hooks" FLEET_SOCK="$sock" FLEET_SYSTEMD_RUN=none
+export FLEET_ENGINE_PASS=STUB_DIR # what the stand-in reads
 export FLEET_MIN_AVAIL_MB=1 FLEET_AGY="$work/bin/agy" FLEET_COPILOT="$work/bin/copilot" FLEET_SEND_CMD="$work/bin/fsend"
 export FLEET_DELEGATE_FILE_MB=1 FLEET_DELEGATE_POLL=0.5 HOME="$work/home"
 # agy's model list as `agy models` gives it; the stub has no `models`.

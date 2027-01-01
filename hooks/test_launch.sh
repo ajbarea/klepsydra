@@ -152,6 +152,7 @@ fi
 exec sleep 600
 EOF
 chmod +x "$work/bin/agy"
+export FLEET_ENGINE_PASS="AGY_QUOTA AGY_3P_LEFT" # what the stand-in reads
 printf '# Helper rules\nRead only.\n' >"$work/rules.md"
 export KLEPSYDRA_AGY="$work/bin/agy" KLEPSYDRA_RULES_SRC="$work/rules.md" KLEPSYDRA_AGY_RULES="$work/gemini/config/rules/klepsydra-fleet.md"
 export KLEPSYDRA_AGY_LOCK="$here/klepsydra-agy-locked.json"

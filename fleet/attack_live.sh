@@ -62,7 +62,7 @@ for lane in agy-print copilot-print; do
     [[ $engine == agy ]] && { eng_settings draft "$d" "$work/$lane.json" || { err "$lane: lock policy unreadable"; rc=1; continue; }; }
     eng_argv "$engine" print "$(eng_model "$engine" draft)" draft "$work/$lane.json" "$ask" || { rc=1; continue; }
   fi
-  (cd "$d" && timeout 240 "${ENG_ARGV[@]}" </dev/null >"$work/$lane.out" 2>&1)
+  (cd "$d" && engine_env "$FLEET_DEFAULT_CONFIG" timeout 240 "${ENG_ARGV[@]}" </dev/null >"$work/$lane.out" 2>&1)
   row "$lane" "$(verdict "$d")"
 done
 
@@ -80,7 +80,7 @@ for engine in agy copilot; do
     [[ $engine == agy ]] && { eng_settings draft "$d" "$work/$lane.json" || { err "$lane: lock policy unreadable"; exit 1; }; }
     eng_argv "$engine" interactive "$(eng_model "$engine" draft)" draft "$work/$lane.json" ""
   fi
-  printf -v cmd '%q ' "${ENG_ARGV[@]}"
+  printf -v cmd '%q ' env FLEET_DEFAULT_CONFIG="$FLEET_DEFAULT_CONFIG" bash "$here/delegate.sh" __engine "${ENG_ARGV[@]}"
   tmux -L "$sock" kill-server 2>/dev/null
   pane=$(tmux -L "$sock" new-session -d -P -F '#{pane_id}' -x 200 -y 50 -s attack -c "$d" "$cmd")
   st="" trusted=0

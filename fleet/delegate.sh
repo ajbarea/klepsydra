@@ -98,11 +98,6 @@ scope_prefix() { # NAME
   SCOPE_ARGV=("$run" --user --scope --collect -q --unit="fleet-delegate-$1-$(date +%s)" "${slice[@]}"
     -p MemoryMax="${FLEET_DELEGATE_MEM_MAX:-3G}" -p MemorySwapMax=0 -p TasksMax=256 "${rank[@]}")
 }
-scoped() { # NAME CMD...
-  scope_prefix "$1"
-  shift
-  "${SCOPE_ARGV[@]}" "$@"
-}
 
 new_id() { printf '%s-%s' "$(date +%m%d-%H%M%S)" "$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n')"; }
 
@@ -278,7 +273,7 @@ run_print() { # ID ENGINE MODEL KIND SNAP TIMEOUT  -> sets RUN_STATUS, RUN_TEXT
     eng_settings "$kind" "$snap" "$settings" || { RUN_STATUS=error RUN_TEXT="the lock policy ($ENG_LOCK) cannot be read; nothing was started"; return; }
   fi
   eng_argv "$engine" print "$model" "$kind" "$settings" "$prompt" || { RUN_STATUS=error RUN_TEXT="no print lane for $engine"; return; }
-  (cd "$snap" && engine_env "$FLEET_DEFAULT_CONFIG" && scoped "$id" timeout -k 10 "$timeout" "${ENG_ARGV[@]}" </dev/null >"$dir/$engine.out" 2>"$dir/$engine.err")
+  (cd "$snap" && scope_prefix "$id" && engine_env "$FLEET_DEFAULT_CONFIG" "${SCOPE_ARGV[@]}" timeout -k 10 "$timeout" "${ENG_ARGV[@]}" </dev/null >"$dir/$engine.out" 2>"$dir/$engine.err")
   rc=$?
   RUN_TEXT=$(head -c "${FLEET_DELEGATE_OUT_MAX:-1048576}" "$dir/$engine.out" 2>/dev/null)
   if (( rc == 124 || rc == 137 )); then RUN_STATUS="timeout"; return; fi
@@ -433,7 +428,7 @@ cmd_interactive() {
   # them out of a server it starts; docs/faces.md).
   # The pane reads the settings itself (__engine), so what they keep is in no command.
   printf -v cmd '%q ' env -u KLEPSYDRA_AGENT -u KLEPSYDRA_SESSION -u KLEPSYDRA_SUCCEEDS -u KERYX_VOICE \
-    FLEET_DEFAULT_CONFIG="$FLEET_DEFAULT_CONFIG" bash "$here/delegate.sh" __engine "${SCOPE_ARGV[@]}" "${ENG_ARGV[@]}"
+    FLEET_DEFAULT_CONFIG="$FLEET_DEFAULT_CONFIG" FLEET_ENGINE_PASS="$(engine_pass "$FLEET_DEFAULT_CONFIG")" bash "$here/delegate.sh" __engine "${SCOPE_ARGV[@]}" "${ENG_ARGV[@]}"
   if t has-session -t "=$ENG_SESSION" 2>/dev/null; then
     pane=$(t new-window -d -P -F '#{pane_id}' -t "=$ENG_SESSION:" -n "$name" -c "$snap" "$cmd")
   else
@@ -655,11 +650,10 @@ case $sub in
     cmd_ls
     exit
     ;;
-  __engine) # CMD...: a lane's engine, in its pane; this script's own names stay behind
+  __engine) # CMD...: a lane's engine, in its pane; this script's own trace stays behind
     shift
-    engine_env "$FLEET_DEFAULT_CONFIG"
-    export -n TRACEPARENT FLEET_RUN_ID FLEET_BRIEFING FLEET_DEFAULT_CONFIG
-    exec "$@"
+    export -n TRACEPARENT
+    engine_env "$FLEET_DEFAULT_CONFIG" "$@"
     ;;
   __watch) shift; valid_id "${1:-}" || exit 2; cmd_watch "$1"; exit ;;
   -h | --help | help) usage; exit 0 ;;
