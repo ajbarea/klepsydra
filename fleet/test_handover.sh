@@ -767,6 +767,7 @@ by_hand() { TMUX="/tmp/tmux-1/$FLEET_SOCK,1,0" TMUX_PANE=$n CLAUDE_CODE_SESSION_
 named() { awk '/^unread: / { on = 1; print; next } /^[a-z]+: / { on = 0 } on' "$work/ho.out" | sed -E 's/, [0-9]{4}-[0-9-]+T[0-9:]+[+-][0-9]{4}, /, WHEN, /'; }
 reset; orch; no_rotation
 printf '%%77\tw9\t%s\t%s-x\t%s\t%s\n' "$work/brief.src" "$S1" "$work" "$work/cfg-a" >"$REGISTRY"
+# shellcheck disable=SC2329 # until_ok calls it
 typed() { [[ $(screen "$o") == *"half a line"* ]]; }
 t send-keys -t "$o" -l "half a line of his"; until_ok 10 typed
 bash "$here/done.sh" w9 "PR #9 open, CI green" >/dev/null 2>&1
