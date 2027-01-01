@@ -27,6 +27,8 @@ const SILVER = { deep: "#4a5a66", lit: "#d6e4ee" }; // raw-ok: the silver of a c
 const COIN = [[-0.42, 1.62], [0.42, 1.62]];
 const SPEED = 30; // squares a second, once it runs
 const BUMP_S = 0.34;
+/** A blocked stream meets what stops it this many seconds after it set out. */
+export const MEETS_S = BUMP_S * 0.5 ** (1 / 0.7);
 const WAVE_S = 0.13; // when all go, each waits this long for the one in its way
 const SPRING_S = 1.4;
 const BEND = 0.46; // how early a stream turns before a corner, in squares

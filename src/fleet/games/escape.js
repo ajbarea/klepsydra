@@ -5,7 +5,7 @@ import { castFiles } from "../cast.js";
 import { showFace } from "../face.js";
 import { escapeBoard } from "./engine.js";
 import { Escape, beside } from "./escape-rules.js";
-import { MARKED, createEscapeScene, drawSign } from "./escape-scene.js";
+import { MARKED, MEETS_S, createEscapeScene, drawSign } from "./escape-scene.js";
 
 /** What a screen reader hears of a step that sends none off. */
 const SET = { undo: "Undone.", restart: "From the start." };
@@ -92,7 +92,7 @@ export function createEscape(box) {
   function heard(e) {
     scene.event(e.freed ? { ...e, best: best() } : e);
     if (e.kind === "bump") {
-      sound.clay(0.8);
+      sound.clay("bump", still() ? 0 : MEETS_S);
       say(`${nameOf(e.by)} is in its way.`);
       scene.look(e.at); // what stopped it stays marked until the next move
       box.stepped(true);
@@ -108,7 +108,7 @@ export function createEscape(box) {
     } else {
       if (e.freed || !round.solved) box.moved(); // once it is free the strip says so, whatever else goes
       sound.water(e.kind === "leave" ? Math.min(4, round.board.streams[e.at].length / 2) : 4);
-      if (e.freed) box.won(best());
+      if (e.freed) box.won(best(), 4);
       else {
         say(e.kind === "leave" ? `${nameOf(e.at)} runs off.` : "They all run off. All are free.");
         if (round.empty) box.owe("solved");

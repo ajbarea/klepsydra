@@ -311,7 +311,7 @@ def first_three(t):
 
 def fast_hands(t):
     """A whole large board tapped as fast as it goes: no tap is lost, though pours are still under way over the jars."""
-    page = t.play(1920, 1080, box=LARGE)
+    page = t.play(1920, 1080, box={**LARGE, "sound": True})  # its sounds are made meanwhile, and delay no move
     pours = way(page, "large", 300)
     solve(page, pours[:5])
     t.check(state(page)["kept"]["boards"]["large"]["pours"] == 5, "ten taps at once make five pours", state(page)["kept"]["boards"]["large"]["pours"])
@@ -1636,6 +1636,55 @@ def escape_sizes(t):
     t.done(page, "Escape, reduced motion")
 
 
+# The app's own sounds, `rows` of [second, name, ...what it is given], played into `secs` seconds of silence: the highest point, the largest step from one
+# sample to the next (a click is a large one), and the loudness of the loudest tenth of a second, in LUFS.
+HEAR = """async ([rows, secs]) => {
+  const { createSound } = await import('/fleet/games/sound.js');
+  const rate = 48000, ctx = new OfflineAudioContext(1, secs * rate, rate), real = window.AudioContext;
+  Object.defineProperty(ctx, 'state', { get: () => 'running' });
+  ctx.close = async () => {};
+  window.AudioContext = function () { return ctx; };
+  const sound = createSound();
+  sound.wake();
+  sound.on = true;
+  const later = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  const at = Map.groupBy(rows, ([s]) => Math.floor((s * rate) / 128) * 128 / rate);
+  for (const [s, all] of at) ctx.suspend(s).then(async () => {
+    for (const [, name, ...args] of all) sound[name](...args);
+    await later(40);
+    ctx.resume();
+  });
+  const out = (await ctx.startRendering()).getChannelData(0);
+  sound.on = false;
+  window.AudioContext = real;
+  // Loudness as ITU-R BS.1770 weighs it, in windows of 100 ms.
+  const biquad = (x, [b0, b1, b2, a1, a2]) => { const y = new Float64Array(x.length); let [p, q, u, v] = [0, 0, 0, 0]; for (let i = 0; i < x.length; i += 1) { const n = b0 * x[i] + b1 * p + b2 * q - a1 * u - a2 * v; q = p; p = x[i]; v = u; u = n; y[i] = n; } return y; };
+  const k = biquad(biquad(out, [1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585]), [1, -2, 1, -1.99004745483398, 0.99007225036621]);
+  const loud = [];
+  for (let i = 0; i + 4800 <= k.length; i += 480) { let sum = 0; for (let j = i; j < i + 4800; j += 1) sum += k[j] ** 2; loud.push(-0.691 + 10 * Math.log10(sum / 4800 + 1e-12)); }
+  let [peak, leap] = [0, 0];
+  for (let i = 0; i < out.length; i += 1) { peak = Math.max(peak, Math.abs(out[i])); if (i) leap = Math.max(leap, Math.abs(out[i] - out[i - 1])); }
+  return { peak, leap, loud: Math.max(...loud) };
+}"""
+
+
+def loudness(t):
+    """A pour and a tap sit under every chime, and the busiest moment of a large board neither clips nor clicks (#1316). Whether it sounds good is for a person to say."""
+    page = t.page()
+    hear = lambda secs, *rows: page.evaluate(HEAR, [rows, secs])  # noqa: E731
+    chimes = [hear(1.5, [0, "full", n, 8])["loud"] for n in range(1, 9)]
+    t.check(max(chimes) - min(chimes) < 1, "every chime of the climb is as loud as the others", chimes)
+    under = {f"{name} {args}": max(hear(1.5, [0, name, *args])["loud"] for _ in range(4)) for name, *args in (("water", 1, 0), ("water", 1, 3), ("water", 2, 1), ("water", 4, 0), ("clay", "lift"), ("clay", "down"), ("clay", "bump"))}
+    t.check(all(-45 < loud < min(chimes) - 3 for loud in under.values()), "every pour and tap is 3 LU or more under it, and none is lost", [under, min(chimes)])
+    fast = [row for i, n in enumerate((4, 1, 3, 2, 4)) for row in ([i * 0.1, "clay", "lift"], [i * 0.1 + 0.05, "water", n, 0])]
+    last = [[0.45, "full", 7, 8], [0.47, "full", 8, 8], [0.47, "solved", 8]]
+    alone = hear(4, [0, "solved", 8])
+    for _ in range(3):
+        got = hear(4, *fast, *last)
+        t.check(got["peak"] < 0.6 and got["leap"] < 0.06 and got["loud"] < alone["loud"] + 1, "ten fast taps, five pours and the finish together: no clipping, no click, and no louder than the finish", [got, alone])
+    t.done(page, "loudness")
+
+
 # The words on screen under 4.5:1, by WCAG 2's formula; colors through a canvas, which reads every notation.
 FAINT = """() => {
   const g = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
@@ -1752,7 +1801,7 @@ def in_the_app(t):
     server.shutdown()
 
 
-CASES = [first_time, first_three, fast_hands, two_rows, both_pools, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_keys, escape_touch, escape_first, escape_sizes]
+CASES = [first_time, first_three, fast_hands, two_rows, both_pools, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_keys, escape_touch, escape_first, escape_sizes, loudness]
 
 
 def main() -> int:

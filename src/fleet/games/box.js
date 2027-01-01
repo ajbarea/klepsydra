@@ -222,9 +222,9 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     owed = null;
     tell();
   }
-  /** The board is solved, `clean` if in the fewest moves with no hint; the word comes once the picture is there. */
-  function won(clean) {
-    sound.solved();
+  /** The board is solved, `clean` if in the fewest moves with no hint; the word comes once the picture is there. The chimes play `notes` of their climb. */
+  function won(clean, notes) {
+    sound.solved(notes);
     delete own.left[board.tab];
     if (board.tab === "lesson") {
       own.lessons = Math.max(own.lessons, board.number + 1);
@@ -400,7 +400,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
         if (act === "sound") {
           sound.on = state.sound;
           chosen.textContent = soundWords();
-          sound.clay();
+          sound.clay("down");
         }
         save();
         moves();
