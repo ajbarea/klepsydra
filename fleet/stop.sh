@@ -152,6 +152,7 @@ look() {
   look_headless
   look_delegates
   look_triages
+  look_ended
 }
 AGENT_RE='(^|[ "])KLEPSYDRA_AGENT=([^ ]+) KLEPSYDRA_SESSION=[0-9a-f-]{36} '
 LANE_RE='^_eng-[a-z]+-([0-9]{4}-[0-9]{6}-[0-9a-f]{4})$'
@@ -250,6 +251,16 @@ look_triages() {
   return 0
 }
 
+# The scopes already told to stop, asked about until they are empty: their pane or record may be gone before they are.
+ENDED=()
+look_ended() {
+  local u
+  for u in "${ENDED[@]}"; do
+    [[ "${ITEMS[*]}$SEP" != *"$SEP${u%.scope}$SEP"* && "${ITEMS[*]} " != *"$SEP${u%.scope} "* ]] && any_unit "$u" && item scope "${u%.scope}" - - "${u%.scope}"
+  done
+  return 0
+}
+
 told_of() { # ITEM: how a line names it
   local kind name pane pid unit
   IFS=$SEP read -r kind name pane pid unit <<<"$1"
@@ -289,6 +300,7 @@ end_all() { # ITEM...
       t if-shell -t "$pane" -F "#{==:#{pane_pid},$pid}" "set-option -p -t $pane remain-on-exit off" 2>/dev/null
     fi
   done
+  for u in "${units[@]}"; do [[ " ${ENDED[*]} " == *" $u "* ]] || ENDED+=("$u"); done
   (( ${#units[@]} == 0 )) || timeout 20 "$SC" --user stop --no-block "${units[@]}" 2>/dev/null
   send_sig TERM "${procs[@]}"
   until=$((SECONDS + WAIT_S))

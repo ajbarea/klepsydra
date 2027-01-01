@@ -365,6 +365,20 @@ class Stop(Case):
         r = self.stop(FLEET_SYSTEMCTL="/bin/false", FLEET_STOP_PASSES="2")
         self.assertEqual((r.returncode, "systemd did not say whether fleet-headless-dead-7.scope" in r.stderr), (1, True), r)
 
+    def test_a_scope_it_told_to_stop_is_asked_about_to_the_end(self):
+        """Its job has written its end, and systemd answers only the first question."""
+        left = subprocess.Popen(["sleep", "1000"], env=self.env)
+        self.reap(left)
+        (self.top / "units/fleet-headless-job-7.scope").write_text(str(left.pid))
+        record = self.state / "headless/job/job.json"
+        self.headless("job", unit="fleet-headless-job-7", first=f"trap 'sed -i s/running/finished/ {record}; exit' TERM")
+        once = script(self.top / "bin/once", f"#!/bin/bash\n[[ ! -e {self.top}/asked ]] || exit 1\ntouch {self.top}/asked\nexec {self.top}/bin/systemctl \"$@\"\n")
+        r = self.stop(FLEET_SYSTEMCTL=once, FLEET_STOP_PASSES="3")
+        self.assertEqual((r.returncode, running(left.pid)), (1, True), r)
+        self.assertIn("systemd did not say whether fleet-headless-job-7.scope still runs", r.stderr)
+        r = self.stop()  # the record is over, so a later stop cannot know of it: this one said so
+        self.assertStopped(r)
+
     def test_a_job_that_is_over_is_no_agent(self):
         pid = self.headless("over", state="finished")
         other = self.delegate()
@@ -1240,6 +1254,7 @@ MUTANTS = {
         ("any scope a record names", STOP, "[[ $1 =~ ^fleet-(headless|delegate)-[A-Za-z0-9._-]+-[0-9]+$ ]] &&", "[[ $1 != - ]] &&"),
         ("no scope stopped", STOP, "--user stop --no-block", "--user show"),
     ],
+    "Stop.test_a_scope_it_told_to_stop_is_asked_about_to_the_end": [("forgotten once told", STOP, "  look_triages\n  look_ended\n", "  look_triages\n")],
     "Stop.test_a_triage_past_its_time_leaves_nothing": [("the script alone ends", "fleet/ci_watch.py", '"timeout", "-k", "10"', '"timeout", "--foreground", "-k", "10"')],
     "Stop.test_a_systemd_that_does_not_answer_is_not_an_empty_scope": [("no answer is none", STOP, '|| trouble "systemd', '|| : "systemd')],
     "Stop.test_a_process_names_only_its_own_agents_scope": [("any scope a process is in", STOP, '[[ $p == "fleet-$1-"* && ${p#"fleet-$1-"} =~ ^[0-9]+\\.scope$ ]]', "[[ $p == *.scope ]]")],
