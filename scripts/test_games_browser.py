@@ -601,6 +601,8 @@ def someone_asks(t):
         past = page.evaluate(
             "[...document.querySelectorAll('.box-head button')].filter((e) => e.checkVisibility() && (e.getBoundingClientRect().right > innerWidth || e.scrollWidth > e.clientWidth + 1)).map((e) => e.textContent)"
         )
+        thin = page.evaluate("[...document.querySelectorAll('.box-head button')].filter((e) => e.checkVisibility()).map((e) => [e.textContent, e.getBoundingClientRect()]).filter(([, r]) => r.width < 43.9 || r.height < 43.9).map(([w, r]) => [w, r.width, r.height])")
+        t.check(thin == [], f"{name} at {width}x320: each a target for a finger", thin)
         t.check(past == [] and state(page)["asked"] == "3 need you", f"{name} at {width}x320: the whole bar is in sight, its words in their buttons", past)
         page.context.close()
 

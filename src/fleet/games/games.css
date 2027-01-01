@@ -194,9 +194,9 @@
 /* The smallest on its side, with someone waiting: one more button in the bar. */
 @media (max-height: 480px) and (max-width: 660px) {
   .box-head .box-acts { gap: 2px; }
-  .box-head .box-tab { padding: 0 4px; font-size: 12px; }
+  .box-head .box-tab { min-width: 44px; padding: 0 2px; font-size: 12px; }
   .box-head :is(.box-act, .box-asked) { padding: 0 3px; font-size: 12px; }
-  .box-head .box-asked { flex: none; width: min-content; min-width: 44px; line-height: 1.15; white-space: normal; } /* on two lines: it ran past the edge */
+  .box-head .box-asked { flex: none; width: 44px; padding: 0; line-height: 1.15; white-space: normal; } /* on two lines: it ran past the edge */
 }
 @media (prefers-reduced-motion: reduce) {
   .box-guest.is-served, .box-word { animation: none; }
