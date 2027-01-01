@@ -21,6 +21,15 @@ function pitch(x, from, to) {
   }
   return sum / all;
 }
+/** The same chance at every run (mulberry32). */
+function dice(seed) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+  };
+}
 const mean = (n, f) => Array.from({ length: n }, f).reduce((a, b) => a + b) / n;
 
 test("every sample is sound: no gap, its highest point at 1, and it starts and ends in silence", () => {
@@ -42,16 +51,16 @@ test("two pours are never the same, nor two taps", () => {
 
 test("more units run longer, and a fuller jar rings higher", () => {
   assert.ok(runs(4) > runs(1) + 0.3);
-  const half = Math.floor((runs(1) * RATE) / 1);
-  const [empty, full] = [0, 3].map((from) => mean(12, () => pitch(pour({ n: 1, from, rate: RATE }), 0, half)));
+  const whole = Math.floor(runs(1) * RATE);
+  const [empty, full] = [0, 3].map((from) => mean(12, (_, i) => pitch(pour({ n: 1, from, rate: RATE, random: dice(i) }), 0, whole)));
   assert.ok(full > empty * 1.15, `${full} over ${empty}`);
   const long = Math.floor(runs(4) * RATE);
-  const [first, last] = [mean(12, () => pitch(pour({ n: 4, rate: RATE }), 0, long >> 2)), mean(12, () => pitch(pour({ n: 4, rate: RATE }), long - (long >> 2), long))];
+  const [first, last] = [mean(12, (_, i) => pitch(pour({ n: 4, rate: RATE, random: dice(i) }), 0, long >> 2)), mean(12, (_, i) => pitch(pour({ n: 4, rate: RATE, random: dice(i) }), long - (long >> 2), long))];
   assert.ok(last > first * 1.15, `it climbs as the jar fills: ${last} over ${first}`);
 });
 
 test("a jar put down knocks on the table, and a lifted one does not", () => {
-  const low = (kind) => mean(8, () => at(clay({ kind }), 172, 0, 8000, 48000));
+  const low = (kind) => mean(8, (_, i) => at(clay({ kind, random: dice(i) }), 172, 0, 8000, 48000));
   assert.ok(low("down") > 10 * low("lift") && low("bump") > 10 * low("lift"));
 });
 
@@ -112,14 +121,15 @@ function idle() {
 }
 
 test("off, no sample is made, not even ahead of time; on, none before the first sound", async (t) => {
+  const made = t.mock.method(Math, "random").mock; // no sample comes about without it
   const sound = box();
   sound.clay("down");
   sound.water(2, 1);
   await quiet(t);
-  assert.deepEqual([buffers, later.length, played.length], [0, 0, 0]);
+  assert.deepEqual([buffers, later.length, played.length, made.callCount()], [0, 0, 0, 0]);
   sound.on = true;
   await quiet(t);
-  assert.deepEqual([buffers, later.length], [0, 0]);
+  assert.deepEqual([buffers, later.length, made.callCount()], [0, 0, 0]);
   sound.clay("lift");
   await quiet(t);
   assert.deepEqual([buffers, later.length], [1, 1]);
@@ -129,9 +139,16 @@ test("off, no sample is made, not even ahead of time; on, none before the first 
   assert.equal(idle(), 1, "one is played, one is made");
   sound.clay("lift");
   await quiet(t);
-  sound.on = false;
-  idle();
-  assert.equal(later.length, 0, "switched off, no more are made");
+  for (const stop of [() => (sound.on = false), () => sound.rest()]) {
+    assert.equal(later.length, 1, "one is to be made");
+    stop();
+    const before = made.callCount();
+    idle();
+    assert.equal(made.callCount(), before, "switched off or shut, no more are made");
+    sound.on = true;
+    sound.clay("lift");
+    await quiet(t);
+  }
 });
 
 test("ten fast taps are all heard, and no two sounds are the same samples", async (t) => {
@@ -159,6 +176,25 @@ test("a sound that has to be made first is made after the move, and is on time i
   assert.deepEqual([buffers, played[0].t], [1, 1.18]);
 });
 
+test("a stream that is stopped sounds when it gets there, and a sound still to be made goes with its audio", async (t) => {
+  const sound = box();
+  sound.on = true;
+  await quiet(t);
+  sound.clay("bump", 0.25);
+  await quiet(t);
+  assert.equal(played[0].t, 1.25);
+  for (const stop of [() => (sound.on = false), () => sound.rest()]) {
+    sound.on = true;
+    sound.water(3, 1);
+    for (let i = 0; i < 20; i += 1) await null;
+    stop();
+    sound.on = true;
+    sound.solved(0); // another context is there by now
+    await quiet(t);
+  }
+  assert.equal(played.filter((p) => p.data).length, 1);
+});
+
 test("the chimes climb: n jars take the last n notes, the last jar the top one, and the finish plays them all", async (t) => {
   const climb = [110, 146.83, 185, 220, 293.66, 369.99, 440, 587.33];
   const sound = box();
@@ -177,4 +213,8 @@ test("the chimes climb: n jars take the last n notes, the last jar the top one, 
   sound.solved(4);
   await quiet(t);
   assert.equal(played.length, 8, "a small board's are what they were: one pitch each");
+  played = [];
+  sound.full(1, 8);
+  await quiet(t);
+  assert.deepEqual(played.map((p) => p.f), [110, 220], "a deep one has its octave, which a small speaker carries");
 });

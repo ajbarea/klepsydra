@@ -256,7 +256,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   function standing(words = null) {
     clearTimeout(due);
     owed = null;
-    const before = round.past.length ? null : own.left[board.tab];
+    const before = round.past.length || board.tab === "lesson" ? null : own.left[board.tab]; // the first three are in their order
     if (round.solved) ending("solved");
     else if (!game.standing()) {
       if (before) tell(line("A new board."), button("box-act", "Back to the one before", () => deal(board.tab, board.tab, before.number, before)));
@@ -333,7 +333,11 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   }
   /** Say what opens the other boards. What can be done on the board on screen stays beside it, and the next move takes the words away. */
   function refuse() {
-    word(`The other boards open once the first three are solved.${board ? ` This is ${step().toLowerCase()}.` : ""}`, ...foot.querySelectorAll("button:not([aria-expanded])"));
+    const text = `The other boards open once the first three are solved.${board ? ` This is ${step().toLowerCase()}.` : ""}`;
+    if (foot.querySelector(".box-row")) { // the way on, or to try again, with what belongs to it
+      foot.querySelector(".box-word, .box-say")?.replaceWith(line(text));
+      say(text);
+    } else word(text);
     passing = true;
   }
   /** Show on the tabs whether there is a way to them yet. */

@@ -4,8 +4,10 @@
 - **Slice**: one commit each. The lock: a game's other boards open once its first three are solved, in Pour and in Escape, with no way past. The sounds: water, clay and a climb of chimes. Escape: only Small shows where a stream would go.
 - **Lock** (`box.js` `locked`, `refuse`, `locks`): one test, `own.lessons < LESSONS`, on tabs, keys, Menu, `deal`, `turnTo` and the board a reload opens. What was kept of the other sizes stays. On a phone Close stands 12 px from any other button.
 - **Sounds** (`samples.js` makes them, `sound.js` plays them): bubbles at Minnaert's pitch and the air of the jar as a pipe; struck clay as modes that die away. One take of each of 13 is made while the page is idle, begun by the first sound heard; one that is not ready is made after the move. Each take is heard once. A board with n jars takes the last n of `CLIMB`.
-- **Escape** (`escape.js` `look`, `met`): on Middle, Large and Today only the stream lights up; after a bounce what stopped it stays marked until the next move. `spent` takes "Clear the board" away with its place kept.
-- **Verify**: `node --test src/games-samples.test.js src/games-sound.test.js src/guards.test.js`; `scripts/test_games_browser.py first_three loudness escape_no_peek escape_board day_board`.
+- **Escape** (`escape.js` `look`, `met`): on Middle, Large and Today only the stream lights up; after a bounce what stopped it stays marked until the next move, wherever the pointer goes (`mark` in the scene). `spent` takes "Clear the board" away with its place kept.
+- **Verify**: `node --test src/games-samples.test.js src/games-sound.test.js src/guards.test.js`; `scripts/test_games_browser.py first_three close_alone asked_sounds loudness escape_no_peek escape_board day_board`.
+- **Seen**: three fresh players solved a Middle and a Large board by looking alone; none sent a stream at random (#1325).
+- **Review**: round 1 (fresh Opus, def3fbd0): no Blocking, 5 Should-fix, 5 Nits, all fixed. Next: round 2, `make pre-push`, push, PR. Never merge from here.
 - Left to others: the lyre, the speaker button and Settings (#1316), medals and the finish (#1314), the calendar (#1313).
 
 ## Branch feat/pour-rows-1315 (#1315, #1318, #1319): two rows of jars, buttons that look like buttons, sound that plays

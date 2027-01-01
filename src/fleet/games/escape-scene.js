@@ -91,6 +91,7 @@ export function createEscapeScene(canvas, { still, marks, light }) {
   let reach = 0; // squares from the head to where nothing is seen any more
   let shown = -1; // the stream that is looked at
   let told = false; // its way out is shown too
+  let met = -1; // the stream that was last stopped: with no other way shown, its own is, up to what stopped it
   let focus = -1;
   let aim = -1; // the stream a hint points at
   let last = 0;
@@ -480,7 +481,7 @@ export function createEscapeScene(canvas, { still, marks, light }) {
     /** Show `game` as it stands, at rest. `best`: the marked one was freed in the fewest, with no hint. */
     show(game, best = false) {
       state = board.streams.map((_, i) => fresh(game.gone.includes(i)));
-      [aim, shown, gold, drops, stale] = [-1, -1, best, [], true];
+      [aim, shown, met, gold, drops, stale] = [-1, -1, -1, best, [], true];
       spring = game.solved ? SPRING_S : -1;
     },
     /** Where the spring comes up. */
@@ -492,6 +493,10 @@ export function createEscapeScene(canvas, { still, marks, light }) {
       const other = shown !== i || told !== way;
       [shown, told] = [i, way];
       return other;
+    },
+    /** Keep what stopped stream `i` marked, whatever is looked at; -1 for none. */
+    mark(i) {
+      met = i;
     },
     focus(i) {
       focus = i;
@@ -548,10 +553,9 @@ export function createEscapeScene(canvas, { still, marks, light }) {
       g.clearRect(0, 0, canvas.width, canvas.height);
       g.drawImage(rest, 0, 0);
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      if (shown >= 0 && !state[shown].gone) {
-        if (!moving(state[shown])) drawStream(shown);
-        if (told) drawWay(shown);
-      }
+      if (shown >= 0 && !state[shown].gone && !moving(state[shown])) drawStream(shown);
+      const way = told && shown >= 0 ? shown : met;
+      if (way >= 0 && !state[way].gone) drawWay(way);
       for (const i of go) drawStream(i);
       if (spring >= 0) drawSpring();
       drawDrops(dt);

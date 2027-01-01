@@ -17,7 +17,10 @@ const MADE = Object.fromEntries([
 ]);
 const KINDS = Object.keys(MADE);
 /** Once the page has nothing to do; WebKit cannot say when that is. */
-const idle = (f) => (globalThis.requestIdleCallback ?? ((g) => setTimeout(g, 50)))(f);
+const idle = (f) => (globalThis.requestIdleCallback ?? ((g) => setTimeout(g, 200)))(f);
+/** Once what has just changed is on the screen: a timer alone may come before the frame. */
+const shown = (f) => (globalThis.requestAnimationFrame ?? ((g) => g()))(() => setTimeout(f, 0));
+const LATE = 0.5; // s: a sound that could not begin by then is left out
 /** A context that does not run this many ms after a sound was asked of it will not. */
 export const SOON = 400;
 /** One speaker that comes is told of several times: the last telling counts. */
@@ -231,7 +234,7 @@ export function createSound({ listed = false, changed = () => {}, log = createLo
     const take = takes.get(name);
     takes.delete(name);
     if (take) start(name, take, at);
-    else setTimeout(() => audio === ctx && start(name, MADE[name].take(), Math.max(at, ctx.currentTime)), 0);
+    else shown(() => audio === ctx && ctx.currentTime < at + LATE && start(name, MADE[name].take(), Math.max(at, ctx.currentTime)));
   }
   function start(name, samples, at) {
     const buffer = audio.createBuffer(1, samples.length, MADE[name].rate);
@@ -248,9 +251,10 @@ export function createSound({ listed = false, changed = () => {}, log = createLo
   function fill() {
     if (filling || takes.size === KINDS.length) return;
     filling = true;
+    const ctx = audio;
     idle(() => {
       filling = false;
-      if (!on || !awake) return;
+      if (audio !== ctx) return; // switched off, shut, or another speaker: the next sound begins it again
       const name = KINDS.find((k) => !takes.has(k));
       if (!name) return;
       takes.set(name, MADE[name].take());

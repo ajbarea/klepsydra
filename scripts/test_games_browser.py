@@ -258,6 +258,8 @@ def first_three(t):
                 s = state(page)
                 t.check(s["foot"].startswith(f"{REFUSED} This is board {n + 1} of 3. Next board"), f"{tag}: after a solved one the way on stays beside the words", s["foot"])
                 if name == "a first visit":
+                    page.get_by_role("button", name="Score").click()
+                    t.check(page.locator("#box-score").evaluate("(e) => getComputedStyle(e).visibility") == "visible", f"{tag}: with its score")
                     page.get_by_role("button", name="Next board").click()
                 else:  # shut and opened on a solved one, it goes on by itself
                     page.keyboard.press("Escape")
@@ -298,6 +300,10 @@ def first_three(t):
         t.check(wait_until(page, f"{board} > 0", 5) and state(page)["foot"] == "Board 1 of 3", f"{game}: and comes", state(page)["foot"])
         page.wrong = [w for w in page.wrong if "ERR_FAILED" not in w]  # the request this test stopped
         t.done(page, f"{game}, no first board")
+
+
+def close_alone(t):
+    """On a phone Close stands by itself, so a tap that misses another button does not shut the box (#1331)."""
     for w, h in ((320, 568), (360, 640), (390, 844), (568, 320), (844, 390)):
         for game in ("pour", "escape"):
             for kept in ({"game": game}, {**LARGE, **ESCAPE, "game": game}):
@@ -307,11 +313,30 @@ def first_three(t):
                 rows = page.evaluate("[...document.querySelectorAll('.box-head button')].filter((e) => e.checkVisibility()).map((e) => { const r = e.getBoundingClientRect(); return (r.top + r.bottom) / 2; }).sort((a, b) => a - b).filter((y, i, all) => !i || y - all[i - 1] > 12).length")
                 t.check(not cut and rows <= (1 if h < 480 else 3 if w < 360 else 2), f"{game} at {w}x{h}: the bar takes no more rows than it did, and cuts no word", [cut, rows])
                 t.done(page, f"{game} at {w}x{h}")
+    for game in ("pour", "escape"):
+        day = {"lessons": 3, "tab": "day"}
+        page = t.play(360, 640, box={"game": game, **(day if game == "pour" else {"escape": day})}, has_touch=True, is_mobile=True)
+        end_day(page, game)
+        s = state(page)
+        t.check("Another board" in s["foot"] and "Close" not in s["foot"] and page.evaluate("document.activeElement.matches('.box-shut')") and page.evaluate(ALONE) >= 12, f"{game}: and at the end of the day's board it is the only one, with the focus", [s["foot"], page.evaluate(ALONE)])
+        t.done(page, f"{game}, the end of the day")
+
+
+def end_day(page, game):
+    """Solve the day's board, which is on screen."""
+    number = int([u for u in page.asked_for if f"/{game}/" in u][-1].split("/")[-1])
+    if game == "pour":
+        solve(page, way(page, "middle", number))
+    else:
+        b, go = order(page, "middle", number)
+        for i in go:
+            page.touchscreen.tap(*spot(page, b, i, 0))
+    wait_until(page, "document.querySelector('.box-word')", 12)
 
 
 def fast_hands(t):
     """A whole large board tapped as fast as it goes: no tap is lost, though pours are still under way over the jars."""
-    page = t.play(1920, 1080, box={**LARGE, "sound": True})  # its sounds are made meanwhile, and delay no move
+    page = t.play(1920, 1080, box={**LARGE, "sound": True})
     pours = way(page, "large", 300)
     solve(page, pours[:5])
     t.check(state(page)["kept"]["boards"]["large"]["pours"] == 5, "ten taps at once make five pours", state(page)["kept"]["boards"]["large"]["pours"])
@@ -1371,11 +1396,24 @@ def escape_no_peek(t):
         own, others = changed()
         stop = next(sq for sq in ahead(b["streams"][at]) if sq in taken)
         t.check(own > 50 and others.get(f"{stop % side},{stop // side}", 0) > 20, f"{tab}: one sent off while it is blocked marks what stopped it", [stop, others])
+        page.mouse.move(5, 790)
+        gone = changed()
+        t.check(gone[1] == others, f"{tab}: and it stays marked when the pointer leaves", [stop, gone])
+        if tab != "small" and free is not None:
+            page.mouse.move(*spot(page, b, free, 1))
+            page.wait_for_timeout(150)
+            t.check(changed(free)[1].get(f"{stop % side},{stop // side}", 0) > 20, f"{tab}: and while another one is looked at", stop)
+            page.mouse.move(5, 790)
+        page.set_viewport_size({"width": 1270, "height": 800})
+        page.wait_for_timeout(300)
+        page.set_viewport_size({"width": 1280, "height": 800})
+        page.wait_for_timeout(300)
+        t.check(changed()[1].get(f"{stop % side},{stop // side}", 0) > 20, f"{tab}: and in a window of another size", stop)
         t.check(told(page, "is in its way.") and "In its way: Stream " in streams(page)["heads"][streams(page)["marked"]]["name"], f"{tab}: a screen reader hears what is in the way")
         heads = streams(page)
         page.mouse.click(heads["heads"][heads["free"]]["x"], heads["heads"][heads["free"]]["y"])
         page.mouse.move(5, 790)
-        page.wait_for_timeout(900)
+        page.wait_for_timeout(3000)  # it runs on to the edge of the window
         page.evaluate(keep)
         page.mouse.move(x, y)
         own, others = changed()
@@ -1395,13 +1433,6 @@ def escape_no_peek(t):
         page.keyboard.press("Enter")
         t.check(streams(page)["left"] == 0 and "Clear" not in state(page)["foot"] and page.evaluate(PLACES) == where and state(page)["focus"] == ("Close" if tab == "day" else "Next board"), f"{tab}: then that button goes, and no other moves", [state(page)["foot"], state(page)["focus"]])
         t.done(page, f"no peek, {tab}")
-    page = t.play(390, 844, box={"game": "escape", "escape": {"lessons": 3, "tab": "day"}}, has_touch=True, is_mobile=True)
-    b, go = order(page, "middle", int([u for u in page.asked_for if "/escape/" in u][-1].split("/")[-1]))
-    for i in go:
-        page.touchscreen.tap(*spot(page, b, i, 0))
-    wait_until(page, "document.querySelector('.box-word')", 8)
-    t.check("Clear the board" in state(page)["foot"] and "Close" not in state(page)["foot"] and page.evaluate("document.activeElement.matches('.box-shut')"), "on a phone the day's board has it too, and the bar's Close alone, which has the focus", [state(page)["foot"], state(page)["focus"]])
-    t.done(page, "the day on a phone")
     page = t.play(box=SMALL)
     look = "(w) => { const s = getComputedStyle([...document.querySelectorAll('.box-tab')].find((b) => b.textContent === w)); return [s.backgroundColor, s.boxShadow]; }"
     page.get_by_role("radio", name="Middle").hover()
@@ -1759,6 +1790,54 @@ def escape_sizes(t):
     t.done(page, "Escape, reduced motion")
 
 
+# Stands in for the box's sounds: writes down what the games ask of them.
+DEAF = """window.__heard = [];
+const ask = (name) => (...args) => void window.__heard.push([name, ...args]);
+export const createSound = () => ({ on: false, lack: null, wake() {}, rest() {}, ...Object.fromEntries(["clay", "water", "full", "solved"].map((n) => [n, ask(n)])) });"""
+
+
+def asked_sounds(t):
+    """What the games ask of their sounds: how full the jar is that a pour runs into, which step of the climb a full one is, and when a stopped stream meets what stops it (#1316)."""
+
+    def play(**kw):
+        page = t.page(service_workers="block", **kw)
+        page.route("**/fleet/games/sound.js", lambda r: r.fulfill(body=DEAF, content_type="text/javascript"))
+        page.reload()
+        wait_until(page, "document.querySelectorAll('.card').length > 0", 15)
+        page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
+        page.locator(POOL).click()
+        wait_until(page, "document.querySelectorAll('.box-jar, .box-head-of').length > 0", 30)
+        page.evaluate("window.__heard.length = 0")
+        return page
+
+    page = play(box=LARGE)
+    jars = page.evaluate("fetch('/pour/large/300').then((r) => r.json()).then((b) => b.jars)")
+    kinds, want, pours = len({u for j in jars for u in j}), [], way(page, "large", 300)
+    for a, b in pours:
+        run = next((i for i, u in enumerate(reversed(jars[a])) if u != jars[a][-1]), len(jars[a]))
+        n = min(run, 4 - len(jars[b]))
+        want += [["clay", "lift"], ["water", n, len(jars[b])]]
+        jars[a], jars[b] = jars[a][:-n], jars[b] + jars[a][-n:]
+        if len(jars[b]) == 4 and len(set(jars[b])) == 1:
+            want.append(["full", sum(len(j) == 4 and len(set(j)) == 1 for j in jars), kinds])
+    solve(page, pours)
+    wait_until(page, "document.querySelector('.box-word')", 12)
+    got = page.evaluate("window.__heard")
+    t.check(kinds == 8 and got == [*want, ["solved", kinds]], "a large board: every pour, every full jar and the finish", [next(((i, a, b) for i, (a, b) in enumerate(zip(got, want)) if a != b), None), len(got), len(want)])
+    t.done(page, "Pour's sounds")
+    for motion, meets in (("no-preference", 0.126), ("reduce", 0)):
+        page = play(box={"game": "escape", "escape": {"lessons": 3, "tab": "middle", "boards": {"middle": {"number": 5}}}}, reduced_motion=motion)
+        b, go = order(page, "middle", 5)
+        page.mouse.click(*spot(page, b, b["marked"], 1))
+        [(name, kind, wait)] = page.evaluate("window.__heard")
+        t.check((name, kind) == ("clay", "bump") and abs(wait - meets) < 0.002, f"{motion}: a stream that is stopped knocks when it gets there", wait)
+        for i in go:
+            page.mouse.click(*spot(page, b, i, 0))
+        got = page.evaluate("window.__heard")[1:]
+        t.check(got == [*(["water", min(4, len(b["streams"][i]) / 2)] for i in go), ["solved", 4]], f"{motion}: and one that leaves runs, as long as it is", got)
+        t.done(page, f"Escape's sounds, {motion}")
+
+
 # The app's own sounds, `rows` of [second, name, ...what it is given], played into `secs` seconds of silence: the highest point, the largest step from one
 # sample to the next (a click is a large one), and the loudness of the loudest tenth of a second, in LUFS.
 HEAR = """async ([rows, secs]) => {
@@ -1774,7 +1853,7 @@ HEAR = """async ([rows, secs]) => {
   const at = Map.groupBy(rows, ([s]) => Math.floor((s * rate) / 128) * 128 / rate);
   for (const [s, all] of at) ctx.suspend(s).then(async () => {
     for (const [, name, ...args] of all) sound[name](...args);
-    await later(40);
+    await later(80);
     ctx.resume();
   });
   const out = (await ctx.startRendering()).getChannelData(0);
@@ -1924,7 +2003,7 @@ def in_the_app(t):
     server.shutdown()
 
 
-CASES = [first_time, first_three, fast_hands, two_rows, both_pools, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_no_peek, escape_keys, escape_touch, escape_first, escape_sizes, loudness]
+CASES = [first_time, first_three, close_alone, fast_hands, two_rows, both_pools, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_no_peek, escape_keys, escape_touch, escape_first, escape_sizes, asked_sounds, loudness]
 
 
 def main() -> int:

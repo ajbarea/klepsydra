@@ -28,7 +28,7 @@ export function createEscape(box) {
   let met = -1; // the one that was last stopped: what stopped it was paid for with a try, and shows until the next move
 
   /** Look at stream `i`. Only Small and the first boards show the way out before it is sent: on a larger one that would solve the board (#1325). */
-  const look = (i) => scene.look(i, i >= 0 && (i === met || ["lesson", "small"].includes(box.board.size)));
+  const look = (i) => scene.look(i, i >= 0 && ["lesson", "small"].includes(box.board.size));
 
   const nameOf = (i) => (i === round.board.marked ? "Arethusa" : `Stream ${names[i].n}`);
   /** One of the cast waits for the marked stream; who, goes by the board. */
@@ -99,12 +99,14 @@ export function createEscape(box) {
       sound.clay("bump", still() ? 0 : MEETS_S);
       say(`${nameOf(e.by)} is in its way.`);
       met = e.at;
+      scene.mark(met);
       look(met);
       box.stepped(true);
       return;
     }
     scene.ring(-1);
     met = -1;
+    scene.mark(met);
     look(-1);
     hinted = -1;
     if (e.kind === "set") {
@@ -242,6 +244,7 @@ export function createEscape(box) {
       });
       well();
       scene.show(round, best());
+      scene.mark(met);
       onKeys();
       greet();
       scene.ring(hinted);
