@@ -232,12 +232,13 @@ export function createDays(game, { changed = () => {}, storage = () => globalThi
   /** What no store took is tried again every so often, for as long as there is some. */
   function later() {
     trying ??= setTimeout(async () => {
-      const many = owed.size;
+      const left = () => owed.size + [...halves.values()].filter(Boolean).length;
+      const many = left();
       for (const day of [...owed]) await safe(day);
       for (const [day, board] of [...halves]) if (board && halves.get(day) === board) await safeHalf(day, board);
       trying = null;
-      if (owed.size || [...halves.values()].some(Boolean)) later();
-      if (owed.size < many) changed();
+      if (left()) later();
+      if (left() < many) changed();
     }, retry);
     trying.unref?.(); // node's: a test does not wait for it
   }
@@ -299,8 +300,8 @@ export function createDays(game, { changed = () => {}, storage = () => globalThi
     },
     get: (day) => all.get(day),
     solved: (day) => all.has(day),
-    /** Whether the solve of `day` is on this page alone. */
-    owes: (day) => owed.has(day),
+    /** Whether something of `day` is on this page alone: its solve, or (but for `only` "solve") its board half played. */
+    owes: (day, only) => owed.has(day) || (only !== "solve" && Boolean(halves.get(day))),
     /** The last day that is solved: after today, for someone who has flown west. */
     get last() {
       return Math.max(0, ...all.keys());

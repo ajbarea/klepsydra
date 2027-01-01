@@ -212,7 +212,7 @@ test("a vessel's room lies inside its clay", () => {
 
 // ------------------------------------------------------------ the two stores together
 /** As much of IndexedDB as days.js asks for. One transaction comes after the other; `refuses` aborts those that write. */
-const all = { days: new Map(), half: new Map(), refuses: false };
+const all = { days: new Map(), half: new Map(), refuses: false, held: null };
 function base() {
   all.days.clear();
   all.half.clear();
@@ -233,6 +233,7 @@ function base() {
         }),
       };
       queue = queue.then(async () => {
+        if (mode === "readwrite") await all.held;
         if (mode === "readwrite" && all.refuses) return work.onabort(Object.assign(work, { error: new DOMException("full", "QuotaExceededError") }));
         for (const a of asks) { // one that is asked in an answer comes after it
           await null;
@@ -310,6 +311,41 @@ test("what both stores refused is tried again, until one takes it", async () => 
   all.refuses = false;
   await settled();
   assert.deepEqual([days.owes(20270107), all.days.size, all.half.size, heard], [false, 1, 1, 1]);
+});
+
+test("nobody waits for a slow database, and what changes meanwhile is left alone", async () => {
+  const kept = store();
+  const entry = "klepsydra.day.pour.20270107";
+  const hold = () => {
+    let go;
+    all.held = new Promise((ok) => (go = ok));
+    return () => ((all.held = null), go());
+  };
+  base();
+  kept.setItem(entry, JSON.stringify({ moves: 15 }));
+  let go = hold();
+  const days = createDays("pour", { storage: () => kept, retry: 5, log: quiet });
+  days.read();
+  await settled();
+  assert.deepEqual([days.known, days.solved(20270107)], [true, true], "what localStorage has is known before it is in the database");
+  kept.setItem(entry, JSON.stringify({ moves: 13 })); // another window's
+  go();
+  await settled();
+  assert.equal(JSON.parse(kept.getItem(entry)).moves, 13, "an entry that is another's by now stays");
+
+  const board = (day) => ({ number: day, jars: [[0]], pours: 3, past: [] });
+  kept.room = 5;
+  all.refuses = true;
+  for (const day of [20270110, 20270111]) await days.leave(day, board(day));
+  assert.equal(days.owes(20270111), true);
+  all.refuses = false;
+  go = hold();
+  await settled(); // it is trying the first again
+  const gone = days.leave(20270111, null);
+  go();
+  await gone;
+  await settled();
+  assert.deepEqual([[...all.half.keys()], days.begun(20270111), days.owes(20270110)], [["pour,20270110"], false, false], "one that was let go meanwhile does not come back");
 });
 
 test("two windows that write one day at once lose nothing", async () => {

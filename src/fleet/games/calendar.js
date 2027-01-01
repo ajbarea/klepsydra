@@ -32,7 +32,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
   let month = monthOf(FIRST);
   let day = FIRST; // the one picked
   let moved = false; // the player has picked it
-  let told = null; // { day, text }: said in the place of what there is to say of that day, or of the next one seen
+  let told = null; // { day, text, holds }: said in the place of what there is to say of that day, or of the next one seen
   let drawn = ""; // what the month on screen was made from, and the shelf
   let shelved = "";
   let fresh = null; // a day just solved, whose drop is still to fall
@@ -109,7 +109,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     const how = r.moves ? `${medal ? `${NAMES[medal]}: ` : "Solved in "}${many(r.moves, "pour")}${hints}.` : "Solved.";
     const perfect = r.moves > r.fewest && r.fewest ? ` ${r.fewest} is perfect.` : "";
     const on = r.on && r.on !== d ? ` Solved ${nameOf(r.on)}${partsOf(r.on)[0] === partsOf(d)[0] ? "" : `, ${partsOf(r.on)[0]}`}.` : "";
-    return how + perfect + on + (days.owes(d) ? " Not saved yet." : "");
+    return how + perfect + on + (days.owes(d, "solve") ? " Not saved yet." : "");
   }
 
   // ------------------------------------------------------------ the month
@@ -169,6 +169,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
       if (on) b.setAttribute("aria-describedby", detail.id);
       else b.removeAttribute("aria-describedby");
     }
+    if (told && !told.holds()) told = null;
     if (told) told.day ??= day;
     const r = days.get(day);
     const half = begun(day);
@@ -436,8 +437,8 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
       return true;
     },
     /** `text` in the place of what is said of the day, until another one is picked. */
-    tell(text) {
-      told = { day: one.hidden ? null : day, text }; // over the year, it waits for the month
+    tell(text, holds = () => true) {
+      told = { day: one.hidden ? null : day, text, holds }; // over the year, it waits for the month
       if (!one.hidden) detail.textContent = text;
       say(text);
     },
