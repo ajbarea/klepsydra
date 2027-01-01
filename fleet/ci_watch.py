@@ -475,6 +475,7 @@ def report_script() -> Path | None:
 # often, for at most WAIT_MAX_S; then it is a failed triage.
 RETRIAGE_S = 600
 WAIT_MAX_S = 86400
+TRIAGE_S = 900  # one triage's time limit
 
 
 def triage_accounts() -> list[str | None]:
@@ -587,16 +588,19 @@ def run_triage(user: str, repo: str, run_id: int, script: Path) -> dict:
             (out / "claude.json").unlink(missing_ok=True)
         try:
             got = subprocess.run(
-                ["bash", str(script), f"{user}/{repo}", str(run_id), str(out)],
+                # timeout ends its whole process group, so the claude in it goes too, while the mark still stands.
+                ["timeout", "-k", "10", str(TRIAGE_S), "bash", str(script), f"{user}/{repo}", str(run_id), str(out)],
                 capture_output=True,
                 text=True,
-                timeout=900,
+                timeout=TRIAGE_S + 30,
                 env=env,
             )
             if got.returncode and limited(out):
                 tried.append(account)
                 continue
-            if got.returncode:
+            if got.returncode in (124, 137):
+                why = f"no report within {TRIAGE_S} s"
+            elif got.returncode:
                 why = (got.stderr.strip().splitlines() or ["exit"])[-1][:300]
             else:
                 r = json.loads((out / "report.json").read_text())

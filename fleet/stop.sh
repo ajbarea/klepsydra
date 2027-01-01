@@ -79,7 +79,7 @@ caller() {
     # An agent's command that left its session behind still has its names, or its scope.
     [[ -z ${CLAUDECODE:-}${KLEPSYDRA_AGENT:-}${KLEPSYDRA_HEADLESS:-} ]] || return
     env=$(proc_cgroup self)
-    [[ ${env##*/} == fleet-*.scope && ${env##*/} != fleet-stop-* ]] || CALLER=terminal
+    [[ ${env##*/} == fleet-*.scope ]] || CALLER=terminal
     return
   fi
   (( ${#above[@]} == 1 )) || return
@@ -132,7 +132,11 @@ scope_runs() { # UNIT, as a job's record names it
 }
 # Whether one of these scopes still holds a process: "deactivating" has one that did not go at TERM.
 any_unit() { # UNIT...
-  (( $# )) && timeout 15 "$SC" --user show -p ActiveState --value "$@" 2>/dev/null | grep -qE '^(active|activating|deactivating|reloading)$'
+  local said
+  (( $# )) || return 1
+  said=$(timeout 15 "$SC" --user show -p ActiveState --value "$@" 2>/dev/null) ||
+    { [[ $TROUBLE == *"systemd did not say"* ]] || trouble "systemd did not say whether $* still runs"; return 1; }
+  grep -qE '^(active|activating|deactivating|reloading)$' <<<"$said"
 }
 
 # ITEMS: one agent each, as KIND, NAME, PANE, PID and UNIT ("-" for none). OTHERS: the panes that stay.
@@ -323,7 +327,7 @@ on_its_own() { # WHY
   local -a run=()
   mkdir -p -- "$FLEET_STATE/log" 2>/dev/null
   log=$(mktemp "$FLEET_STATE/log/stop-XXXXXX.log" 2>/dev/null || mktemp) || return 1
-  [[ ${FLEET_SCOPE:-1} == 0 ]] || run=("$RUN" --user --scope --quiet --collect --unit="fleet-stop-$$-$EPOCHSECONDS" --)
+  [[ ${FLEET_SCOPE:-1} == 0 ]] || run=("$RUN" --user --scope --quiet --collect --unit="klepsydra-stop-$$-$EPOCHSECONDS" --) # no agent's scope begins so
   # shellcheck disable=SC2016 # $@ is the inner shell's
   setsid -f env -u CLAUDECODE -u KLEPSYDRA_AGENT -u KLEPSYDRA_SESSION -u KLEPSYDRA_HEADLESS -u TMUX -u TMUX_PANE \
     FLEET_STOP_BY="the orchestrator" "${run[@]}" bash -c 'trap "" HUP; bash "$@"; echo "exit $?"' stop \

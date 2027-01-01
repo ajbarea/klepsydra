@@ -352,6 +352,19 @@ class Stop(Case):
         self.assertFalse(running(int((self.top / "triage").read_text())))
         self.assertEqual(list((self.state / "ci").glob("triaging-*")), [])
 
+    def test_a_triage_past_its_time_leaves_nothing(self):
+        report = script(self.top / "report.sh", f"#!/bin/bash\n(sleep 1000; :) & echo $! >{self.top}/below\nwait\n")
+        line = "import json, sys; sys.path.append(sys.argv[1]); import ci_watch as c; c.TRIAGE_S = 1; print(json.dumps(c.triage('o', 'r', 1)))"
+        r = subprocess.run([sys.executable, "-I", "-c", line, str(SRC / "fleet")], env=self.env | {"TECHNE_CI_REPORT": report}, capture_output=True, text=True, timeout=60)
+        self.assertEqual(json.loads(r.stdout)["why"], "no report within 1 s", r)
+        self.assertFalse(running(int((self.top / "below").read_text())))
+
+    def test_a_systemd_that_does_not_answer_is_not_an_empty_scope(self):
+        self.headless("dead", unit="fleet-headless-dead-7", runner=False)
+        (self.state / "headless/dead/pid").write_text("999999\n")
+        r = self.stop(FLEET_SYSTEMCTL="/bin/false", FLEET_STOP_PASSES="2")
+        self.assertEqual((r.returncode, "systemd did not say whether fleet-headless-dead-7.scope" in r.stderr), (1, True), r)
+
     def test_a_job_that_is_over_is_no_agent(self):
         pid = self.headless("over", state="finished")
         other = self.delegate()
@@ -596,11 +609,13 @@ class Who(Stop):
     def test_a_command_that_left_its_worker_is_known_by_its_scope(self):
         proc = self.top / "proc/self"
         proc.mkdir(parents=True)
-        for scope, want in (("fleet-w1-1798816519", 2), ("fleet-headless-job-1798816519", 2), ("fleet-stop-7-1798816519", 0), ("klepsydra-tmux-7", 0), ("session-3", 0)):
+        for scope, want in (("fleet-w1-1798816519", 2), ("fleet-headless-job-1798816519", 2), ("fleet-stop-7-1798816519", 2), ("fleet-stop-hook-1798816519", 2), ("klepsydra-stop-7-1798816519", 0), ("klepsydra-tmux-7", 0), ("session-3", 0)):
             with self.subTest(scope):
                 (proc / "cgroup").write_text(f"0::/user.slice/fleet.slice/{scope}.scope\n")
                 r = self.stop("--dry-run", FLEET_PROC=str(self.top / "proc"))
                 self.assertEqual(r.returncode, want, r)
+
+        self.assertIn('--unit="klepsydra-stop-', (SRC / "fleet/stop.sh").read_text(), "the scope of his own call")
 
     def test_a_claude_below_his_claude_is_not_him(self):
         self.agent("heph", 0)
@@ -1225,6 +1240,8 @@ MUTANTS = {
         ("any scope a record names", STOP, "[[ $1 =~ ^fleet-(headless|delegate)-[A-Za-z0-9._-]+-[0-9]+$ ]] &&", "[[ $1 != - ]] &&"),
         ("no scope stopped", STOP, "--user stop --no-block", "--user show"),
     ],
+    "Stop.test_a_triage_past_its_time_leaves_nothing": [("the script alone ends", "fleet/ci_watch.py", '"timeout", "-k", "10"', '"timeout", "--foreground", "-k", "10"')],
+    "Stop.test_a_systemd_that_does_not_answer_is_not_an_empty_scope": [("no answer is none", STOP, '|| trouble "systemd', '|| : "systemd')],
     "Stop.test_a_process_names_only_its_own_agents_scope": [("any scope a process is in", STOP, '[[ $p == "fleet-$1-"* && ${p#"fleet-$1-"} =~ ^[0-9]+\\.scope$ ]]', "[[ $p == *.scope ]]")],
     "Stop.test_a_scope_that_is_stopping_has_not_stopped": [("stopping is stopped", STOP, "(active|activating|deactivating|reloading)", "(active)"), ("scopes not waited for", STOP, '  if any_alive "${procs[@]}" "${later[@]}" || any_unit "${units[@]}"; then', '  if any_alive "${procs[@]}" "${later[@]}"; then')],
     "Stop.test_a_record_that_does_not_read_hides_no_job": [
@@ -1236,7 +1253,7 @@ MUTANTS = {
         ("the watch ends too", STOP, '[[ $kind != triage ]] || TREE=', "true || TREE="),
         ("no record of a triage", "fleet/ci_watch.py", "    mark.write_text(", "    str("),
     ],
-    "Who.test_a_command_that_left_its_worker_is_known_by_its_scope": [("its scope not asked", STOP, "${env##*/} == fleet-*.scope", "x == y"), ("his own call refused", STOP, " && ${env##*/} != fleet-stop-*", "")],
+    "Who.test_a_command_that_left_its_worker_is_known_by_its_scope": [("its scope not asked", STOP, "${env##*/} == fleet-*.scope", "x == y"), ("his own call refused", STOP, "klepsydra-stop-", "fleet-stop-")],
     "Starters.test_the_wall_starts_no_wrap_up": [("launcher: wraps up", "hooks/klepsydra-launch.sh", "  not_stopped # it starts a turn\n", "")],
     "Stop.test_a_job_that_is_over_is_no_agent": [
         ("every record a job", STOP, 'select(.state == "running") | ', ""),
