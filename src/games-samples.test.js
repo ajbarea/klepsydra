@@ -223,19 +223,19 @@ test("a stream that is stopped sounds when it gets there, and a sound still to b
   assert.equal(played.filter((p) => p.data).length, 1);
 });
 
-test("the chimes climb: n jars take the last n notes, the last jar the top one, and the finish plays them all", async (t) => {
+test("the chimes climb: n jars take the last n notes, the last jar the top one, and the finish plays them all, four at least", async (t) => {
   const climb = [110, 146.83, 185, 220, 293.66, 369.99, 440, 587.33];
   const sound = box();
   sound.on = true;
   await quiet(t);
   const loud = () => played.splice(0).filter((p) => Math.abs(p.peak - 0.128) < 1e-9).map((p) => p.f); // without the octave under the deep ones
-  for (const all of [3, 4, 6, 8]) {
+  for (const all of [1, 2, 3, 4, 6, 8]) {
     for (let n = 1; n <= all; n += 1) sound.full(n, all);
     await quiet(t);
     assert.deepEqual(loud(), climb.slice(-all));
     sound.solved(all);
     await quiet(t);
-    assert.deepEqual(loud(), climb.slice(-all));
+    assert.deepEqual(loud(), climb.slice(-Math.max(4, all)));
   }
   for (let n = 1; n <= 4; n += 1) sound.full(n, 4);
   sound.solved(4);

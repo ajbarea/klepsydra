@@ -1842,6 +1842,21 @@ DEAF = """window.__heard = [];
 const ask = (name) => (...args) => void window.__heard.push([name, ...args]);
 export const createSound = () => ({ on: false, lack: null, wake() {}, rest() {}, ...Object.fromEntries(["clay", "water", "full", "solved"].map((n) => [n, ask(n)])) });"""
 
+# The app's own sounds, with every note that is started written down: its pitch, and when.
+NOTES = """() => {
+window.__notes = [];
+window.AudioContext = class extends AudioContext {
+  get state() { return 'running'; }
+  createOscillator() {
+    const osc = super.createOscillator(), [pitch, start] = [osc.frequency.setValueAtTime.bind(osc.frequency), osc.start.bind(osc)];
+    let hz = 0;
+    osc.frequency.setValueAtTime = (f, at) => (hz = f, pitch(f, at));
+    osc.start = (at) => (window.__notes.push([at, hz]), start(at));
+    return osc;
+  }
+};
+}"""
+
 
 def asked_sounds(t):
     """What the games ask of their sounds: how full the jar is that a pour runs into, which step of the climb a full one is, and when a stopped stream meets what stops it (#1316)."""
@@ -1872,6 +1887,20 @@ def asked_sounds(t):
     got = page.evaluate("window.__heard")
     t.check(kinds == 8 and got == [*want, ["solved", kinds]], "a large board: every pour, every full jar and the finish", [next(((i, a, b) for i, (a, b) in enumerate(zip(got, want)) if a != b), None), len(got), len(want)])
     t.done(page, "Pour's sounds")
+    page = t.page(box={"sound": True})
+    page.evaluate(NOTES)
+    page.locator(POOL).click()
+    chord = [293.66, 369.99, 440, 587.33]
+    for n in range(3):  # the first boards have few jars to fill: one note for each, and the whole chord at the end all the same
+        wait_until(page, "document.querySelectorAll('.box-jar').length > 0 && !document.querySelector('.box-word')", 10)
+        fill = len({u for j in page.evaluate("(n) => fetch(`/pour/lesson/${n}`).then((r) => r.json()).then((b) => b.jars)", n) for u in j})
+        page.evaluate("window.__notes.length = 0")
+        solve(page, way(page, "lesson", n))
+        wait_until(page, "document.querySelector('.box-word')", 12)
+        got = page.evaluate("window.__notes")
+        t.check([f for _, f in got[-4:]] == chord and [f for _, f in got[:-4]] == chord[-fill:], f"first board {n + 1}, {fill} to fill: a note for each, and a finish of four", got)
+        page.get_by_text("Next board").click()
+    t.done(page, "the first boards' finish")
     for motion, meets in (("no-preference", 0.126), ("reduce", 0)):
         page = play(box={"game": "escape", "escape": {"lessons": 3, "tab": "middle", "boards": {"middle": {"number": 5}}}}, reduced_motion=motion)
         b, go = order(page, "middle", 5)

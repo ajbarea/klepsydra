@@ -8,6 +8,7 @@ import { clay, pour } from "./samples.js";
 
 /** The chimes, D major from deep to the top: a board with n jars to fill takes the last n, so its last jar always lands on the top note (#1316). */
 const CLIMB = [110, 146.83, 185, 220, 293.66, 369.99, 440, 587.33];
+const FINISH = 4; // notes at the end of a board, at least: a first board has one, two or three jars to fill, and its finish is the whole chord all the same
 const CHIME = 0.128; // how high a chime goes, of 1; the others are set under it, by what was measured (scripts/test_games_browser.py loudness)
 /** What is made of samples, by name: how, at how many a second, and how high it goes. Pours are "units what-the-jar-held". */
 const MADE = Object.fromEntries([
@@ -281,8 +282,8 @@ export function createSound({ listed = false, changed = () => {}, log = createLo
     water: (n, from = 0) => play(() => sampled(`${Math.min(CAP - from, Math.max(1, Math.round(n)))} ${from}`, 0.18)),
     /** `full` of the `all` jars there are to fill are full: one note, a step higher for each. */
     full: (full, all) => play(() => note(CLIMB[Math.max(0, CLIMB.length - all + full - 1)], audio.currentTime + 0.35, 0.02, 0.9)),
-    /** The end of a board: every note of its climb. */
-    solved: (all) => play(() => CLIMB.slice(-all).forEach((f, i) => note(f, audio.currentTime + 0.5 + i * 0.09, 0.04, 2.4))),
+    /** The end of a board: every note of its climb, and never fewer than `FINISH`. */
+    solved: (all) => play(() => CLIMB.slice(-Math.max(FINISH, all)).forEach((f, i) => note(f, audio.currentTime + 0.5 + i * 0.09, 0.04, 2.4))),
     /** The box is open. */
     wake() {
       awake = true;
