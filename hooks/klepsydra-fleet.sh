@@ -171,7 +171,8 @@ LOCK=${LOCK_DIR:+$LOCK_DIR/klepsydra-fleet-$UID.lock}
 # How long an event waits for the fleet lock; one that waits is kept first (keep_event).
 LOCK_WAIT_S=${KLEPSYDRA_LOCK_WAIT_S:-5}
 [[ $LOCK_WAIT_S =~ ^[1-9][0-9]?$ ]] || LOCK_WAIT_S=5
-PROMPT_CHARS=600
+PROMPT_CHARS=601
+# One more than the 600 characters drawn on a card; exactly 600 is whole, and 601 is the stored cut.
 # A message longer than that is also kept nearly whole, for the wall's session view: a snapshot never carries it.
 MESSAGE_CHARS=8000
 # The events README.md registers this hook on; any other is ignored.
@@ -860,27 +861,12 @@ face_now() { # sid [succeeds]
 # changed. `$old` is the current file's text (empty for none).
 # What reads an event's fields: shared by APPLY and what is kept of an event (KEPT_EVENT).
 read -r -N 200000 EVENT_DEFS <<'JQ' || true
-def is_extend($c): $c == 8419 or ($c >= 768 and $c <= 879) or ($c >= 65024 and $c <= 65039) or ($c >= 127995 and $c <= 128039);
-def is_regional($c): $c >= 127462 and $c <= 127487;
 def clip:
-  if type == "string" and length > 0 then
-    explode as $all
-    | $all[0:$chars] as $prefix
-    | def finish($a; $b):
-        if ($b | length) == 0 then $a
-        else ($b[0]) as $n
-        | if $n == 8205 then finish($a + [$n] + [$b[1]]; $b[2:])
-          elif is_extend($n) then finish($a + [$n]; $b[1:])
-          elif is_regional($n) and (($a | length) > 0) and is_regional($a[-1])
-          then finish($a + [$n]; $b[1:])
-          else $a end
-        end;
-      finish($prefix; $all[$chars:]) | implode
-  else null end;
+  if type == "string" and length > 0 then .[0:$chars] else null end;
 def text: if type == "string" and length > 0 then . else null end;
 # A message as the card shows it, and beside it the whole of one that fills the card's cut, so the view knows where it ends: each
 # field keeps its own, so the two never disagree.
-def told($full): {text: ($full | clip), at: $now} + (if (($full | length) > $chars) then {whole: $full[:$whole]} else {} end);
+def told($full): {text: ($full | clip), at: $now} + (if (($full | length) > ($chars - 1)) then {whole: $full[:$whole]} else {} end);
 def need_reason($tool): if $tool == "AskUserQuestion" then "question"
   elif $tool == "ExitPlanMode" then "approve plan" else "approve \($tool // "a tool")" end;
 def ended_as: {clear: "cleared", resume: "resumed elsewhere", logout: "logged out",

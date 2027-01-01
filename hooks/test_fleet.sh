@@ -282,7 +282,7 @@ check "pasted text quoting a report is AJ's prompt" "$(field '.prompt.text | sta
 
 long=$(printf 'x%.0s' {1..581})$(printf '🙂%.0s' {1..20})
 fire user-prompt.json ".prompt = \"$long\""
-check "prompt: first 600 characters" "$(field '.prompt.text | length')" "600"
+check "prompt: first 601 characters, one more than the card draws" "$(field '.prompt.text | length')" "601"
 check "prompt: cut on a character, not a byte" "$(field '.prompt.text | endswith("🙂")')" "true"
 
 now=1792353030
@@ -487,7 +487,7 @@ jq -cn --arg t "$long_msg" '{type:"assistant",message:{role:"assistant",content:
 now=1792353085
 fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
 check "a long message: cut on the card, kept to 8000 characters beside it" \
-  "$(field '[(.said.text | length), (.said.whole | length), .said.at]')" '[600,8000,1792353085]'
+  "$(field '[(.said.text | length), (.said.whole | length), .said.at]')" '[601,8000,1792353085]'
 now=1792353086
 fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
 check "the same long message again rewrites nothing" "$(field '[.said.at, (.said.whole | length)]')" '[1792353085,8000]'
@@ -502,7 +502,7 @@ check "a message exactly as long as the card's cut is complete" "$(field '[(.rep
 fire stop.json ".last_assistant_message = \"${long_msg:0:599}\""
 check "one character shorter is not cut" "$(field '[(.reply.text | length), .reply.whole]')" '[599,null]'
 fire stop.json ".last_assistant_message = \"${long_msg:0:601}\""
-check "one character longer is cut" "$(field '[(.reply.text | length), (.reply.whole | length)]')" '[600,601]'
+check "one character longer is cut" "$(field '[(.reply.text | length), (.reply.whole | length)]')" '[601,601]'
 # Any user may read a command line: no words of a session's file, nor of the event, are ever in one.
 mkdir -p "$work/jq-args"
 printf '#!/bin/bash\nprintf "%%s\\n" "$@" >>"%s/jq-args.log"\nexec "%s" "$@"\n' "$work" "$(command -v jq)" >"$work/jq-args/jq"
@@ -522,7 +522,7 @@ now=1792353084
 fire stop.json ".last_assistant_message = \"$long_msg\""
 fire post-tool-bash.json ".transcript_path = \"$unchanged_transcript\""
 check "a long reply is kept whole, and a short narration after it leaves it be" \
-  "$(field '[(.reply.text | length), (.reply.whole | length), .said.whole]')" '[600,8000,null]'
+  "$(field '[(.reply.text | length), (.reply.whole | length), .said.whole]')" '[601,8000,null]'
 fire user-prompt.json
 check "a new prompt drops the narration and keeps the reply's whole text" "$(field '[.said, (.reply.whole | length)]')" '[null,8000]'
 # Both at their longest, in characters JSON writes as six: the file still reaches jq whole.

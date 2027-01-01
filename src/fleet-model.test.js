@@ -802,7 +802,7 @@ test("plainText: a pipe that is no table stays", () => {
 });
 
 test("plainText: a marker whose other half was cut off goes", () => {
-  assert.match(readFileSync(new URL("../hooks/klepsydra-fleet.sh", import.meta.url), "utf8"), new RegExp(`^PROMPT_CHARS=${KEPT_CHARS}$`, "m"), "the hook's own length");
+  assert.match(readFileSync(new URL("../hooks/klepsydra-fleet.sh", import.meta.url), "utf8"), new RegExp(`^PROMPT_CHARS=${KEPT_CHARS + 1}$`, "m"), "the hook stores exactly one more than the card");
   const cut = (s) => plainText(`${"x".repeat(KEPT_CHARS - s.length)}${s}`).replace(/^x+/, "");
   for (const shell of ["\ncat a | grep b", "\n|| exit 1 || true"]) assert.equal(cut(shell), shell.replace("\n", " "), "no table to guess at");
   const emoji = `${"\u2705".repeat(8)}${"\ud83d\ude80".repeat(KEPT_CHARS)}\n| a | b |`;

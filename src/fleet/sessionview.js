@@ -4,24 +4,27 @@
 
 import { say } from "./dom.js";
 import { createCopier, renderMarkdown } from "./markdown.js";
-import { previewText } from "./model.js";
+import { KEPT_CHARS } from "./model.js";
 
 /** The hook keeps this much of a prompt or message on the card, and this much for the view (klepsydra-fleet.sh). */
-export const CARD_CHARS = 600;
+export const CARD_CHARS = KEPT_CHARS;
 export const VIEW_CHARS = 8000;
 
 /** Whether the view's message is a truncated prefix of the full reply. */
 export const isMessageCut = (c, read) =>
-  Boolean(read ? [...read].length >= VIEW_CHARS : c.messageCut && c.message);
+  read ? !isWholeOf(c, read) : Boolean(c.messageCut && c.message);
 
 /** The raw markdown source the view shows: the whole one once it is `read`, else the card's. */
-export const messageSource = (c, read) => read || (c.message ?? "");
+export const messageSource = (c, read) => (read && isWholeOf(c, read) ? read : (c.message ?? ""));
 
 /** A fetched message as it was sent: a response's own text() drops a byte order mark that the snapshot keeps. */
 export const decoded = (bytes) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
 
 /** Whether `read` is the whole of the message card `c` shows, and not one before or after it. */
-export const isWholeOf = (c, read) => typeof read === "string" && read.startsWith(c.message);
+export const isWholeOf = (c, read) =>
+  typeof read === "string" && (c.messageCut
+    ? read.startsWith(c.message ?? "") || (typeof c.message === "string" && c.message.startsWith("\uFEFF") && read.startsWith(c.message.slice(1)))
+    : read === c.message);
 
 /** The card's facts as rows of a name and a value; one with nothing to say is left out. */
 export function factsOf(c) {
@@ -76,7 +79,7 @@ export function fillTold(view, c, read, copy) {
   });
   renderMarkdown(msg, src, { copy: fallbackCopy, comments: true });
   put($(".view-wrapup"), c.wrapup?.text);
-  put($(".view-prompt"), previewText(c.prompt, c.promptCut));
+  put($(".view-prompt"), c.prompt);
   $(".view-yours").hidden = !c.prompt;
   const facts = factsOf(c);
   const list = $(".view-facts");

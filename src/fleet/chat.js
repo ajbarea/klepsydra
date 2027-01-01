@@ -26,12 +26,12 @@ export function withPage(talk, page, asked) {
 
 /** The letters and digits of `text` as a card shows it: the marks go, a link's address cut with the text too, the tags round a paste, and what a space changed. */
 const bare = (text) => (plainText(String(text ?? "").replace(/<\/?pasted_content\b[^>]*(>|$)/g, "").replace(/\]\([^)\s]*$/, "")) ?? "").replace(/[^\p{L}\p{N}]+/gu, "");
-const CUT_AT = 580; // a card keeps 600 characters of a text: one shorter than this was not cut
-/** Whether `text` is what the card shows as `card`: its marks may be gone there, and a long one cut. */
-export function shows(text, card) {
+/** Whether `text` is the whole or stored prefix of `card`: a cut flag decides, never a guessed length. */
+export function shows(text, card, cut = false) {
+  if (cut) return String(text ?? "").startsWith(String(card ?? ""));
   const [all, words] = [bare(text), bare(card)];
   if (!words) return Boolean(card?.trim()) && String(text).trim() === card.trim();
-  return all === words || ((words.length >= CUT_AT / 2 || card.length >= CUT_AT) && all.startsWith(words));
+  return all === words;
 }
 
 const second = (entry) => (entry.at ? Math.floor(Date.parse(entry.at) / 1000) : null);
@@ -43,13 +43,14 @@ export const after = (entry, at) => Boolean(at) && second(entry) !== null && sec
  * not hold it, and what stands from `end` on is newer than it. The file runs ahead of the card while a tool runs, and the
  * card of the file for a moment after each message; the view follows the card.
  */
-export function reached(said, { message, messageAt }) {
+export function reached(said, card) {
+  const { message, messageAt, messageCut } = card;
   if (!message?.trim()) return { n: -1, end: said.length };
   let end = said.length;
   for (let n = said.length - 1; n >= 0; n--) {
     const s = said[n];
     if (s.kind === "tools") continue;
-    if (s.kind === "agent" && shows(s.text, message)) return { n, end: n };
+    if (s.kind === "agent" && shows(s.text, message, messageCut)) return { n, end: n };
     if (after(s, messageAt)) end = n;
     else if (s.kind === "agent" && !(messageAt && second(s) === messageAt)) break; // an older one with the same words is another message
   }
@@ -65,7 +66,7 @@ export function above(said, card) {
   const you = said.findLastIndex((s, n) => n < end && s.kind === "you");
   const out = [];
   for (const [n, item] of said.slice(0, end).entries()) {
-    if (n === you && shows(item.text, card.prompt)) continue;
+    if (n === you && shows(item.text, card.promptSource ?? card.prompt, card.promptCut)) continue;
     const last = out.at(-1);
     if (item.kind === "tools" && last?.item.kind === "tools") out[out.length - 1] = { ...last, item: { kind: "tools", count: last.item.count + item.count } };
     else out.push({ item, n });

@@ -66,6 +66,9 @@ FIT = [  # (width, height, cards, columns)
     (945, 1000, 7, 2),  # the orchestrator's row, then three of two (#951)
 ]
 
+CARD_CHARS = 600
+STORED_CHARS = CARD_CHARS + 1
+
 STATE = """() => {
   const wall = document.getElementById('wall');
   return {
@@ -2433,7 +2436,7 @@ def chat_keeps_its_place(wall):
     page, snap, card = made()
     told = [f"Narration {i}. " + "Words of it. " * 60 for i in range(12)]
     page.evaluate("(told) => { window.__answers.session_message = () => told.at(-1); window.__talk.at(-1).at = " + stamp % (now - 60) + "; told.forEach((t, i) => window.__talk.push({ kind: 'agent', text: t, at: new Date((" + str(now - 45) + " + i) * 1000 + 500).toISOString() }, { kind: 'tools', count: 1 })); }", told)
-    card["said"] = {"text": told[-1][:300], "at": now - 33}
+    card["said"] = {"text": told[-1][:STORED_CHARS], "at": now - 33}
     sends(page, snap)
     opens(page, card)
     page.wait_for_function("document.querySelectorAll('.view-chat .chat-agent').length > 5 && document.querySelector('.view-message').textContent.length > 700")
@@ -2447,7 +2450,7 @@ def chat_keeps_its_place(wall):
     settled(page)
     sent = [page.evaluate(where, line), page.locator(".view-message").text_content()]
     page.evaluate("() => { window.__answers.session_message = () => new Promise(() => {}); }")  # the words said again are whole before the app has read them again
-    card["said"] = {"text": told[-1][:300], "at": now - 2}
+    card["said"] = {"text": told[-1][:STORED_CHARS], "at": now - 2}
     sends(page, snap)
     settled(page)
     ended = [page.evaluate(where, line), page.locator(".view-message").text_content()]
@@ -2720,7 +2723,7 @@ def chat_markdown_350(wall):
         )
         typed = "| not | table |\n|---|---|\n| **raw** | `code` |"
         card = snap["sessions"][1]
-        card |= {"reply": {"text": wide_md[:300], "at": now - 60}, "said": None, "prompt": {"text": typed, "at": now - 90}}
+        card |= {"reply": {"text": wide_md[:STORED_CHARS], "at": now - 60}, "said": None, "prompt": {"text": typed, "at": now - 90}}
         page = app_wall(wall, 350, 900, snap, "E")
         if scheme == "light":
             wear_scheme(page, "light")
@@ -3092,7 +3095,7 @@ def session_view(wall):
     snap = crowd(4, long=True)
     card = snap["sessions"][1]
     words = "The same first words. " * 20
-    card |= {"reply": {"text": words[:300], "at": int(time.time()) - 60}, "said": None}
+    card |= {"reply": {"text": words[:STORED_CHARS], "at": int(time.time()) - 60}, "said": None}
     page = app_wall(wall, 1920, 1000, snap, "E")
     page.evaluate("() => { window.__whole = () => Promise.reject('gone'); window.__answers = { ...window.__answers, session_message: () => window.__whole() }; }")
     says = "document.querySelector('.view-message').textContent"
@@ -3120,7 +3123,7 @@ def session_view(wall):
     page.wait_for_function("window.__calls.some(([c]) => c === 'session_message')")
     page.wait_for_timeout(50)
     other = page.evaluate(says)
-    wall.check(failed == [words[:300], False, "\u2026Message truncated", None] and cut_gone and top == 0 and other.startswith("The same first words.") and "another" not in other,
+    wall.check(failed == [words[:STORED_CHARS], False, "\u2026Message truncated", None] and cut_gone and top == 0 and other.startswith("The same first words.") and "another" not in other,
                "a failed read is asked again, a newer message with the same start shows its own end, and another message's words never show", [failed[0][-20:], failed[1:], cut_gone, top, other[-40:]])
     page.close()
 
@@ -8674,7 +8677,7 @@ def ledger_reflows_at_every_size(wall):
 def card_preview_capacity(wall):
     """The largest 1920 card holds the same 600-character preview as the hook."""
     measured = {}
-    for chars in (300, 600):
+    for chars in (599, 600, 601):
         snapshot = crowd(12, True)
         for row in snapshot["sessions"]:
             text = row.get("reply", {}).get("text")
@@ -15926,7 +15929,7 @@ def tooltip_cut(wall):
         page = open_app(wall, 945, 1000, motion="reduce")
         pick(page, density)
         page.wait_for_timeout(SETTLE_MS)
-        page.evaluate("(s) => window.__channel.onmessage(s)", {**page.snapshot, "sessions": [{**s, "reply": {**s["reply"], "text": long[:300]}} if s.get("reply") else s for s in page.snapshot["sessions"]]})
+        page.evaluate("(s) => window.__channel.onmessage(s)", {**page.snapshot, "sessions": [{**s, "reply": {**s["reply"], "text": long[:STORED_CHARS]}} if s.get("reply") else s for s in page.snapshot["sessions"]]})
         page.evaluate("(t) => { for (const n of document.querySelectorAll('#wall > .card .note')) n.textContent = t; }", long)  # an action's answer
         page.wait_for_timeout(SETTLE_MS)
         cut, bad = cut_texts(page)

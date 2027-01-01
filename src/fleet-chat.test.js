@@ -75,8 +75,12 @@ test("the chat goes no further than the card: what the file holds beyond it wait
 test("a long message is known by its beginning, a short one only whole", () => {
   const long = `See [the guide](https://example.org/${"a".repeat(30)}) and ${"words of it ".repeat(40)}`;
   const link = `${"Many words before. ".repeat(14)}[here](https://example.org/a/long/address/that/is/cut) and after`;
-  assert.ok(shows(long, long.slice(0, 600)) && shows(link, link.slice(0, 600)), "also where the cut is in a link");
+  assert.ok(shows(long, long.slice(0, 600), true) && shows(link, link.slice(0, 600), true), "also where the cut is in a link");
   assert.ok(shows("Look: this and that", "Look: <pasted_content id=\"0f\"> this </pasted_content id=\"0f\"> and that"), "the tags round a paste are no words");
   assert.ok(!shows("Go on with the second one", "Go"));
   assert.ok(!shows("Go", "Go on with the second one"));
+  const address = `https://example.org/${"a".repeat(800)}`;
+  assert.ok(shows(address, address.slice(0, 600), true), "a long address is matched by its stored prefix");
+  assert.ok(!shows(address.slice(0, 600), address, true), "the stored side is never the drawn side");
+  assert.ok(!shows("x".repeat(800), "x".repeat(600)), "a guessed cut length is not used when the cut flag is absent");
 });

@@ -559,7 +559,6 @@ export function previewText(text, cut = false) {
   if (!text || !cut) return text ?? "";
   const clusters = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(String(text))]
     .map(({ segment }) => segment);
-  if (clusters.length <= KEPT_CHARS) return text;
   let prefix = clusters.slice(0, KEPT_CHARS).join("");
   const lastSpace = prefix.search(/\s\S*$/);
   if (lastSpace >= 0) prefix = prefix.slice(0, lastSpace).trimEnd();
@@ -797,6 +796,7 @@ export function card(s, cast, nowMs, request = null, native = false) {
     quiet: isQuiet(s),
     badge: badgeSvg(s.status, isQuiet(s)),
     prompt: previewText(plainText(s.prompt?.text ?? null), hookCut(s.prompt?.text)),
+    promptSource: s.prompt?.text ?? null,
     reply: previewText(plainText(nowReply), hookCut(nowReply)),
     said: plainText(s.said?.text ?? null),
     message: nowReply, // as the hook sent it, for the session view (sessionview.js)

@@ -7,7 +7,7 @@ import { card, previewText, KEPT_CHARS } from "./fleet/model.js";
 const hook = readFileSync(new URL("../hooks/klepsydra-fleet.sh", import.meta.url), "utf8");
 
 test("the view's limits are the hook's", () => {
-  assert.equal(Number(hook.match(/^PROMPT_CHARS=(\d+)$/m)[1]), CARD_CHARS);
+  assert.equal(Number(hook.match(/^PROMPT_CHARS=(\d+)$/m)[1]), CARD_CHARS + 1);
   assert.equal(Number(hook.match(/^MESSAGE_CHARS=(\d+)$/m)[1]), VIEW_CHARS);
 });
 
@@ -20,12 +20,12 @@ test("a cut message says so until the whole one is read", () => {
   assert.equal(isMessageCut({ message: "long", messageCut: true }, "long and whole"), false);
   assert.equal(messageSource({ message: "just 300", messageCut: true }, ""), "just 300");
   assert.equal(isMessageCut({ message: "just 300", messageCut: true }, ""), true, "a file with no more to give may hold a cut message, so the mark stays");
-  assert.ok(isWholeOf({ message: "long" }, "long and whole"));
+  assert.ok(isWholeOf({ message: "long", messageCut: true }, "long and whole"));
   const sent = `\uFEFF${"y".repeat(VIEW_CHARS - 1)}`;
   const card = { message: sent.slice(0, CARD_CHARS), messageCut: true };
   const got = decoded(new TextEncoder().encode(sent));
-  assert.ok(got === sent && isWholeOf(card, got) && messageSource(card, got) === sent && isMessageCut(card, got), "a byte order mark comes through a fetch, so the cut is still counted right");
-  for (const other of ["short", "a long", "", null, undefined]) assert.equal(isWholeOf({ message: "long" }, other), false, "another message is never shown as this one");
+  assert.ok(got === sent && isWholeOf(card, got) && messageSource(card, got) === sent && !isMessageCut(card, got), "a byte order mark comes through a fetch, a whole read removes the cut");
+  for (const other of ["short", "a long", "", null, undefined]) assert.equal(isWholeOf({ message: "long", messageCut: true }, other), false, "another message is never shown as this one");
   assert.ok(isMessageCut({ message: "x", messageCut: true }, "y".repeat(VIEW_CHARS)), "the hook cut this one too");
 });
 
@@ -41,7 +41,7 @@ test("a card says whether its message or prompt was cut at the hook", () => {
 
 test("card text cuts at words and never inside a grapheme", () => {
   assert.equal(previewText("short message", false), "short message");
-  assert.equal(previewText("x".repeat(KEPT_CHARS), true), "x".repeat(KEPT_CHARS));
+  assert.equal(previewText("x".repeat(KEPT_CHARS), true), `${"x".repeat(KEPT_CHARS)}…`);
 
   const sentence = `word ${"x".repeat(KEPT_CHARS)} tail`;
   const shown = previewText(sentence, true);
