@@ -552,7 +552,8 @@ if (!inTauri && served) setInterval(() => clock.shown && readDay(), 30_000);
 
 // The still pools, one in sight in each view, and the box of small games behind them.
 const pool = createStillPool({
-  places: served ? { // one for both views: in the tabs' row, and in the header where the tabs are not, as the gear
+  // By the page's mark, as its styles go: one for both views, in the tabs' row, and in the header where the tabs are not, as the gear.
+  places: document.documentElement.classList.contains("served") ? {
     tabs: (el) => document.querySelector(".phone-tabs .look-open").before(el),
     bar: (el) => document.querySelector(".lead").prepend(el),
   } : {
