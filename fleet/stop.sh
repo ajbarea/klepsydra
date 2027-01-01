@@ -13,7 +13,8 @@
 # record, a pane on record that still runs its recorded session, a job's runner or scope, and what the CI watch
 # triages with. Every other pane stays, such as a Claude window of your own; so does the tmux server. A pane that
 # names an agent and whose environment does not read stays too, and the stop says so and exits 1. An agent that
-# launch.sh started ends wherever it runs; a session on record that goes on in any other process stays, named, exit 1.
+# launch.sh started in this fleet's tmux server ends even when that server is gone, and one of another fleet, such as
+# a test's, stays; a session on record that goes on in any other process stays, named, exit 1.
 # Nothing is deleted: worktrees, branches, rows, briefs and transcripts stay for fleet recover. Slurm jobs and
 # GitHub runs are outside it.
 # A terminal and the orchestrator may stop the fleet; only a terminal may start it. --dry-run changes nothing.
@@ -54,6 +55,18 @@ whole_environment() {
   return 1
 }
 
+# The fleet of an agent is the one whose tmux server it was started in: tmux puts the path of its socket in TMUX, and
+# it stays there when the server is gone.
+SOCK_F=$(readlink -m -- "${TMUX_TMPDIR:-/tmp}/tmux-$UID/$FLEET_SOCK")
+# The pid of this fleet's tmux server as ENV has it, a process's environment with a newline at each end; fails when
+# ENV is of another server, or of none.
+server_in() { # ENV
+  local re=$'\nTMUX=([^\n]+),([0-9]+),[0-9]+\n' sock pid
+  [[ $1 =~ $re ]] || return 1
+  sock=${BASH_REMATCH[1]} pid=${BASH_REMATCH[2]}
+  [[ $(readlink -m -- "$sock") == "$SOCK_F" ]] && printf '%s' "$pid"
+}
+
 # --- who calls ---
 
 # ABOVE: the pid of each process above this one, nearest first.
@@ -83,10 +96,11 @@ agents_above() {
   done
 }
 # Whether an agent's names in this environment are its own. A tmux server that an agent's shell started hands
-# them to every window, a person's too: what the server above this process has itself says nothing.
+# them to every window, a person's too: what the server above this process has itself says nothing. tmux is not
+# asked: nothing may hold up the stop file.
 agent_names() {
   local v server env=""
-  server=$(t display-message -p '#{pid}' 2>/dev/null)
+  server=$(server_in $'\n'"TMUX=${TMUX:-}"$'\n')
   [[ -n $server && " ${ABOVE[*]} " == *" $server "* ]] && env=$'\n'$(proc_env "$server" /proc)$'\n'
   for v in CLAUDECODE KLEPSYDRA_AGENT KLEPSYDRA_HEADLESS; do
     [[ -z ${!v:-} || $env == *$'\n'"$v=${!v}"$'\n'* ]] || return 0
@@ -343,13 +357,16 @@ look_triages() {
   return 0
 }
 
-# Whether PID is an agent's own process as launch.sh started it: the session id it chose is in the environment and on
-# the command line, through every /clear. What runs from an agent's shell has the first alone (docs/faces.md).
-# Sets LAUNCHED, the agent's name.
+# Whether PID is an agent of this fleet, in its own process as launch.sh started it: 0 yes, 1 no, 2 not known, since
+# its environment does not read. The session id that launch.sh chose is in the environment and on the command line,
+# through every /clear; what runs from an agent's shell has the first alone (docs/faces.md). A test in a sandbox may
+# have a socket of the same path: its processes see other files. Sets LAUNCHED, the agent's name.
 LAUNCHED=""
 launched() { # PID
   local env argv sid re
-  env=$'\n'$(proc_env "$1" /proc)$'\n'
+  env=$(proc_env "$1" /proc) || return 2
+  env=$'\n'$env$'\n'
+  server_in "$env" >/dev/null && [[ /proc/$1/ns/mnt -ef /proc/self/ns/mnt ]] || return 1
   re=$'\nKLEPSYDRA_SESSION=([0-9a-f-]{36})\n'
   [[ $env =~ $re ]] && sid=${BASH_REMATCH[1]} || return 1
   re=$'\nKLEPSYDRA_AGENT=([^\n]+)\n'
@@ -361,7 +378,7 @@ launched() { # PID
 # they stayed. Then the sessions on record that go on somewhere else, in a process that is no agent's: a person may
 # have taken one up in a window of their own, so it stays and is a doubt.
 look_loose() {
-  local name sid pid p it kind orch seen_pids=" "
+  local name sid pid p it kind orch at seen_pids=" "
   for it in "${ITEMS[@]}"; do
     IFS=$SEP read -r _ _ _ p _ <<<"$it"
     [[ $p != - ]] && tree "$p" && seen_pids+="${TREE[*]%%:*} "
@@ -369,7 +386,15 @@ look_loose() {
   orch=$(session_pid "$(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)")
   while read -r pid; do
     [[ $seen_pids != *" $pid "* ]] || continue
-    launched "$pid" || continue
+    at=$(FLEET_PROC=/proc proc_start "$pid") || continue
+    launched "$pid"
+    case $? in
+      1) continue ;;
+      2) # Another user's process is no agent of this fleet.
+        alive "$pid:$at" && grep -q "^Uid:[[:space:]]${UID}[[:space:]]" "/proc/$pid/status" 2>/dev/null &&
+          trouble "process $pid was left: it was started as an agent is, with --session-id, but its environment does not read, so it may be a Claude window of your own"
+        continue ;;
+    esac
     tree "$pid" && seen_pids+="${TREE[*]%%:*} "
     kind=worker
     [[ $LAUNCHED != "$FLEET_ORCH_NAME" && $pid != "$orch" ]] || kind=orchestrator
@@ -626,6 +651,7 @@ start() {
 # --- the call ---
 
 whole_environment || exit 2
+ASK_S=$(num_env FLEET_STOP_ASK_S 15 1 60) || exit 2
 case $verb in
   start)
     case ${1:-} in -h | --help) say "$USAGE"; exit 0 ;; esac
@@ -650,7 +676,6 @@ done
 WAIT_S=$(num_env FLEET_STOP_WAIT_S 15 1 300) || exit 2
 PASSES=$(num_env FLEET_STOP_PASSES 6 2 50) || exit 2
 SETTLE_S=$(num_env FLEET_STOP_SETTLE_S 1 0 60) || exit 2
-ASK_S=$(num_env FLEET_STOP_ASK_S 15 1 60) || exit 2
 why=${why//[[:cntrl:]]/ }
 why=${why:-no reason given}
 caller

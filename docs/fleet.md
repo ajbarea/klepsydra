@@ -87,15 +87,16 @@ Use the lanes in this order:
    `FLEET_STOP_WAIT_S` (15) seconds to go, then KILL.
 3. It looks again until one whole pass finds no agent, `FLEET_STOP_PASSES` (6) times at most, and names what it
    could not end. An agent that outlived its tmux server is ended too; a recorded session that goes on in a
-   process the fleet did not launch stays, and is named with exit 1. Exit 0 means that nothing is left and the stop file is there: one that vanished meanwhile is
-   written again, and then it looks once more.
+   process the fleet did not launch stays, and is named with exit 1. Exit 0 means that nothing is left and the stop
+   file is there: one that vanished meanwhile is written again, and then it looks once more.
 
 `--dry-run` lists what would end and what would stay, and changes nothing.
 
 **What stays.** A pane the fleet has no record of, such as a Claude window of your own, and the tmux server. A record
 counts only for what runs in its pane now, and a window whose start command only names an agent is not one: its
 processes must have that agent's variables. When they cannot be read, the window stays, and the stop names it and
-exits 1. Slurm jobs and GitHub runs are outside it. No worktree, branch, brief,
+exits 1. An agent belongs to the fleet whose tmux server it was started in (`TMUX` in its environment), so those of
+another fleet, such as a test's, stay. Slurm jobs and GitHub runs are outside it. No worktree, branch, brief,
 row or transcript is removed.
 
 **Who may.** You in a terminal, and the orchestrator. A worker is refused, by the processes above it and by its scope;

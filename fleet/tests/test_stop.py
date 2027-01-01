@@ -386,6 +386,7 @@ class Stop(Case):
         self.assertTrue(wait_for(lambda: not running(server)))
         self.assertEqual([running(p) for p in pids], [True, True])
         r = self.stop("--dry-run")
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r)
         for said in (f"orchestrator (pid {pids[0]})", f"worker w1 (pid {pids[1]})"):
             self.assertEqual(r.stdout.count(said), 1, r.stdout)
         r = self.stop()
@@ -393,10 +394,81 @@ class Stop(Case):
         self.assertEqual([running(p) for p in pids], [False, False], r.stdout)
         self.assertRegex(r.stdout, "(?s)ending: worker w1.*ending: orchestrator")
 
+    def test_an_agent_in_its_pane_is_named_once(self):
+        """Its pane names it, its process does, and its session is on record."""
+        pids = []
+        for n, name in enumerate(("heph", "w1")):
+            pane, pid = self.launched(name, n)
+            self.session(SIDS[n], pane, pid)
+            pids.append(pid)
+        r = self.stop("--dry-run")
+        self.assertEqual((r.returncode, r.stderr, [r.stdout.count(f"pid {p}") for p in pids]), (0, "", [1, 1]), r)
+
+    def test_the_orchestrator_goes_last_without_a_server_too(self):
+        """Known by the session on record, as a worker who took over, or by his name alone."""
+        for what, name, n, other in (("a worker who took over", "w1", 1, "w2"), ("his name alone", "heph", 0, "w1")):
+            with self.subTest(what):
+                pane, his = self.launched(name, n, "trap '' HUP")
+                _, worker = self.launched(other, 2, "trap '' HUP")
+                (self.state / "orchestrator.session").write_text((SIDS[1] if n else "") + "\n")
+                self.session(SIDS[1], pane, his) if n else None
+                server = int(self.tmux("display-message", "-p", "#{pid}"))
+                os.kill(server, signal.SIGKILL)
+                self.assertTrue(wait_for(lambda: not running(server)))
+                r = self.stop()
+                self.assertStopped(r)
+                self.assertEqual((running(his), running(worker)), (False, False))
+                self.assertRegex(r.stdout, f"(?s)ending: worker {other} .*ending: orchestrator ")
+                self.stop_file.unlink()
+                (self.state / "panes.tsv").unlink()
+                (self.app / "fleet" / f"{SIDS[1]}.json").unlink(missing_ok=True)
+
+    def test_the_agents_of_another_fleet_stay(self):
+        """Each fleet has its state folder and its server. The stop of one, with its environment whole, ends its own."""
+        theirs = [self.launched(name, n)[1] for n, name in enumerate(("heph", "w1"))]
+        other = self.top / "other"
+        for folder in ("state", "app/fleet", "sockets", "home/.claude"):
+            (other / folder).mkdir(parents=True)
+        whole = {"FLEET_STATE": str(other / "state"), "KLEPSYDRA_DIR": str(other / "app"), "HOME": str(other / "home"), "FLEET_LOG": str(other / "log")}
+        # Another name in the same folder, and the same name in another folder.
+        for server in ({"FLEET_SOCK": "other-test"}, {"TMUX_TMPDIR": str(other / "sockets")}):
+            with self.subTest(server):
+                r = self.stop(**whole, **server)
+                self.assertStopped(r)
+                self.assertNotIn("ending:", r.stdout)
+                self.assertEqual([running(p) for p in theirs], [True, True], r.stdout)
+        self.assertFalse(self.stop_file.exists())
+
+    def test_an_agent_that_sees_other_files_is_of_another_fleet(self):
+        """A test's, in a sandbox: its server has the same path, in a /tmp of its own."""
+        names = {"KLEPSYDRA_AGENT": "w1", "KLEPSYDRA_SESSION": SIDS[1], "TMUX": f"{self.top}/sockets/tmux-{os.getuid()}/stop-test,7,0"}
+        line = ["bash", "-c", "sleep 1000; :", "x", "--session-id", SIDS[1]]
+        apart = ["unshare", "--user", "--map-current-user", "--mount"]
+        # Alike but for the files they see.
+        here, there = (subprocess.Popen([*how, *line], env=self.env | names, stdin=subprocess.DEVNULL, start_new_session=True) for how in ([], apart))
+        for p in (here, there):
+            self.reap(p)
+            self.assertTrue(wait_for(lambda p=p: Path(f"/proc/{p.pid}/cmdline").read_bytes().startswith(b"bash\0")), "the stand-in did not start")
+        self.assertNotEqual(*(os.stat(f"/proc/{p.pid}/ns/mnt").st_ino for p in (here, there)))
+        r = self.stop()
+        self.assertStopped(r)
+        self.assertEqual((running(here.pid), running(there.pid)), (False, True), r.stdout)
+
+    def test_an_agent_outside_its_pane_that_does_not_read_is_named(self):
+        closed = "import ctypes, time; ctypes.CDLL(None).prctl(4, 0); open('closed', 'w'); time.sleep(1000)"  # PR_SET_DUMPABLE
+        p = subprocess.Popen([sys.executable, "-I", "-c", closed, "--session-id", SIDS[1]], env=self.env, stdin=subprocess.DEVNULL, cwd=self.top)
+        self.reap(p)
+        self.assertTrue(wait_for((self.top / "closed").exists))
+        with self.assertRaises(PermissionError):
+            Path(f"/proc/{p.pid}/environ").read_bytes()
+        r = self.stop(FLEET_STOP_PASSES="2")
+        self.assertEqual((r.returncode, running(p.pid)), (1, True), r)
+        self.assertIn(f"process {p.pid} was left: it was started as an agent is", r.stderr)
+
     def test_a_recorded_session_taken_up_elsewhere_is_left_and_named(self):
         """In a shell that has the agent's names from its parent: it may be a person's own window."""
         _, worker = self.agent("w1", 1)
-        names = {"KLEPSYDRA_AGENT": "w2", "KLEPSYDRA_SESSION": SIDS[2]}
+        names = {"KLEPSYDRA_AGENT": "w2", "KLEPSYDRA_SESSION": SIDS[2], "TMUX": self.tmux("display-message", "-p", "#{socket_path},#{pid},0")}
         p = subprocess.Popen(["setsid", "bash", "-c", "sleep 1000; :", "x", "--resume", SIDS[2], "--session-id", SIDS[6]], env=self.env | names, stdin=subprocess.DEVNULL)
         self.reap(p)
         self.session(SIDS[2], "%77", p.pid)
@@ -437,6 +509,16 @@ class Stop(Case):
         self.assertEqual((r.returncode, self.stop_file.exists(), running(worker), running(job)), (1, True, False, False), r)
         self.assertIn("the fleet's tmux server did not list its panes (no answer in 1 s)", r.stderr)
 
+    def test_the_stop_file_waits_for_no_tmux(self):
+        """Nor for who calls: a server that hangs answers only after the limit."""
+        self.launched("w1", 1)
+        server = int(self.tmux("display-message", "-p", "#{pid}"))
+        self.addCleanup(os.kill, server, signal.SIGCONT)
+        os.kill(server, signal.SIGSTOP)
+        p = subprocess.Popen(["bash", str(SRC / "fleet/stop.sh"), "stop", "--all"], env=self.env | {"FLEET_STOP_ASK_S": "30"}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.reap(p)
+        self.assertTrue(wait_for(self.stop_file.exists, 10))
+
     def test_the_scope_of_the_tmux_server_is_not_stopped(self):
         """It may be a job's, when a delegate of that job started the server: every window would end with it."""
         code = (SRC / "fleet/stop.sh").read_text()
@@ -448,6 +530,8 @@ class Stop(Case):
         r = subprocess.run(["bash", "-uc", fake + code + 'spare_server; echo "${units[*]}"; echo "$SPARED" >&2'], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(r.stdout, "fleet-headless-a-17.scope\n", r.stderr)
         self.assertIn("fleet-headless-a-7.scope was not stopped as a whole", r.stderr)
+        last = (SRC / "fleet/stop.sh").read_text()
+        self.assertIn("${SPARED:+; $SPARED}", last[last.index('left+="${left:+, }') : last.index('err "could not end: $left"')])
 
     def test_a_lane_is_the_process_on_record(self):
         line = "env FLEET_DEFAULT_CONFIG=x bash /x/delegate.sh __engine sleep 1000; sleep 1000"
@@ -928,6 +1012,20 @@ class Who(Stop):
         # A name the server does not have is the caller's own, and so is one of a caller that is not below it.
         self.assertIn("a worker cannot stop the fleet", typed("KLEPSYDRA_AGENT=w1"))
         self.assertEqual(self.stop("--dry-run", CLAUDECODE="1").returncode, 2)
+        below = self.tmux("display-message", "-p", "#{socket_path},#{pid},0")
+        self.assertEqual(self.stop("--dry-run", CLAUDECODE="1", TMUX=below).returncode, 2, "it only says that it is below")
+        # A server of another name that the agent started is its own doing.
+        bare, self.env = self.env, self.env | names
+        out.unlink()
+        self.window(f"env {exports} bash {SRC}/fleet/stop.sh stop --all --dry-run >{out} 2>&1; echo \"rc $?\" >>{out}", sock="its-own")
+        self.env = bare
+        self.addCleanup(self.tmux, "kill-server", sock="its-own", check=False)
+        self.assertTrue(wait_for(lambda: out.exists() and "\nrc " in "\n" + out.read_text(), 30))
+        self.assertIn("a worker cannot stop the fleet", out.read_text())
+        # A person in such a window may start it again too.
+        self.halt("night")
+        self.window(f"env {exports} bash {SRC}/fleet/stop.sh start")
+        self.assertTrue(wait_for(lambda: not self.stop_file.exists()))
 
     def test_a_command_that_left_its_worker_is_known_by_its_scope(self):
         proc = self.top / "proc/self"
@@ -974,6 +1072,19 @@ class Who(Stop):
                 self.assertRegex(log.read_text(), r"(?s)ending: worker w1.*ending: orchestrator.*\nexit 0\n$")
                 for f in (self.stop_file, self.log_f, log, self.top / "go", self.state / "panes.tsv"):
                     f.unlink()
+
+    def test_his_call_leaves_while_the_tmux_server_hangs(self):
+        """He waits 10 s for the copy that ends him to begin, which is less than the limit of one question to tmux."""
+        _, pid = self.from_his_pane(True, FLEET_STOP_PASSES="2")
+        server = int(self.tmux("display-message", "-p", "#{pid}"))
+        self.addCleanup(lambda: running(server) and os.kill(server, signal.SIGCONT))
+        os.kill(server, signal.SIGSTOP)
+        (self.top / "go").touch()
+        his = self.top / "his"
+        self.assertTrue(wait_for(lambda: his.exists() and his.read_text(), 20))
+        os.kill(server, signal.SIGCONT)
+        self.assertRegex(his.read_text(), "^the stop runs on its own")
+        self.assertTrue(wait_for(lambda: not running(pid), 60))
 
     def test_his_call_goes_on_in_place_when_it_cannot_leave(self):
         """With scopes on and a systemd that makes none."""
@@ -1592,7 +1703,7 @@ MUTANTS = {
         ("any scope a record names", STOP, "[[ $1 =~ ^fleet-(headless|delegate)-[A-Za-z0-9._-]+-[0-9]+$ ]] || return 1", "[[ $1 != - ]] || return 1"),
         ("no scope stopped", STOP, "--user stop --no-block", "--user show"),
     ],
-    "Stop.test_a_scope_it_told_to_stop_is_asked_about_to_the_end": [("forgotten once told", STOP, "  look_triages\n  look_ended\n", "  look_triages\n")],
+    "Stop.test_a_scope_it_told_to_stop_is_asked_about_to_the_end": [("forgotten once told", STOP, "  look_loose\n  look_ended\n", "  look_loose\n")],
     "Stop.test_a_triage_past_its_time_leaves_nothing": [("the script alone ends", "fleet/ci_watch.py", '"timeout", "-k", "10"', '"timeout", "--foreground", "-k", "10"')],
     "Stop.test_a_systemd_that_does_not_answer_is_not_an_empty_scope": [("no answer is none", STOP, '|| trouble "systemd did not say whether $1', '|| : "systemd did not say whether $1')],
     "Stop.test_finished_delegates_cost_one_question": [
@@ -1611,8 +1722,21 @@ MUTANTS = {
     ],
     "Stop.test_agents_that_outlive_their_tmux_server_end_too": [
         ("only panes are looked at", STOP, "  look_triages\n  look_loose\n", "  look_triages\n"),
-        ("he is a worker", STOP, '[[ $LAUNCHED != "$FLEET_ORCH_NAME" && $pid != "$orch" ]] ||', "true ||"),
+        ("what was launched counts twice", STOP, '    tree "$pid" && seen_pids+="${TREE[*]%%:*} "\n    kind=worker', "    kind=worker"),
     ],
+    "Stop.test_an_agent_in_its_pane_is_named_once": [("a pane's agent counts twice", STOP, '    [[ $seen_pids != *" $pid "* ]] || continue\n    at=', "    at=")],
+    "Stop.test_the_orchestrator_goes_last_without_a_server_too": [
+        ("only his name", STOP, ' && $pid != "$orch" ]] || kind=orchestrator', " ]] || kind=orchestrator"),
+        ("only his record", STOP, '[[ $LAUNCHED != "$FLEET_ORCH_NAME" && $pid != "$orch" ]]', '[[ $pid != "$orch" ]]'),
+    ],
+    "Stop.test_the_agents_of_another_fleet_stay": [
+        ("any fleet's", STOP, 'server_in "$env" >/dev/null && ', ""),
+        ("the server's name alone", STOP, '[[ $(readlink -m -- "$sock") == "$SOCK_F" ]]', '[[ ${sock##*/} == "$FLEET_SOCK" ]]'),
+    ],
+    "Stop.test_an_agent_that_sees_other_files_is_of_another_fleet": [("the path alone", STOP, " && [[ /proc/$1/ns/mnt -ef /proc/self/ns/mnt ]] || return 1", " || return 1")],
+    "Stop.test_an_agent_outside_its_pane_that_does_not_read_is_named": [("passed over", STOP, 'env=$(proc_env "$1" /proc) || return 2', 'env=$(proc_env "$1" /proc) || return 1')],
+    "Stop.test_the_stop_file_waits_for_no_tmux": [("a question first", STOP, "  local v server env=\"\"\n", "  local v server env=\"\"\n  t display-message -p x >/dev/null 2>&1\n")],
+    "Who.test_his_call_leaves_while_the_tmux_server_hangs": [("a question first", STOP, "  local v server env=\"\"\n", "  local v server env=\"\"\n  t display-message -p x >/dev/null 2>&1\n")],
     "Stop.test_a_recorded_session_taken_up_elsewhere_is_left_and_named": [
         ("the names are enough", STOP, """  [[ $argv == *$'\\n--session-id\\n'"$sid"$'\\n'* ]]\n}""", "  :\n}"),
         ("left without a word", STOP, '    trouble "the session of', '    : "the session of'),
@@ -1628,6 +1752,7 @@ MUTANTS = {
     "Stop.test_the_scope_of_the_tmux_server_is_not_stopped": [
         ("stops it", STOP, '    if [[ $u == "${srv##*/}" ]]; then', "    if false; then"),
         ("nobody asks", STOP, "  (( ${#units[@]} == 0 )) || spare_server\n", ""),
+        ("spared without a word", STOP, "${SPARED:+; $SPARED}", ""),
     ],
     "Stop.test_a_window_whose_environment_does_not_read_is_left_and_named": [
         ("unread is an agent", STOP, "[[ -z $UNREAD ]] || return 2", "[[ -z $UNREAD ]] || return 0"),
@@ -1667,6 +1792,7 @@ MUTANTS = {
     "Who.test_a_server_that_an_agents_shell_started_makes_no_window_an_agents": [
         ("the server's names are the caller's", STOP, "[[ -z ${!v:-} || $env == ", "[[ -z ${!v:-} || x == "),
         ("any server", STOP, '[[ -n $server && " ${ABOVE[*]} " == *" $server "* ]] &&', "[[ -n $server ]] &&"),
+        ("a server of any name", STOP, '[[ $(readlink -m -- "$sock") == "$SOCK_F" ]] && printf', "printf"),
         ("any name", STOP, '"$v=${!v}"$', '"$v="*$'),
     ],
     "Starters.test_a_server_that_an_agent_starts_has_none_of_its_names": [
