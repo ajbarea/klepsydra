@@ -761,7 +761,7 @@ jobs:
           overwrite: true
           if-no-files-found: ignore
 
-  # The wall, phone and rooms pages in a real browser (#659). Not in the gate below until its
+  # The wall, phone, rooms and games pages in a real browser (#659). Not in the gate below until its
   # runs on main have been steady.
   browser:
     name: Browser suites

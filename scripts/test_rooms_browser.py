@@ -25,7 +25,6 @@ import socket
 import sys
 import threading
 import time
-import traceback
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import browser_suite  # noqa: E402  (before Playwright starts: it sets its environment)
@@ -2494,19 +2493,8 @@ def main():
                 capture_streams_shots(browser, port, needs, args.streams_shots)
             else:
                 asked = [args.only] if args.only else ["--part", args.part] if args.part else []
-                for part in browser_suite.chosen(list(PARTS), asked, browser_suite.times("rooms")):
-                    checked, begun = run.passed + run.failed, time.monotonic()
-                    try:
-                        PARTS[part](run, browser, port, needs, args.shots)
-                        if run.passed + run.failed == checked:
-                            run.check(False, f"{part} checks something", "no check ran")
-                    except Exception as exc:  # the parts after it still run
-                        traceback.print_exc(file=sys.stderr)
-                        run.check(False, f"{part} raised {type(exc).__name__}", str(exc))
-                    finally:
-                        print(f"case {part} took {time.monotonic() - begun:.1f} s", flush=True)
-                        for page in [p for ctx in browser.contexts for p in ctx.pages if not p.is_closed()]:
-                            page.close()
+                only = browser_suite.chosen(list(PARTS), asked, browser_suite.times("rooms"))
+                browser_suite.run_cases(run, {part: functools.partial(PARTS[part], run, browser, port, needs, args.shots) for part in only})
             browser.close()
     finally:
         httpd.shutdown()

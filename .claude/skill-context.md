@@ -156,7 +156,8 @@ files belong to: the JS guards scan hooks and scripts too.
   suites, and of most of the wall suite's cases, say what they check.
 - `uv run -q --no-project --with playwright python -I scripts/test_games_browser.py [case ...]`:
   the still pool's box (#1000) on the real phone server and in the app's wall: Pour by taps and by keys, fast taps, a lost
-  board, an agent that asks, every window size, motion off; the same of Escape (`escape_*`), and the way between the two. CI's phone job runs it.
+  board, an agent that asks, every window size, motion off; the same of Escape (`escape_*`), and the way between the two. CI runs it in
+  parts, in jobs of its own (#1341).
 - `uv run -q --no-project --with playwright python -I scripts/test_whatsnew_browser.py`:
   What's new (#950) in the app's wall and on the real phone server: the mark only for what is new and
   at no cost to the bar's height, the sheet's lines, links, keys and focus, the Settings row, motion,

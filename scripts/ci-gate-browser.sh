@@ -1,20 +1,22 @@
 #!/usr/bin/env bash
-# scripts/ci-gate-browser.sh [--plan | --install | SUITE]: the wall, phone and rooms pages in a
+# scripts/ci-gate-browser.sh [--plan | --install | SUITE]: the wall, phone, rooms and games pages in a
 # real browser (#659), as CI's Browser suites workflow runs them.
 #   (none)      every suite, one after another, when the change reaches them
 #   --plan      the suites as a JSON list, for CI's job matrix: all of them, or none when
 #               CI_GATE_CHANGED_FILE (the list `ci_gate.py changed` prints) reaches no file they
 #               read; with no list, all of them
 #   --install   Playwright's headless Chromium, the system packages it needs and the pages' font
-#   SUITE       one entry of that list: "wall 2/8", "rooms 1/2" or phone
+#   SUITE       one entry of that list: "wall 2/8", "rooms 1/2", "games 1/4" or phone
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Pinned, so a new release turns no pull request red on its own.
 playwright=playwright==1.66.1
-wall_parts=8 rooms_parts=2
-# A wall or rooms job runs this many parts side by side: the pages mostly wait, on timers and
-# animations, so two took a fifth longer than one and half the runners (measured 12-28, #547).
-at_once=2
+wall_parts=8 rooms_parts=2 games_parts=4
+# A job runs this many parts of its suite side by side. The wall's and the rooms' pages mostly wait, on timers and
+# animations, so two took a fifth longer than one and half the runners (measured 12-28, #547). The games draw without
+# a graphics card, so one part keeps the runner's four processors half to three quarters busy: with two at once the
+# median case took 1.5 times as long and one job of four went red, with one alone none of eight (measured 01-01, #1341).
+declare -A at_once=([wall]=2 [rooms]=2 [games]=1)
 # A part that hangs is stopped in time to print every part's log. The job's own limit (30 min, up to 7 of
 # them the install) prints none: GitHub signals the step's first process only, then kills them all.
 # research(2026-12): docs.github.com/en/actions/reference/workflows-and-actions/workflow-cancellation
@@ -22,6 +24,7 @@ part_limit=${KLEPSYDRA_PART_LIMIT:-20m}
 suites=()
 for i in $(seq "$wall_parts"); do suites+=("wall $i/$wall_parts"); done
 for i in $(seq "$rooms_parts"); do suites+=("rooms $i/$rooms_parts"); done
+for i in $(seq "$games_parts"); do suites+=("games $i/$games_parts"); done
 suites+=(phone)
 
 # What the suites read: the pages, their fixtures and themselves, and the phone server's crate; the
@@ -55,13 +58,13 @@ own_network() {
   net=(env UV_OFFLINE=1 unshare -rn bash -c 'ip link set lo up && exec "$@"' own-network)
 }
 
-# Job K of N of a suite: its parts at once, each one's whole output in turn, red if either is.
+# Job K of N of a suite: its parts at once, each one's whole output in turn, red if any is.
 job() { # SUITE K N
-  local i part out r rc=0 parts=() pids=() within=(timeout -k 10 "$part_limit")
+  local i part out r rc=0 n=${at_once[$1]} parts=() pids=() within=(timeout -k 10 "$part_limit")
   (( $2 <= $3 )) || { echo "ci-gate-browser: no job $2 of $3" >&2; return 2; }
   out=$(mktemp -d)
-  for (( i = ($2 - 1) * at_once + 1; i <= $2 * at_once; i++ )); do
-    part=$i/$(($3 * at_once))
+  for (( i = ($2 - 1) * n + 1; i <= $2 * n; i++ )); do
+    part=$i/$(($3 * n))
     parts+=("$part")
     KLEPSYDRA_FAIL_SHOTS=${KLEPSYDRA_FAIL_SHOTS:+$KLEPSYDRA_FAIL_SHOTS/part-$i} \
       py "scripts/test_$1_browser.py" --part "$part" >"$out/$i.log" 2>&1 &
@@ -74,7 +77,7 @@ job() { # SUITE K N
     (( r == 0 )) || rc=$r
     case $r in
       0 | 1) ;; # 1: its failed checks are named above
-      124 | 137) echo "::error::$1, part ${parts[i]}: still running after $part_limit, so it was stopped; its last case is above" ;;
+      124 | 137) echo "::error::$1, part ${parts[i]}: still running after $part_limit, so it was stopped; the last case that begins above is the one it was in" ;;
       *) echo "::error::$1, part ${parts[i]}: exit $r" ;;
     esac
   done
@@ -91,7 +94,7 @@ case ${1:-} in
     rc=0
     own_network
     for suite in wall rooms; do py "scripts/test_${suite}_browser.py" || rc=1; done
-    net=() # the phone suite may build its server, which can need the internet
+    net=() # these two may build their server, which can need the internet
     for suite in phone games; do py "scripts/test_${suite}_browser.py" || rc=1; done
     exit "$rc"
     ;;
@@ -111,10 +114,7 @@ case ${1:-} in
     py -m playwright install --only-shell chromium
     ;;
   "wall "[1-9]/[1-9] | "rooms "[1-9]/[1-9]) own_network; k=${1#* }; job "${1%% *}" "${k%/*}" "${k#*/}" ;;
-  phone) # and the hidden box, whose boards come from the same server
-    rc=0
-    for suite in phone games; do py "scripts/test_${suite}_browser.py" || rc=1; done
-    exit "$rc"
-    ;;
+  "games "[1-9]/[1-9]) k=${1#* }; job games "${k%/*}" "${k#*/}" ;; # the network there is: a part may build its server
+  phone) py scripts/test_phone_browser.py ;;
   *) echo "ci-gate-browser: no suite ${1@Q}" >&2; exit 2 ;;
 esac

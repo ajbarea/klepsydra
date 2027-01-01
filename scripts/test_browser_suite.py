@@ -45,11 +45,19 @@ def rooms_cases():
     return [k.value for k in listed.value.keys]
 
 
-CUT = {"wall": (wall_cases(), SECONDS), "rooms": (rooms_cases(), browser_suite.times("rooms"))}
+def games_cases():
+    """The names in the games suite's CASES, in order."""
+    games = ast.parse((HERE / "test_games_browser.py").read_text())
+    listed = next(n for n in games.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "CASES")
+    return [e.id for e in listed.value.elts]
+
+
+CUT = {"wall": (wall_cases(), SECONDS), "rooms": (rooms_cases(), browser_suite.times("rooms")), "games": (games_cases(), browser_suite.times("games"))}
 WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/browser.yml").read_text())
 # Stands in for `uv run ... python -u -I SUITE ARGS`: runs the wall suite's own main() with no browser,
 # and with each case replaced by one that prints its name and passes, or fails for $RED; the rooms suite's
-# the same with its PARTS. The phone and games suites have no parts, so there each is one check that passes or fails.
+# the same with its PARTS, and the games suite's with its CASES and no server. The phone suite has no parts, so it is
+# one check that passes or fails.
 FAKE_UV = """#!/usr/bin/env python3
 import importlib.util, os, pathlib, sys, types
 at = next(i for i, a in enumerate(sys.argv) if a.endswith("_browser.py"))
@@ -72,8 +80,8 @@ sys.path.insert(0, str(path.parent))
 spec = importlib.util.spec_from_file_location("wall_suite", path)
 suite = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(suite)
-if path.name in ("test_phone_browser.py", "test_games_browser.py"):
-    run = getattr(suite, "phone", suite).Run()
+if path.name == "test_phone_browser.py":
+    run = suite.Run()
     print("case", path.name)
     run.check(True, "another")
     run.check(path.name != red, "stand-in")
@@ -88,6 +96,11 @@ def stand_in(name):
 if path.name == "test_rooms_browser.py":
     def part(name): return lambda run, *_: stand_in(name)(run)
     suite.PARTS = {name: part(name) for name in suite.PARTS}
+    sys.exit(suite.main())
+if path.name == "test_games_browser.py":
+    suite.phone.start_server = lambda snapshot: (types.SimpleNamespace(kill=lambda: print("server stopped")), "")
+    suite.phone.served_fleet = lambda addr, fleet: red != "calm"
+    suite.CASES = [stand_in(case.__name__) for case in suite.CASES]
     sys.exit(suite.main())
 for name in os.environ["CASES"].split():
     setattr(suite, name, stand_in(name))
@@ -127,6 +140,7 @@ class Split(unittest.TestCase):
     def test_every_case_runs_in_exactly_one_part(self):
         self.assertGreater(len(wall_cases()), 100)
         self.assertGreater(len(rooms_cases()), 10)
+        self.assertGreater(len(games_cases()), 20)
         for names, measured in CUT.values():
             for seconds in (measured, {}, {names[0]: 500.0, "gone": 3.0}):
                 for parts in (1, 2, 3, 8, 13, len(names) + 5):
@@ -137,20 +151,22 @@ class Split(unittest.TestCase):
 
     def test_the_parts_ci_runs_are_even(self):
         """By the times on file, no part is far over the mean: past that, write the times again."""
-        at_once = int(re.search(r"^at_once=(\d+)$", (HERE / "ci-gate-browser.sh").read_text(), re.M)[1])
+        at_once = {s: int(n) for s, n in re.findall(r"\[(\w+)\]=(\d+)", re.search(r"^declare -A at_once=\((.*)\)$", (HERE / "ci-gate-browser.sh").read_text(), re.M)[1])}
+        self.assertEqual(at_once.keys(), CUT.keys())
         for suite, (names, seconds) in CUT.items():
             plan = [s for s in json.loads(script("--plan").stdout) if s.startswith(f"{suite} ")]
             usual = sorted(seconds.values())[len(seconds) // 2]
-            load = [sum(seconds.get(n, usual) for n in part) for part in browser_suite.split(names, len(plan) * at_once, seconds)]
+            load = [sum(seconds.get(n, usual) for n in part) for part in browser_suite.split(names, len(plan) * at_once[suite], seconds)]
             self.assertLess(max(load), 1.25 * sum(load) / len(load), (suite, load))
 
     def test_a_case_nobody_lists_is_found(self):
-        """A test function main() does not list would never run: each one is listed, or called."""
-        listed = set(wall_cases())
-        called = {n.id for n in ast.walk(WALL) if isinstance(n, ast.Name)}
-        for f in WALL.body:
-            if isinstance(f, ast.FunctionDef) and [a.arg for a in f.args.args] == ["wall"]:
-                self.assertTrue(f.name in listed or f.name in called, f"{f.name} is in no list of cases")
+        """A test function no list names would never run: each one is listed, or called. A case takes its suite's run alone."""
+        for suite, run, least in (("wall", "wall", 100), ("games", "t", 20)):
+            tree = ast.parse((HERE / f"test_{suite}_browser.py").read_text())
+            called = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+            cases = [f.name for f in tree.body if isinstance(f, ast.FunctionDef) and [a.arg for a in f.args.args] == [run]]
+            self.assertGreater(len(cases), least)
+            self.assertEqual([name for name in cases if name not in called], [], f"{suite}: in no list of cases")
 
     def test_no_name_is_defined_twice(self):
         """A second definition replaces the first for every case, wherever it stands: a list of
@@ -302,7 +318,7 @@ esac
                 p = subprocess.run(["bash", f"{tmp}/scripts/ci-gate-browser.sh", "wall 2/8"], capture_output=True, text=True, timeout=30,
                                    env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "KLEPSYDRA_PART_LIMIT": "1s"})
                 self.assertNotEqual(p.returncode, 0)
-                said = f"exit {hangs}" if hangs == 5 else "still running after 1s, so it was stopped; its last case is above"
+                said = f"exit {hangs}" if hangs == 5 else "still running after 1s, so it was stopped; the last case that begins above is the one it was in"
                 self.assertIn(f"== wall, part 3/16\ncase first took 1.0 s\n::error::wall, part 3/16: {said}\n== wall, part 4/16\nFAIL the other part's own check\n",
                               re.sub(r".*: line \d+: +\d+ Killed .*\n", "", p.stdout), p.stderr)  # bash's own word for the last
         script_text = (HERE / "ci-gate-browser.sh").read_text()
@@ -361,12 +377,39 @@ esac
         plan = json.loads(script("--plan").stdout)
         ran = {suite: ci_job(suite) for suite in plan}
         self.assertEqual({rc for rc, _ in ran.values()}, {0})
-        self.assertEqual(sorted(c for _, cases in ran.values() for c in cases), sorted([*wall_cases(), "test_phone_browser.py", "test_games_browser.py", *rooms_cases()]))
+        self.assertEqual(sorted(c for _, cases in ran.values() for c in cases), sorted([*wall_cases(), "test_phone_browser.py", *games_cases(), *rooms_cases()]))
         for suite, (_, cases) in ran.items():
             # red in the job's first part, which ends before its last
             self.assertEqual(ci_job(suite, cases[0]), (1, cases), f"{suite}: {cases[0]}")
-            for how in ("", " raises", " is empty") if suite in (plan[0], f"rooms 1/{sum(s.startswith('rooms ') for s in plan)}") else ("",):
+            for how in ("", " raises", " is empty") if re.search(r" 1/", suite) else ("",):
                 self.assertEqual(ci_job(suite, cases[-1] + how), (1, cases), f"{suite}: {cases[-1]}{how}")
+
+    def test_what_one_case_leaves_reaches_no_other(self):
+        """In a part another case comes next than in the list, so each starts on a page list and a fleet of its own (#1341)."""
+        said, pages = [], [types.SimpleNamespace(is_closed=lambda: False, close=lambda: said.append("closed"))]
+        run = types.SimpleNamespace(passed=0, failed=0, browser=types.SimpleNamespace(contexts=[types.SimpleNamespace(pages=pages)]))
+
+        def check(ok, what, got=None):
+            run.passed, run.failed = run.passed + bool(ok), run.failed + (not ok)
+            said.append((ok, what))
+
+        def raises():
+            raise ValueError("x")
+        run.check = check
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            browser_suite.run_cases(run, {"a": lambda: check(True, "a"), "b": raises, "c": lambda: None}, before=lambda: said.append("calm"))
+        self.assertEqual(said, ["calm", (True, "a"), "closed", "calm", (False, "b raised ValueError"), "closed", "calm", (False, "c checks something"), "closed"])
+        self.assertEqual(re.findall(r"^case (\w) took [\d.]+ s$", out.getvalue(), re.M), ["a", "b", "c"], "the lines `seconds` reads")
+
+        def hangs():
+            said.append(out.getvalue().splitlines()[-1])
+            raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt), contextlib.redirect_stdout(out):
+            browser_suite.run_cases(run, {"hangs": hangs})
+        self.assertIn("case hangs begins", said, "its name is out before it runs, so a part that is stopped names it")
+        games = f"games 1/{sum(s.startswith('games ') for s in json.loads(script('--plan').stdout))}"
+        self.assertEqual(ci_job(games, "calm"), (1, []), "the games' fleet is made calm before each case")
 
     def test_a_suite_ends_on_its_verdict(self):
         """Red when a check failed, and when none ran; each suite's main() hands that to the shell."""
@@ -474,8 +517,11 @@ console.log(JSON.stringify(out));"""
         self.assertEqual(plan["outputs"], {"suites": "${{ steps.pick.outputs.suites }}"})
         self.assertEqual((plan.get("if"), suite["if"], suite["needs"]), (None, "needs.plan.outputs.suites != '[]'", "plan"))
         conditions = {s.get("name"): s["if"] for s in plan["steps"] + suite["steps"] if "if" in s}
-        self.assertEqual(conditions, {"Cache cargo registry and build output": "matrix.suite == 'phone'", "Name the evidence": "failure()",
+        cache = next(s for s in suite["steps"] if s.get("name") == "Cache cargo registry and build output")
+        self.assertEqual(conditions, {cache["name"]: "matrix.suite == 'phone' || startsWith(matrix.suite, 'games ')", "Name the evidence": "failure()",
                                       "Keep the log and pictures of a failed run": "failure()"})
+        # One cache for all that build the server: no key of a suite's own, and one job that saves it.
+        self.assertEqual(cache["with"], {"workspaces": "src-tauri -> target", "save-if": "${{ github.ref == 'refs/heads/main' && matrix.suite == 'phone' }}"})
         call = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["browser"]
         self.assertEqual(sorted(call), ["name", "uses"])
         step = next(s for s in plan["steps"] if s.get("id") == "pick")
@@ -617,7 +663,12 @@ class Waits(unittest.TestCase):
         self.assertIn(".launch(", second)
         self.assertIn("browser_suite.patient(plain(", second)
         self.assertNotRegex(source, r"(?<!patient\()\bcontext\.new_page\(")
-        self.assertRegex(source, r"browser_suite\.forget_misses\(\)\n +try:\n +case\(wall\)")
+        self.assertIn("browser_suite.run_cases(wall, ", source)
+        seen, run = [], types.SimpleNamespace(passed=0, failed=0, browser=types.SimpleNamespace(contexts=()), check=lambda *_: None)
+        self.addCleanup(browser_suite.forget_misses)
+        with contextlib.redirect_stdout(io.StringIO()):
+            browser_suite.run_cases(run, {"misses": lambda: setattr(browser_suite, "_ran_out", True), "next": lambda: seen.append(browser_suite._ran_out)})
+        self.assertEqual(seen, [False], "the next case has the whole limit again")
 
     def test_an_open_that_is_loaded_again_has_the_whole_limit_again(self):
         """painted() lets a wait run out when the PC's network changed under the page, and opens it anew."""

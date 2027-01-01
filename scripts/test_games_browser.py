@@ -1,7 +1,7 @@
 """The hidden box and its games, Pour and Escape, in a real browser (#1000), played by real clicks and keys on the real phone wall server, whose
 engine deals the boards and gives Pour's hints.
 
-    uv run -q --no-project --with playwright python -I scripts/test_games_browser.py [CASE...]
+    uv run -q --no-project --with playwright python -I scripts/test_games_browser.py [CASE... | --part K/N]
 
 Needs what test_phone_browser.py and test_wall_browser.py need. The engine's own answer to a board is played through the page: that the page's
 rules (games/rules.js) and the engine's (pour.rs) agree is seen, not said.
@@ -81,6 +81,11 @@ class Table(phone.Run):
                     s.update(status="working", reason=None)
 
         return phone.snapshot_file(self.snapshot, change)
+
+    def calm(self):
+        """No session waits on the person, whatever the case before left: in a part of the suite (--part) another one comes next."""
+        if not phone.served_fleet(self.addr, self.fleet()):
+            raise RuntimeError("the server does not serve the calm fleet")
 
     def page(self, width=1280, height=800, box=None, **context):
         ctx = self.browser.new_context(viewport={"width": width, "height": height}, **context)
@@ -2087,18 +2092,12 @@ CASES = [first_time, first_three, close_alone, fast_hands, two_rows, both_pools,
 
 
 def main() -> int:
-    only = sys.argv[1:]
-    unknown = set(only) - {c.__name__ for c in CASES}
-    if unknown:
-        raise SystemExit(f"no such case: {', '.join(sorted(unknown))}")
+    only = browser_suite.chosen([case.__name__ for case in CASES], sys.argv[1:], browser_suite.times("games"))
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
         browser = p.chromium.launch(executable_path=os.environ.get("KLEPSYDRA_CHROME") or None)
         run = Table(browser, pathlib.Path(tmp))
         try:
-            for case in CASES:
-                if not only or case.__name__ in only:
-                    print(case.__name__)
-                    case(run)
+            browser_suite.run_cases(run, {case.__name__: functools.partial(case, run) for case in CASES if case.__name__ in only}, before=run.calm)
         finally:
             run.server.kill()
         browser.close()
