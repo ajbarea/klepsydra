@@ -112,7 +112,8 @@ export function createScene(canvas, { still, marks, light }) {
       c.lineWidth = Math.max(1, t * 0.055);
       c.beginPath();
       const s = t * 0.72;
-      for (let x = s * 0.6 - ((W / 2) % s); x < W + s; x += s) { // a wave scroll, one stroke a wave
+      const [first, last] = shelf.ends ? [from + t * 0.3 + s * 0.6, to - s * 0.45] : [s * 0.6 - ((W / 2) % s), W + s]; // an end cuts no wave
+      for (let x = first; x < last; x += s) { // a wave scroll, one stroke a wave
         c.moveTo(x - s * 0.5, y + t * 0.72);
         c.bezierCurveTo(x - s * 0.1, y + t * 0.72, x - s * 0.2, y + t * 0.36, x + s * 0.15, y + t * 0.36);
         c.bezierCurveTo(x + s * 0.42, y + t * 0.36, x + s * 0.38, y + t * 0.62, x + s * 0.1, y + t * 0.6);

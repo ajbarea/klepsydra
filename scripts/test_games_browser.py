@@ -106,7 +106,8 @@ class Table(phone.Run):
         """A page with the box open and a board on it."""
         page = self.page(*size, **more)
         page.locator("#water-clock .still-pool").click()
-        wait_until(page, "document.querySelectorAll('.box-jar, .box-head-of').length > 0", 10)
+        if not wait_until(page, "document.querySelectorAll('.box-jar, .box-head-of').length > 0", 30):  # a Large board takes its time on a busy machine
+            raise RuntimeError(f"no board came in 30 s: {state(page)}")
         return page
 
     def done(self, page, what):
