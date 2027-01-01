@@ -9,7 +9,7 @@
 - **Verify**: `python3 -I fleet/tests/test_stop.py [--mutate]` (sandbox), `bash fleet/test_keepalive.sh`, `make test-headless`, `make test-launch`, `make test-delegate`. Never run `fleet stop` on the live fleet. Proven by hand on real systemd scopes with a scratch state and server.
 - **Review**: round 1 (fresh Opus, a3a039a6, the whole): no Blocking, 4 Should-fix (a running CI triage stayed; a scope that is stopping counted as gone; an unread record hid its job; a detached worker counted as a terminal), 2 Nits. Round 2 (another): 2 Should-fix (a worker named `stop-…` had the stop's own scope name; a triage past its time left its claude), 2 Nits. A third read of those fixes: 1 Should-fix (a scope told to stop was not asked about again once its pane had gone). All fixed but one Nit, each with a test and a mutant.
 - **Left**: a headless job whose `job.json` does not read and whose runner was killed outright is not seen, should its scope still hold a process. A print-mode delegate started by the version before this one has no runner on record until it ends (15 min at most).
-- **Next**: CI on the pull request, then the orchestrator's review and install. Never merge from here.
+- **Next** (#1344): push the last local commit (a cap mutant text in `fleet/test_cap.sh` follows `resume-at-reset.sh`) after `make pre-push`; then CI on the pull request, then the orchestrator's review and install. Never merge from here.
 
 ## Branch ci/games-parts-1341 (#1341): the games' browser suite in parts, in CI jobs of its own
 - **Slice**: the phone job ran the phone suite and then the games, and was cut at its 30 minutes. `phone` is now the phone suite alone; the games go through `job` in `scripts/ci-gate-browser.sh` as four jobs, `games 1/4` to `4/4`. No case changed.
