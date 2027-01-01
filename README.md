@@ -1823,7 +1823,7 @@ until then the drawer says how many wait for the next app build or
 
 ### The still pool
 
-The small pool at the top left, in Agents and in the Timeline (at the foot of the page on the phone, and where a narrow window's bar is full),
+The small pool at the top left, in Agents and in the Timeline (beside the gear on the phone, and at the foot of the page where a narrow window's bar is full),
 opens a box of quiet games, for a break while the agents work. The name at the top left changes the game.
 
 | Game | What you do |

@@ -192,7 +192,7 @@
   .box[data-game="escape"] .box-foot #box-score { font-size: 12px; line-height: 1.15; }
 }
 /* The smallest on its side, with someone waiting: one more button in the bar. */
-@media (max-height: 480px) and (max-width: 600px) {
+@media (max-height: 480px) and (max-width: 660px) {
   .box-head .box-acts { gap: 2px; }
   .box-head .box-tab { padding: 0 4px; font-size: 12px; }
   .box-head :is(.box-act, .box-asked) { padding: 0 3px; font-size: 12px; }

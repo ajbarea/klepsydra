@@ -550,12 +550,15 @@ function followDay() {
 }
 if (!inTauri && served) setInterval(() => clock.shown && readDay(), 30_000);
 
-// The still pools, one in each view, and the box of small games behind them.
+// The still pools, one in sight in each view, and the box of small games behind them.
 const pool = createStillPool({
-  places: {
-    day: (el) => (served ? clockRoot : document.getElementById("wc-stage")).append(el),
-    agents: (el) => (served ? document.getElementById("main").append(el) : document.querySelector(".lead").prepend(el)),
-    ...(served ? {} : { foot: (el) => document.getElementById("main").append(el) }), // Agents' where its bar has no room to spare (dressBar)
+  places: served ? { // one for both views: in the tabs' row, and in the header where the tabs are not, as the gear
+    tabs: (el) => document.querySelector(".phone-tabs .look-open").before(el),
+    bar: (el) => document.querySelector(".lead").prepend(el),
+  } : {
+    day: (el) => document.getElementById("wc-stage").append(el),
+    agents: (el) => document.querySelector(".lead").prepend(el),
+    foot: (el) => document.getElementById("main").append(el), // Agents' where its bar has no room to spare (dressBar)
   },
   dialog: document.getElementById("box"),
   box: () => ({
@@ -2932,6 +2935,7 @@ function paintSizes() {
 
 // What the bar has room for: laid out each way in turn until one fits (barfit.js), before anything is painted.
 const barFits = new Map(); // by density, and apart for Compact's slim one: what the bar was last fitted to, and how
+const poolOut = new Map(); // by size too: the window's width at which the pool had no room in the bar
 const isSlim = () => document.body.classList.contains("streams-slim");
 /** The bar as Compact's streams have it (#1244), or not: the clock says so as it lays them out, and the bar is fitted before it goes on. */
 function slimBar(on) {
@@ -2976,7 +2980,7 @@ function dressBar() {
   const tools = shown.length;
   const slim = isSlim();
   const key = [bar.clientWidth, tools, ...shown.map((b) => b.getAttribute("aria-label")), newButton.hidden, document.body.className, fontsLoaded, document.body.dataset.view, ...[...bar.querySelectorAll(".lead *, .day-ctl, .day-ctl *")].filter((el) => !el.childElementCount || el.hidden).map((el) => (el.hidden ? 0 : el.textContent))].join("|");
-  const wear = (t) => Object.assign(bar.dataset, { rows: t.rows, tuck: t.tuck, pool: t.pool ?? "away" });
+  const wear = (t) => Object.assign(bar.dataset, { rows: t.rows, tuck: t.tuck, pool: t.pool ?? "none" }); // none while it is measured: one at the foot may bring a scrollbar, which narrows the bar
   const density = `${bar.dataset.density}${slim ? " slim" : ""}`; // each has its own sizes, and a look may try both
   const same = barFits.get(density)?.key === key;
   if (same && ["rows", "tuck", "pool"].every((k) => bar.dataset[k] === String(barFits.get(density).fit[k]))) return;
@@ -2991,7 +2995,14 @@ function dressBar() {
   };
   const laid = new Map();
   const pick = () => pickBar(slim ? slimTries(tools) : barTries(bar.clientWidth, tools), (t) => laid.set(t, lay(t)).get(t));
-  const pooled = (t) => (document.body.dataset.view === "agents" ? withPool(t, laid.get(t), lay) : { ...t, pool: "away" }); // no pool there, nothing to measure
+  // Put out once, it stays out till the window has another width: bar and pool would take turns for ever where either brings the scrollbar
+  // the other goes by, and no count that comes and goes moves it. Outside Agents there is none to measure.
+  const pooled = (t) => {
+    const out = document.body.dataset.view !== "agents" || poolOut.get(density) === innerWidth;
+    const fit = out ? { ...t, pool: "away" } : withPool(t, laid.get(t), lay);
+    if (!out && fontsLoaded && fit.pool === "away") poolOut.set(density, innerWidth);
+    return fit;
+  };
   const fit = same ? barFits.get(density).fit : pooled(pick());
   barFits.set(density, { key, fit });
   wear(fit);
