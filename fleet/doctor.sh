@@ -1295,13 +1295,14 @@ take_answers
 
 # Open Playwright MCP browsers: pid, owning session (its fleet file's
 # session id by the claude pid, else that pid) and idle time (since its profile
-# last changed). One idle past FLEET_BROWSER_IDLE_MIN minutes (30) warns, as
-# does one whose MCP server is gone (the resume service closes it).
+# last changed). One idle past FLEET_BROWSER_IDLE_MIN minutes (30) warns, unless
+# its session marked it as waiting for the user (--list's last column, a mark
+# under a day old, #1343); one whose MCP server is gone warns (the resume service closes it).
 browser_check() {
-  local min=${FLEET_BROWSER_IDLE_MIN:-30} idle_max pid server claude idle dir who f list="" warned=0 idle_ones="" cpid pane name sock ended
+  local min=${FLEET_BROWSER_IDLE_MIN:-30} idle_max pid server claude idle dir wait who f list="" warned=0 idle_ones="" cpid pane name sock ended
   [[ $min =~ ^[0-9]+$ ]] || min=30
   idle_max=$((min * 60))
-  while IFS=$'\t' read -r pid server claude idle dir; do
+  while IFS=$'\t' read -r pid server claude idle dir wait _; do
     [[ -n $pid ]] || continue
     who="claude $claude"
     if [[ $claude == - ]]; then who="no session"
@@ -1321,6 +1322,7 @@ browser_check() {
     fi
     list+="pid $pid ($who, idle $( [[ $idle == - ]] && echo '?' || echo "$((idle / 60)) min")"
     if [[ $server == - ]]; then list+=", its MCP server is gone"; warned=1
+    elif [[ $wait == waiting ]]; then list+=", waiting for the user"
     elif [[ $idle != - ]] && (( idle >= idle_max )); then list+=", past $min min"; warned=1 idle_ones+="$pid$SEP"; fi
     list+="); "
   done < <(bash "${FLEET_BROWSER_SCRIPT:-${here%/fleet}/hooks/klepsydra-browser.sh}" --list 2>/dev/null </dev/null)
