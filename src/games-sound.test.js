@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { BEAT, HOLDS, LOOK, SETTLE, SOON, createSound } from "./fleet/games/sound.js";
 
-let outputs, contexts, heard, hears, starts, hangs, asked;
+let outputs, contexts, heard, hears, starts, hangs, asked, answers;
 const param = { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} };
 class Context extends EventTarget {
   constructor() {
@@ -37,20 +37,26 @@ class Context extends EventTarget {
 }
 const real = { AudioContext: globalThis.AudioContext, navigator: Object.getOwnPropertyDescriptor(globalThis, "navigator") };
 beforeEach((t) => {
-  [outputs, contexts, heard, hears, starts, hangs, asked] = [1, [], 0, new Set(), true, false, 0];
+  [outputs, contexts, heard, hears, starts, hangs, asked, answers] = [1, [], 0, new Set(), true, false, 0, []];
   t.mock.timers.enable({ apis: ["setTimeout"] });
   globalThis.AudioContext = Context;
   const mediaDevices = {
     enumerateDevices: () => {
       asked += 1;
-      return hangs ? new Promise(() => {}) : Promise.resolve([{ kind: "audioinput" }, ...Array(outputs).fill({ kind: "audiooutput", deviceId: "" })]);
+      return hangs ? new Promise((ok, no) => answers.push({ ok, no })) : Promise.resolve([{ kind: "audioinput" }, ...Array(outputs).fill({ kind: "audiooutput", deviceId: "" })]);
     },
     addEventListener: (_, f) => hears.add(f),
     removeEventListener: (_, f) => hears.delete(f),
   };
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: { mediaDevices } });
 });
-afterEach(() => {
+const open = []; // every box's sound a test made: off at its end, or its look for a speaker keeps the process alive
+afterEach(async () => {
+  for (const sound of open.splice(0)) {
+    sound.rest();
+    sound.on = false;
+  }
+  await null;
   globalThis.AudioContext = real.AudioContext;
   Object.defineProperty(globalThis, "navigator", real.navigator);
 });
@@ -60,6 +66,7 @@ function made(listed = true) {
   const log = { info: (text, f) => lines.push(["info", text, f]), warn: (text, err, f) => lines.push(["warn", text, f]), warnRepeat: (key, text, err, f) => lines.push(["warn", text, f]) };
   let changes = 0;
   const sound = createSound({ listed, log, changed: () => (changes += 1) });
+  open.push(sound);
   sound.wake();
   return { sound, lines, changes: () => changes };
 }
@@ -74,7 +81,8 @@ const soon = async (t, ms = SOON) => {
 /** Was a tap on clay heard? */
 async function tap(sound) {
   const before = heard;
-  await sound.clay();
+  sound.clay(); // not awaited: one that waits for ever is not heard, and must not hold the test
+  await rest();
   await rest();
   return heard > before;
 }
@@ -257,4 +265,68 @@ test("a list that never comes holds no sound back for long, and a phone's is not
   assert.equal(contexts.length, 2);
   await rest();
   assert.equal(asked, 0);
+});
+
+test("a list that cannot say (none to ask, or it refuses): what plays counts, and it is asked once", async (t) => {
+  for (const mediaDevices of [undefined, { enumerateDevices: () => ((asked += 1), Promise.reject(new Error("no"))), addEventListener() {}, removeEventListener() {} }]) {
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: { mediaDevices } });
+    asked = 0;
+    starts = false;
+    const { sound, lines } = made();
+    sound.on = true;
+    await soon(t);
+    assert.equal(sound.lack, "did not start");
+    starts = true;
+    await soon(t, BEAT);
+    assert.equal(await tap(sound), true);
+    await soon(t);
+    await soon(t, HOLDS);
+    assert.equal(sound.lack, null, "it plays, and nothing says it does not");
+    assert.equal(lines.at(-1)[1], "the box's sound is on");
+    const looks = asked;
+    for (let i = 0; i < 5; i += 1) await soon(t, BEAT);
+    assert.equal(asked, looks);
+    sound.rest();
+  }
+});
+
+test("a list that comes late: one with an output cuts nothing that plays, one without says so", async (t) => {
+  hangs = true;
+  const { sound } = made();
+  sound.on = true;
+  sound.solved();
+  await soon(t, LOOK);
+  const [ctx] = contexts;
+  assert.equal(ctx.state, "running");
+  for (const { ok } of answers.splice(0)) ok([{ kind: "audiooutput" }]);
+  await rest();
+  assert.equal(await tap(sound), true);
+  assert.deepEqual([contexts.length, ctx.state], [1, "running"], "the chord rings on");
+  sound.rest();
+  sound.wake();
+  await soon(t, LOOK);
+  for (const { ok } of answers.splice(0)) ok([]);
+  await rest();
+  assert.equal(sound.lack, "no speaker");
+});
+
+test("a browser that gives no audio at all: said once, and nothing is thrown", async (t) => {
+  let tries = 0;
+  globalThis.AudioContext = class {
+    constructor() {
+      tries += 1;
+      throw new DOMException("no", "NotSupportedError");
+    }
+  };
+  const { sound, lines } = made();
+  sound.on = true;
+  await soon(t);
+  assert.equal(await tap(sound), false);
+  await soon(t, BEAT);
+  assert.ok(tries > 2, "it goes on trying while the box is open");
+  assert.equal(sound.lack, "did not start");
+  assert.deepEqual(lines.map(([level, , f]) => [level, f.state]), [["warn", "NotSupportedError"]]);
+  globalThis.AudioContext = Context;
+  await soon(t, BEAT);
+  assert.equal(await tap(sound), true);
 });

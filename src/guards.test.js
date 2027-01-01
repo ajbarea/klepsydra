@@ -331,7 +331,9 @@ test("only Ping, a card's reply button and the hidden box make a sound", () => {
   const box = read(BOX);
   assert.doesNotMatch(box, /\bfetch\(|decodeAudioData|createElement|\.src\b|\bnew Audio\(|getUserMedia|https?:/, "nothing but what it makes itself");
   assert.match(box, /const ready = \(\) => \{\n\s*if \(!on\) return null;\n\s*audio \?\?= make\(\);/, "off, there is no audio at all");
-  assert.match(box, /function make\(\) \{\n\s*const ctx = new AudioContext\(\);/);
+  assert.match(box, /function make\(\) \{\n\s*const ctx = fresh\(\);/);
+  assert.match(box, /function fresh\(\) \{\n\s*try \{\n\s*return new AudioContext\(\);/);
+  assert.equal(box.match(/\bfresh\(\)/g).length, 2, "and asked for there alone");
   assert.equal(box.match(/\bmake\(\)/g).length, 2, "made there alone");
   assert.match(box, /async function play\(sound\) \{\n\s*if \(!on\) return;/, "off, nothing is even looked for");
   assert.match(box, /\n {4}if \(ready\(\)\) sound\(\);\n {2}\}/);

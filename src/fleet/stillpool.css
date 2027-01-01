@@ -12,6 +12,9 @@
 .still-pool:is(:hover, :focus-visible)::before { box-shadow: 0 0 0 1.5px var(--text), 0 0 0 4px var(--wall-bg), 0 0 0 5px color-mix(in oklab, var(--text-dim) 55%, var(--wall-bg)); }
 .still-pool:focus-visible { outline-offset: -2px; }
 
-/* Agents': first in the bar, so that no count, card or button before it can move it; last on the phone's page. */
-body:not([data-view="agents"]) .still-pool[data-in="agents"] { display: none; }
+/* Agents': first in the bar, so that no count or card can move it. Where the bar has no room to spare, and on the phone, it is last on the page. */
+body:not([data-view="agents"]) .still-pool:is([data-in="agents"], [data-in="foot"]),
+.bar:not([data-pool="in"]) .still-pool,
+body:has(.bar[data-pool="in"]) .still-pool[data-in="foot"] { display: none; }
+.still-pool[data-in="foot"] { display: block; margin: 0 0 var(--space-3) var(--wall-pad); } /* the wall's own foot is the room over it */
 .served .still-pool[data-in="agents"] { display: block; width: 56px; height: 44px; margin: 0 0 env(safe-area-inset-bottom) var(--wall-pad-left); }

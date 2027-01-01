@@ -18,7 +18,7 @@ export const BEAT = 2000;
 export const HOLDS = 1500;
 
 /**
- * `listed`: the browser says whether there is an output at all (the app's does, without a permission; a phone's may not).
+ * `listed`: the browser says whether there is an output at all. Chromium does, without a permission; WebKit, the app's on Linux, and a phone name none.
  * `changed()` hears that `lack` is another.
  *
  * Measured in Chromium on Linux, with a sound server of its own (2026-12-31): a context made while there is no output says
@@ -40,11 +40,13 @@ export function createSound({ listed = false, changed = () => {}, log = createLo
   let settling = 0;
   let beat = 0;
   let checking = null; // the context whose start is being watched
+  let looks = 0; // the last look at the list: an older one that comes late says nothing
   let turn = 0; // counts the times the box let go of its audio: a look from before plays nothing
 
   const ready = () => {
     if (!on) return null;
     audio ??= make();
+    if (!audio) return null;
     if (audio.state === "interrupted") return null; // the system took it, and gives it back
     if (audio.state !== "running") {
       audio.resume().catch(() => {}); // `check` sees what came of it
@@ -53,7 +55,8 @@ export function createSound({ listed = false, changed = () => {}, log = createLo
     return audio;
   };
   function make() {
-    const ctx = new AudioContext();
+    const ctx = fresh();
+    if (!ctx) return null;
     ctx.onerror = () => {
       if (audio !== ctx) return;
       log.warnRepeat("lost", "the box's sound lost its output", undefined, { event: "box_sound_lost" });
@@ -63,6 +66,15 @@ export function createSound({ listed = false, changed = () => {}, log = createLo
     watch(ctx);
     navigator.mediaDevices?.addEventListener?.("devicechange", settle);
     return ctx;
+  }
+  function fresh() {
+    try {
+      return new AudioContext();
+    } catch (err) { // none to be had: said as one that does not start
+      tell("did not start", { state: err?.name ?? "error" });
+      forget("it did not start");
+      return null;
+    }
   }
   function watch(ctx) {
     if (checking === ctx) return;
@@ -127,17 +139,29 @@ export function createSound({ listed = false, changed = () => {}, log = createLo
       }
     }, SETTLE);
   }
-  /** Is there an output? Names and numbers of it are neither given nor asked for. */
+  /** Is there an output? Null when the list cannot say, "late" when it takes too long: what it says then still counts. Names and numbers are neither given nor asked for. */
   async function look() {
-    const list = await Promise.race([navigator.mediaDevices?.enumerateDevices().catch(() => null), new Promise((ok) => setTimeout(ok, LOOK, null))]);
-    return list ? list.some((d) => d.kind === "audiooutput") : null;
+    const mine = (looks += 1);
+    const list = (async () => (await navigator.mediaDevices?.enumerateDevices())?.some((d) => d.kind === "audiooutput") ?? null)().catch(() => null);
+    const found = await Promise.race([list, new Promise((ok) => setTimeout(ok, LOOK, "late"))]);
+    if (found === "late") list.then((said) => mine === looks && there && on && awake && late(said));
+    return found;
+  }
+  function late(said) {
+    if (said) seen = true;
+    if (said !== false) return; // what plays may play on
+    there = false;
+    tell("no speaker");
+    clearTimeout(beat);
+    beat = setTimeout(prepare, BEAT);
   }
   /** Look for an output, and let go of a context that cannot reach it. False when there is none for sure. */
   async function find() {
     const mine = turn;
     const found = await look();
     if (!on || mine !== turn) return false;
-    if (there || found === null) return true;
+    if (there) return true;
+    if (found === null || found === "late") return (there = true); // not known: as if there were one, and no more looking
     if (found) {
       if (audio || lack === "no speaker") forget("a speaker came"); // a context made while there was none is deaf
       there = seen = true;

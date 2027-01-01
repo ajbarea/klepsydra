@@ -46,7 +46,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   let own = null; // what is kept of it: its boards, tab, lessons and tally
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   const still = () => reduce.matches || !state.motion;
-  const sound = createSound({ listed: !served, changed: () => heard() });
+  const sound = createSound({ listed: !served && Boolean(navigator.userAgentData), changed: () => heard() });
   sound.on = state.sound;
 
   const which = button("box-which", "");

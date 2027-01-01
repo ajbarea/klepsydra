@@ -1,7 +1,7 @@
 // The way into the hidden box (#1000): a small still pool, one in each view of the fleet (#1318) and one box behind them all.
 // It stands in the corner of the Timeline, where the hours meet the names, and first in the bar over Agents; on the phone,
-// where neither has room for a finger, last on the page. It does not move and costs the wall nothing; the game behind it is
-// loaded when it is first opened.
+// where neither has room for a finger, last on the page, and so in a narrow window whose bar is full (barfit.js withPool).
+// It does not move, and nothing of it runs while the box is shut; the game behind it is loaded when it is first opened.
 import { setTip } from "./tips.js";
 
 /**

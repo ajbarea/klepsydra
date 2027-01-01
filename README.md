@@ -1823,7 +1823,7 @@ until then the drawer says how many wait for the next app build or
 
 ### The still pool
 
-The small pool at the top left, in Agents and in the Timeline (on the phone, at the foot of the page),
+The small pool at the top left, in Agents and in the Timeline (at the foot of the page on the phone, and where a narrow window's bar is full),
 opens a box of quiet games, for a break while the agents work. The name at the top left changes the game.
 
 | Game | What you do |
@@ -1836,7 +1836,7 @@ needs you the game stops and keeps your board. Nothing of it loads until you ope
 and your boards and records stay in this browser.
 
 Sound is off until you turn it on in the menu. It plays wherever your system sends sound: connect or unplug a
-speaker during a game, and the next sound follows. With no speaker the game goes on in silence and the menu says so.
+speaker during a game, and the next sound follows. With no speaker the game goes on in silence, and on Windows the menu says so.
 The log has one `box_sound` line for each change, with no device names.
 
 ## How often it refreshes

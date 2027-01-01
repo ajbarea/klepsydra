@@ -67,7 +67,7 @@
 
 /* A wide screen: Pour's guests stand in two columns beside the jars, every other one on the left, and the jars have all the height.
    Where the jars stand is the picture's to say (`--jars-*`, pour.js); the shelves end between them and the guests. */
-@media (min-width: 1000px) and (min-height: 560px) and (min-aspect-ratio: 3/2) {
+@media (min-width: 1000px) and (min-height: 600px) and (min-aspect-ratio: 3/2) {
   .box[data-game="pour"] { --guest: clamp(56px, 10.5vh, 116px); --away: clamp(48px, 4.5vw, 96px); }
   .box[data-game="pour"] .box-guests {
     --jars-x: 0px; --jars-y: 0px; --jars-w: 100%; --jars-h: 100%;
@@ -190,6 +190,13 @@
   .box[data-game="escape"] .box-foot :is(.box-act, .box-go) { padding: 0 var(--space-3); font-size: 13px; }
   .box[data-game="escape"] .box-word { font-size: 20px; line-height: 1.05; text-align: right; white-space: normal; }
   .box[data-game="escape"] .box-foot #box-score { font-size: 12px; line-height: 1.15; }
+}
+/* The smallest on its side, with someone waiting: one more button in the bar. */
+@media (max-height: 480px) and (max-width: 600px) {
+  .box-head .box-acts { gap: 2px; }
+  .box-head .box-tab { padding: 0 4px; font-size: 12px; }
+  .box-head :is(.box-act, .box-asked) { padding: 0 3px; font-size: 12px; }
+  .box-head .box-asked { flex: none; width: min-content; min-width: 44px; line-height: 1.15; white-space: normal; } /* on two lines: it ran past the edge */
 }
 @media (prefers-reduced-motion: reduce) {
   .box-guest.is-served, .box-word { animation: none; }

@@ -246,21 +246,21 @@ def both_pools(t):
     view = lambda page, v: page.evaluate(f"document.querySelector('[data-view=\"{v}\"]').click()")  # noqa: E731
     focused = "document.activeElement.dataset.in"
 
-    def through(page, tag):
+    def through(page, tag, its="agents"):
         t.check(page.evaluate(shown) == ["day"], f"{tag}: the Timeline has its own pool alone", page.evaluate(shown))
         view(page, "agents")
-        wait_until(page, "document.querySelector('.still-pool[data-in=agents]').checkVisibility()", 5)
-        t.check(page.evaluate(shown) == ["agents"], f"{tag}: Agents has one too", page.evaluate(shown))
-        pool = page.locator(".still-pool[data-in=agents]")
+        wait_until(page, "document.querySelector('.still-pool[data-in="+its+"]').checkVisibility()", 5)
+        t.check(page.evaluate(shown) == [its], f"{tag}: Agents has one too, and one alone", page.evaluate(shown))
+        pool = page.locator(f".still-pool[data-in={its}]")
         pool.scroll_into_view_if_needed()
-        over = page.evaluate("(() => { const p = document.querySelector('.still-pool[data-in=agents]'), b = p.getBoundingClientRect(); return [b.width, b.height, document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2) === p]; })()")
+        over = page.evaluate("(() => { const p = document.querySelector('.still-pool[data-in="+its+"]'), b = p.getBoundingClientRect(); return [b.width, b.height, document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2) === p]; })()")
         pool.click()
         wait_until(page, "document.querySelectorAll('.box-jar').length > 0", 10)
         tap(page, 0)
         jars = state(page)["jars"]
         page.keyboard.press("Escape")
         page.keyboard.press("Escape")
-        t.check(not state(page)["open"] and page.evaluate(focused) == "agents", f"{tag}: the focus returns to the pool in Agents", page.evaluate(focused))
+        t.check(not state(page)["open"] and page.evaluate(focused) == its, f"{tag}: the focus returns to the pool in Agents", page.evaluate(focused))
         view(page, "day")
         wait_until(page, "document.querySelector('.still-pool[data-in=day]').checkVisibility()", 5)
         page.locator(".still-pool[data-in=day]").click()
@@ -281,19 +281,49 @@ def both_pools(t):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(wall_suite.Quiet, directory=str(phone.ROOT)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     answers = f"window.__answers = {{ pour_board: () => ({json.dumps({'jars': [[0, 0, 1, 1], [1, 1, 0, 0], []], 'length': 3})}) }};"
-    for w, h in ((1920, 1000), (700, 600)):
+    for w, h, its in ((1920, 1000, "agents"), (700, 600, "foot")):
         page = wall_suite.open_app(wall_suite.Wall(t.browser, server.server_address[1]), w, h, init=answers)
         at = "(() => { const b = document.querySelector('.still-pool[data-in=agents]').getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(Math.round); })()"
         was = page.evaluate(at)
         page.evaluate("document.querySelector('.tally').append(' and a good many more words than before')")
         page.wait_for_timeout(200)
-        t.check(page.evaluate(at)[0] == was[0] and was[0] < 24 and was[1] < 60, f"app, {w} wide: near the top left, and no count moves it", [was, page.evaluate(at)])
+        t.check(its == "foot" or (page.evaluate(at)[0] == was[0] and was[0] < 24 and was[1] < 60), f"app, {w} wide: near the top left, and no count moves it", [was, page.evaluate(at)])
         page.evaluate("document.querySelector('.tally').lastChild.remove()")
         view(page, "day")
         wait_until(page, "document.querySelector('.still-pool[data-in=day]')?.checkVisibility()", 5)
-        pw, ph, free = through(page, f"app, {w} wide")
+        pw, ph, free = through(page, f"app, {w} wide", its)
         t.check(pw >= 24 and ph >= 24 and free, f"app, {w} wide: 24 px or more, under nothing", [pw, ph, free])
         page.close()
+    # At the foot the cards leave it its room: a wall that fits its window still does. With nobody there the bar has room for it.
+    for w, h, keep in ((700, 900, None), (1024, 800, None), (1024, 1100, None), (700, 900, lambda s: False)):
+        page = wall_suite.open_app(wall_suite.Wall(t.browser, server.server_address[1]), w, h, motion="reduce", keep=keep)
+        wall_suite.laid(page)
+        over = page.evaluate("[document.scrollingElement.scrollHeight - innerHeight, [...document.querySelectorAll('.still-pool')].filter((p) => p.checkVisibility()).map((p) => p.dataset.in)]")
+        t.check(over == [0, ["agents" if keep else "foot"]], f"app, {w}x{h}{', nobody there' if keep else ''}: one pool, and the page does not scroll", over)
+        page.close()
+    # The bar is as it would be without a pool, at every width, with Windows' own buttons in it and without.
+    bar = "(() => { const b = document.querySelector('.bar'); return [b.offsetHeight, b.dataset.rows, b.dataset.tuck]; })()"
+    plain, costs, stands = t.browser.new_page, [], set()
+    try:
+        for own in (True, False):
+            t.browser.new_page = (lambda *a, **k: plain(*a, **{"user_agent": wall_suite.ON_WINDOWS, **k})) if own else plain
+            with_it, without = (wall_suite.open_app(wall_suite.Wall(t.browser, server.server_address[1]), 1920, 1000, motion="reduce") for _ in range(2))
+            without.evaluate("document.querySelectorAll('.still-pool').forEach((p) => p.remove())")
+            for w in (1910, 1500, 1362, 1300, 1240, 1200, 1100, 1024, 955, 800, 700, 640, 560, 480, 420):
+                for page in (with_it, without):
+                    page.set_viewport_size({"width": w, "height": 1000})
+                for page in (with_it, without):
+                    wall_suite.laid(page)
+                    wall_suite.laid(page)
+                if with_it.evaluate(bar) != without.evaluate(bar) or len(with_it.evaluate(shown)) != 1:
+                    costs.append([own, w, with_it.evaluate(bar), without.evaluate(bar), with_it.evaluate(shown)])
+                stands.add((w, *with_it.evaluate(shown)))
+            with_it.close()
+            without.close()
+    finally:
+        t.browser.new_page = plain
+    t.check(not costs, "the pool costs the bar no line and no button at any width, and there is always one", costs)
+    t.check({(1910, "agents"), (955, "agents")} <= stands and any(at == "foot" for _, at in stands), "in the bar at full screen and at half of it, and at the page's foot where it has no room", sorted(stands))
     server.shutdown()
 
 
@@ -511,6 +541,16 @@ def someone_asks(t):
     s = state(page)
     t.check(s["pause"] is None and page.evaluate("!document.querySelector('.box-head').inert"), "and one answered while it was shut leaves no card", s["pause"])
     t.done(page, "someone asks")
+    # The smallest phone on its side has the longest bar with the button for who waits: all of it in sight, each word in its button.
+    t.fleet(3)
+    phone.served_when(t.addr, "/fleet.json", lambda f: f["sessions"][2]["status"] == "needs_you")
+    for box, name in ((LARGE, "Pour"), (ESCAPE, "Escape")):
+        page = t.play(568, 320, box=box, has_touch=True, is_mobile=True)
+        past = page.evaluate(
+            "[...document.querySelectorAll('.box-head button')].filter((e) => e.checkVisibility() && (e.getBoundingClientRect().right > innerWidth || e.scrollWidth > e.clientWidth + 1)).map((e) => e.textContent)"
+        )
+        t.check(past == [] and state(page)["asked"] == "3 need you", f"{name} at 568x320: the whole bar is in sight, its words in their buttons", past)
+        page.context.close()
 
 
 FIT = """() => {
