@@ -60,6 +60,7 @@ JUDGED_HINT_MS = 10_000  # clock.js HINT_MS is 2.2 s: the zoom hint goes by itse
 JUDGED_LABEL_MS = 10_000  # markdown.js COPIED_MS is 2 s: a Copy button reads Copy again then
 JUDGED_SAVE_MS = 10_000  # wall.js PALETTE_SAVE_MS is 0.4 s: a palette is saved soon after the last change
 JUDGED_END_MS = 10_000  # end.js UNDO_MS is 5 s: a session is ended then, not long after
+JUDGED_FOCUS_MS = 3_000  # end.js UNDO_MS is 5 s: a check that gives up on the focus still looks inside the undo window
 FIT = [  # (width, height, cards, columns)
     (1920, 1000, 16, 4),
     (945, 1000, 7, 2),  # the orchestrator's row, then three of two (#951)
@@ -593,7 +594,7 @@ def cards_take_the_table(wall):
             page.wait_for_selector(".end-confirm:not([aria-disabled='true'])")
             page.wait_for_timeout(600)
             page.locator(".end-confirm").click()
-            page.wait_for_timeout(300)
+            undo_up(page)
             got = [page.locator("#wall .undo:visible").count(), page.evaluate(FITTED)["cut"]]
             wall.check(got == [1, []], f"{n} at half a window, {why or 'asking'}: his state is whole while his End may be undone", got)
             page.locator("#wall > .card.orchestrator .undo").click()
@@ -830,7 +831,7 @@ def fold_spares_the_busy(wall):
     page.wait_for_selector(".end-confirm:not([aria-disabled='true'])")
     page.wait_for_timeout(600)
     page.locator(".end-confirm").click()
-    page.wait_for_timeout(200)
+    undo_up(page)
     refill(page, with_done(24))
     undo = card.locator(".undo")
     seen = undo.is_visible()
@@ -6674,6 +6675,18 @@ def confirm_end(page, name):
     page.get_by_role("button", name=f"End {name}").click()
 
 
+def focus_moved(page, test, arg=None):
+    """Wait until `test` holds for the focused element. The wall moves the focus in the dialog's close event, a task of
+    its own that a busy machine runs late (#1339). If it never holds, the caller's check still runs, and fails."""
+    with contextlib.suppress(PlaywrightTimeout):
+        page.wait_for_function(f"(arg) => {{ const at = document.activeElement; return Boolean(at && ({test})); }}", arg=arg, timeout=JUDGED_FOCUS_MS)
+
+
+def undo_up(page):
+    """Wait for a confirmed end's undo window, which the same close event opens with the focus on Undo."""
+    focus_moved(page, "at.className === 'undo'")
+
+
 def calls(page, cmd):
     return page.evaluate(f"window.__calls.filter(([c]) => c === '{cmd}')")
 
@@ -6833,7 +6846,7 @@ def deliberate_end_sends_once(wall):
     )
     time_from(page, "click", f"{ENDS}.length > 0")
     confirm_end(page, name)
-    page.wait_for_timeout(500)
+    undo_up(page)
     shown, focus, sent_early = card.evaluate(f"(c) => [c.querySelector('.ending-text')?.innerText ?? '', document.activeElement.className, {ENDS}]")
     wall.check(
         shown.startswith(f"Ending {name} in ") and focus == "undo" and not sent_early,
@@ -7070,6 +7083,7 @@ def menu_off_until_the_call_answers(wall):
     open_menu(page, card)
     page.get_by_role("menuitem", name="End session…").click()
     confirm_end(page, name)
+    undo_up(page)
     page.wait_for_timeout(5600)
     def state():
         return page.evaluate(
@@ -7134,7 +7148,7 @@ def double_click_never_confirms(wall):
     page.wait_for_timeout(1200)
     armed = page.evaluate("document.querySelector('.end-confirm').getAttribute('aria-disabled')")
     page.get_by_role("button", name=f"End {name}").click()
-    page.wait_for_timeout(300)  # the dialog's close event runs as its own task
+    undo_up(page)
     started = page.evaluate("[...document.querySelectorAll('.ending')].some((e) => !e.hidden)")
     page.keyboard.press("Enter")  # Undo has focus
     wall.check(armed in (None, "false") and started and not page.evaluate(ENDS), "after a second End wakes, and its click starts the undo window", [armed, started])
@@ -7227,11 +7241,12 @@ def stray_enter_on_undo_undoes(wall):
     open_menu(page, card)
     page.get_by_role("menuitem", name="End session…").click()
     confirm_end(page, name)
-    page.wait_for_timeout(300)
+    undo_up(page)
+    focus = page.evaluate("document.activeElement.className")
     page.keyboard.press("Enter")
     page.wait_for_timeout(6000)
     sent = page.evaluate(ENDS)
-    wall.check(not sent, "a stray Enter after confirming lands on Undo and cancels the end", sent)
+    wall.check(focus == "undo" and not sent, "a stray Enter after confirming lands on Undo and cancels the end", [focus, sent])
     page.close()
 
 
@@ -7259,7 +7274,7 @@ def end_cancelled_when_the_session_ends(wall):
     open_menu(page, card)
     page.get_by_role("menuitem", name="End session…").click()
     confirm_end(page, name)
-    page.wait_for_timeout(500)
+    undo_up(page)
     # Feed the same fleet with this session ended and the card's window still running.
     snapshot = json.loads(json.dumps(page.snapshot))
     for row in snapshot["sessions"]:
@@ -7280,7 +7295,7 @@ def end_cancelled_when_the_session_ends(wall):
     open_menu(page, card)
     page.get_by_role("menuitem", name="End session…").click()
     confirm_end(page, name)
-    page.wait_for_timeout(300)
+    undo_up(page)
     snapshot["sessions"] = [r for r in snapshot["sessions"] if r["session_id"] != key]
     send(page, snapshot)
     focus = page.evaluate("document.activeElement.id")
@@ -7298,6 +7313,7 @@ def end_cancelled_when_the_session_ends(wall):
         if row["session_id"] == key:
             row["status"] = "ended"
     send(page, snapshot)
+    focus_moved(page, "at.dataset.key === arg", key)
     after = page.evaluate("[document.getElementById('end-dialog').open, document.activeElement.dataset.key ?? document.activeElement.className]")
     wall.check(after == [False, key], "a session that ends while its confirm is open closes it and focus goes to the card", after)
     page.close()
@@ -7471,6 +7487,7 @@ def wrapup_dialogs_close_on_change(wall):
     page.click("#end-ready")
     page.wait_for_function("document.getElementById('end-dialog').open")
     feed(page, arrived(snap))
+    focus_moved(page, "at.classList.contains('card')")
     got = [page.evaluate(closed), page.evaluate("document.activeElement.classList.contains('card')")]
     wall.check(got == [True, True], "End all ready closed by itself leaves the focus on a card", got)
     page.close()
@@ -7575,7 +7592,7 @@ def end_all_ready(wall):
     )
     page.wait_for_selector(".end-confirm:not([aria-disabled='true'])")
     page.get_by_role("button", name="End 12 sessions").click()
-    page.wait_for_timeout(300)
+    undo_up(page)
     state = page.evaluate("() => [...document.querySelectorAll('.card')].filter((c) => !c.querySelector('.ending').hidden).map((c) => c.dataset.key).sort()")
     focus = page.evaluate("document.activeElement.className")
     wall.check(state == ENDABLE and not page.evaluate(ENDS) and focus == "undo" and not page.evaluate(BAR)["endAll"], "confirming opens every card's own undo window, sends nothing yet, and puts focus on an Undo", [len(state), focus])
@@ -7944,7 +7961,7 @@ def bulk_end_waits_on_ready(wall):
     page.click("#end-ready")
     page.wait_for_selector(".end-confirm:not([aria-disabled='true'])")
     page.get_by_role("button", name="End 12 sessions").click()
-    page.wait_for_timeout(1000)
+    undo_up(page)
     again = json.loads(json.dumps(snap))
     for row in again["sessions"]:
         if row["session_id"] == "demo-5-bf_isabella":
@@ -7956,7 +7973,7 @@ def bulk_end_waits_on_ready(wall):
     name = page.evaluate(f"document.querySelector('{card} .name').textContent")
     state = page.evaluate(f"[document.querySelector('{card} .ending').hidden, document.querySelector('{card} .note').textContent]")
     wall.check(state == [True, f"{name} is no longer ready; not ended"], "its undo window closes at once, and its card says why", state)
-    page.wait_for_timeout(4600)
+    page.wait_for_timeout(5600)  # past the 5 s window of the others
     sent = sorted(a["id"] for _, a in page.evaluate(ENDS))
     wall.check(sent == [k for k in ENDABLE if k != "demo-5-bf_isabella"], "the others still end; the one working again never gets end_session", sent)
     page.close()
