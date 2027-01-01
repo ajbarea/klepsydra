@@ -311,6 +311,7 @@ server_card() { # [START]: the stand-in for this tmux server's process: on_this_
 }
 cat >"$work/launcher" <<EOF
 #!/usr/bin/env bash
+sleep 2 # Claude Code takes a while to start
 tmux -L "\$KLEPSYDRA_TMUX_SOCKET" new-window -d -t fleet: -c "\$3" "\$KLEPSYDRA_CLAUDE"
 EOF
 no_rotation() { rm -f -- "$FLEET_STATE/orchestrator.rotate"; }
