@@ -18,6 +18,7 @@ const LESSONS = 3;
 /** The board has its moment before the word: ms from the end of the last move. */
 const WORD_MS = 2600;
 const SLOW_MS = 700; // a board that takes longer is said to be on its way
+const LOCKED = "Opens once the first three boards are solved"; // no way past them (#1331)
 
 const el = (tag, cls, ...kids) => {
   const e = document.createElement(tag);
@@ -107,6 +108,8 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   let stopped = null; // the id of who the pause names
   let raf = 0;
   const now = () => (loading ? null : round);
+  /** Until a game's first three boards are solved it has no others. Every way to a board asks this, and nothing else. */
+  const locked = () => own.lessons < LESSONS;
 
   // ------------------------------------------------------------ the picture
   const loop = (t) => {
@@ -152,9 +155,12 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   }
   /** The board's button the keys begin at. */
   const first = () => stage.querySelector("[data-first]:not([hidden])") ?? stage.querySelector("button:not([hidden])");
-  /** The strip under the board: `words`, then its buttons. Nothing covers the board. */
+  /** How far along the first three are. */
+  const step = () => `Board ${board.number + 1} of ${LESSONS}`;
+  /** The strip under the board: `words`, then its buttons. Nothing covers the board. With nothing to say, one of the first three says which it is. */
   function tell(words = null, ...buttons) {
     passing = false;
+    if (!words && board?.tab === "lesson") words = el("p", "box-say box-step", step());
     const held = foot.contains(document.activeElement);
     foot.replaceChildren(...(words ? [words] : []), ...(buttons.length ? [el("div", "box-row", ...buttons)] : []));
     if (held && focusLost()) (foot.querySelector("button") ?? first())?.focus({ preventScroll: true });
@@ -220,8 +226,10 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   function won(clean) {
     sound.solved();
     delete own.left[board.tab];
-    if (board.tab === "lesson") own.lessons = Math.max(own.lessons, board.number + 1);
-    else own.tally = counted(own.tally, board.tab, clean, board.mine);
+    if (board.tab === "lesson") {
+      own.lessons = Math.max(own.lessons, board.number + 1);
+      locks();
+    } else own.tally = counted(own.tally, board.tab, clean, board.mine);
     board.mine = clean || board.mine === "clean" ? "clean" : "solved";
     owed = "solved";
   }
@@ -261,7 +269,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     game.seat(); // before the board has its place: a row of guests takes room from it
     size();
     label();
-    standing(round.past.length ? "Your board, as you left it." : "A new board.");
+    standing(round.past.length ? "Your board, as you left it." : made.tab === "lesson" ? `${step()}.` : "A new board.");
     if (focusLost() || document.activeElement === dialog) first()?.focus({ preventScroll: true });
     save();
     kick();
@@ -281,6 +289,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   }
   /** Open board `number` of `size` under `tab`. The one on screen gives way only once it is here; until then a reload opens the size last played. */
   async function deal(tab, size, number, saved = null, behind = null) {
+    if (tab !== "lesson" && locked()) return refuse();
     const newest = ask();
     loading = true;
     clearTimeout(due); // nor is the end of the old one said over the new one's name
@@ -304,14 +313,26 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   const there = (tab, kept) => Number.isInteger(kept?.number) && kept.number >= 0 && kept.number < (tab === "lesson" ? LESSONS : 2 ** 32);
   /** A tab's board: the one left there, else a new one. */
   function turnTo(tab) {
-    if (!board && tab !== "lesson") own.tab = tab; // with none on screen, the one asked for is the one to open next, whether it comes or not
+    if (!board && tab !== "lesson" && !locked()) own.tab = tab; // with none on screen, the one asked for is the one to open next, whether it comes or not
     const kept = own.boards[tab];
     if (tab === "day") {
       const number = dayNumber();
       return deal(tab, "middle", number, kept?.number === number ? kept : null);
     }
-    if (there(tab, kept)) return deal(tab, tab, kept.number, kept);
+    if (there(tab, kept) && !(tab === "lesson" && locked() && kept.number !== own.lessons)) return deal(tab, tab, kept.number, kept);
     return tab === "lesson" ? deal(tab, tab, Math.min(own.lessons, LESSONS - 1)) : fresh(tab);
+  }
+  /** Say what opens the other boards. What can be done on the board on screen stays beside it, and the next move takes the words away. */
+  function refuse() {
+    word(`The other boards open once the first three are solved.${board ? ` This is ${step().toLowerCase()}.` : ""}`, ...foot.querySelectorAll("button:not([aria-expanded])"));
+    passing = true;
+  }
+  /** Show on the tabs whether there is a way to them yet. */
+  function locks() {
+    for (const b of tabs.children) {
+      setOff(b, locked());
+      setTip(b, locked() ? LOCKED : "");
+    }
   }
   const fresh = (tab, behind) => deal(tab, tab, crypto.getRandomValues(new Uint32Array(1))[0], null, behind);
   /** The next board: the lessons in their order, then another of the same size; `anew` for one never seen. */
@@ -355,7 +376,8 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
         return b;
       };
       const another = item("new", "New board");
-      setOff(another, !board || board.tab === "day"); // the day has one board
+      setOff(another, !board || board.tab === "day" || locked()); // the day has one board
+      setTip(another, locked() ? LOCKED : "");
       const rule = el("hr");
       menu.replaceChildren(
         another,
@@ -415,6 +437,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     which.textContent = game.title;
     stage.setAttribute("aria-label", game.pieces);
     dialog.dataset.game = name;
+    locks();
     for (const [b, goes] of [[undo, "box-undo"], [restart, "box-restart"], [hint, "box-hint"], [shut, "box-shut"]]) wearKeys(b, served ? [] : keysTo(goes, name), b.textContent);
   }
   /** Turn to another game: the board on screen is kept, and its own comes back as it was left. */
@@ -432,8 +455,8 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     dialog.focus({ preventScroll: true }); // the board has it once it is there
     begin();
   }
-  /** The board to open with: the one left, or the first there is to learn from. */
-  const begin = () => turnTo(own.tab ?? (own.lessons < LESSONS ? "lesson" : "small"));
+  /** The board to open with: the first of the three that is not solved, and after them the one left. */
+  const begin = () => turnTo(locked() ? "lesson" : own.tab ?? "small");
 
   /** The list of keys, over the board: as at the pause, a press that is still held does nothing under it. */
   function sheet() {
@@ -558,7 +581,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       dialog.showModal();
       onShown(true);
       sound.wake();
-      if (round && !(board.tab === "day" && board.number !== dayNumber())) {
+      if (round && !(board.tab === "day" && board.number !== dayNumber()) && !(locked() && round.solved)) {
         size();
         label();
       } else begin();

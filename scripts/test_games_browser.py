@@ -168,7 +168,7 @@ def first_time(t):
     for n in range(3):
         s = state(page)
         sizes.append(len(s["jars"]))
-        t.check(s["foot"] == "" and s["tab"] is None, f"board {n + 1} explains itself with no words", s)
+        t.check(s["foot"] == f"Board {n + 1} of 3" and s["tab"] is None, f"board {n + 1} explains itself: the words say only which it is", s)
         solve(page, way(page, "lesson", n))
         t.check(wait_until(page, "document.querySelector('.box-word')", 12), f"board {n + 1} is solved")
         s = state(page)
@@ -179,6 +179,134 @@ def first_time(t):
     s = state(page)
     t.check(sizes == sorted(sizes) and s["tab"] == "Small" and s["kept"]["lessons"] == 3, "then the first small board", [sizes, s["tab"], s["kept"]["lessons"]])
     t.done(page, "first time")
+
+
+LOCKS = """() => [...document.querySelectorAll('.box-tab')].map((b) => [b.textContent, b.getAttribute('aria-disabled') === 'true', (b.ariaDescription ?? '').includes('first three boards'), getComputedStyle(b, '::before').content !== 'none'])"""
+# How far Close stands from the nearest other button of the box, in px.
+ALONE = """() => {
+  const r = (e) => e.getBoundingClientRect(), b = r(document.querySelector('.box-shut'));
+  const far = (a) => Math.hypot(Math.max(0, a.left - b.right, b.left - a.right), Math.max(0, a.top - b.bottom, b.top - a.bottom));
+  return Math.min(...[...document.querySelectorAll('#box button')].filter((e) => e.checkVisibility() && !e.matches('.box-shut, .box-jar, .box-head-of')).map((e) => far(r(e))));
+}"""
+REFUSED = "The other boards open once the first three are solved."
+
+
+def first_three(t):
+    """A game's other boards open once its first three are solved, and not before, whatever is tapped, pressed or kept (#1331)."""
+    board = "document.querySelectorAll('.box-jar, .box-head-of').length"
+
+    def press(page, name):
+        r = page.get_by_role("radio", name=name).bounding_box()
+        page.mouse.click(r["x"] + r["width"] / 2, r["y"] + r["height"] / 2)
+
+    def again(page):
+        page.reload()
+        wait_until(page, "document.querySelectorAll('.card').length > 0", 15)
+        page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
+        page.locator(POOL).click()
+        wait_until(page, f"{board} > 0", 10)
+
+    def end(page, game, n):
+        """Solve first board `n`, which is on screen."""
+        if game == "pour":
+            solve(page, way(page, "lesson", n))
+        else:
+            b, go = order(page, "lesson", n)
+            for i in go:
+                page.mouse.click(*spot(page, b, i, 0))
+        t.check(wait_until(page, "document.querySelector('.box-word')", 12), f"{game}: board {n + 1} is solved", state(page)["foot"])
+
+    for game, other in (("pour", "escape"), ("escape", "pour")):
+        # Someone who played the other sizes before there was a lock: all of it is kept, and waits.
+        mine = {"tab": "large", "boards": {"large": {"number": 300 if game == "pour" else 7}, "small": {"number": 12}}, "left": {"small": {"number": 5}}, "tally": {"large": {"solved": 4, "fewest": 2}}}
+        for name, kept in (("a first visit", {"lessons": 0}), ("old boards kept", {**mine, "lessons": 0})):
+            page = t.play(box={"game": game, **(kept if game == "pour" else {"escape": kept})})
+            own = lambda: state(page)["kept"] if game == "pour" else state(page)["kept"]["escape"]  # noqa: E731
+            asked = lambda: [u for u in page.asked_for if f"/{game}/" in u and "/lesson/" not in u and "/answer/" not in u]  # noqa: E731
+            tag = f"{game}, {name}"
+            for n in range(3):
+                t.check(page.evaluate(LOCKS) == [[w, True, True, True] for w in ("Small", "Middle", "Large", "Today")], f"{tag}, board {n + 1}: each size is in sight, off, with its reason and a lock", page.evaluate(LOCKS))
+                t.check(state(page)["foot"] == f"Board {n + 1} of 3" and state(page)["tab"] is None, f"{tag}: it says which board this is", state(page)["foot"])
+                before = page.evaluate(f"{board}")
+                for tab in ("Small", "Middle", "Large", "Today"):
+                    press(page, tab)
+                    t.check(state(page)["foot"] == f"{REFUSED} This is board {n + 1} of 3." and told(page, REFUSED), f"{tag}, board {n + 1}: a tap on {tab} says what opens it", state(page)["foot"])
+                page.get_by_role("radio", name="Small").focus()
+                for key in ("Enter", " ", "ArrowRight", "End"):
+                    page.keyboard.press(key)
+                t.check(state(page)["focus"] == "Today" and state(page)["tab"] is None, f"{tag}: the keys come to each and open none", [state(page)["focus"], state(page)["tab"]])
+                page.get_by_role("button", name="Menu").click()
+                new = page.get_by_role("menuitem", name="New board")
+                t.check(new.get_attribute("aria-disabled") == "true" and "first three boards" in (new.get_attribute("aria-description") or ""), f"{tag}: nor is there a new board in the Menu, and it says why")
+                new.click(force=True)
+                page.keyboard.press("Escape")
+                page.evaluate("document.querySelector('[data-first], .box-jar').focus()")
+                page.keyboard.press("n")
+                page.wait_for_timeout(150)
+                t.check(not asked() and page.evaluate(f"{board}") == before, f"{tag}, board {n + 1}: no other board was even asked for", asked())
+                if n == 1:  # shut and opened, then loaded again: the same board, not the size that was tapped
+                    page.keyboard.press("Escape")
+                    page.locator(POOL).click()
+                    page.wait_for_timeout(200)
+                    t.check(state(page)["foot"] == "Board 2 of 3", f"{tag}: shut and opened it is there again", state(page)["foot"])
+                again(page)
+                t.check(state(page)["foot"] == f"Board {n + 1} of 3" and page.evaluate(f"{board}") == before, f"{tag}: and so it is on a page loaded again", state(page)["foot"])
+                end(page, game, n)
+                if n == 2:
+                    break
+                press(page, "Large")
+                s = state(page)
+                t.check(s["foot"].startswith(f"{REFUSED} This is board {n + 1} of 3. Next board"), f"{tag}: after a solved one the way on stays beside the words", s["foot"])
+                if name == "a first visit":
+                    page.get_by_role("button", name="Next board").click()
+                else:  # shut and opened on a solved one, it goes on by itself
+                    page.keyboard.press("Escape")
+                    page.locator(POOL).click()
+                wait_until(page, f"document.querySelector('.box-foot').innerText.trim() === 'Board {n + 2} of 3'", 5)
+            t.check([row[1:] for row in page.evaluate(LOCKS)] == [[False, False, False]] * 4, f"{tag}: the third solved opens them at once", page.evaluate(LOCKS))
+            if kept.get("tally"):
+                got = {k: own()[k] for k in ("tab", "left", "tally")}
+                t.check(got == {k: mine[k] for k in got} and own()["boards"]["large"]["number"] == mine["boards"]["large"]["number"] and own()["boards"]["small"] == mine["boards"]["small"], f"{tag}: nothing that was kept is lost", own())
+                again(page)
+                t.check(state(page)["tab"] == "Large" and own()["boards"]["large"]["number"] == mine["boards"]["large"]["number"], f"{tag}: and the size played before is there again", state(page)["tab"])
+            else:
+                page.get_by_role("button", name="Next board").click()
+                t.check(wait_until(page, "document.querySelector('.box-tab[aria-checked=\"true\"]')?.textContent === 'Small'", 5), f"{tag}: the next board is a small one", state(page)["tab"])
+                press(page, "Today")
+                t.check(wait_until(page, "document.querySelector('.box-tab[aria-checked=\"true\"]')?.textContent === 'Today'", 5), f"{tag}: and the day's board opens", state(page)["tab"])
+            page.get_by_role("button", name="Menu").click()
+            page.get_by_role("menuitem", name="Play the first three boards").click()
+            wait_until(page, "document.querySelector('.box-foot').innerText.trim() === 'Board 1 of 3'", 5)
+            t.check(not any(row[1] for row in page.evaluate(LOCKS)) and own()["lessons"] == 3, f"{tag}: played again, they lock nothing", page.evaluate(LOCKS))
+            page.locator(".box-which").click()
+            page.get_by_role("menuitemradio", name=other.capitalize()).click()
+            wait_until(page, f"{board} > 0", 5)
+            t.check(all(row[1] for row in page.evaluate(LOCKS)) and state(page)["foot"] == "Board 1 of 3", f"{tag}: the other game's are its own, and still locked", page.evaluate(LOCKS))
+            t.done(page, tag)
+        late = {"lessons": 1, "tab": "large", "boards": {"large": mine["boards"]["large"], "lesson": {"number": 0}}}
+        page = t.play(box={"game": game, **(late if game == "pour" else {"escape": late})})
+        t.check(state(page)["foot"] == "Board 2 of 3", f"{game}: left at a size by a tap, it comes back to the first of the three that is not solved", state(page)["foot"])
+        t.done(page, f"{game}, left by a tap")
+        page = t.page(box={"game": game})
+        page.route(f"**/{game}/*/*", lambda r: r.abort())
+        page.locator(POOL).click()
+        wait_until(page, "document.querySelector('.box-foot')?.innerText.startsWith('No board came')", 5)
+        press(page, "Large")
+        t.check(state(page)["foot"] == f"{REFUSED} Try again", f"{game}: a first board that did not come can still be asked for", state(page)["foot"])
+        page.unroute(f"**/{game}/*/*")
+        page.get_by_role("button", name="Try again").click()
+        t.check(wait_until(page, f"{board} > 0", 5) and state(page)["foot"] == "Board 1 of 3", f"{game}: and comes", state(page)["foot"])
+        page.wrong = [w for w in page.wrong if "ERR_FAILED" not in w]  # the request this test stopped
+        t.done(page, f"{game}, no first board")
+    for w, h in ((320, 568), (360, 640), (390, 844), (568, 320), (844, 390)):
+        for game in ("pour", "escape"):
+            for kept in ({"game": game}, {**LARGE, **ESCAPE, "game": game}):
+                page = t.play(w, h, box=kept, has_touch=True, is_mobile=True)
+                t.check(page.evaluate(ALONE) >= 12, f"{game} at {w}x{h}: Close stands 12 px or more from any other button", page.evaluate(ALONE))
+                cut = page.evaluate("[...document.querySelectorAll('.box-head button')].filter((e) => e.checkVisibility() && (e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > innerWidth)).map((e) => e.textContent)")
+                rows = page.evaluate("[...document.querySelectorAll('.box-head button')].filter((e) => e.checkVisibility()).map((e) => { const r = e.getBoundingClientRect(); return (r.top + r.bottom) / 2; }).sort((a, b) => a - b).filter((y, i, all) => !i || y - all[i - 1] > 12).length")
+                t.check(not cut and rows <= (1 if h < 480 else 3 if w < 360 else 2), f"{game} at {w}x{h}: the bar takes no more rows than it did, and cuts no word", [cut, rows])
+                t.done(page, f"{game} at {w}x{h}")
 
 
 def fast_hands(t):
@@ -997,7 +1125,7 @@ def late_boards(t):
 
 def bad_days(t):
     """Storage that is denied or old, and a PC that is slow or silent, stop no game."""
-    page = t.play(box={"lessons": -1, "tab": "small", "boards": {"small": {"number": -4}}})
+    page = t.play(box={"lessons": 3, "tab": "small", "boards": {"small": {"number": -4}}})
     t.check(len(state(page)["jars"]) == 6, "a number no board has opens a new one", state(page)["foot"])
     t.done(page, "old numbers")
     page = t.play(box={"lessons": -1})
@@ -1407,7 +1535,7 @@ def escape_first(t):
     for n in range(3):
         s = state(page)
         count.append(streams(page)["left"])
-        t.check(s["foot"] == "" and s["tab"] is None, f"board {n + 1} explains itself with no words", s["foot"])
+        t.check(s["foot"] == f"Board {n + 1} of 3" and s["tab"] is None, f"board {n + 1} explains itself: the words say only which it is", s["foot"])
         b, go = order(page, "lesson", n)
         for i in go:
             page.mouse.click(*spot(page, b, i, 0))
@@ -1624,7 +1752,7 @@ def in_the_app(t):
     server.shutdown()
 
 
-CASES = [first_time, fast_hands, two_rows, both_pools, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_keys, escape_touch, escape_first, escape_sizes]
+CASES = [first_time, first_three, fast_hands, two_rows, both_pools, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_keys, escape_touch, escape_first, escape_sizes]
 
 
 def main() -> int:
