@@ -2097,10 +2097,21 @@ def medals(t):
         page.locator(".box-goal").click()
         g = page.evaluate(GOALS)
         t.check(not g["open"] and not g["says"], f"{game}: a press shuts it", g)
+        held = []
+        page.route(f"**/{game}/*/*", held.append)
         page.reload()
         wait_until(page, "document.querySelectorAll('.card').length > 0", 15)
         page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
         page.locator(POOL).click()
+        # At the first frame of the open box: once a slow board is said to be on its way, the button is gone anyway.
+        seen = page.evaluate("""() => new Promise((done) => {
+          const look = () => { const g = document.querySelector('.box-goal'); g?.closest('dialog')?.open ? done(g.checkVisibility()) : requestAnimationFrame(look); };
+          look();
+        })""")
+        t.check(seen is False and wait_until(page, "document.querySelector('.box-foot').innerText === 'The board is on its way.'", 5), f"{game}: no count to press before the board is there (#1346)", seen)
+        for route in held:
+            route.continue_()
+        page.unroute(f"**/{game}/*/*")
         wait_until(page, "document.querySelector('.box-goal')?.checkVisibility()", 10)
         t.check(not page.evaluate(GOALS)["open"], f"{game}: and shut it stays")
         page.locator(".box-goal").focus()
