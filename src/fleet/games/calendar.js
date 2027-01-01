@@ -29,6 +29,8 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
   let month = monthOf(FIRST);
   let day = FIRST; // the one picked
   let moved = false; // the player has picked it
+  let told = null; // { day, text }: said in the place of what there is to say of that day
+  let drawn = ""; // what the month on screen was drawn from
   let fresh = null; // a day just solved, whose drop is still to fall
   let fall = null; // the one on screen: { day, t0 }
   let raf = 0;
@@ -138,8 +140,12 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     const cells = Array.from({ length: weekdayOf(month * 100 + 1) }, () => el("td"));
     for (let d = 1; d <= n; d += 1) cells.push(cell(month * 100 + d));
     while (cells.length % 7) cells.push(el("td"));
-    body.replaceChildren(...Array.from({ length: cells.length / 7 }, (_, i) => el("tr", "", ...cells.slice(i * 7, i * 7 + 7))));
-    grid.style.setProperty("--weeks", cells.length / 7);
+    const from = [month, ...cells.map((td) => `${td.firstChild?.ariaLabel}${td.firstChild?.className}`)].join();
+    if (from !== drawn) { // else the days stay: one may be under a press, which brings the window back and has it look again
+      drawn = from;
+      body.replaceChildren(...Array.from({ length: cells.length / 7 }, (_, i) => el("tr", "", ...cells.slice(i * 7, i * 7 + 7))));
+      grid.style.setProperty("--weeks", cells.length / 7);
+    }
     mark();
     if (focus) body.querySelector("[tabindex='0']")?.focus();
     paint();
@@ -154,7 +160,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     const r = days.get(day);
     const half = begun(day);
     date.textContent = nameOf(day);
-    detail.textContent = wordsOf(day);
+    detail.textContent = told?.day === day ? told.text : wordsOf(day);
     go.textContent = r?.way ? "See it again" : half ? "Go on" : r ? "Play anew" : "Play";
     anew.textContent = half ? "Go on" : "Play anew";
     anew.hidden = !r?.way;
@@ -162,6 +168,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
   }
   function choose(d) {
     moved = true;
+    told = null;
     day = d;
     if (monthOf(d) !== month) {
       fall = null;
@@ -186,8 +193,8 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
   }
 
   // ------------------------------------------------------------ the year
-  /** Put the shelf up, at `y`. */
-  function shelf(y = yearOf(month)) {
+  /** Put the shelf up, at `y`, and say so; or draw it `again`. */
+  function shelf(y = yearOf(month), again = false) {
     const at = y === yearOf(month) ? month : held(y * 100 + (month % 100));
     if (yearOf(at) !== y) return;
     month = at;
@@ -213,7 +220,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     }));
     paintShelf();
     if (focus) twelve.querySelector("[tabindex='0']").focus({ preventScroll: true });
-    say(`The vessels of ${y}.`);
+    if (!again) say(`The vessels of ${y}.`);
   }
   function paintShelf() {
     for (const b of twelve.querySelectorAll("button")) {
@@ -293,7 +300,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     month = held(month);
     if (monthOf(day) !== month) day = dayFor(month);
     if (!one.hidden) draw();
-    else shelf();
+    else shelf(yearOf(month), true);
   }
   function look() {
     if (page.checkVisibility() && !document.hidden) days.read().then(refresh);
@@ -397,6 +404,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     },
     hide() {
       page.hidden = true;
+      told = null;
       rest();
     },
     rest,
@@ -411,6 +419,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     },
     /** `text` in the place of what is said of the day, until another one is picked. */
     tell(text) {
+      told = { day, text };
       detail.textContent = text;
       say(text);
     },

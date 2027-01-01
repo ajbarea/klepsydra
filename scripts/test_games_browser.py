@@ -1314,6 +1314,13 @@ PUT = """(rows) => new Promise((ok, no) => {
     work.oncomplete = () => { ask.result.close(); ok(); };
   };
 })"""
+# The stores of the browser that take nothing: the database ("base"), the page's own ("page"), or both.
+REFUSE = """(what) => {
+  const no = () => { throw new DOMException('full', 'QuotaExceededError'); };
+  window.__put ??= [IDBObjectStore.prototype.put, Storage.prototype.setItem];
+  IDBObjectStore.prototype.put = what.includes('base') ? function () { this.transaction.abort(); } : window.__put[0];
+  Storage.prototype.setItem = what.includes('page') ? no : window.__put[1];
+}"""
 DAILY = {"lessons": 3, "tab": "day"}
 
 
@@ -1349,6 +1356,14 @@ def calendar_days(t):
         page.keyboard.press(key)
         moved = page.evaluate("(b) => { const t = (n) => Date.UTC(n.slice(0, 4), n.slice(4, 6) - 1, n.slice(6)); return (t(document.activeElement.dataset.day) - t(b)) / 864e5; }", before)
         t.check(moved == by, f"{key} goes {by} days on", moved)
+    other = page.evaluate("[...document.querySelectorAll('.box-date-of')].find((b) => b.tabIndex < 0).dataset.day")
+    at = page.locator(f"[data-day='{other}']").bounding_box()
+    page.mouse.move(at["x"] + at["width"] / 2, at["y"] + at["height"] / 2)
+    page.mouse.down()
+    page.evaluate("window.dispatchEvent(new Event('focus'))")  # the press that brings the window back has the calendar look again
+    page.wait_for_timeout(300)
+    page.mouse.up()
+    t.check(page.evaluate("document.querySelector('.box-date-of[tabindex=\"0\"]').dataset.day") == other, "a press that brings the window back picks its day")
     page.keyboard.press("Home")
     t.check(page.evaluate("document.activeElement.closest('td').cellIndex") == 0, "Home goes to the week's first day")
     page.keyboard.press("End")
@@ -1521,19 +1536,13 @@ def calendar_kept(t):
     t.done(one, "two windows")
 
     # Both stores refuse.
-    refuse = """(what) => {
-      const no = () => { throw new DOMException('full', 'QuotaExceededError'); };
-      window.__put ??= [IDBObjectStore.prototype.put, Storage.prototype.setItem];
-      IDBObjectStore.prototype.put = what.includes('base') ? function () { this.transaction.abort(); } : window.__put[0];
-      Storage.prototype.setItem = what.includes('page') ? no : window.__put[1];
-    }"""
     page = at_calendar(t, at="2027-02-10T12:00:00")
-    page.evaluate(refuse, ["base"])
+    page.evaluate(REFUSE, ["base"])
     day = play_day(page)
     solve_day(page, day)
     page.wait_for_timeout(300)
     t.check("not saved" not in state(page)["foot"] and page.evaluate("(d) => localStorage[`klepsydra.day.pour.${d}`]", day), "the database refuses: the day has an entry beside it, and nobody is troubled", state(page)["foot"])
-    page.evaluate(refuse, ["base", "page"])
+    page.evaluate(REFUSE, ["base", "page"])
     calendar(page)
     for n in (2, 3):
         nth = play_day(page)
@@ -1543,14 +1552,17 @@ def calendar_kept(t):
         t.check(said == (n == 2), "both refuse: the player is told" if n == 2 else "and is told once", state(page)["foot"])
         calendar(page)
         t.check(days(page)["count"] == f"{n} of 28", "and the day counts while the page is there", days(page)["count"])
-    page.evaluate(refuse, [])
+    page.evaluate(REFUSE, [])
     page.get_by_role("radio", name="Small").click()
     wait_until(page, "document.querySelectorAll('.box-jar').length === 6", 10)
     calendar(page)
     t.check(wait_until(page, "!Object.keys(localStorage).some((k) => k.startsWith('klepsydra.day.'))", 5) and len(page.evaluate(KEPT)) == 3, "once there is room again, all of them are saved", list(page.evaluate(KEPT)))
     t.done(page, "refused")
 
-    # What is broken costs its own day's details, and no other day.
+
+
+def calendar_before(t):
+    """What is broken costs its own day's details and no other day; a day from before the calendar is taken over; and half played ones wait (#1313)."""
     first = t.page()
     go = way(first, "middle", 20270102)
     first.context.close()
@@ -1572,9 +1584,15 @@ def calendar_kept(t):
     jars = {c: [c] * 4 for c in range(8)}
     mine = {"number": 20270108, "mine": "clean", "won": 1, "pours": 1, "hints": 0, "jars": [*[jars[c] for c in range(5)], [5] * 4, [], []], "past": [{"jars": [*[jars[c] for c in range(5)], [5, 5], [5, 5], []], "pours": 0}]}
     page = t.page(box={**DAILY, "boards": {"day": mine}})
-    page.evaluate(refuse, ["base", "page"])
+    page.evaluate(REFUSE, ["base", "page"])
     page.locator(POOL).click()
-    t.check(wait_until(page, "document.querySelector('.box-pick').innerText.includes('not saved')", 10), "one that no store takes is told, too")
+    unsaved = "document.querySelector('.box-pick').innerText.includes('not saved')"
+    t.check(wait_until(page, unsaved, 10), "one that no store takes is told, too")
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    page.wait_for_timeout(300)
+    t.check(page.evaluate(unsaved), "and the words stay while the calendar looks again")
+    page.keyboard.press("ArrowLeft")
+    t.check(not page.evaluate(unsaved), "until another day is picked")
     page.context.close()
     page = at_calendar(t, box={**DAILY, "boards": {"day": mine}}, at="2027-01-20T12:00:00")
     wait_until(page, "document.querySelector('[data-day=\"20270108\"]').ariaLabel.includes('solved')", 5)
@@ -2951,7 +2969,7 @@ def in_the_app(t):
     server.shutdown()
 
 
-CASES = [first_time, first_three, close_alone, fast_hands, two_rows, both_pools, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_no_peek, escape_mouse, escape_keys, escape_touch, escape_first, escape_sizes, asked_sounds, loudness, medals, finishes, tight_ends, calendar_days, calendar_kept, calendar_clock, calendar_sizes]
+CASES = [first_time, first_three, close_alone, fast_hands, two_rows, both_pools, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_no_peek, escape_mouse, escape_keys, escape_touch, escape_first, escape_sizes, asked_sounds, loudness, medals, finishes, tight_ends, calendar_days, calendar_kept, calendar_before, calendar_clock, calendar_sizes]
 
 
 def main() -> int:

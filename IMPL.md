@@ -1,5 +1,14 @@
 # IMPL: klepsydra main
 
+## Branch feat/daily-calendar-1313 (#1313, part 1): a calendar of Pour's daily boards, and every solve kept
+- **Slice**: `days.js` keeps the solves and knows the dates, `calendar.js` shows a month and the year's shelf, `vessels.js` has the twelve vessels. The frame (`box.js`) opens the calendar for Today in Pour and keeps a solve the moment the last pour is made (`keepDay`). Escape's Today is as it was.
+- **Where a solve is kept**: IndexedDB `klepsydra.box`, store `days`, one record per [game, day]: `moves, fewest, hints, way, on`. Strict durability, and each write joins what is there in one transaction (`joined`: the better solve, whatever the order). localStorage `klepsydra.day.<game>.<day>` is beside it when the database refuses. Measured: Chromium writes localStorage 5 s after a change at the earliest and 60 times an hour at most, so a solve there was lost to a stop 20 s later.
+- **Shape**: a game's name is in each key, and joining is the same in any order, so Escape's year and a second device need no other form.
+- **Look**: the vessel beside a clay tablet with a hole for each day (a parapegma). Not chosen: the days on the vessel itself (not to be read on the narrow ones), and the year first (no room for medals on a phone; it became the shelf).
+- **The brim**: a month stands at 0.85 of its vessel until the last day, which goes to the brim (`heightOf`). Full, it simply stands full: the finish is part 2.
+- **Verify**: `node --test src/games-*.test.js src/ui-parts.test.js`; `cargo test -p klepsydra-fleet --lib pour::daily`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_games_browser.py calendar_days calendar_kept calendar_before calendar_clock calendar_sizes`.
+- **Next**: play-tests, review rounds, the pull request ("Part of #1313"). Then part 2 (the month's and the year's finish) once the orchestrator says so. Never merge from here.
+
 ## Branch feat/big-finish-1314 (#1314): medals with a clear price, a live count, and a finish worth a perfect solve
 - **Slice**: `medals.js` has the one list of marks (Olympian, Gold, Silver, Bronze); the bar, Goals, the words and both pictures ask it. `finish.js` has what the two shows share: when the medal lands, how much more each medal gets, the beats. The frame (`box.js`) owns the count, Goals, the row at the end, Try again and Show me; a game gives it `count`, `demo()`, `settle()` and, if the medal lands over its board, `medalAt`.
 - **Decided**: the first three boards have no medals, they teach. Goals stands in the strip under the board, so it covers nothing and can stay open; it is open on the first board with medals, once. Restart and Try again begin with no hints, undo brings them back with the board; a hint is never taken back with its move. An Olympian gets no Try again.

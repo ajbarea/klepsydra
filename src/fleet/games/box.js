@@ -149,7 +149,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   const yearly = () => game.name === "pour";
   const today = () => Math.max(FIRST, dayNumber()); // a clock that is years behind shuts nobody out
   /** Whether `kept` is a board half played. */
-  const begun = (kept) => kept?.past?.length > 0 && game.unsolved(kept);
+  const begun = (kept) => (kept?.past?.length > 0 || kept?.pours > 0) && game.unsolved(kept);
   /** The board of `day` that is the day's last one played, if it is half played. */
   const halfOf = (day) => (own.boards.day?.number === day && begun(own.boards.day) ? own.boards.day : null);
 
