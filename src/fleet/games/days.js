@@ -124,6 +124,7 @@ const RETRY_MS = 20_000; // what both stores refused is tried again after this
 export function createDays(game, { changed = () => {}, wayTo = () => null, storage = () => globalThis.localStorage, retry = RETRY_MS, log = createLog("fleet/games/days.js") } = {}) {
   const all = new Map(); // by day, its record
   const owed = new Set(); // days that are on this page alone
+  let lefts = 0; // how often a board was left half played: one that came during a read is not judged by it
   let trying = null; // the timer of the next try for them, and for the boards half played that are, too
   let known = false; // what is kept was asked for, whatever came
   let lost = false; // and the database gave nothing
@@ -355,8 +356,9 @@ export function createDays(game, { changed = () => {}, wayTo = () => null, stora
     },
     /** `day` was solved: the board half played that waits for it goes. When that was the kept solve made `again`, one that goes another way stays. */
     async finish(day, again) {
+      const before = lefts;
       const was = again ? await this.half(day).catch(() => null) : null;
-      if (!again || (was && retraces(day, was))) await this.leave(day, null);
+      if (!again || (lefts === before && was && retraces(day, was))) await this.leave(day, null);
     },
     /** What to go on with on `day`: `board`, the one the box has of it, or the one that waits here if that one stays. */
     async further(day, board) {
@@ -379,6 +381,7 @@ export function createDays(game, { changed = () => {}, wayTo = () => null, stora
         await use("half", "readwrite", (store) => store.delete([game, day])).catch(() => {}); // the day is solved: one that stays is only offered again
         return true;
       }
+      lefts += 1;
       const here = { ...board, at: `${Date.now()}.${Math.random()}` };
       if (!stays(day, halves.get(day), here)) return true;
       halves.set(day, here);

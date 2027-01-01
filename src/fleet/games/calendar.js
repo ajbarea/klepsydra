@@ -198,7 +198,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     const to = held(monthAfter(month, by));
     if (to === month) return;
     const same = to * 100 + Math.min(day % 100, daysIn(to));
-    choose(may(same) ? same : today());
+    choose(may(same) ? same : dayFor(to));
     say(`${title.textContent}, ${count.textContent}.`);
   }
   /** Turn `by` months with a finger or the pointer, to the day to play there. */

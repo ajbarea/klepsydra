@@ -2018,6 +2018,8 @@ def calendar_clock(t):
     held[0].continue_()
     page.wait_for_timeout(800)
     t.check(days(page) and page.locator(".box-tab").last.get_attribute("aria-checked") == "true", "the last of two quick taps counts: Today stays", state(page)["foot"])
+    page.evaluate("document.getElementById('box').close()")
+    t.check([state(page)["kept"][k] for k in ("tab", "calendar")] == ["day", True], "and is what opens the next time", state(page)["kept"]["tab"])
     page.context.close()
 
 

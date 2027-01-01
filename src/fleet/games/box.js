@@ -781,6 +781,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     if (!tabs.lastChild.contains(e.target) || !calendar.shown) return;
     ask();
     loading = false;
+    own.tab = "day";
     pick.check("day");
     calendar.now();
   }, true);

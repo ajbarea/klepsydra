@@ -133,6 +133,10 @@ test("of two boards half played of one day the further one stays, unless one goe
   await three.leave(20270110, board(5, { way: "01".repeat(5) }));
   await three.finish(20270110, true);
   assert.equal(three.begun(20270110), false, "but the one that it finished");
+  await three.leave(20270110, board(5, { way: "01".repeat(5) }));
+  const finishing = three.finish(20270110, true);
+  await Promise.all([finishing, three.leave(20270110, board(6))]);
+  assert.equal(three.begun(20270110), true, "and not one that came while it looked");
   await three.leave(20270110, board(2));
   await three.finish(20270110, false);
   assert.equal(three.begun(20270110), false, "and a new way takes any");
