@@ -54,7 +54,7 @@ ci_wake() {
         if $l[$i].kind == "withdrawn" then .["\($l[$i].repo) \($l[$i].run_id)"] = $i else . end)) as $wd
     | first(range(0; $l | length) as $i | $l[$i]
         | select(.wake == true and ($wd["\(.repo) \(.run_id)"] // -1) < $i)
-        | "\($i + 1)\t" + "CI \(.kind // "alert" | tostring | ascii_upcase) \(.repo) \(.branch): \(.text)"
+        | "\($i + 1)\t" + "CI \(.kind // "alert" | tostring | if . == "heph" then "orchestrator" else . end | ascii_upcase) \(.repo) \(.branch): \(.text)"
           + (if .taken_by then " Taken by \(.taken_by)." else "" end)
           + (if .ask then " Next: \(.ask)." else "" end)) // "-"' 2>/dev/null)
   [[ -n $out ]] || return 1 # jq failed: nothing is marked read

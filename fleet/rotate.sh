@@ -43,8 +43,8 @@ fi
 load_state
 hm() { date -d "@$1" '+%H:%M' 2>/dev/null || echo "$1"; } # EPOCH
 cfg=$(heph_config)
-face=$(tr -d '\r\n ' <"$FLEET_STATE/orchestrator.face" 2>/dev/null)
-echo "orchestrator: pane ${ORCH:-none}, session $OSID, face ${face:-unknown}, config $cfg"
+face=$(orch_face_name "$(orch_voice_of "$(tr -d '\r\n ' <"$FLEET_STATE/orchestrator.face" 2>/dev/null)")")
+echo "orchestrator: pane ${ORCH:-none}, session $OSID, ${face:+face $face, }config $cfg"
 if [[ -z $ORCH ]] || ! fleet_panes | grep -qx -- "$ORCH"; then
   echo "his pane is not on the fleet's tmux server: fleet recover brings him back, not a rotation"
   exit 0

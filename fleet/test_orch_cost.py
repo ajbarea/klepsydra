@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import orch_cost  # noqa: E402
@@ -76,6 +77,52 @@ class LoadTest(unittest.TestCase):
         self.assertEqual((steps[0]["epoch"], steps[1]["epoch"]), (0, 1))
         self.assertEqual(r["compactions"], 1)
         self.assertEqual(orch_cost.bootstrap(steps), (0, 1))
+
+    def test_a_transcript_of_each_form_has_its_bootstrap_and_its_handover(self) -> None:
+        """What orchestrators said and wrote before #451, which old transcripts keep, and since."""
+        for ready, brief in (
+            ("ORCHESTRATOR READY", "orch-orchestrator-1231.src"),
+            ("HEPH READY", "orch-heph-1206b.src"),
+            ("ATHENA READY", "orch-athena-1206.src"),
+        ):
+            with self.subTest(ready):
+                write = asst("m4", 4000, 9)
+                write["message"]["content"] = [
+                    {"type": "tool_use", "name": "Write", "input": {"file_path": f"/s/{brief}"}}
+                ]
+                p = self.transcript(
+                    [
+                        user("go"),
+                        asst("m1", 1000, 5, text="Reading the state."),
+                        asst("m2", 2000, 7, text=f"Settled. {ready}"),
+                        user("hand over"),
+                        asst("m3", 3000, 8),
+                        write,
+                        asst("m5", 5000, 3),
+                    ]
+                )
+                steps = orch_cost.load(p, W)["steps"]
+                self.assertEqual(orch_cost.bootstrap(steps), (0, 1))
+                self.assertEqual(orch_cost.handover_out(steps), (2, 4))
+        steps = orch_cost.load(
+            self.transcript([user("go"), asst("m1", 1, 1, text="the orchestrator is ready")]), W
+        )["steps"]
+        self.assertIsNone(orch_cost.bootstrap(steps))
+
+    def test_the_sessions_are_found_under_either_name_of_the_file(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
+        (d / "archive").mkdir()
+        (d / "archive" / "HEPH-log-1201.md").write_text("Athena 22222222 took over\n")
+        text = "the orchestrator 11111111 took over from Heph 33333333\n"
+        for name in ("HEPH.md", "ORCHESTRATOR.md"):
+            with self.subTest(name), mock.patch.object(orch_cost, "STATE", d):
+                (d / name).write_text(text)
+                self.assertEqual(
+                    orch_cost.heph_ids(), ["11111111", "33333333", "22222222"]
+                )
+                (d / name).unlink()
 
     def test_older_transcript_without_split_counts_as_5m(self) -> None:
         e = asst("m1", 0, 0)

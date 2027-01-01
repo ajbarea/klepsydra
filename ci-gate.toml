@@ -384,6 +384,13 @@ paths = ["**"]
 run = "python3 -I fleet/test_schedule.py && python3 -I fleet/test_orch_cost.py"
 
 [[check]]
+id = "orch-names"
+class = "tests"
+ci = ["ci.yml/tools/Names in messages tests"]
+paths = ["fleet/**", "hooks/**", "src/fleet/themes/**"]
+run = "python3 -I fleet/test_orch_names.py"
+
+[[check]]
 id = "prune-shots"
 class = "tests"
 ci = ["ci.yml/tools/Screenshot prune tests"]

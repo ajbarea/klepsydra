@@ -110,7 +110,7 @@ M = [
     ("#1276: a brief with no turn called recovered", "if grep -q '^not recovered: orchestrator (%' <<<\"$out\"; then", "if false; then"),
     ("#1276: a line that could not be taken away forgotten", 'needs_you drop "$ORCH_MARK" || return 1; fi', 'needs_you drop "$ORCH_MARK" || :; fi'),
     ("#1276: an old state's down not known as one", "!= @(down|1) ]]", "!= down ]]"),
-    ("trouble: unclear never escalates", '    orch_trouble "orchestrator unclear: live sessions belong to no agent and none is on record as Heph"; exit 0 ;;', '    save "orchestrator unclear"; exit 0 ;;'),
+    ("trouble: unclear never escalates", '    orch_trouble "orchestrator unclear: live sessions belong to no agent and none is on record as the orchestrator"; exit 0 ;;', '    save "orchestrator unclear"; exit 0 ;;'),
     ("doctor: trouble shows ok", "    [[ $st == ok ]] && st=warn\n    d+=\"; orchestrator down since", "    d+=\"; orchestrator down since"),
     ("runs: a pane without --session-id (hand start, --resume) ignored", "    prev=$a\n  done\n  return 0", "    prev=$a\n  done\n  return 1", "lib.sh"),
     ("answered: AJ's line kept after an answer", "  (( $(num pushed) )) && needs_you drop && S[pushed]=\"\"\n}", "}"),

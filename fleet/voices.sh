@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # voices.sh [MODE | --if-changed | --check] (`fleet voices`): make keryx follow
-# Settings' Voices mode, for running sessions too. MODE (heph, everyone or off)
+# Settings' Voices mode, for running sessions too. MODE (orchestrator, everyone or off)
 # is saved to klepsydra's prefs.json first; with none, the saved mode applies.
 #   off       keryx off (keryx's own switch: its daemon stops, the GPU is freed)
-#   heph      keryx on; only the orchestrator's session speaks (keryx
-#             speak_only reads orchestrator.session, which the fleet keeps current)
+#   orchestrator  keryx on; only the orchestrator's session speaks (keryx speak_only
+#             reads orchestrator.session, which the fleet keeps current). Kept in the files as
+#             heph, which MODE still takes (klepsydra#451)
 #   everyone  keryx on; every session speaks
 # A plain run (Settings', AJ's) always applies the mode. --if-changed (the
 # resume service, every pass) applies it only when it differs from the mode
@@ -82,6 +83,9 @@ saved_mode() {
   case $(prefs_get voices) in '"everyone"') echo everyone ;; '"off"') echo off ;; *) echo heph ;; esac
 }
 
+# A mode as a person reads and types it.
+shown() { if [[ $1 == heph ]]; then echo orchestrator; else echo "$1"; fi; } # MODE
+
 # What keryx should hold for MODE: want_on and want_only.
 want() { # MODE
   want_on=true want_only='[]'
@@ -91,7 +95,7 @@ want() { # MODE
   esac
 }
 
-usage="usage: fleet voices [heph|everyone|off|--if-changed|--check]"
+usage="usage: fleet voices [orchestrator|everyone|off|--if-changed|--check]"
 run=apply mode=${1:-}
 case $mode in
   -h | --help) echo "$usage"; exit 0 ;;
@@ -105,6 +109,7 @@ if (( $# > 1 )); then
   exit 2
 fi
 if [[ -n $mode ]]; then
+  [[ $mode != orchestrator ]] || mode=heph
   [[ $mode == heph || $mode == everyone || $mode == off ]] || { err "$usage"; exit 2; }
 fi
 FAILED=$FLEET_STATE/voices.failed
@@ -153,27 +158,27 @@ if [[ -z $mode ]]; then
       KERYX_END=$((SECONDS + 10)) # fleet doctor waits on it
       want "$mode"
       if [[ -z $bin ]]; then
-        echo "applied $mode; keryx is not installed now"
+        echo "applied $(shown "$mode"); keryx is not installed now"
       elif ! keryx_ask; then
-        echo "applied $mode; keryx did not say whether it is on now"
+        echo "applied $(shown "$mode"); keryx did not say whether it is on now"
       elif [[ $mode != off && -n $problem ]]; then
-        echo "$mode was applied, but keryx is off now: $problem (fleet voices $mode turns it on, or says what to fix)" # logcheck: ignore[stderr-for-errors] # the answer --check gives; doctor reads it there
+        echo "$(shown "$mode") was applied, but keryx is off now: $problem (fleet voices $(shown "$mode") turns it on, or says what to fix)" # logcheck: ignore[stderr-for-errors] # the answer --check gives; doctor reads it there
         exit 1
       elif [[ $is_on == false && $runs == true ]]; then
-        echo "applied $mode; keryx is set to off, but still runs and may speak (keryx off stops it)" # logcheck: ignore[stderr-for-errors] # the answer --check gives; doctor reads it there
+        echo "applied $(shown "$mode"); keryx is set to off, but still runs and may speak (keryx off stops it)" # logcheck: ignore[stderr-for-errors] # the answer --check gives; doctor reads it there
         exit 1
       elif [[ $mode == off ]]; then
         # Turned on by hand since: AJ's choice, as below.
         if [[ $is_on == true ]]; then echo "applied off; keryx is on now (turned on by hand?)"; else echo "applied off"; fi
       elif [[ $is_on == false ]]; then
         # Turned off by hand since: AJ's choice, named, not a fault.
-        echo "applied $mode; keryx is off now (turned off by hand?)"
+        echo "applied $(shown "$mode"); keryx is off now (turned off by hand?)"
       elif [[ $is_only != "$want_only" ]]; then
         # Such as a `keryx on` over a broken config, which puts speak_only back to everyone.
-        echo "$mode was applied, but keryx now speaks for other sessions than this mode names (fleet voices $mode sets it right)" # logcheck: ignore[stderr-for-errors] # the answer --check gives; doctor reads it there
+        echo "$(shown "$mode") was applied, but keryx now speaks for other sessions than this mode names (fleet voices $(shown "$mode") sets it right)" # logcheck: ignore[stderr-for-errors] # the answer --check gives; doctor reads it there
         exit 1
       else
-        echo "applied $mode"
+        echo "applied $(shown "$mode")"
       fi
       exit 0
     fi
@@ -186,7 +191,7 @@ if [[ -z $mode ]]; then
     else
       why="fleet voices applies it"
     fi
-    echo "$mode not applied (last applied: ${applied:-none}): $why" # logcheck: ignore[stderr-for-errors] # the answer --check gives; doctor reads it there
+    echo "$(shown "$mode") not applied (last applied: $(shown "${applied:-none}")): $why" # logcheck: ignore[stderr-for-errors] # the answer --check gives; doctor reads it there
     exit 1
   fi
   [[ $run == if-changed && $applied == "$mode" ]] && exit 0
@@ -244,7 +249,7 @@ had_on=$is_on had_only=$is_only had_problem=$problem need_on=0 need_only=0
 [[ $want_on == true && $is_only != "$want_only" ]] && need_only=1
 if (( !need_on && !need_only )); then
   record_applied "$mode"
-  echo "voices: $mode (keryx already matches)"
+  echo "voices: $(shown "$mode") (keryx already matches)"
   exit 0
 fi
 
@@ -294,9 +299,9 @@ if [[ -n $why ]]; then
   [[ $want_on == true ]] || (publish_paths "$why")
   printf '%s %s %s %s\n%s\n' "$mode" "$(date +%s)" "$kind" "$bin" "$why" >"$FAILED"
   flog ERROR "voices: keryx could not be set to the saved mode" event=fleet.voices.not_set mode="$mode" failed="${failed% }" changed="${changed% }" why="$why" keryx="$bin" timeout_s="$KERYX_WAIT_S"
-  err "voices: $mode not fully applied: $why"
+  err "voices: $(shown "$mode") not fully applied: $why"
   exit 1
 fi
 record_applied "$mode"
 flog INFO "voices: keryx set to the saved mode" event=fleet.voices.set mode="$mode" changed="${changed% }" enabled="$want_on" speak_only="$want_only" was_enabled="$had_on" was_speak_only="$had_only" was_problem="$had_problem"
-echo "voices: $mode (changed: ${changed% })"
+echo "voices: $(shown "$mode") (changed: ${changed% })"

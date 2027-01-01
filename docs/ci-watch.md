@@ -24,9 +24,9 @@ waits and is tried again every 10 minutes, for up to a day, and the red is
 routed once it has its cause or has waited 30 minutes. If a live fleet
 agent works on that PR's branch, the red goes to that agent's inbox
 (`inbox/NAME/` in the state folder), and the resume service types it in at the
-agent's next idle prompt. Otherwise it goes to Heph as a line in
+agent's next idle prompt. Otherwise it goes to the orchestrator as a line in
 `ci/alerts.jsonl`, which wakes his pane watcher. A run still red 30 minutes
-after routing (`CI_ESCALATE_S`, 1800) wakes Heph once more and gets one line
+after routing (`CI_ESCALATE_S`, 1800) wakes him once more and gets one line
 under "Needs you" in the file `FLEET_QUEUE` names (default
 `$FLEET_BRIEFING/needs-you.md`). Dependabot's reds are kept
 for the morning instead. Once a day (after `CI_SWEEP_HOUR`) the

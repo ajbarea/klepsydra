@@ -8,6 +8,8 @@
 # (accounts-sync.sh --headless), and the fleet's services into
 # ~/.config/systemd/user as enabled user units, which come back after a
 # restart. A copy a link replaces is kept in archive/fleet-scripts-<date>/.
+# The orchestrator's state file, HEPH.md until #451, moves to ORCHESTRATOR.md here
+# and nowhere else (orch_file_move); HEPH.md stays as a link to it.
 # When the resume service is running, ends with `fleet cutover`, so the
 # services run the new scripts (--no-cutover leaves that to you).
 set -u
@@ -485,6 +487,22 @@ fi
 # The push gate in every repo under FLEET_DIR, pointing at this install.
 if (( ! dry )) && ! python3 -I "$here/ci_gate.py" ensure "${FLEET_DIR:-$HOME/ajsoftworks}"; then
   ilog WARN "the CI gate's pre-push hook is not on in every repo; fleet ci-gate doctor lists where" event=fleet.install.ci_gate_incomplete
+fi
+# The orchestrator's state file under its new name, before the cut-over: the services still
+# running read it through the link. Two files are its owner's to settle, so they stop nothing here.
+orch_was=$(orch_file_state)
+if (( dry )); then
+  case $orch_was in
+    unmoved) printf 'would: move %s to %s and leave a link to it\n' "$ORCH_FILE_OLD" "$ORCH_FILE" ;;
+    unlinked) printf 'would: link %s to %s\n' "$ORCH_FILE_OLD" "$ORCH_FILE" ;;
+    both | odd | gone) printf 'would leave as it is: %s\n' "$(orch_file_said "$orch_was")" ;;
+  esac
+elif orch_file_move; then
+  [[ $orch_was != @(unmoved|unlinked) ]] || flog INFO "the orchestrator's state file has its new name, and the old one is a link to it" event=fleet.install.state_file_moved file="$ORCH_FILE" link="$ORCH_FILE_OLD" was="$orch_was"
+else
+  orch_now=$(orch_file_state)
+  flog ERROR "the orchestrator's state file is not one file with a link to it; left as it is" event=fleet.install.state_file_left state="$orch_now" file="$ORCH_FILE" old="$ORCH_FILE_OLD"
+  err "$(orch_file_said "$orch_now")"
 fi
 (( dry )) || flog INFO "fleet installed" event=fleet.install.installed from="$here" state="$FLEET_STATE" archive="$archive"
 # The commit now in place, for the wall's What's new (#950). A failed install records nothing.

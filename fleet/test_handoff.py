@@ -207,11 +207,22 @@ class Render(unittest.TestCase):
             handoff.render(d, NOW),
         )
 
+    def test_a_face_is_shown_by_its_theme_name_alone(self):
+        """The value orchestrator.face keeps names a character of one theme (#451)."""
+        d = good()
+        d["notes"] = "a judgment call"
+        self.assertNotIn("athena", handoff.render(d, NOW))
+        d["orchestrator"]["face_name"] = "Strategist"
+        self.assertEqual(handoff.validate(d), [])
+        text = handoff.render(d, NOW)
+        self.assertIn(", face Strategist, config /c.", text)
+        self.assertNotIn("athena", text)
+
     def test_who_wrote_it_is_never_guessed(self):
         o = {"session": "aaaaaaaa-1"}
         self.assertEqual(
             handoff.writer({"face": "athena", "session": "aaaaaaaa-1"}, o),
-            "athena aaaaaaaa",
+            "the orchestrator aaaaaaaa",
         )
         self.assertEqual(
             handoff.writer({"session": "aaaaaaaa-1"}, o), "the orchestrator aaaaaaaa"

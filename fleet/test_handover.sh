@@ -88,6 +88,36 @@ M = [
     ("handover", "done: a kept report counted as lost", "$got == queued || $got == kept ]]; then", "$got == queued ]]; then", "done.sh"),
     ("handover", "doctor: a kept report counted as undelivered", ' && $rresult != kept', "", "doctor.sh"),
     ("worker", "relaunch: the undecided successor open to senders", "FLEET_KEEP_MARK=$([[ -n $mark ]] && echo 1 || echo 0) MOVE_NEW=$mark fresh", "MOVE_NEW=$mark fresh", "relaunch-fresh.sh"),
+    ("file", "state file: a save of the old name between the two steps is lost", 'mv -nT -- "$link" "$ORCH_FILE_OLD" 2>/dev/null', 'mv -fT -- "$link" "$ORCH_FILE_OLD" 2>/dev/null', "lib.sh"),
+    ("file", "state file: two files, and one is moved over the other", '  [[ $(orch_file_state) != unmoved ]] || mv -nT', '  [[ $(orch_file_state) != @(unmoved|both) ]] || mv -fT', "lib.sh"),
+    ("file", "state file: a move stopped halfway is not gone on with", '  elif [[ -f $new ]]; then echo unlinked', '  elif [[ -f $new ]]; then echo none', "lib.sh"),
+    ("file", "state file: the link's own time is the move's", ' && touch -h -r "$ORCH_FILE" -- "$link"', "", "lib.sh"),
+    ("file", "state file: two files pass for a good move", '  [[ $(orch_file_state) == @(moved|none|set) ]]', "  true", "lib.sh"),
+    ("file", "state file: a link to somewhere else passes for the move's", '    if [[ $(readlink -m -- "$old") != "$(readlink -m -- "$new")" ]]; then echo odd', '    if false; then echo odd', "lib.sh"),
+    ("file", "state file: one of two files is chosen", '    [[ ! -f $ORCH_FILE_OLD || $ORCH_FILE_OLD -ef $ORCH_FILE ]] || printf', "    true || printf", "lib.sh"),
+    ("file", "state file: the old name is not read before the move", "  elif [[ -f $ORCH_FILE_OLD ]]; then printf '%s\\n' \"$ORCH_FILE_OLD\"\n", "", "lib.sh"),
+    ("file", "state file: FLEET_HEPH is not read", "  if [[ -n ${FLEET_HEPH:-} ]]; then printf '%s\\n' \"$FLEET_HEPH\"\n  elif", "  if", "lib.sh"),
+    ("file", "asks: the link's time, not the file's", "at=$(stat -L -c %Y", "at=$(stat -c %Y", "lib.sh"),
+    ("file", "asks: the newer of two files counts", "(( since <= at ))", "(( since >= at ))", "lib.sh"),
+    ("file", "doctor: two state files pass", '  both) report FAIL "state file"', '  both) report ok "state file"', "doctor.sh"),
+    ("file", "doctor: a file not moved yet passes", '  unmoved) report warn "state file"', '  unmoved) report ok "state file"', "doctor.sh"),
+    ("file", "doctor: a link with no file passes", '  gone) report FAIL "state file"', '  gone) report ok "state file"', "doctor.sh"),
+    ("file", "install: the file is not moved", "elif orch_file_move; then", "elif true; then", "install.sh"),
+    ("file", "install: a dry run moves it", "if (( dry )); then\n  case $orch_was in", "orch_file_move; if (( dry )); then\n  case $orch_was in", "install.sh"),
+    ("file", "install: two files go unsaid", '  err "$(orch_file_said "$orch_now")"\n', "", "install.sh"),
+    ("file", "python: the old name is not read before the move", "return [old if old.is_file() else new]", "return [new]", "orch_file.py"),
+    ("file", "python: one of two files is chosen", "else [new, old]", "else [new]", "orch_file.py"),
+    ("face", "note: the voice's kept value for a name", 'then face=$(orch_face_name "$note_voice"); else', 'then face=$(orch_face_of "$note_voice"); else', "resume-at-reset.sh"),
+    ("face", "note: no theme, no READY line", """    printf '\\nWhen you are settled, print one line: "ORCHESTRATOR READY".\\n'""", """    [[ -n $face ]] && printf '\\nWhen you are settled, print one line: "ORCHESTRATOR READY".\\n'""", "resume-at-reset.sh"),
+    ("face", "note: a sentence about a face with no name", '${face:+"You wear', '${note_voice:+"You wear', "resume-at-reset.sh"),
+    ("face", "note: the theme chosen in the app is not read", "cast=${KLEPSYDRA_CAST:-$KLEPSYDRA_DIR/cast.json}", "cast=$FLEET_HOOK_DIR/klepsydra-cast.json", "lib.sh"),
+    ("face", "note: the installed cast is not read", '|| cast=$FLEET_HOOK_DIR/klepsydra-cast.json', "|| :", "lib.sh"),
+    ("face", "record: the theme's name kept as the face", '  face=$(orch_face_of "$note_voice")\n', '  face=$(orch_face_name "$note_voice")\n', "resume-at-reset.sh"),
+    ("face", "record: a card's voice kept as the face", '  face=${worn:-$face}\n', "", "resume-at-reset.sh"),
+    ("face", "wake: the alert's kept value for a name", 'if . == "heph" then "orchestrator" else . end | ', "", "watch-panes.sh"),
+    ("face", "state: written by a face", 'return f"the orchestrator {sid[:8]}".strip()', "return f\"{by.get('face')} {sid[:8]}\".strip()", "handoff.py"),
+    ("face", "state: the face's kept value for a name", 'orch_face_name "$(orch_voice_of "$oface")"', 'printf %s "$oface"', "handoff.sh"),
+    ("face", "rotate: the face's kept value for a name", '${face:+face $face, }', 'face $(cat "$FLEET_STATE/orchestrator.face"), ', "rotate.sh"),
 ]
 bad = [(n, f) for _, n, a, _, f in M if open(os.path.join(here, f), encoding="utf-8").read().count(a) != 1]
 for n, f in bad:
@@ -108,7 +138,7 @@ def run(m):
         src = open(p, encoding="utf-8").read()
         open(p, "w", encoding="utf-8").write(src.replace(a, b) if a else src)
         r = subprocess.run(["bash", os.path.join(dst, "test_handover.sh"), part], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                           stdin=subprocess.DEVNULL, text=True, env={**os.environ, "HANDOVER_MUTATING": "1"})
+                           stdin=subprocess.DEVNULL, text=True, env={**os.environ, "HANDOVER_MUTATING": "1", "HANDOVER_ROOT": os.path.dirname(here)})
         return name, r.returncode != 0, [x.strip()[5:] for x in r.stdout.splitlines() if x.startswith("  FAIL ")]
     finally:
         shutil.rmtree(d, ignore_errors=True)
@@ -134,7 +164,7 @@ sys.exit(1 if survived else 0)
 PY
 fi
 
-PARTS=(storm callers handover failed user kept files worker writers clear tick restart same_pane moved unread)
+PARTS=(storm callers handover failed user kept files worker writers clear tick restart same_pane moved unread file face old)
 ONE=${1:-}
 [[ -z $ONE || " ${PARTS[*]} " == *" $ONE "* ]] || { echo "test_handover: no part $ONE (${PARTS[*]})" >&2; exit 2; }
 work=$(mktemp -d)
@@ -152,7 +182,7 @@ fi
 
 fake="$here/tests/fake_pane.py"
 # shellcheck source=fleet/tests/isolate.sh
-. "$here/tests/isolate.sh" && isolate "$work" HANDOVER_MUTATING || exit 2 # never this machine's own fleet
+. "$here/tests/isolate.sh" && isolate "$work" HANDOVER_MUTATING HANDOVER_ROOT || exit 2 # never this machine's own fleet
 export TZ=America/New_York
 export FLEET_SOCK="handover-test-$$" FLEET_STATE="$work/state" FLEET_SESSION=fleet
 export FLEET_HOOK_DIR="$work/claude" KLEPSYDRA_DIR="$work/klepsydra" XDG_CONFIG_HOME="$work/xdg"
@@ -835,6 +865,224 @@ check "with none left it says nothing of reports" "$(grep -cE '^unread|never rea
 rm -f -- "${FLEET_STATE:?}/done-reports.tsv"; mkdir "$FLEET_STATE/done-reports.tsv"; : >"$FLEET_STATE/done-reports.tsv/x"; by_hand
 check "a record that does not read is a failed step, never no report" "$(grep -c '^failed: the reports not delivered could not be read' "$work/ho.out")" "1"
 rm -r -- "${FLEET_STATE:?}/done-reports.tsv"
+}
+
+# A state folder of its own for the file, which the other parts name with FLEET_HEPH. Each FN is lib.sh's.
+sf() { d=$work/sf; rm -rf -- "${work:?}/sf"; mkdir -p "$d"; }
+lib() { env -u FLEET_HEPH FLEET_STATE="$d" bash -c '. "$0/lib.sh"; "$@"' "$here" "$@"; } # FN ARG...
+there() { (cd "$d" && find . -mindepth 1 -maxdepth 1 \( -name '*.md' -o -name '.HEPH*' -o -name mine \) -printf '%f:%y:%l\n' | sort | paste -sd' '); }
+old_file() { printf 'START HERE\n' >"$d/HEPH.md"; touch -d '2026-12-30 09:00' "$d/HEPH.md"; }
+new_file() { printf 'newer\n' >"$d/ORCHESTRATOR.md"; touch -d '2026-12-31 11:00' "$d/ORCHESTRATOR.md"; }
+MOVED="HEPH.md:l:ORCHESTRATOR.md ORCHESTRATOR.md:f:"
+when() { date -d "$1" +%s; }
+# His messages in a transcript, each at its time.
+says() { # FILE TIME TEXT...
+  local f=$1; shift
+  while (( $# )); do
+    jq -cn --arg t "$(date -u -d "@$(date -d "$1" +%s)" +%Y-%m-%dT%H:%M:%S.000Z)" --arg m "$2" '{type: "user", timestamp: $t, message: {role: "user", content: $m}}' >>"$f"; shift 2
+  done
+}
+
+part_file() {
+echo "the orchestrator's state file under its new name (#451)"
+sf; old_file; ino=$(stat -c %i "$d/HEPH.md")
+check "the move: the same file under the new name, with its time, and the old name a link to it" \
+  "$(lib orch_file_state) $(lib orch_file_move; echo $?) $(lib orch_file_state) $(there) $(stat -c '%i %Y' "$d/ORCHESTRATOR.md")" "unmoved 0 moved $MOVED $ino $(when '2026-12-30 09:00')"
+check "...the link has that time too, for a script that reads the link's own" "$(stat -c %Y "$d/HEPH.md")" "$(when '2026-12-30 09:00')"
+check "a second run changes nothing" "$(lib orch_file_move; echo $?) $(there) $(stat -c '%i %Y' "$d/ORCHESTRATOR.md")" "0 $MOVED $ino $(when '2026-12-30 09:00')"
+sf; old_file; mv -- "$d/HEPH.md" "$d/ORCHESTRATOR.md"; ln -s ORCHESTRATOR.md "$d/.HEPH.md.link"
+check "one that was stopped halfway: still read, and the next run goes on with it" \
+  "$(lib orch_files) $(lib orch_file_move; echo $?) $(there) $(stat -c %Y "$d/HEPH.md")" "$d/ORCHESTRATOR.md 0 $MOVED $(when '2026-12-30 09:00')"
+sf
+check "with neither file nothing is made" "$(lib orch_file_move; echo $?) $(lib orch_file_state) [$(there)]" "0 none []"
+sf; old_file; new_file; before=$(cksum "$d"/*.md; stat -c '%i %Y' "$d"/*.md)
+check "two ordinary files: none is chosen, merged or deleted" "$(lib orch_file_move; echo $?) $(lib orch_file_state) $( [[ $(cksum "$d"/*.md; stat -c '%i %Y' "$d"/*.md) == "$before" ]] && echo untouched)" "1 both untouched"
+check "...and every reader is given both" "$(lib orch_files | paste -sd' ')" "$d/ORCHESTRATOR.md $d/HEPH.md"
+sf; old_file
+env -u FLEET_HEPH FLEET_STATE="$d" bash -c '. "$0/lib.sh"; touch() { command touch "$@"; printf "a save meanwhile\n" >"$ORCH_FILE_OLD"; }; orch_file_move' "$here"; rc=$?
+check "a save under the old name while it moves is kept, and said" "$rc $(there) $(cat "$d/HEPH.md") $(cat "$d/ORCHESTRATOR.md")" "1 HEPH.md:f: ORCHESTRATOR.md:f: a save meanwhile START HERE"
+for how in elsewhere folder reversed dangling; do
+  sf; old_file
+  case $how in
+    elsewhere) mv -- "$d/HEPH.md" "$d/mine"; ln -s mine "$d/HEPH.md"; new_file ;;
+    folder) mkdir "$d/ORCHESTRATOR.md" ;;
+    reversed) ln -s HEPH.md "$d/ORCHESTRATOR.md" ;;
+    dangling) rm -- "$d/HEPH.md"; ln -s ORCHESTRATOR.md "$d/HEPH.md" ;;
+  esac
+  before=$(there)
+  check "anything else is left as it is, and said: $how" "$(lib orch_file_move; echo $?) $([[ $(there) == "$before" ]] && echo left) $(lib orch_file_said "$(lib orch_file_state)" | grep -c "$d/ORCHESTRATOR.md.*$d/HEPH.md")" "1 left 1"
+done
+sf; old_file; printf 'mine\n' >"$work/other.md"
+check "FLEET_HEPH names another file: it is read, and nothing is moved" \
+  "$(FLEET_HEPH="$work/other.md" FLEET_STATE="$d" bash -c '. "$0/lib.sh"; orch_file_move; echo "$? $(orch_files)"' "$here") $(there)" "0 $work/other.md HEPH.md:f:"
+got=""
+for how in none old moved half both set; do
+  sf; e=(env -u FLEET_HEPH)
+  case $how in old) old_file ;; moved) old_file; lib orch_file_move ;; half) new_file ;; both) old_file; new_file ;; set) old_file; e=(env FLEET_HEPH="$work/other.md") ;; esac
+  py=$("${e[@]}" python3 -I -c 'import sys; sys.path.append(sys.argv[1]); from pathlib import Path; from orch_file import state_files; print(*state_files(Path(sys.argv[2])), sep="\n")' "$here" "$d")
+  sh=$("${e[@]}" FLEET_STATE="$d" bash -c '. "$0/lib.sh"; orch_files' "$here")
+  [[ $py == "$sh" && -n $py ]] && got+="$how "
+done
+check "the Python readers take the same files as the shell's" "$got" "none old moved half both set "
+# sed -i, a mv of a temporary file and Python's os.replace put a file where the link was (rename(2)).
+for how in sed mv python append; do
+  sf; old_file; lib orch_file_move
+  case $how in
+    sed) sed -i 's/START/BEGIN/' "$d/HEPH.md" ;;
+    mv) printf 'saved\n' >"$d/t" && mv -- "$d/t" "$d/HEPH.md" ;;
+    python) printf 'saved\n' >"$d/t"; python3 -I -c 'import os, sys; os.replace(*sys.argv[1:])' "$d/t" "$d/HEPH.md" ;;
+    append) printf 'a line\n' >>"$d/HEPH.md" ;;
+  esac
+  printf '%s %s\n' "$how" "$(lib orch_file_state)"
+done >"$work/savers"
+check "a save through the old name that renames leaves two files, which are seen; one that writes goes through the link" "$(paste -sd' ' "$work/savers")" "sed both mv both python both append moved"
+
+echo "his messages since the last save, across the move"
+reset; f=$work/$S1.jsonl; mkdir -p "$work/cfg-a/projects/p"; f=$work/cfg-a/projects/p/$S1.jsonl; : >"$f"
+says "$f" '2026-12-30 08:00' "before the save" '2026-12-30 10:00' "after the save" '2026-12-31 12:00' "after the newer one"
+# shellcheck disable=SC2016 # the shell that lib starts expands it
+since() { lib eval 'mapfile -t f < <(orch_files); heph_asks '"$S1"' "${f[@]}"' | paste -sd'|'; }
+both="- after the save|- after the newer one"
+sf; old_file; a=$(since); lib orch_file_move; b=$(since)
+check "they are the same before and after it" "$a # $b" "$both # $both"
+touch -h -d '2026-12-31 13:00' "$d/HEPH.md"
+check "...whatever time the link has" "$(lib heph_asks "$S1" "$d/HEPH.md" | paste -sd'|')" "$both"
+sf; old_file; new_file
+check "...and of two files the older one counts: none is left out" "$(since)" "$both"
+note=$(lib heph_note "was rotated" "$S1" "the fleet runs on.")
+check "the note then names both, and chooses none" "$(grep -c "Read $d/ORCHESTRATOR.md and $d/HEPH.md (two state files" <<<"$note") $(grep -c '^- after' <<<"$note")" "1 2"
+
+echo "what the doctor and the install say of it"
+doc() { env -u FLEET_HEPH FLEET_STATE="$d" bash "$here/doctor.sh" 2>/dev/null | grep -E '^[A-Za-z]+ +state file'; }
+inst() { env -u FLEET_HEPH FLEET_STATE="$d" FLEET_UNITS="$work/iu" FLEET_BIN="$work/ib" FLEET_LOG="$work/inst.log" bash "$here/install.sh" --force --no-cutover "$@" >"$work/inst.out" 2>"$work/inst.err"; }
+mkdir -p "$FLEET_HOOK_DIR"
+sf; old_file; a=$(doc); inst --dry-run; b=$(there)
+check "not moved yet: the doctor warns, and a dry run says what the install would do and does not" \
+  "$(grep -c "^warn.*$d/HEPH.md is not yet ORCHESTRATOR.md: fleet install moves it" <<<"$a") $(grep -c "^would: move $d/HEPH.md to $d/ORCHESTRATOR.md and leave a link to it" "$work/inst.out") $b" "1 1 HEPH.md:f:"
+inst; b=$(there | grep -o "$MOVED")
+check "fleet install moves it, and the doctor is content" "$b $(stat -L -c %Y "$d/HEPH.md") $(jq -r 'select(.event == "fleet.install.state_file_moved") | .was' "$work/inst.log") $(doc | grep -c "^ok")" "$MOVED $(when '2026-12-30 09:00') unmoved 1"
+: >"$work/inst.log"; inst
+check "...and the next install has nothing to do" "$(jq -r 'select(.event == "fleet.install.state_file_moved") | .was' "$work/inst.log") $(doc | grep -c "^ok")" " 1"
+sed -i 's/START/BEGIN/' "$d/HEPH.md"; before=$(cksum "$d"/HEPH.md "$d"/ORCHESTRATOR.md); inst
+check "two files: the install says so and leaves them" "$(grep -c "two state files, $d/ORCHESTRATOR.md .*and $d/HEPH.md .*none is chosen, merged or deleted" "$work/inst.err") $([[ $(cksum "$d"/HEPH.md "$d"/ORCHESTRATOR.md) == "$before" ]] && echo left)" "1 left"
+check "...and the doctor fails with both paths" "$(doc | grep -c "^FAIL.*$d/ORCHESTRATOR.md .*$d/HEPH.md ")" "1"
+sf; old_file; lib orch_file_move; rm -- "$d/ORCHESTRATOR.md"
+check "a link whose file is gone fails too" "$(doc | grep -c "^FAIL.*$d/ORCHESTRATOR.md is gone")" "1"
+}
+
+part_face() {
+echo "the note names the role, and the face as the theme worn does (#451)"
+root=${HANDOVER_ROOT:-$(dirname "$here")}
+mkdir -p "$FLEET_HOOK_DIR"
+# shellcheck disable=SC2016 # the stand-in hook expands it
+printf '#!/usr/bin/env bash\n[[ $1 != face ]] || cat "%s"\n' "$work/voice" >"$FLEET_HOOK_DIR/klepsydra-fleet.sh"
+unset FLEET_HEPH; printf 'START HERE\n' >"$FLEET_STATE/ORCHESTRATOR.md"
+reset; orch
+theme() { rm -f -- "$KLEPSYDRA_DIR/cast.json" "$FLEET_HOOK_DIR/klepsydra-cast.json"; [[ $1 == none ]] || cp -- "$root/src/fleet/themes/$1.json" "${2:-$KLEPSYDRA_DIR/cast.json}"; } # NAME|none [FILE]
+plan() { bash "$here/rotate.sh" --dry-run 2>/dev/null; } # what he would be told
+worn() { sed -nE "s/^You wear (.*)'s face\. The fleet writes orchestrator.pane.*/[\1's]/p; s/^The fleet writes orchestrator.pane.*/[]/p" <<<"$1"; }
+ready() { grep -c '^When you are settled, print one line: "ORCHESTRATOR READY"\.$' <<<"$1"; }
+NAMED='\b(Heph|HEPH|heph|ATHENA|athena)\b'
+got="" leaks=""
+for v in am_michael bf_emma; do
+  echo "$v" >"$work/voice"; case $v in am_michael) echo heph ;; *) echo athena ;; esac >"$FLEET_STATE/orchestrator.face"
+  for th in kourai professions dicebear none; do
+    theme "$th"; note=$(plan)
+    got+="$(worn "$note")$(ready "$note")$(grep -oE ', face [^,]+' <<<"$note" | head -n 1) "
+    [[ $th == kourai ]] && note=${note//"You wear Athena's face"/} note=${note//, face Athena/}
+    leaks+=$(grep -E "$NAMED" <<<"$note")
+  done
+done
+check "under each theme, and with none, for both faces" "$got" \
+  "[Hephaestus's]1, face Hephaestus [Foreman's]1, face Foreman [Max's]1, face Max []1 [Athena's]1, face Athena [Strategist's]1, face Strategist [Gwen's]1, face Gwen []1 "
+check "...and nothing else in it names a character" "$leaks" ""
+theme professions "$FLEET_HOOK_DIR/klepsydra-cast.json"
+check "before the app has written its choice, the installed cast counts" "$(worn "$(plan)")" "[Strategist's]"
+theme none; echo '{"characters": {"bf_emma": {"name": "  "}}}' >"$KLEPSYDRA_DIR/cast.json"; a=$(worn "$(plan)")
+echo 'not json' >"$KLEPSYDRA_DIR/cast.json"; b=$(worn "$(plan)"); printf '%s\n' '{"characters": {"bf_emma": {"name": "Two\nlines"}}}' >"$KLEPSYDRA_DIR/cast.json"
+check "a blank name or a file that does not read is no name, and a name is one line" "$a $b $(worn "$(plan)")" "[] [] [Two lines's]"
+echo am_fenrir >"$work/voice"
+check "a worker's voice is no face of his" "$(worn "$(plan)")" "[]"
+
+theme professions; echo bf_emma >"$work/voice"; orch_f() { cat "$FLEET_STATE/orchestrator.face" 2>/dev/null; }
+rm -f -- "$FLEET_STATE/orchestrator.face"; pass_once
+txt=$(find "$FLEET_STATE" -maxdepth 1 -name 'orchestrator-move-*.md')
+check "a real move: the note has the theme's name, and orchestrator.face keeps its value" "$(leads) $(worn "$(cat "$txt")") $(orch_f)" "$(cat "$work/new.pane") [Strategist's] athena"
+rm -f -- "$txt"; reset; orch; rm -f -- "$FLEET_STATE/orchestrator.face"
+# shellcheck disable=SC2016 # the launcher's stand-in expands it
+printf 'until [[ -s "%s" ]]; do sleep 0.1; done; sleep 0.5; (until jq -e . "%s" >/dev/null 2>&1; do sleep 0.05; done; jq -c ".face = \\"am_michael\\"" "%s" >"%s" && cp "%s" "%s") &\n' \
+  "$work/new.pane" "$KLEPSYDRA_DIR/fleet/$S2.json" "$KLEPSYDRA_DIR/fleet/$S2.json" "$work/c2" "$work/c2" "$KLEPSYDRA_DIR/fleet/$S2.json" >"$work/during"
+pass_once
+check "...as does the voice his card then has, which wins" "$(leads) $(orch_f)" "$(cat "$work/new.pane") heph"
+
+echo "the other texts that were made from a kept value"
+reset; orch; no_rotation; echo athena >"$FLEET_STATE/orchestrator.face"; theme professions
+TMUX_PANE=$o bash "$here/handoff.sh" --note "a judgment call" >/dev/null 2>&1
+shown=$(bash "$here/handoff.sh" --show)
+check "the handoff state is from the orchestrator, and his face has the theme's name" \
+  "$(sed -nE 's/.*written [0-9:]+ (by .* in pane [^.]*).*/\1/p; s/.*(, face .*), config.*/\1/p; s/^(Notes from .*) \(.*/\1/p' <<<"$shown") $(grep -iE 'heph|athena' <<<"$shown")" \
+  "by the orchestrator ${S1:0:8} in pane $o"$'\n'", face Strategist"$'\n'"Notes from the last orchestrator "
+jq -c 'del(.orchestrator.face_name)' "$FLEET_STATE/handoff.json" >"$work/ho" && cp "$work/ho" "$FLEET_STATE/handoff.json"; shown=$(bash "$here/handoff.sh" --show)
+check "...one that an older script wrote reads too, without the face" "$(grep -c "session ${S1:0:8}, config" <<<"$shown") $(grep -iE 'heph|athena' <<<"$shown")" "1 "
+mkdir -p "$FLEET_STATE/ci"; : >"$FLEET_STATE/ci/alerts.jsonl"; rm -f -- "$FLEET_STATE/ci/alerts.seen"
+printf '%s\n' '{"wake": true, "kind": "heph", "repo": "klepsydra", "branch": "main", "text": "red", "run_id": 1}' >"$work/alert"
+echo 0 >"$FLEET_STATE/ci/alerts.seen"; cat "$work/alert" >>"$FLEET_STATE/ci/alerts.jsonl"
+check "a CI wake for him says so" "$(timeout 30 bash "$here/watch-panes.sh" "$o" 2>/dev/null)" "CI ORCHESTRATOR klepsydra main: red"
+}
+
+part_old() {
+echo "old scripts and new ones meet, during an install and one handover (#451)"
+# The scripts as they were before the change, run for real. This part goes with the old name.
+OLD_REV=466f3afd0b33 root=${HANDOVER_ROOT:-$(dirname "$here")}
+if ! git -C "$root" cat-file -e "$OLD_REV^{commit}" 2>/dev/null; then
+  if [[ -n ${GITHUB_ACTIONS:-} ]]; then check "the scripts of $OLD_REV are in this checkout's history (fetch-depth: 0)" no yes; else echo "  skip $OLD_REV is not in this checkout's history"; fi
+  return 0
+fi
+was=$work/was; mkdir -p "$was"; git -C "$root" archive "$OLD_REV" fleet hooks | tar -x -C "$was"
+unset FLEET_HEPH
+d=$FLEET_STATE f=$work/$S1.jsonl # the transcript his card names
+setup() { # the orchestrator at work, his file saved an hour ago, two messages since
+  reset; rm -f -- "$d"/HEPH.md "$d"/ORCHESTRATOR.md "$d"/*-move-*.md "$d"/*-recover-*.md; orch
+  printf 'START HERE\n' >"$d/HEPH.md"; touch -d '-1 hour' "$d/HEPH.md"; : >"$f"
+  says "$f" '-2 hours' "before the save" '-30 minutes' "first since" '-20 minutes' "second since"
+  touch -d '-1 hour' "$f"
+}
+note() { cat "$d"/*-"$1"-*.md; } # move|recover
+told() { note "$1" | grep -c '^- .* since$'; }
+by() { bash "$1/resume-at-reset.sh" --once >"$work/pass.out" 2>&1; } # FOLDER: a pass of its service
+follow() { # the successor's first step, by the new scripts
+  n=$(cat "$work/new.pane"); jq -c '.orchestrator = true' "$d/../klepsydra/fleet/$S2.json" >"$work/c" && cp "$work/c" "$d/../klepsydra/fleet/$S2.json"
+  TMUX="/tmp/tmux-1/$FLEET_SOCK,1,0" TMUX_PANE=$n CLAUDE_CODE_SESSION_ID=$S2 bash "$here/handoff.sh" --resume >"$work/ho.out" 2>&1
+  printf '%s %s' "$(leads)" "$(grep -c '^ok: records' "$work/ho.out")"
+}
+setup; lib orch_file_move; by "$was/fleet"
+check "the old service, still running after the move, hands over: the file through its link, his messages since" \
+  "$(note move | grep -c "Read $d/HEPH.md first") $(told move) $(head -n 1 "$d/HEPH.md") $(there | grep -c "$MOVED")" "1 2 START HERE 1"
+check "...and its successor's first step is the new scripts'" "$(follow)" "$(cat "$work/new.pane") 1"
+check "...which find the file and the same messages" "$(lib orch_files) $(heph_asks "$S1" "$d/ORCHESTRATOR.md" | wc -l)" "$d/ORCHESTRATOR.md 2"
+setup; by "$here"
+check "the new service before the install (a pull alone) hands over from the old name" \
+  "$(note move | grep -c "Read $d/HEPH.md first") $(told move) $(note move | grep -c 'into HEPH.md now') $(follow)" "1 2 1 $(cat "$work/new.pane") 1"
+setup; lib orch_file_move; by "$here"
+check "the new service after it, from the new one" \
+  "$(note move | grep -c "Read $d/ORCHESTRATOR.md first") $(told move) $(note move | grep -c 'into ORCHESTRATOR.md now') $(follow)" "1 2 1 $(cat "$work/new.pane") 1"
+restart() { # the machine went down: no pane, no claude; the records stay
+  jq -c '.claude.pid = 49999' "$KLEPSYDRA_DIR/fleet/$S1.json" >"$work/c" && cp "$work/c" "$KLEPSYDRA_DIR/fleet/$S1.json"
+  t kill-server; until_ok 10 eval '! t has-session 2>/dev/null'; no_rotation; echo boot-2 >"$FLEET_BOOT_ID"
+  t new-session -d -s fleet -x 200 -y 50 "sleep 100000"
+}
+back() { # FOLDER: its recover
+  env KLEPSYDRA_STATE="$work/klepsydra-state" bash "$1/recover.sh" >"$work/rec.out" 2>&1; echo boot-1 >"$FLEET_BOOT_ID"
+  printf '%s %s %s' "$(grep -c '^recovered: orchestrator -> %' "$work/rec.out")" "$(note recover | grep -c "Read $d/$2 first")" "$(told recover)"
+}
+setup; restart
+check "a restart before the move: the new recover brings him back from the old name" "$(back "$here" HEPH.md)" "1 1 2"
+setup; lib orch_file_move; restart
+check "a restart after it, from the new one" "$(back "$here" ORCHESTRATOR.md)" "1 1 2"
+setup; mv -- "$d/HEPH.md" "$d/ORCHESTRATOR.md"; restart
+check "a restart in the middle of it, too" "$(back "$here" ORCHESTRATOR.md)" "1 1 2"
+setup; lib orch_file_move; restart
+check "the old recover, should main go back, still does, through the link" "$(back "$was/fleet" HEPH.md)" "1 1 2"
 }
 
 [[ -n $ONE ]] || { echo "test_handover: no part named" >&2; exit 2; }

@@ -6,20 +6,20 @@
 Reads each session's JSONL (Claude Code transcript) and, from every assistant
 message's usage (input, cache writes, cache reads, output), prints:
   - cost per step (one API call) and per turn (one prompt to its stop), by context size;
-  - the one-off cost of a rotation: the old face writing its handover (from the
-    turn that writes START HERE or the orch-<face>-*.src brief to the end of the
-    session) and the new face's bootstrap (its first call to the one that says
-    "<FACE> READY");
+  - the one-off cost of a rotation: the old orchestrator writing its handover (from the
+    turn that writes START HERE or the orch-*.src brief to the end of the
+    session) and the new one's bootstrap (its first call to the one that says
+    "ORCHESTRATOR READY", or "HEPH READY" and "ATHENA READY" before #451);
   - the break-even context: a step costs a + b*C at context C, which grows g a
-    step from C0 (where a new face settles). The bootstrap costs R_in, and the
+    step from C0 (where a new one settles). The bootstrap costs R_in, and the
     handover n_out steps at the context it runs at. Rotating every T steps costs
     (R_in + n_out*(a + b*(C0 + g*T)))/T + a + b*C0 + b*g*T/2 a step, least at
     T* = sqrt(2R/(b*g)) with R = R_in + n_out*(a + b*C0), so rotate at
     C* = C0 + g*T*. The same for a rotation that costs half or a quarter as much
     (what automating its mechanical steps buys) is printed beside it.
 
---heph adds every orchestrator session HEPH.md and archive/ name ("Heph 1a2b3c4d",
-"Athena ..."). Cost is in input-token equivalents (ITE): each token type weighted
+--heph adds every orchestrator session its state file and archive/ name ("orchestrator
+1a2b3c4d", and "Heph ..." or "Athena ..." before #451). Cost is in input-token equivalents (ITE): each token type weighted
 by its price relative to base input (FLEET_COST_WEIGHTS="in,w5m,w1h,read,out",
 default 1,1.25,2,0.05,5: Opus 5.5's $4 input, $5 and $8 cache writes, $0.20 cache
 read and $20 output a million tokens). The window (default 1,000,000) only turns tokens into ctx %.
@@ -35,6 +35,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.append(str(Path(__file__).resolve().parent))  # -I leaves it out
+from orch_file import state_files  # noqa: E402
+
 HOME = Path.home()
 STATE = Path(os.environ.get("FLEET_STATE") or HOME / ".local/state/fleet-orchestrator")
 CLAUDE_DIRS = [
@@ -44,9 +47,10 @@ CLAUDE_DIRS = [
     ).split(":")
     if p
 ]
-FACE_ID = re.compile(r"\b(?:Heph|Athena) ([0-9a-f]{8})\b")
-BRIEF = re.compile(r"orch-(?:athena|heph)-[0-9][0-9a-z]*\.src")
-READY = re.compile(r"\b(?:ATHENA|HEPH) READY\b")
+# What a new orchestrator writes, and the two names it went by before #451, which old transcripts keep.
+FACE_ID = re.compile(r"\b(?:[Oo]rchestrator|Heph|Athena) ([0-9a-f]{8})\b")
+BRIEF = re.compile(r"orch-(?:orchestrator|athena|heph)-[0-9][0-9a-z]*\.src")
+READY = re.compile(r"\b(?:ORCHESTRATOR|ATHENA|HEPH) READY\b")
 BUCKET = 0.10  # ctx-% bucket width
 
 
@@ -71,7 +75,7 @@ def find(sid: str) -> Path | None:
 
 
 def heph_ids() -> list[str]:
-    files = [STATE / "HEPH.md", *sorted((STATE / "archive").glob("*"))]
+    files = [*state_files(STATE), *sorted((STATE / "archive").glob("*"))]
     seen: dict[str, None] = {}
     for f in files:
         try:
@@ -102,6 +106,7 @@ def tool_kind(c: dict) -> str:
         ("send-keys", "Bash:tmux"),
         ("fleet send", "Bash:send"),
         ("capture-pane", "Bash:tmux"),
+        ("ORCHESTRATOR.md", "Bash:read-state"),
         ("HEPH.md", "Bash:read-state"),
         ("queue.md", "Bash:read-state"),
         ("needs-you", "Bash:read-state"),
@@ -212,7 +217,7 @@ def load(path: Path, w: dict[str, float]) -> dict:
 
 
 def bootstrap(steps: list[dict]) -> tuple[int, int] | None:
-    """[0, i]: the first call to the one that prints '<FACE> READY'; None when never said."""
+    """[0, i]: the first call to the one that prints the READY line; None when never said."""
     for i, s in enumerate(steps):
         if READY.search(s["text"]):
             return (0, i)
@@ -220,7 +225,7 @@ def bootstrap(steps: list[dict]) -> tuple[int, int] | None:
 
 
 def handover_out(steps: list[dict]) -> tuple[int, int] | None:
-    """The tail the old face spent handing over: from the turn of its first START HERE
+    """The tail the old orchestrator spent handing over: from the turn of its first START HERE
     or brief write among its last 60 calls before the last orch brief, to the end."""
     last = max(
         (i for i, s in enumerate(steps) if BRIEF.search(s["tools"])), default=None
@@ -459,7 +464,7 @@ def main() -> int:
     ap.add_argument(
         "--heph",
         action="store_true",
-        help="add every orchestrator session HEPH.md and archive/ name",
+        help="add every orchestrator session its state file and archive/ name",
     )
     ap.add_argument("--window", type=int, default=1_000_000)
     ap.add_argument(
