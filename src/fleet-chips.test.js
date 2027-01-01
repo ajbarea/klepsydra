@@ -408,3 +408,47 @@ test("with the route on another chip: the open groups in route order, the one wi
   assert.equal(agy.route, null);
   assert.equal(agy.lead.window, "five_hour");
 });
+
+// ── accounts that are out (#1274) ───────────────────────────────────────────
+const spent = (id, label, inSec, extra) => reading(id, label, { five_hour: win(3, 60), seven_day: win(100, inSec) }, extra);
+const order = (list) => list.map((c) => `${c.resting ? "-" : ""}${c.id}`);
+
+test("the meter's chips: those with room in the route's order, then the resting ones, soonest back first (#1274)", () => {
+  const all = chips([LIVE[0], spent("b", "Acme", 9000), reading("c", "Personal", { five_hour: win(9, 60) }), spent("d", "RIT", 7000)]);
+  assert.deepEqual(all.map((c) => c.id), ["agy-primary", "copilot-primary", "b", "c", "d"], "Settings keeps the order it had");
+  assert.deepEqual(order(shownChips(all)), ["agy-primary", "copilot-primary", "c", "-d", "-b"]);
+  assert.ok(shownChips(chips(LIVE)).every((c) => !c.resting), "none out");
+  assert.deepEqual(order(shownChips(all, ["d"])), ["agy-primary", "copilot-primary", "c", "-b"], "a hidden account that is out is not in the group");
+  assert.deepEqual(order(shownChips(all, ["agy-primary", "copilot-primary", "c"])), ["-d", "-b"]);
+  const [d, b] = shownChips(all).slice(-2);
+  assert.ok(!d.next && !b.next);
+  assert.equal(shownChips(all, ["agy-primary", "copilot-primary", "c"])[0].next, true, "nobody shown has room: the first back reads whole");
+});
+
+test("a resting chip wears its own mark, and a name only when two of them share one (#1274)", () => {
+  const rest = (...payload) => shownChips(chips(payload)).filter((c) => c.resting).map((c) => [c.who ?? null, c.mark.mono ?? c.mark.icon]);
+  assert.deepEqual(rest(spent("a", "Personal", 60), spent("b", "RIT", 120)), [[null, "claude"], [null, "RIT"]]);
+  assert.deepEqual(rest(spent("a", "Personal", 60), spent("b", "Personal", 120), spent("c", "RIT", 180)), [["Personal 1", "claude"], ["Personal 2", "claude"], [null, "RIT"]]);
+  assert.deepEqual(rest(spent("a", "Acme Labs", 60), spent("b", "Acme Studio", 120)), [["Acme Labs", "ACME"], ["Acme Studio", "ACME"]]);
+  const agy = { harness: "agy" };
+  assert.deepEqual(rest(spent("a", "Google AI Pro", 60, agy), spent("b", "Google AI Pro", 120, agy)), [["Google AI Pro 1", "agy"], ["Google AI Pro 2", "agy"]]);
+  // The one left with room is named as it was, so nothing but the group changes.
+  const [me] = shownChips(chips([spent("b", "RIT", 60), reading("a", "Personal", { five_hour: win(5, 60) })])).filter((c) => c.id === "a");
+  assert.deepEqual([me.who, me.mark], ["Personal", { icon: "claude" }]);
+});
+
+test("a resting chip says when it is back, and its hover keeps every window (#1274)", () => {
+  const [rit] = chips([spent("r", "RIT", 2 * 86_400)]).filter((c) => c.out);
+  assert.equal(rit.back, clockAt(S + 2 * 86_400, NOW, { brief: true }));
+  assert.deepEqual(rit.detail.slice(0, 3), ["Claude · RIT", "Current session: hidden until the week resets", `This week 100% · out until ${clockAt(S + 2 * 86_400, NOW)}`]);
+  const row = { ...rit.lead, resetsAt: Number.NaN };
+  assert.equal(toChips([row], NOW).find((c) => c.out).back, "no reset time");
+});
+
+test("clockAt: brief drops the minutes on the hour; a day a week off or more has its date, not a day of this week (#1274)", () => {
+  const noon = new Date(2026, 10, 18, 12, 0); // a Wednesday
+  const at = (d, h, m, opts) => clockAt(new Date(2026, 10, 18 + d, h, m).getTime() / 1000, noon.getTime(), opts);
+  const brief = { brief: true };
+  assert.deepEqual([at(0, 19, 0, brief), at(0, 19, 5, brief), at(1, 19, 0, brief), at(6, 23, 30, brief), at(7, 0, 0, brief), at(12, 19, 0, brief)], ["7 PM", "7:05 PM", "Thu 7 PM", "Tue 11:30 PM", "Nov 25", "Nov 30"]);
+  assert.deepEqual([at(1, 19, 0), at(7, 11, 0), at(12, 19, 0)], ["Thu 7:00 PM", "Nov 25, 11:00 AM", "Nov 30, 7:00 PM"]);
+});

@@ -1605,6 +1605,18 @@ def main() -> int:
                 texts = [r["text"] for r in gauges(page)["rows"]]
                 team = [t for t in texts if "Team" in t]
                 run.check(len(team) == 1 and re.match(r"100% ", team[0]) and "week" in team[0], "a spent week hides its session ring", texts)
+                # And the account rests in a list of its own at the end, which says when it is back (#1274).
+                lists = "[...document.querySelectorAll('#usage-sheet .limit-rows')].map((u) => [u.getAttribute('aria-label'), [...u.children].map((li) => li.querySelector('.label').firstChild.textContent)])"
+                got = page.evaluate(lists)
+                run.check(len(got) == 2 and got[1] == ["Out until reset", ["Team \u00b7 week"]] and "Team \u00b7 week" not in got[0][1], "an account that is out rests in a list of its own, after the others", got)
+                run.check(re.fullmatch(r"100% [A-Z][a-z]{2} \d+(:\d\d)? [AP]M Team \u00b7 week", team[0]), "and says the day and time it is back", team)
+                for palette, scheme in (("paper", "light"), ("rose:light", "light"), ("ocean", "dark"), (None, "dark")):
+                    (klepsydra / "prefs.json.tmp").write_text(json.dumps({"theme": "kourai", **({"palette": palette} if palette else {})}))
+                    (klepsydra / "prefs.json.tmp").replace(klepsydra / "prefs.json")
+                    wait_until(page, f"document.documentElement.dataset.palette === {json.dumps(palette or 'gray')}", 10)
+                    page.wait_for_timeout(300)
+                    check_gauges(run, page, "dark", scheme)
+                page.emulate_media(color_scheme=None)
 
                 # No reading left: the gauges wait, as the strip does; an open Usage sheet closes, its button gone, and a card has the focus.
                 page.evaluate("document.getElementById('usage-sheet').open || document.getElementById('usage-open').click()")

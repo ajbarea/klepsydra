@@ -2,8 +2,8 @@
 // what the status button names, whose usage shows, what a card's title is.
 // Free of the DOM so it can be unit tested; phonetop.js draws it.
 import { delta, readAgo, repoRows } from "./ci.js";
-import { POLLED_HARNESSES, STALE_AFTER_MS } from "../gauge.js";
-import { rowAge } from "./chips.js";
+import { POLLED_HARNESSES, STALE_AFTER_MS, restingLast } from "../gauge.js";
+import { clockAt, rowAge } from "./chips.js";
 
 // Most urgent first: the row keeps the counts that fit whole and leaves the rest out (wall.css).
 const COUNTS = [
@@ -75,6 +75,25 @@ export function usageSplit(rows, holder, nowMs) {
   const account = accountInUse(rows, holder);
   const place = (r) => (r.account === account ? 0 : isOld(r, nowMs) ? 2 : 1);
   return { now: rows.filter((r) => r.account === account), all: rows.map((r, i) => [r, i]).sort(([a, i], [b, j]) => place(a) - place(b) || i - j).map(([r]) => r) };
+}
+
+/**
+ * One list's rows (`some` of `all`) with the accounts that are out apart, as the meter has them (gauge.js restingLast):
+ * `open` as they came, and `resting`, soonest back first. Who is out, and whether anyone has room, is asked of `all`.
+ * A phone has no hover, so a resting account keeps every row, the one it waits for first, and a spent one says when it
+ * is back in place of its countdown. Accounts back in one minute stand by id, as these rows come by their last reading.
+ */
+export function restRows(some, all, nowMs) {
+  const by = new Map(all.map((r) => [r.account, []]));
+  for (const r of all) by.get(r.account).push(r);
+  const { resting } = restingLast([...by.keys()].sort(), (id) => by.get(id));
+  const out = new Set(resting.map((r) => r.item));
+  const said = (r) => (r.isCapped ? `${clockAt(r.resetsAt, nowMs, { brief: true }) ?? "no reset time"}${r.aged ?? ""}` : r.short);
+  return {
+    open: some.filter((r) => !out.has(r.account)),
+    resting: resting.flatMap(({ item, back, next }) =>
+      some.filter((r) => r.account === item).sort((a, b) => (b === back) - (a === back)).map((r) => ({ ...r, next, short: said(r) }))),
+  };
 }
 
 /**

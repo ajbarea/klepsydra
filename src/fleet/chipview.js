@@ -2,8 +2,8 @@
 // window, and the account's portraits docked beside it. Linear is one row (the
 // Compact setting); stacked is a line per account with every window.
 import { rampColor, windowLabel } from "../gauge.js";
-import { STALE_AFTER_MS, ageText, cellWhen, rowAge } from "./chips.js";
-import { syncChildren } from "./dom.js";
+import { REST_NAME, STALE_AFTER_MS, ageText, cellWhen, rowAge } from "./chips.js";
+import { syncGroups } from "./groups.js";
 import { MAKER_ICONS } from "./icons.js";
 
 const el = (tag, cls, text) => {
@@ -69,6 +69,9 @@ function linearBody(chip, opts) {
   return body;
 }
 
+/** An account that is out, in either layout: its mark and when it is back. Its windows are in its hover. */
+const restingBody = (chip) => [mark(chip), ...(chip.who ? [el("span", "who", chip.who)] : []), el("span", "when", chip.back)];
+
 function stackedBody(chip, opts) {
   const name = el("span", "nm", chip.name);
   if (chip.ageText) name.append(" ", el("span", "age", chip.ageText));
@@ -103,36 +106,60 @@ const looks = new WeakMap(); // each chip element's last drawn look
 function paint(c, chip, opts) {
   // Redrawn only when what it shows changed: the strip redraws every few seconds.
   const look = [opts.layout, opts.mode, opts.stops.low, opts.stops.mid, opts.stops.high, opts.stops.midAt, opts.stops.highAt,
-    chip.value, chip.when, chip.age, chip.ageText, chip.who, chip.route?.window, chip.stale, chip.detail.join("\n"),
+    chip.value, chip.when, chip.age, chip.ageText, chip.who, chip.mark.mono ?? chip.mark.icon, chip.resting, chip.next, chip.back, chip.route?.window, chip.stale, chip.detail.join("\n"),
     chip.pips.map((r) => `${r.window}:${r.state}:${r.pct}:${rowAge(r, opts.now) > STALE_AFTER_MS}`).join(",")].join("|");
   if (looks.get(c) === look) return;
   looks.set(c, look);
   const body = c.firstChild;
-  body.replaceChildren(...(opts.layout === "stacked" ? stackedBody(chip, opts) : linearBody(chip, opts)));
+  body.replaceChildren(...(chip.resting ? restingBody(chip) : opts.layout === "stacked" ? stackedBody(chip, opts) : linearBody(chip, opts)));
   c.title = chip.detail.join("\n"); // raw-ok: the meter's window is as small as its row, which would cut a tooltip of the page's own (#481)
   c.setAttribute("aria-label", chip.spoken);
   c.dataset.harness = chip.harness;
-  for (const [flag, on] of [["route", chip.route], ["stale", chip.stale], ["placeholder", chip.placeholder]]) {
+  for (const [flag, on] of [["route", chip.route], ["stale", chip.stale && !chip.resting], ["placeholder", chip.placeholder], ["next", chip.next]]) { // at rest no number shows that could be old
     if (on) c.dataset[flag] = "";
     else delete c.dataset[flag];
   }
 }
 
+const RESTING = "resting"; // the group's own key among the chips' (an account id or "engine:placeholder")
+
+/** The group of the accounts that are out. */
+function makeGroup() {
+  const g = el("div", "resting");
+  g.dataset.key = RESTING;
+  g.setAttribute("role", "group");
+  g.setAttribute("aria-label", REST_NAME);
+  return g;
+}
+
 /**
- * Make `container`'s chips `chips`, in order. A chip's element is reused by
- * its key, so its docked portraits stay put; its body is redrawn each time.
+ * Make `container`'s chips `chips`, in order, those marked `resting` in a
+ * group of their own at its end, which is there only while one rests. A
+ * chip's element is reused by its key in either place, so its docked portraits
+ * stay put; its body is redrawn each time.
  * `opts`: { now, layout: "linear" | "stacked", stops, mode }.
  */
 export function syncChips(container, chips, opts) {
+  const relaid = container.dataset.layout !== opts.layout; // a layout changes at once, whatever else did
   container.dataset.layout = opts.layout;
+  const open = chips.filter((c) => !c.resting);
+  const resting = chips.filter((c) => c.resting);
   // Stacked: a column per window of the account with the most, so a fourth
   // window (agy's Gemini, an API key's pools) never wraps its line.
-  const cells = String(Math.max(1, ...chips.map((c) => c.windows.length)));
+  const cells = String(Math.max(1, ...open.map((c) => c.windows.length)));
   if (container.dataset.cells !== cells) {
     container.dataset.cells = cells;
     container.style.setProperty("--cells", cells);
   }
-  syncChildren(container, chips, (chip) => chip.key, make, (c, chip) => paint(c, chip, opts));
+  let group = [...container.children].find((c) => c.dataset.key === RESTING);
+  if (!group) {
+    group = makeGroup();
+    if (resting.length) container.append(group);
+  }
+  syncGroups(
+    [[container, resting.length ? [...open, { key: RESTING }] : open], [group, resting]],
+    (chip) => chip.key, make, (c, chip) => chip.key !== RESTING && paint(c, chip, opts), { glide: !relaid },
+  );
 }
 
 /** The faces slot of each chip in `container`, by the chip's key. */

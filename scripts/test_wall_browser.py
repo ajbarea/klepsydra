@@ -16184,8 +16184,8 @@ def strip_words_keep_their_ink(wall):
     filter, colour alpha, mask, blend mode), in either layout and scheme, at 0,
     50, 70, 85 and 100%, so each ink renders (0: halo; 50: halo dark, full
     light; 70: full in both; 85, 100: none):
-    a fresh chip, a stale one with a monogram, a spent week (the Full layout's
-    "hidden" word) and the Copilot placeholder. The speaking ring's gap is the
+    a fresh chip, a stale one with a monogram, a spent week beside an open lane (the
+    Full layout's "hidden" word), an account that is out (#1274) and the Copilot placeholder. The speaking ring's gap is the
     panel's solid colour as rendered, at 0% too."""
     import time
 
@@ -16198,6 +16198,8 @@ def strip_words_keep_their_ink(wall):
          "windows": {"five_hour": win(12, 7800)}},
         {"account": "a3", "label": "Lab", "written_at": now - 60, "observed_at": now - 60,
          "windows": {"five_hour": win(5, 3600), "seven_day": win(100, 86400)}},
+        {"account": "a4", "label": "Google AI Pro", "harness": "agy", "written_at": now - 60, "observed_at": now - 60,
+         "windows": {"five_hour": win(5, 3600), "seven_day": win(100, 86400), "claude_gpt": win(10, 7200)}},
     ]
     fixture = json.loads((ROOT / "scripts/fixtures/fleet-demo.json").read_text())
     at = fixture.pop("at")
@@ -16222,6 +16224,8 @@ def strip_words_keep_their_ink(wall):
                 # Only the empty meter's words, its button and the zoom readout may be out of sight.
                 wall.check(ink["words"] > 8 and set(ink["unseen"]) <= {"empty", "stub", "zoom"} and not ink["faded"] and any("stale" in x for x in states) and any("placeholder" in x for x in states),
                            f"every word on the strip at full alpha ({at_})", {"states": states, **ink})
+                rests = page.evaluate("[...document.querySelectorAll('#chips > .resting:last-child > .chip')].map((c) => c.dataset.key)")
+                wall.check(rests == ["a3"], f"the account that is out rests at the end ({at_})", rests)
                 ring = page.evaluate(SPEAKING_RING)
                 wall.check(ring and ring["ok"], f"the speaking ring's gap is the panel's solid colour ({at_})", ring)
                 if layout == "full":

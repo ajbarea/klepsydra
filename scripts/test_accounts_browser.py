@@ -557,8 +557,135 @@ def phone_leaves_them_out(wall):
             proc.kill()
 
 
+REST = """() => {
+  const box = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom].map((v) => Math.round(v * 10) / 10); };
+  const ids = (s) => [...document.querySelectorAll(s)].map((c) => c.dataset.key);
+  const group = document.querySelector('#chips > .resting');
+  const panel = getComputedStyle(document.getElementById('panel')).backgroundColor;
+  const faces = {}; for (const f of document.querySelectorAll('.face')) faces[f.dataset.id] = f.closest('.chip')?.dataset.key ?? null;
+  return { open: ids('#chips > .chip'), rest: ids('#chips > .resting > .chip'), last: !group || group === document.getElementById('chips').lastElementChild,
+    name: group && [group.getAttribute('role'), group.getAttribute('aria-label')], text: group?.innerText.replace(/\\s+/g, ' ') ?? '', box: group && box(group), frame: box(document.getElementById('panel')), faces, panel,
+    inks: group ? [...group.querySelectorAll('.when, .who, .mono, .mark svg')].map((e) => getComputedStyle(e).color) : [],
+    titles: group ? [...group.querySelectorAll('.chip')].map((c) => c.title) : [], sliding: document.getAnimations().filter((a) => a.id === 'glide').length,
+    size: window.__calls.filter(([c]) => c === 'set_size').at(-1)?.[1] ?? null };
+}"""
+
+
+def reads(page, spent):
+    """The meter's next reading, with each account of `spent` out for that many seconds more."""
+    page.evaluate("""(spent) => { const now = Date.now() / 1000;
+      window.__all ??= window.__usage; window.__usage = window.__all.map((r) => r.account in spent
+        ? { ...r, written_at: now, observed_at: now, windows: Object.fromEntries(Object.entries(r.windows).map(([k, w], i) => [k, i ? w : { used_percentage: 100, resets_at: Math.round(now + spent[r.account]) }])) } : r);
+      window.__klepsydra.set(window.__usage); }""", spent)
+
+
+def resting(wall, layout="compact", **kw):
+    """The meter with a reading this case can change, and a clock it can move."""
+    global GAUGE_STUB
+    keep = GAUGE_STUB
+    GAUGE_STUB = keep.replace("Promise.resolve(USAGE)", "Promise.resolve(window.__usage ??= USAGE)")
+    try:
+        return gauge(wall, layout, **kw)
+    finally:
+        GAUGE_STUB = keep
+
+
+def out_rests_at_the_end(wall):
+    """#1274: accounts that are out stand in a group at the end, soonest back first, their portraits with them, in both layouts."""
+    for layout in ("compact", "full"):
+        page = resting(wall, layout)
+        full = page.evaluate(REST)
+        wall.check(full["open"] == ORDER and full["name"] is None, f"{layout}: with none out there is no group", full)
+        reads(page, {COPILOT: 90_000, HOME: 9_000})
+        page.wait_for_timeout(400)
+        m = page.evaluate(REST)
+        wall.check(m["open"] == [AGY, TEAM] and m["rest"] == [HOME, COPILOT] and m["last"], f"{layout}: two out rest at the end, the first back first", m)
+        wall.check(m["name"] == ["group", "Out until reset"] and "%" not in m["text"], f"{layout}: the group has a name, and no number", [m["name"], m["text"]])
+        wall.check(m["faces"] == full["faces"], f"{layout}: every portrait is still with its account", [full["faces"], m["faces"]])
+        wall.check(all("100%" in t and "out until" in t for t in m["titles"]), f"{layout}: each hover has the spent window", m["titles"])
+        wall.check(m["size"]["width"] < full["size"]["width"] and m["box"][1] <= m["frame"][1], f"{layout}: in a narrower window, with the group inside it", [m["size"], full["size"], m["box"]])
+        reads(page, {a: 9_000 + 60 * i for i, a in enumerate(reversed(ORDER))})
+        page.wait_for_timeout(400)
+        m = page.evaluate(REST)
+        alone = page.evaluate("getComputedStyle(document.querySelector('#chips > .resting'), '::before').content + getComputedStyle(document.querySelector('#chips > .resting')).borderTopWidth")
+        wall.check(m["open"] == [] and m["rest"] == ORDER[::-1] and alone == "none0px", f"{layout}: all out: the group stands alone, with no divider", [m, alone])
+        full_ink = page.evaluate("getComputedStyle(document.getElementById('panel')).getPropertyValue('--text').trim()")
+        strong = page.evaluate("[...document.querySelectorAll('.resting .chip')].map((c) => 'next' in c.dataset)")
+        wall.check(strong == [True, False, False, False], f"{layout}: and the first back reads at full strength", [strong, full_ink])
+        page.close()
+
+
+def out_comes_back_at_its_reset(wall):
+    """The reset passes with the page open, and while the PC slept: no new reading comes, and the account is back in its place."""
+    for how in ("open", "asleep"):
+        page = wall.browser.new_page(viewport={"width": 1100, "height": 420})
+        page.clock.install()
+        spent = [{**r, "windows": {**r["windows"], next(iter(r["windows"])): {"used_percentage": 100, "resets_at": int(time.time()) + left}}} if (left := {HOME: 600, TEAM: 600, COPILOT: 90_000}.get(r["account"])) else r for r in usage()]
+        stub = GAUGE_STUB
+        for name, value in {"HIDDEN": [], "LAYOUT": "compact", "PALETTE": None, "FLEET": fleet(), "USAGE": spent}.items():
+            stub = stub.replace(name, json.dumps(value))
+        page.add_init_script(stub)
+        page.goto(f"http://127.0.0.1:{wall.port}/src/index.html")
+        page.wait_for_selector(".face")
+        m = page.evaluate(REST)
+        wall.check(m["open"] == [AGY] and m["rest"] == [HOME, TEAM, COPILOT], f"{how}: three out", m)
+        if how == "open":
+            page.clock.run_for(580_000)
+            wall.check(page.evaluate(REST)["rest"] == [HOME, TEAM, COPILOT], "a moment before the reset they still rest", None)
+            page.clock.run_for(40_000)
+        else:
+            page.clock.fast_forward(8 * 3_600_000)  # each timer that came due rings once, as after a sleep
+        m = page.evaluate(REST)
+        wall.check(m["open"] == [AGY, HOME, TEAM] and m["rest"] == [COPILOT], f"{how}: two back at once, each in its place", m)
+        page.close()
+
+
+def out_glides(wall):
+    """It glides to its place, or jumps with reduced motion; an ordinary reading moves nothing."""
+    page = resting(wall)
+    page.emulate_media(reduced_motion="no-preference")
+    for spent, want, what in (({HOME: 9_000}, True, "running out"), ({HOME: 9_001}, False, "an ordinary reading"), ({}, True, "coming back")):
+        reads(page, spent)
+        m = page.evaluate(REST)
+        wall.check(bool(m["sliding"]) == want, f"{what}: {'glides' if want else 'moves nothing'}", m["sliding"])
+        page.wait_for_timeout(450)
+        wall.check(page.evaluate(REST)["sliding"] == 0, f"{what}: and is at rest after it", None)
+    page.focus(f'.chip[data-key="{HOME}"] .face')
+    was = page.evaluate("document.activeElement.dataset.id")
+    reads(page, {HOME: 9_000})
+    wall.check(page.evaluate("document.activeElement.dataset.id ?? null") == was, "the focus stays on a portrait that moves", was)
+    page.wait_for_timeout(450)
+    page.emulate_media(reduced_motion="reduce")
+    reads(page, {})
+    m = page.evaluate(REST)
+    wall.check(m["sliding"] == 0 and m["rest"] == [], "reduced motion: it jumps", m)
+    page.close()
+
+
+def out_reads_in_every_palette(wall):
+    """The dimmed words at 4.5:1 and marks at 3:1, as drawn, on the meter's own ground."""
+    page = resting(wall)
+    reads(page, {COPILOT: 90_000, TEAM: 9_000})
+    page.wait_for_timeout(400)
+    page.evaluate("document.documentElement.style.setProperty('--panel-alpha', '1')")
+    low, seen = [], 0
+    for pal in page.evaluate("import('/src/fleet/palette.js').then((m) => [...m.PALETTES, ...m.LIGHTS].map((p) => p.id))"):
+        page.evaluate("(id) => import('/src/fleet/palette.js').then((m) => m.wear(document.documentElement, id))", pal)
+        m = page.evaluate(REST)
+        for ink in m["inks"]:
+            seen += 1
+            if (c := phone_suite.contrast(ink, m["panel"])) < 4.5:
+                low.append([pal, ink, m["panel"], round(c, 2)])
+    wall.check(seen > 40 and not low, "every palette: the resting accounts read at AA", [seen, low[:5]])
+    page.close()
+
+
 CASES = (
     every_choice_closes_up,
+    out_rests_at_the_end,
+    out_comes_back_at_its_reset,
+    out_glides,
+    out_reads_in_every_palette,
     portraits_leave_with_their_account,
     two_claude_accounts_are_named,
     all_hidden_leaves_one_word,
