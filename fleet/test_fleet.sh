@@ -1344,7 +1344,7 @@ il7_prompt() { jq -c --argjson at "$((noon + 4331))" '.prompt = {at: $at}' "$KLE
 LAUNCH="$work/launch-stub.sh" FLEET_NOW=$(( noon + 4330 )) \
   changed_at_lock il7_prompt -s "$FLEET_STATE/.fresh.lock" bash "$here/resume-at-reset.sh" --once 2>/dev/null
 check "#770 review: a prompt that reaches an idle pane while its fresh start waits for a cut-over's lock keeps the old pane" \
-  "$(grep -c 'SUBMIT /exit' "$work/latelock.log") $(logged 'the old pane changed while its fresh session launched')" "0 $p "
+  "$(grep -c 'SUBMIT /exit' "$work/latelock.log") $(logged 'the pane changed before it was held')$(wc -c <"$work/launched")" "0 $p 0"
 t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"
 
 # 55 min 10 s from the start of its minute, 54 min 11 s from the end: past an
@@ -1969,16 +1969,16 @@ check "the tail keeps asks for AJ out of public issues and PRs (AJ 10-29)" "$(gr
 check "the tail and the launcher name the same subagent limit" "$(sed -n 's/^Usage cap: up to \([0-9]*\) subagents.*/\1/p' "$here/brief-tail.md")" "$(grep -o 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=[0-9]*' "$here/launch.sh" | cut -d= -f2)"
 check "#325 review 1: the tail sends messages to panes through fleet send (#320)" "$(grep -c '^Messages to another pane .*fleet send PANE -' "$here/brief-tail.md")" "1"
 check "#239: the tail has heavy commands take the lock with flock -o, so nothing they leave running keeps it" "$(grep -c 'flock -o /tmp/fleet-heavy.lock' "$here/brief-tail.md")" "1"
-check "#291 review: the tail says the make targets take the lock themselves and run bare" "$(grep -c 'make test-fleet., .make test-launch., .make test-delegate., .make test-cap., .make test-guard., .make test-heavy-lock., .make test-slice., .make shellcheck. and .make pre-push. in klepsydra take a slot themselves: run them bare' "$here/brief-tail.md")" "1"
+check "#291 review: the tail says the make targets take the lock themselves and run bare" "$(grep -c 'make test-fleet., .make test-launch., .make test-delegate., .make test-cap., .make test-handover., .make test-guard., .make test-heavy-lock., .make test-slice., .make shellcheck. and .make pre-push. in klepsydra take a slot themselves: run them bare' "$here/brief-tail.md")" "1"
 check "#423: the tail's hand form is fleet heavy, its timeout inside the pool (no --foreground), and full suites go to CI" \
   "$(grep -c 'as .fleet heavy <command>..*.FLEET_HEAVY_TIMEOUT=1800 fleet heavy <command>.' "$here/brief-tail.md") $(grep -c -- '--foreground' "$here/brief-tail.md") $(grep -c 'Full suites run in CI on the pushed branch; locally, run only the targeted tests' "$here/brief-tail.md")" "1 0 1"
 # Every target whose recipe runs $(HEAVY): it takes the lock
 # unless the caller says it holds it, a test target runs a file that exists,
 # and the brief tail, the skill context and CI each name it.
 heavy_targets=$(awk '/^[A-Za-z][A-Za-z0-9_-]*:/ { t = $1; sub(/:.*/, "", t) } /^\t@?\$\(HEAVY\)/ { print t }' "$here/../Makefile" | paste -sd ' ' -)
-check "#291 review 4: the Makefile's heavy targets" "$heavy_targets" "test-fleet test-launch test-delegate test-cap test-guard test-heavy-lock test-slice"
+check "#291 review 4: the Makefile's heavy targets" "$heavy_targets" "test-fleet test-launch test-delegate test-cap test-handover test-guard test-heavy-lock test-slice"
 # What each runs, exactly: "a file that exists" would pass a swapped suite.
-declare -A heavy_runs=([test-fleet]="bash fleet/test_fleet.sh" [test-launch]="bash hooks/test_launch.sh" [test-delegate]="bash fleet/test_delegate.sh" [test-cap]="bash fleet/test_cap.sh"
+declare -A heavy_runs=([test-fleet]="bash fleet/test_fleet.sh" [test-launch]="bash hooks/test_launch.sh" [test-delegate]="bash fleet/test_delegate.sh" [test-cap]="bash fleet/test_cap.sh" [test-handover]="bash fleet/test_handover.sh"
   [test-guard]="python3 -I fleet/tests/box.py bash fleet/guard/test_all.sh" [test-heavy-lock]="bash fleet/test_heavy_lock.sh" [test-slice]="bash fleet/test_slice.sh")
 for ht in $heavy_targets; do
   in_ci="make $ht .*FLEET_HEAVY_HELD=1"
@@ -3871,7 +3871,7 @@ printf '%s\twlock\t%s\t%s\t/w\t%s\n' "$p" "$work/brief.src" "$SID" "$work/cfg-a"
 wl7_prompt() { jq -c --argjson at "$((noon + 1))" '.prompt = {at: $at}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/wl7.json" && mv -- "$work/wl7.json" "$KLEPSYDRA_DIR/fleet/$SID.json"; }
 changed_at_lock wl7_prompt -s "$FLEET_STATE/.fresh.lock" mover "$noon"
 check "#770: a prompt that reaches a worker while its limit move waits for a cut-over's lock keeps the old pane" \
-  "$(grep -c '^SUBMIT /exit' "$work/wlock.log") $(logged 'the old pane changed while its fresh session launched')" "0 $p "
+  "$(grep -c '^SUBMIT /exit' "$work/wlock.log") $(logged 'the pane changed before it was held')$(wc -c <"$work/moved")" "0 $p 0"
 t kill-window -t "$p" 2>/dev/null; : >"$REGISTRY"; rm -rf -- "${FLEET_STATE:?}/limited"; rm -f -- "$FLEET_STATE/resume-state"
 # A weekly limit marks the weekly window; a move at a limit
 # whose brief meets the limit on the other account marks that one too.
@@ -3970,7 +3970,7 @@ live "$h"
 hl_prompt() { jq -c --argjson at "$((noon + 1))" '.prompt = {at: $at}' "$KLEPSYDRA_DIR/fleet/$SID.json" >"$work/hl.json" && mv -- "$work/hl.json" "$KLEPSYDRA_DIR/fleet/$SID.json"; }
 changed_at_lock hl_prompt "-w 360" "$FLEET_STATE/.schedule-tick.lock" hmove "$noon"
 check "#770: a prompt that reaches Heph while his limit move waits for the tick lock keeps him: nothing launched" \
-  "$(wc -c <"$work/moved") $(logged 'his pane changed while it waited for the tick lock')" "0 $h "
+  "$(wc -c <"$work/moved") $(logged 'his pane changed while it waited for its locks')" "0 $h "
 t kill-window -t "$h" 2>/dev/null; rm -f -- "$KLEPSYDRA_DIR/fleet/$SID.json"
 
 # The new Heph opens behind, and comes forward once the old one has gone.

@@ -1988,7 +1988,7 @@ JSON line in `log/fleet.log`, in the app log's shape.
 | `fleet recover` | Relaunches every agent whose session is gone, and Heph: recovered, or fresh when none is on record. The wall's **Ignite the forge** runs it. |
 | `fleet pause NAME WHY` / `unpause NAME` | Sets an agent aside, or puts it back. |
 | `fleet brief NAME BODY-FILE` | Writes `task-NAME.src`: BODY-FILE's text alone. Workers receive `fleet/brief-tail.md` via `--append-system-prompt-file` at launch; `--check` and `--refresh` flag and strip old rules. |
-| `fleet send [--task] PANE [TEXT]` | Sends a message so it is submitted (`-` reads stdin). `--task` puts a finished worker back in `panes.tsv` (alone with no `TEXT`, updates the registry). Control and invisible characters are written out, so it arrives as text. Prints `sent`, `queued`, `retasked`, `not-finished`, `limited`, `not-pasted`, `mixed` or `held`. |
+| `fleet send [--task] PANE\|orchestrator [TEXT]` | Sends a message so it is submitted (`-` reads stdin). While the fleet moves that session to another pane it waits, and goes to whoever has the pane after (#1303). `--task` puts a finished worker back in `panes.tsv` (alone with no `TEXT`, updates the registry). Control and invisible characters are written out, so it arrives as text. Prints `sent`, `queued`, `kept` (delivered later by the fleet), `retasked`, `not-finished`, `limited`, `not-pasted`, `mixed` or `held`. |
 | `fleet done [NAME] "REPORT"` | Marks an agent finished; reports to the orchestrator. |
 | `fleet close NAME` | Closes a finished agent's pane at rest; never kills it. |
 | `fleet delegate TASK-FILE` | Hands read-only work to a locked agy or Copilot lane. See [docs/engines.md](docs/engines.md). |
@@ -2010,7 +2010,7 @@ leaves out.
 
 ## Tests
 
-Nine `make` targets (`test-launch`, `test-delegate`, `test-fleet`, `test-cap`,
+Ten `make` targets (`test-launch`, `test-delegate`, `test-fleet`, `test-cap`, `test-handover`,
 `test-guard`, `test-heavy-lock`, `test-slice`, `shellcheck`, `pre-push`) start tmux servers, run
 for long or lint the whole tree, so each takes a slot of the fleet's heavy pool (`/tmp/fleet-heavy.lock` and its siblings) itself:
 run them bare. Any other heavy command runs as `fleet heavy <command>`.
@@ -2026,6 +2026,7 @@ make test-headless                       # fleet headless: budget, login, record
 make test-accounts                       # fleet accounts: every allowance, against stub gh, ant and curl and saved responses
 make test-fleet FLEET_SHARD=doctor       # one shard of the fleet engine's suite (CI runs them all; FLEET_ALL=1 does here): limits, resets, typed lines, launch delivery, doctor, against fake panes
 make test-cap                            # the worker cap: every start path held to N per account, against fake panes
+make test-handover                       # messages and moves: none cancels a move, none is lost, none arrives twice
 make test-guard                          # the fleet guard: its case table, differential tests and mutants
 make test-heavy-lock                     # a stopped suite keeps no lock; heavy.sh waits, refuses and limits
 make test-slice                          # memory slices: sizes, OOM ranks, and a live OOM in a capped slice (skips with no user manager)

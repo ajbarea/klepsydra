@@ -257,6 +257,14 @@ MUTANTS = [
 ]  # fmt: skip
 
 
+class MutantTexts(unittest.TestCase):
+    def test_each_is_in_its_file_once(self):
+        """Said before a push too: only CI runs --mutate (#1303)."""
+        for file, old, _, _ in MUTANTS:
+            with self.subTest(file=file, old=old):
+                self.assertEqual((ROOT / file).read_text(encoding="utf-8").count(old), 1)
+
+
 def mutate() -> int:
     """Each mutant in a copy of the repo's scripts, whose own copy of this suite must then fail."""
     bad = 0

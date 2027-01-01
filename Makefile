@@ -1,4 +1,4 @@
-.PHONY: pre-push install-hooks install-fleet test-fleet fleet-ask test-launch test-delegate test-engine test-headless test-accounts test-review-cap test-push-guard test-keepalive test-cap test-guard test-heavy-lock test-slice test-forks lint shellcheck shell-files test-shellcheck
+.PHONY: pre-push install-hooks install-fleet test-fleet fleet-ask test-launch test-delegate test-engine test-headless test-accounts test-review-cap test-push-guard test-keepalive test-cap test-handover test-guard test-heavy-lock test-slice test-forks lint shellcheck shell-files test-shellcheck
 
 # The push gate (#739): the fast tier of the CI checks this change reaches (ci-gate.toml), then
 # a stamp on the tree; git's pre-push hook (fleet ci-gate install) refuses a branch push without
@@ -83,6 +83,11 @@ test-keepalive:
 # bash fleet/test_cap.sh --mutate also checks each guard.
 test-cap:
 	$(HEAVY) bash fleet/test_cap.sh
+
+# Messages and moves (#1303): fake panes on tmux servers of its own, its parts side by side.
+# bash fleet/test_handover.sh PART runs one; --mutate also checks each guard.
+test-handover:
+	$(HEAVY) bash fleet/test_handover.sh
 
 # The fleet guard (#709, #705): its case table through the module and the bash
 # entry, a differential against bash, and each guard condition mutated in turn.

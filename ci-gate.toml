@@ -273,6 +273,15 @@ fast = false  # heavy slot
 requires = ["tmux"]
 
 [[check]]
+id = "handover"
+class = "tests"
+ci = ["ci.yml/pool/Handover tests"]
+paths = ["fleet/**", "hooks/**", "Makefile"]
+run = "make --no-print-directory test-handover"
+fast = false  # heavy slot
+requires = ["tmux"]
+
+[[check]]
 id = "heavy-lock"
 class = "tests"
 ci = ["ci.yml/pool/Heavy lock release tests"]

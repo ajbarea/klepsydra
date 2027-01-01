@@ -698,7 +698,7 @@ MUTANTS = [
     ("lib.sh", 'squash "$PLAIN"', 'squash "$(<"$2")"', "Pane.test_a_brief_that_quotes_a_login_line_is_no_expired_login"),
     ("send.sh", 'text=$(printf \'%s\' "$PLAIN")', "text=$(cat)", "Pane.test_the_log_says_how_many_and_never_what"),
     ("send.sh", '  plain_said "pane=$p" #', "  #", "Pane.test_the_log_says_how_many_and_never_what"),
-    ("send.sh", 'exit 1; }; text=', 'exit 1; }; plain_said "pane=$p"; text=', "Pane.test_a_held_message_is_said_to_be_cleaned_once_it_arrives_not_at_each_try"),
+    ("send.sh", 'exit 1; }\n    text=', 'exit 1; }\n    plain_said "pane=$target"; text=', "Pane.test_a_held_message_is_said_to_be_cleaned_once_it_arrives_not_at_each_try"),
     ("delegate.sh", "  text=$PLAIN\n", '  text="$*"\n', "Lane.test_a_follow_up_is_cleaned_and_its_answer_still_found"),
     ('plain_text.py', 'last in KEYCAPS and ', '', 'Cleaned.test_what_nobody_can_see_is_written_out'),
     ('plain_text.py', ' and ch in "\\ufe0e\\ufe0f"', '', 'Cleaned.test_what_nobody_can_see_is_written_out'),
@@ -722,6 +722,14 @@ MUTANTS = [
     ('delegate.sh', '<"$TASK" || die', '<"$TASK" || :', 'Handed.test_nothing_starts_when_the_cleaning_fails_and_the_caller_hears_it'),
     ('delegate.sh', '>"$snap/TASK.md" || return 1', '>"$snap/TASK.md"', 'Handed.test_nothing_starts_on_a_text_that_was_cut'),
 ]  # fmt: skip
+
+
+class MutantTexts(unittest.TestCase):
+    def test_each_is_in_its_file_once(self):
+        """Said before a push too: only CI runs --mutate (#1303)."""
+        for file, old, _, _ in MUTANTS:
+            with self.subTest(file=file, old=old):
+                self.assertEqual((HERE / file).read_text(encoding="utf-8").count(old), 1)
 
 
 def mutate() -> int:

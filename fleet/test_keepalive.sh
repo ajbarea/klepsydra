@@ -26,7 +26,7 @@ M = [
     ("recover: a live orchestrator with no session file recovered", "  [[ $ORCH == dead ]] && orch_runs || return 1", "  return 1"),
     ("runs: any process in the pane counts", '  [[ ${claude_argv[0]-} == claude || ${claude_argv[0]-} == */claude ]] || return 1\n', "", "lib.sh"),
     ("runs: --resume ignored", "  argv_session --session-id --resume\n", "  argv_session --session-id\n", "lib.sh"),
-    ("runs: a pane from an earlier server counts", "(( at >= se )) || return 1", "true", "lib.sh"),
+    ("runs: a pane from an earlier server counts", "  (( at < se )) || return 0\n", "  return 0\n", "lib.sh"),
     ("runs: another agent's session counts", '  ! grep -qxF -- "$RUN_SID" < <(cut -f4 "$REGISTRY" "$fin" 2>/dev/null | grep -vxF -- "$2")', "  true", "lib.sh"),
     ("runs: a cleared worker's launch id refused", '  [[ -z $RUN_SID || $RUN_SID == "$2" ]] && return 0\n  ! grep', '  [[ -z $RUN_SID || $RUN_SID == "$2" ]] && return 0\n  return 1\n  ! grep', "lib.sh"),
     ("recover: the hold-off logged every pass", '    [[ ${S[last_result]:-} == "orchestrator gone: held off by worker $w"* ]] ||\n      flog WARN "orchestrator gone, but worker', '    flog WARN "orchestrator gone, but worker'),

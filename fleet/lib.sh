@@ -899,16 +899,206 @@ reset_label() { # RESET LINE [NOW]
 # to FLEET_SEND_WAIT s; exits 75, running nothing, when the lock cannot be had
 # or its file opened. Only short-lived tmux clients run under it, and kill_old,
 # which holds it while it kills a pane and waits up to 5 s for its processes.
+# While a move holds the pane (pane_hold), nobody but the mover types into it: 75
+# at once. `fleet send` waits the move out before it comes here (pane_take); every
+# other typer tries again at its next pass.
 pane_locked() { # PANE COMMAND [ARG...]
-  local p=$1
+  local p=$1 rc
   shift
   if [[ ${FLEET_PANE_HELD:-} == "$p" ]]; then "$@"; return; fi
   mkdir -p -- "$FLEET_STATE/locks" 2>/dev/null
   (
+    # Not the mover, nor a send that takes part already (pane_take).
+    if [[ ${FLEET_MOVE_HELD:-} != "$p" && ( -z ${TAKEN_FD:-} || ${TAKEN_PANE:-} != "$p" ) ]]; then
+      move_share "$p" 0 || exit 75
+    fi
     { exec 9>"$FLEET_STATE/locks/send-${p#%}"; } 2>/dev/null || exit 75
     flock -w "${FLEET_SEND_WAIT:-45}" 9 || exit 75
     FLEET_PANE_HELD=$p "$@"
+    rc=$?
+    # When the fleet last typed here, for pane_hold.
+    [[ ${FLEET_MOVE_HELD:-} == "$p" ]] || echo >"$FLEET_STATE/locks/move-${p#%}"
+    exit "$rc"
   )
+}
+
+# Moves (klepsydra#1303). A move puts a successor in another pane and ends the
+# session in PANE only if that stayed as it was while the successor started, so
+# anything the fleet types meanwhile would undo it. locks/move-N, N the pane's
+# number, keeps the two apart: a mover holds it alone from before it judges the
+# pane until the records name the successor (pane_hold), and every typer shares it
+# for as long as it types (pane_locked). flock promises no turn, so with one typer
+# after another the mover's might never come: gate-N, which he holds first and each
+# typer passes on its way in, lets those in finish and stops the next. What the user
+# types or sends by phone takes no lock: it changes the pane, and the mover gives up,
+# as it should.
+# Order, for whoever takes more than one: fleet schedule's tick lock, a pane's move
+# lock, its typing lock (.fresh.lock goes on either side of the move lock: who takes
+# it alone, the cut-over, takes no other). The kernel lets a lock go with the last
+# process that holds it, so a mover that dies blocks nobody.
+# research(2026-12): flock(2) (a lock belongs to the open file description, shared by
+# fork; many LOCK_SH or one LOCK_EX), flock(1) (-w 0 is -n), tmux(1) (a pane id is
+# unique and unchanged for the life of the pane in the server).
+FLEET_MOVE_SETTLE_S=${FLEET_MOVE_SETTLE_S:-3}
+[[ $FLEET_MOVE_SETTLE_S =~ ^[0-9]{1,2}$ ]] || FLEET_MOVE_SETTLE_S=3
+
+# Share PANE's move lock, on MOVE_FD until that closes; 75 when not had in SECONDS.
+MOVE_FD=""
+move_share() { # PANE SECONDS
+  local gate end=$((SECONDS + $2)) left rc=0
+  { exec {gate}>>"$FLEET_STATE/locks/gate-${1#%}"; } 2>/dev/null || return 75
+  if { exec {MOVE_FD}>>"$FLEET_STATE/locks/move-${1#%}"; } 2>/dev/null; then
+    if flock -s -w "$2" "$gate"; then
+      left=$((end - SECONDS))
+      flock -s -w "$(( left > 0 ? left : 0 ))" "$MOVE_FD" || rc=75
+    else
+      rc=75
+    fi
+    (( rc == 0 )) || exec {MOVE_FD}>&-
+  else
+    rc=75
+  fi
+  exec {gate}>&-
+  return "$rc"
+}
+# Run COMMAND as the mover of PANE; 75, running nothing, when a typer or another
+# mover kept the lock FLEET_MOVE_LOCK_S s (a send at its slowest: 45 s for the
+# typing lock, 5 for the paste, 30 for three Enters).
+pane_hold() { # PANE COMMAND [ARG...]
+  local f=$FLEET_STATE/locks/move-${1#%} FLEET_MOVE_HELD=$1 lk gate rc age
+  shift
+  mkdir -p -- "$FLEET_STATE/locks" 2>/dev/null
+  { exec {gate}>>"${f%/*}/gate-${f##*-}"; } 2>/dev/null || return 75
+  { exec {lk}>>"$f"; } 2>/dev/null || { exec {gate}>&-; return 75; }
+  if ! flock -w 10 "$gate" || ! flock -w "${FLEET_MOVE_LOCK_S:-100}" "$lk"; then
+    exec {lk}>&- {gate}>&-
+    return 75
+  fi
+  # A prompt typed a moment ago may not show yet, on the screen or in the session's
+  # file (its hook writes that): the mover would judge the pane idle. A typer leaves a line in it.
+  if [[ -s $f ]]; then
+    age=$(( $(date +%s) - $(stat -c %Y -- "$f" 2>/dev/null || echo 0) ))
+    (( age < 0 || age >= FLEET_MOVE_SETTLE_S )) || sleep "$(( FLEET_MOVE_SETTLE_S - age ))"
+  fi
+  # Closed for what it runs: a tmux server or a session started in a move must not keep it.
+  "$@" {lk}>&- {gate}>&-
+  rc=$?
+  exec {lk}>&- {gate}>&-
+  return "$rc"
+}
+pane_moving() { # PANE: a mover holds it, or is about to
+  local f=$FLEET_STATE/locks/gate-${1#%}
+  [[ -e $f ]] || return 1
+  ! ( { exec 9>>"$f"; } 2>/dev/null && flock -s -n 9 )
+}
+# launch.sh is starting the session in PANE, or the move that started it is not
+# decided yet (a marker under 15 min old).
+launching() { # PANE
+  [[ -e $FLEET_STATE/launching/$1 && -n $(find "$FLEET_STATE/launching/$1" -maxdepth 0 -mmin -15 2>/dev/null) ]]
+}
+
+# Where a pane's session went: moved.tsv, "SERVER OLD NEW TIME" a line, oldest
+# first, this tmux server's alone (another server hands the same ids out again).
+# A successor that a failed move ended points back at the pane that stayed.
+MOVED_F=$FLEET_STATE/moved.tsv
+fleet_server() {
+  local s
+  s=$(t display-message -p '#{pid}.#{start_time}' 2>/dev/null) && [[ $s =~ ^[0-9]+\.[0-9]+$ ]] && printf '%s\n' "$s"
+}
+pane_moved() { # OLD NEW
+  local srv
+  [[ $1 =~ ^%[0-9]+$ && $2 =~ ^%[0-9]+$ && $1 != "$2" ]] || return 0
+  srv=$(fleet_server) || return 0
+  mkdir -p -- "$FLEET_STATE/locks" 2>/dev/null
+  (
+    flock -w 10 9 || exit 1
+    { awk -F'\t' -v s="$srv" '$1 == s' "$MOVED_F" 2>/dev/null | tail -n 499
+      printf '%s\t%s\t%s\t%s\n' "$srv" "$1" "$2" "$(date +%s)"; } >"$MOVED_F.$BASHPID" && mv -f -- "$MOVED_F.$BASHPID" "$MOVED_F"
+  ) 9>>"$FLEET_STATE/locks/moved" ||
+    flog ERROR "a pane's move could not be recorded: a message to its old number finds nobody" event=fleet.pane.move_not_recorded pane="$1" new_pane="$2"
+}
+# The orchestrator's record names a pane of this tmux server: it was written after the
+# server started, so the id was not handed out again since. An older one counts while the
+# session on record, no agent's, runs in that very pane on this server (he resumed there,
+# or the clock was set back).
+orch_rec_here() {
+  local pane se at sid
+  pane=$(orchestrator)
+  [[ $pane =~ ^%[0-9]+$ ]] || return 1
+  se=$(t display-message -p '#{start_time}' 2>/dev/null) && [[ $se =~ ^[0-9]+$ ]] || return 1
+  at=$(stat -c %Y -- "$FLEET_STATE/orchestrator.pane" 2>/dev/null) || return 1
+  (( at < se )) || return 0
+  sid=$(cat -- "$FLEET_STATE/orchestrator.session" 2>/dev/null) && [[ -n $sid ]] || return 1
+  ! grep -qxF -- "$sid" < <(cut -f4 "$REGISTRY" "${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}" 2>/dev/null) &&
+    pane_runs "$pane" "$sid" && on_this_server "$sid" && session_alive "$sid"
+}
+# The pane TARGET means now: the orchestrator's by name, else the pane itself or
+# where its session went since. One pass: each line is later than those before it.
+# Nobody, when his record is older than this tmux server: its number may be a worker's now.
+pane_of() { # TARGET
+  local srv
+  if orch_target "$1"; then ! orch_rec_here || orchestrator; return; fi
+  if [[ ! -s $MOVED_F ]] || ! srv=$(fleet_server); then printf '%s\n' "$1"; return; fi
+  awk -F'\t' -v s="$srv" -v p="$1" '$1 == s && $2 == p { p = $3 } END { print p }' "$MOVED_F"
+}
+orch_target() { [[ ${1,,} == orchestrator ]] || orch_name "$1"; } # TARGET
+# Take part in the pane TARGET means: its move lock shared, on TAKEN_FD, and the pane
+# in TAKEN_PANE, both sure until TAKEN_FD closes. Waits up to SECONDS for a move, or
+# for the launch of a session there, and looks again who TARGET is after each wait.
+# 1: no such pane; 73: the locks cannot be written; 75: still moving.
+TAKEN_PANE="" TAKEN_FD=""
+pane_take() { # TARGET SECONDS
+  local end=$((SECONDS + $2)) left
+  mkdir -p -- "$FLEET_STATE/locks" 2>/dev/null
+  [[ -w $FLEET_STATE/locks ]] || return 73
+  while :; do
+    TAKEN_PANE=$(pane_of "$1") TAKEN_FD=""
+    [[ $TAKEN_PANE =~ ^%[0-9]+$ ]] || return 1
+    left=$((end - SECONDS))
+    if ! move_share "$TAKEN_PANE" "$(( left > 0 ? left : 0 ))"; then
+      :
+    elif TAKEN_FD=$MOVE_FD && ! launching "$TAKEN_PANE" && [[ $(pane_of "$1") == "$TAKEN_PANE" ]]; then
+      # tmux 3.4 answers for a gone pane with an empty field and exit 0: the id decides.
+      [[ $(t display-message -p -t "$TAKEN_PANE" '#{pane_id}' 2>/dev/null) == "$TAKEN_PANE" ]] && return 0
+      exec {TAKEN_FD}>&-
+      TAKEN_FD=""
+      return 1
+    else
+      exec {TAKEN_FD}>&-
+      TAKEN_FD=""
+    fi
+    (( SECONDS < end )) || return 75
+    sleep 0.5
+  done
+}
+
+# Messages the fleet keeps until a pane can take them: one that outwaited a move, or
+# whose sender was stopped while it waited. A file in outbox/ is written before the
+# wait, locked by its sender for as long as that lives, and removed once the text is
+# in the pane. A line of tabs says for whom (the target, --task, the tmux server, the
+# agent's name; "-" where not known), then the text. FILE.pasted beside it: its paste
+# began.
+OUTBOX=$FLEET_STATE/outbox
+# Try each kept message once, oldest first; one that fails holds back the later ones
+# to the same target (of the same tmux server: another's %2 is someone else). The mover
+# runs it as its move ends, the resume service each pass.
+kept_flush() {
+  local f target server
+  local -A stuck=()
+  compgen -G "$OUTBOX/*.msg*" >/dev/null || compgen -G "$OUTBOX/unsure/*" >/dev/null || compgen -G "$OUTBOX/.new-*" >/dev/null || return 0
+  (
+    flock -n 9 || exit 0
+    # What a sender stopped while it wrote left behind, and what was set aside long ago.
+    find "$OUTBOX" -maxdepth 1 -type f -name '.new-*' -mtime +0 -delete 2>/dev/null
+    find "$OUTBOX/unsure" -maxdepth 1 -type f -mtime +30 -delete 2>/dev/null
+    for f in "$OUTBOX"/*.msg.pasted; do [[ -e ${f%.pasted} ]] || rm -f -- "${f:?}"; done
+    for f in "$OUTBOX"/*.msg; do
+      { IFS=$'\t' read -r target _ server _ <"$f"; } 2>/dev/null || continue
+      target+=" $server"
+      [[ -z ${stuck[$target]:-} ]] || continue
+      bash "${BASH_SOURCE[0]%/*}/send.sh" --kept "$f" >/dev/null 2>&1 </dev/null 9>&- || stuck[$target]=1
+    done
+  ) 9>>"$OUTBOX/.lock"
 }
 # The Remote Control menu's footer, a whole line: "Enter to select · Esc to
 # continue" up to 2.1.316, "↑/↓ to navigate · enter to select · esc to close"
@@ -1398,7 +1588,7 @@ dr_mark_delivered() { # NAME REPORT [AT]
   rep=$(dr_escape "$2")
   DR_NAME=$1 DR_REP=$rep DR_AT=${3:-0} _dr_rewrite <<'AWK'
     BEGIN { n = ENVIRON["DR_NAME"]; rep = ENVIRON["DR_REP"]; at = ENVIRON["DR_AT"] + 0 }
-    $2 "" == n "" && $4 != "sent" && $4 != "queued" && $4 != "delivered" && $4 != "acked" &&
+    $2 "" == n "" && $4 != "sent" && $4 != "queued" && $4 != "delivered" && $4 != "acked" && $4 != "kept" &&
       ($4 != "pending" || (at > 0 && $1 + 0 < at)) && $5 "" == rep "" { $4 = "delivered" }
     { print }
 AWK
@@ -1416,7 +1606,7 @@ dr_ack() { # TARGET [--all or NAME] [NOW]
   if ! DR_TARGET=$target DR_NOW=$now DR_CF=$count_file _dr_rewrite <<'AWK'; then
     BEGIN { target = ENVIRON["DR_TARGET"]; now = ENVIRON["DR_NOW"] + 0; cf = ENVIRON["DR_CF"]; c = 0 }
     $1 ~ /^[0-9]+$/ && (target == "--all" || $2 "" == target "") &&
-      $4 != "sent" && $4 != "queued" && $4 != "delivered" && $4 != "acked" &&
+      $4 != "sent" && $4 != "queued" && $4 != "delivered" && $4 != "acked" && $4 != "kept" &&
       ($4 != "pending" || (now - $1) > 300) {
       $4 = "acked"
       c++
@@ -1603,9 +1793,7 @@ pane_runs_own() { # PANE OWN
 }
 # Whether the orchestrator still runs though his session file is gone (the wall's
 # Clear drops a silent card's file; /mnt/c can go unreadable): his recorded pane
-# belongs to this tmux server (orchestrator.pane written after the server
-# started, by tmux's own wall clock, so the id was not handed out again since)
-# and runs him (pane_runs_own). A record naming a registered or finished agent is
+# belongs to this tmux server (orch_rec_here) and runs him (pane_runs_own). A record naming a registered or finished agent is
 # no orchestrator's (fleet recover voids it too). Nor is a pane where the claude that
 # launch.sh started for a worker still runs: its row may name a later session (a /clear),
 # but the pane's start command keeps the agent's name and the session it began with. The
@@ -1614,12 +1802,10 @@ pane_runs_own() { # PANE OWN
 # one who took over from a worker's pane and then ran /clear does not (the two look the same).
 RUN_SID=""
 orch_runs() {
-  local pane se at own begun fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
+  local pane own begun fin=${FLEET_FINISHED:-$FLEET_STATE/finished.tsv}
   RUN_SID=""
+  orch_rec_here || return 1
   pane=$(orchestrator)
-  [[ $pane =~ ^%[0-9]+$ ]] || return 1
-  se=$(t display-message -p '#{start_time}' 2>/dev/null) && [[ $se =~ ^[0-9]+$ ]] || return 1
-  at=$(stat -c %Y -- "$FLEET_STATE/orchestrator.pane" 2>/dev/null) && (( at >= se )) || return 1
   own=$(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)
   [[ -n $own ]] && grep -qxF -- "$own" < <(cut -f4 "$REGISTRY" "$fin" 2>/dev/null) && own=""
   pane_runs_own "$pane" "$own" || return 1
@@ -1630,7 +1816,7 @@ orch_runs() {
 # Say MSG in the orchestrator's pane. MSG starts "fleet-watch: ", which marks it as the fleet's own words
 # (FLEET_PROMPT_RE), never AJ's in a handoff. As fleet schedule sends: under its tick lock, which a move of the
 # orchestrator holds throughout, and only to a pane he still runs in. Sets TOLD_PANE, and TOLD to fleet send's
-# word or why nothing was sent; returns 0 when he has it (sent or queued).
+# word or why nothing was sent; returns 0 when he has it, or will (sent, queued, kept).
 TOLD="" TOLD_PANE=""
 orch_tell() { # MSG
   local tl
@@ -1649,7 +1835,7 @@ orch_tell() { # MSG
     TOLD=${TOLD##*$'\n'}
   fi
   exec {tl}>&-
-  [[ $TOLD == sent || $TOLD == queued ]]
+  [[ $TOLD == sent || $TOLD == queued || $TOLD == kept ]]
 }
 # The fields pane_dead_reason reads, tab-separated (tmux prints other control
 # characters as octal) with "-" for a field that can be empty (tab is IFS
@@ -3111,23 +3297,38 @@ drop() { # PANE
 # FRESH_HINT, when set, goes in as a resume hint.
 # Shared by the resume service and relaunch-fresh.sh.
 fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
-  local p=$1 name=$2 brief=$3 txt new
-  local why=${4:-stopped at a usage limit over an hour ago, so its cached conversation expired and resuming it would re-cache everything}
-  local account=${5:-} carried=${6:-} box
+  local p=$1 box stamp rc
   box=$(input_text "$(screen "$p")")
-  [[ -z $box || ( -n $carried && $box == "$carried" ) ]] || return 1
-  local sid cfg out got stamp
-  # STAMP, else the stamp now, before the wait for the lock: read after
-  # a cut-over's wait, it would take in a prompt that reached the pane meanwhile.
+  [[ -z $box || ( -n ${6:-} && $box == "$6" ) ]] || return 1
+  # STAMP, else the stamp now, before the waits for the locks: read after
+  # them, it would take in a prompt that reached the pane meanwhile.
   if (( $# >= 7 )); then stamp=$7; else stamp=$(prompt_stamp "$p"); fi
   # Shared: moves of different panes run side by side; a cut-over takes it alone.
   exec 7>>"$FLEET_STATE/.fresh.lock"
   flock -s 7
+  pane_hold "$p" fresh_held "$p" "$2" "$3" "${4:-}" "${5:-}" "${6:-}" "$stamp"
+  rc=$?
+  (( rc == 75 )) || return "$rc"
+  flog INFO "fresh session put off: a message was on its way into the pane, or another move of it ran" event=fleet.fresh.put_off pane="$p" name="$2"
+  return 1
+}
+fresh_held() { # PANE NAME BRIEF WHY ACCOUNT NOTE STAMP: fresh, the pane held (pane_hold)
+  local p=$1 name=$2 brief=$3 txt new
+  local why=${4:-stopped at a usage limit over an hour ago, so its cached conversation expired and resuming it would re-cache everything}
+  local account=$5 carried=$6 stamp=$7 box
+  local sid cfg out got
   sid=$(reg_field "$p" 4) cfg=$(reg_field "$p" 6)
   if ! pane_runs "$p" "$sid"; then
     flog WARN "fresh session refused: the pane no longer runs its registered session" event=fleet.fresh.refused pane="$p" name="$name" session_id="$sid"
     return 2
   fi
+  # Judged again now that no message can come: one that went in while this waited
+  # for the pane has changed it, and nothing is launched.
+  if ! killable "$p" "$carried" "$stamp"; then
+    flog INFO "fresh session put off: the pane changed before it was held" event=fleet.fresh.put_off pane="$p" name="$name"
+    return 1
+  fi
+  box=$(input_text "$(screen "$p")")
   txt="$FLEET_STATE/fresh-$name-$(date +%Y%m%d-%H%M).src"
   {
     fresh_preamble "$why" && printf '\n\n' &&
@@ -3180,10 +3381,13 @@ fresh() { # PANE NAME BRIEF [WHY] [ACCOUNT] [NOTE] [STAMP]
       flog WARN "the launch left its row unregistered; the fresh session's row now names it" event=fleet.fresh.row_repaired pane="$p" new_pane="$new" name="$name" session="$nsid"
     else
       flog ERROR "the fresh session's row could not be registered; the old pane stays and the new one goes" event=fleet.fresh.not_started pane="$p" new_pane="$new" name="$name"
+      pane_moved "$new" "$p"
       retire "$new" interrupt
       return 3
     fi
   fi
+  # From here its row names the new session: so does its old number.
+  pane_moved "$p" "$new"
   # The note went into the new brief; one C-c clears it from the old box, only
   # now that the old pane is sure to go.
   if [[ -n $box ]]; then
@@ -3225,6 +3429,7 @@ set_pane() { # NEW PANE SID CFG NAME
 # registry lock stays busy), both panes stay running.
 rollback_fresh() { # NEW PANE SID CFG NAME
   if with_registry set_pane "$@"; then
+    pane_moved "$1" "$2"
     retire "$1" interrupt
   else
     flog ERROR "the row could not be put back on the old pane; both panes stay running" event=fleet.registry.row_not_restored pane="$2" new_pane="$1" name="$5"
@@ -3487,7 +3692,7 @@ retask_finished() { # PANE SID
   [[ $drop_pane =~ ^%[0-9]+$ ]] || drop_pane=$p
   # A `fleet done NAME` after the session's /exit records its report with no pane ("-").
   [[ -n $name && -e $DONE_REPORTS ]] && lost=$(DN=$name DP=$drop_pane awk -F'\t' 'BEGIN { n = ENVIRON["DN"]; p = ENVIRON["DP"] }
-    $2 "" == n "" && ($3 == p || $3 == "-") && $4 !~ /^(sent|queued|delivered|acked)$/ { print ($5 == "" ? "(no text)" : $5) }' "$DONE_REPORTS")
+    $2 "" == n "" && ($3 == p || $3 == "-") && $4 !~ /^(sent|queued|kept|delivered|acked)$/ { print ($5 == "" ? "(no text)" : $5) }' "$DONE_REPORTS")
   if [[ -n $name ]] && ! { dr_drop "$name" "$drop_pane" && dr_drop "$name" -; }; then
     if (( reg_existed )); then mv -f -- "$reg_bak" "$REGISTRY" 2>/dev/null || :; else rm -f -- "$REGISTRY" 2>/dev/null || :; fi
     if (( dr_existed )); then mv -f -- "$dr_bak" "$DONE_REPORTS" 2>/dev/null || rm -f -- "${dr_bak:?}"; fi

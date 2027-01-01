@@ -345,6 +345,7 @@ while IFS=$'\t' read -r -u 3 p name brief sid _; do
     awk -F'\t' -v n="$name" -v s="${got#* }" '$2 "" == n "" && $4 == s { f = 1 } END { exit !f }' "$REGISTRY" 2>/dev/null; then
     with_registry drop_unpaused "$sid" || flog WARN "recover: could not clear the unpause record" event=fleet.registry.unpause_not_dropped name="$name" session="$sid"
   fi
+  (( cold )) || ! on_this_server "$sid" || pane_moved "$p" "$new" # its old number means the new one
 done 3< <(cap_ranks; i=0; [[ -r $REGISTRY ]] && while IFS= read -r row; do
   IFS=$'\t' read -r _ rname _ <<<"$row"
   printf '%s\t%s\t%s\n' "$(cap_rank "$rname")" "$((i++))" "$row"
@@ -357,6 +358,7 @@ if (( orch_too && heph_unsure )); then
 elif (( orch_too )) && [[ -n $heph_pane ]]; then
   echo "running: orchestrator ($heph_pane)"
   if (( ! dry )) && [[ $heph_pane != "$orch" || -n $osid && $osid != "$(cat "$FLEET_STATE/orchestrator.session" 2>/dev/null)" ]]; then
+    orch_rec_here && pane_moved "$orch" "$heph_pane"
     printf '%s\n' "$heph_pane" >"$FLEET_STATE/orchestrator.pane"
     [[ -n $osid ]] && printf '%s\n' "$osid" >"$FLEET_STATE/orchestrator.session"
     flog INFO "orchestrator record follows the live Heph" event=fleet.orchestrator.recorded pane="$heph_pane" session="$osid"
@@ -424,6 +426,7 @@ elif (( orch_too )); then
         # His records stay on the session that worked: its transcript has AJ's messages for the next try.
         echo "recovered: orchestrator -> NOT STARTED (his brief was not delivered, and his session is gone)"
       elif [[ -n $new ]]; then
+        (( cold )) || { orch_rec_here && pane_moved "$orch" "${new%% *}"; } # its old number means the new one
         printf '%s\n' "${new%% *}" >"$FLEET_STATE/orchestrator.pane"
         # A client still on the lost orchestrator's pane follows him: only on
         # a server that kept its pane ids (not cold), and only off a pane that is no

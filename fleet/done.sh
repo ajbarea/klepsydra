@@ -7,7 +7,8 @@
 # there). The pane itself stays, so its final report can still be read, until the
 # orchestrator runs `fleet close NAME`.
 # REPORT (one line; "-" reads stdin) goes to the pane in orchestrator.pane as
-# `fleet send` sends. One that cannot be delivered (sent and queued are delivered;
+# `fleet send` sends. One that cannot be delivered (sent and queued are delivered, and
+# kept will be, by the fleet itself, once a move of the orchestrator is over;
 # not-pasted, mixed, held, limited, no orchestrator pane are not) is written to
 # the queue file's Running now section, and the doctor flags it. Every report is
 # kept in done-reports.tsv until `fleet close` retires the pane; the doctor flags
@@ -134,14 +135,15 @@ deliver_report() {
     got=sent
     echo "report: not sent; you are the orchestrator"
   elif [[ $orch =~ ^%[0-9]+$ && $orch != "$rpane" ]]; then
-    got=$(bash "$here/send.sh" "$orch" - <<<"$msg" 2>/dev/null) || true
+    # By name: a number on record from before a tmux restart may be a worker's now.
+    got=$(FLEET_SEND_REPORT=$at$'\t'$label bash "$here/send.sh" orchestrator - <<<"$msg" 2>/dev/null) || true
     got=${got##*$'\n'}
     [[ -n $got ]] || got=not-sent
   else
     got=no-orchestrator-pane
   fi
   with_registry dr_set "$at" "$label" "$got" || flog ERROR "done: the report's result could not be recorded" event=fleet.done.report_not_recorded result="$got"
-  if [[ $got == sent || $got == queued ]]; then
+  if [[ $got == sent || $got == queued || $got == kept ]]; then
     flog INFO "done: report delivered to the orchestrator" event=fleet.done.report_delivered name="$label" result="$got"
     [[ $orch == "${TMUX_PANE:-}" ]] || echo "report: $got"
     with_registry dr_mark_delivered "$label" "$report" "$at" ||

@@ -1002,7 +1002,7 @@ while IFS=$'\t' read -r at rname rpane rresult _; do
   [[ $at =~ ^[0-9]+$ ]] || continue
   if [[ $rresult == pending ]] && (( now - at <= 300 )); then
     : # its send is still running
-  elif [[ $rresult != sent && $rresult != queued && $rresult != delivered && $rresult != acked ]]; then
+  elif [[ $rresult != sent && $rresult != queued && $rresult != kept && $rresult != delivered && $rresult != acked ]]; then
     undelivered+="$rname ($rresult), " lost+="$rname$SEP"
   elif (( now - at > ${FLEET_UNREAD_S:-1800} )) && grep -qx -- "$rpane" <<<"$panes_now"; then
     unread+="$rname ($rpane, $(( (now - at) / 60 )) min), " closes+="${closes:+$SEP}$rname"
@@ -1014,6 +1014,18 @@ elif [[ -n $unread ]]; then
   report warn "done reports" "finished and left open, report unread for over $(( ${FLEET_UNREAD_S:-1800} / 60 )) min: ${unread%, }: fleet close NAME" unread="${unread%, }" about="$closes" do="fleet inbox --all, and once read fleet close ${closes//$SEP/; fleet close }"
 else
   report ok "done reports" "no finished agent's report waits, undelivered or unread"
+fi
+# Messages `fleet send` kept because a move outlasted its wait (#1303): the resume service
+# delivers them within a pass or two. In unsure/: one whose sender was stopped mid-paste.
+kept_old=$(find "$OUTBOX" -maxdepth 1 -name '*.msg' -mmin "+${FLEET_KEPT_MIN:-10}" 2>/dev/null | wc -l)
+kept_unsure=$(find "$OUTBOX/unsure" -maxdepth 1 -name '*.msg' 2>/dev/null | wc -l)
+kept_unsure_said="$kept_unsure may or may not have arrived (stopped or not seen in the middle of its paste) and are not sent again: read and delete $(tilde "$OUTBOX/unsure") (kept 30 days)"
+if (( kept_old )); then
+  report warn "kept messages" "$kept_old waited over ${FLEET_KEPT_MIN:-10} min for a pane that takes them: $(tilde "$OUTBOX") (the resume service tries each pass)$( (( ! kept_unsure )) || echo "; $kept_unsure_said")" waiting="$kept_old" unsure="$kept_unsure"
+elif (( kept_unsure )); then
+  report warn "kept messages" "$kept_unsure_said" unsure="$kept_unsure"
+else
+  report ok "kept messages" "no message waits for a pane that is being moved"
 fi
 # Open sessions stuck in "done" (no ended record) past FLEET_DONE_STALE_S (7200 s):
 # the orchestrator reads their report and closes them (#883).

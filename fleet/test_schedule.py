@@ -301,7 +301,7 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.jobs()["vip"]["next"], at("2026-12-03 13:18"))
 
     def test_left_in_the_box_counts_as_delivered(self):
-        for result in ("held", "mixed", "queued"):
+        for result in ("held", "mixed", "queued", "kept"):
             with self.subTest(result=result):
                 self.run_("add", "once", "--at", "2026-12-02 13:18", "--prompt", "x")
                 self.run_("tick", now="2026-12-02 13:18", SEND_RESULT=result)

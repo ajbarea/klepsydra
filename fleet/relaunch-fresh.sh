@@ -50,8 +50,23 @@ why=${FLEET_WHY:-saved its state and stopped so another brief could use its slot
 # pane only if its brief started a turn (a brief at a limit leaves the old pane).
 account=${FLEET_ACCOUNT:-$(cap_best_account "$(date +%s)" "$name" "$p")}
 account=${account:-$FLEET_DEFAULT_CONFIG}
-new=$(FRESH_HINT=$hint fresh "$p" "$name" "$brief" "$why" "$account")
+# The new pane keeps its mark until the move is decided, as the resume service's do: a
+# message to it waits, and goes to the old pane if that stays.
+mark=$(mktemp "$FLEET_STATE/.relaunch-XXXXXX") || mark=""
+unmark() { # also when this is stopped (launch.sh does it until it has named the pane): else the pane takes no message for 15 min
+  local started=""
+  [[ -n $mark ]] || return 0
+  read -r started <"$mark"
+  [[ -z $started ]] || rm -f -- "$FLEET_STATE/launching/${started:?}"
+  rm -f -- "${mark:?}"
+  mark=""
+}
+trap unmark EXIT
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+new=$(FRESH_HINT=$hint FLEET_KEEP_MARK=$([[ -n $mark ]] && echo 1 || echo 0) MOVE_NEW=$mark fresh "$p" "$name" "$brief" "$why" "$account")
 rc=$?
+unmark
+kept_flush # what outwaited the move
 if (( rc == 6 )); then
   # fresh() said who runs, on stderr.
   flog WARN "relaunch refused by the worker cap; the old pane is kept" event=fleet.relaunch.refused pane="$p" name="$name" account="$account"

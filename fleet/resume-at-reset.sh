@@ -359,19 +359,35 @@ heph_move() { # PANE TO WHY [NOTE] [STAMP]
   if ! flock -w 360 "$tl"; then
     flog WARN "orchestrator move: a send held the tick lock for 360 s; a later pass decides again" event=fleet.orchestrator.move.put_off pane="$1"
     rc=1
-  # Decided again under the lock, against the stamp taken when the move was
-  # decided (killable: idle, the box empty or holding NOTE, no prompt since): a
-  # send that finished while it waited changed his pane, and the move then waits
+  # Decided again under the locks (heph_move_held), against the stamp taken when the
+  # move was decided (killable: idle, the box empty or holding NOTE, no prompt since):
+  # a send that finished while it waited changed his pane, and the move then waits
   # for a later pass, nothing launched.
-  elif ! killable "$1" "${4:-}" "$stamp"; then
-    flog INFO "orchestrator move: his pane changed while it waited for the tick lock; a later pass decides again" event=fleet.orchestrator.move.put_off pane="$1"
-    rc=1
+  # His pane's own lock comes after it (pane_hold): `fleet send` shares that one, so
+  # a worker's report waits for the move and then finds who leads. A tick's own send
+  # never meets it: this move cannot have it before the tick is over.
   else
-    heph_move_body "$1" "$2" "$3" "${4:-}" "$stamp" {tl}>&-
+    pane_hold "$1" heph_move_held "$1" "$2" "$3" "${4:-}" "$stamp" {tl}>&-
     rc=$?
+    if (( rc == 75 )); then
+      flog INFO "orchestrator move: a message was on its way into his pane; a later pass decides again" event=fleet.orchestrator.move.put_off pane="$1"
+      rc=1
+    fi
   fi
   exec {tl}>&-
   return "$rc"
+}
+heph_move_held() { # PANE TO WHY NOTE STAMP: heph_move, under both locks
+  if ! killable "$1" "$4" "$5"; then
+    flog INFO "orchestrator move: his pane changed while it waited for its locks; a later pass decides again" event=fleet.orchestrator.move.put_off pane="$1"
+    return 1
+  fi
+  heph_move_body "$@"
+}
+# End a successor whose move did not happen; its number means the old pane from now on.
+heph_drop() { # NEW OLD
+  pane_moved "$1" "$2"
+  drop "$1"
 }
 heph_move_body() { # PANE TO WHY [NOTE] [STAMP]
   local p=$1 to=$2 why=$3 carried=${4:-} box osid txt out new nsid got now_s stamp face="" old_sid
@@ -419,7 +435,7 @@ heph_move_body() { # PANE TO WHY [NOTE] [STAMP]
   fi
   if [[ $got != started ]]; then
     flog ERROR "orchestrator not moved: its note did not start a turn; the new pane goes" event=fleet.orchestrator.move.failed pane="$p" new_pane="$new" to="$to" brief="$got"
-    drop "$new"
+    heph_drop "$new" "$p"
     [[ $got == blocked-by-limit ]] && return 5
     return 3
   fi
@@ -428,7 +444,7 @@ heph_move_body() { # PANE TO WHY [NOTE] [STAMP]
   now_s=$(screen "$p")
   if busy "$now_s" || ! has_input_box "$now_s" || [[ $(input_text "$now_s") != "$box" || $(prompt_stamp "$p") != "$stamp" ]]; then
     flog ERROR "the orchestrator's pane changed while its successor launched; the old one stays and the new one goes" event=fleet.orchestrator.move.failed pane="$p" new_pane="$new"
-    drop "$new"
+    heph_drop "$new" "$p"
     return 4
   fi
   if [[ -n $box ]]; then
@@ -440,12 +456,13 @@ heph_move_body() { # PANE TO WHY [NOTE] [STAMP]
   # Ended by the fleet: /exit, else killed when idle at its box with no prompt since the stamp.
   if ! retire_into "$p" "$new" kill "$carried" "$stamp"; then
     flog ERROR "the old orchestrator pane would not exit; it stays and its successor goes" event=fleet.orchestrator.move.failed pane="$p" new_pane="$new"
-    drop "$new"
+    heph_drop "$new" "$p"
     return 3
   fi
   # Before the records name the new session: its first stop would write its own list.
   orch_crons_import "$old_sid" "$new"
   printf '%s\n' "$new" >"$FLEET_STATE/orchestrator.pane"
+  pane_moved "$p" "$new"
   [[ -n $nsid ]] && printf '%s\n' "$nsid" >"$FLEET_STATE/orchestrator.session"
   printf '%s\n' "$to" >"$FLEET_STATE/orchestrator.config"
   # The face his card wears (the hook's choice at his start), else the one foreseen.
@@ -540,6 +557,7 @@ spawn() { # PANE KIND CTX CMD...
       rm -f -- "$FLEET_STATE/launching/$(<"$out.new")" "$out.new"
     fi
     printf '%s\t%s\n' "$rc" "$new" >"$out.tmp" && mv -f -- "$out.tmp" "$out"
+    kept_flush # what outwaited this move goes to whoever has the pane now
   ) &
   job[$p]=$! job_kind[$p]=$kind job_ctx[$p]=$ctx
   flog INFO "move started" event=fleet.move.started pane="$p" kind="$kind"
@@ -615,9 +633,6 @@ reap_all() {
   local p
   for p in "${!job[@]}"; do wait "${job[$p]}" 2>/dev/null; done
   reap
-}
-launching() { # PANE: launch.sh is starting it (a marker under 15 min old)
-  [[ -n $(find "$FLEET_STATE/launching/$1" -maxdepth 0 -mmin -15 2>/dev/null) ]]
 }
 
 # Apply the result RC (and NEW pane) of PANE's move of KIND, CTX as spawn got it.
@@ -1136,6 +1151,7 @@ one() { # PANE
   PANE_ID=${ACCT_ID[$cfg]:-}
   [[ -n $PANE_ID ]] && ACTIVE=$(account_label "$PANE_ID")
   launching "$p" && return
+  pane_moving "$p" && return # a move this service did not start (relaunch-fresh, fresh-now)
   s=$(screen "$p") || return
   update_heartbeat "$p" "$s"
   (( NOW - ${last[$p]:-0} < 900 )) && return
@@ -1146,7 +1162,7 @@ one() { # PANE
   # Claude Code's limit menu: take option 1, "Stop and wait for limit to reset";
   # on the next pass the pane reads as an ordinary limited one.
   if limit_menu "$s"; then
-    t send-keys -t "$p" Enter
+    pane_locked "$p" t send-keys -t "$p" Enter || return
     flog INFO "limit menu: chose stop and wait" event=fleet.limit.menu_answered pane="$p" account="${ACTIVE:-unknown}"
     return
   fi
@@ -1160,7 +1176,7 @@ one() { # PANE
   if (( !orch )) && [[ -n $armed && -z $typed ]] && registered "$p"; then
     at=$(date -d "${armed//,/}" +%s 2>/dev/null) || at=0
     (( at > 0 && NOW - at > 21600 )) && at=$((at + 86400))
-    t send-keys -t "$p" Escape
+    pane_locked "$p" t send-keys -t "$p" Escape || return
     if (( at - NOW >= FRESH_AFTER_S )); then
       flog INFO "cancelled the built-in auto-continue: a fresh session at the reset instead" event=fleet.limit.auto_continue_cancelled pane="$p" resets="$armed"
     else
@@ -1544,6 +1560,7 @@ pass() {
   # takes its slot before a lower one does.
   # shellcheck disable=SC2086 # one pane id a word
   for p in $(by_priority $panes); do one "$p"; done
+  FLEET_SEND_WAIT=5 kept_flush
   reap_browsers
   doctor_after_switch
   save_state

@@ -66,7 +66,7 @@ read_reports_json() { # SHOW_ALL (0|1)
         | (.[3] // "") as $res
         | (if $res == "acked" then "acked"
            elif ($res == "sent" or $res == "queued" or $res == "delivered") then "delivered"
-           elif ($res == "pending" and ($now - $at) <= 300) then "inflight"
+           elif $res == "kept" or ($res == "pending" and ($now - $at) <= 300) then "inflight"
            else "pending" end) as $status
         | {
             at: $at,
@@ -160,10 +160,11 @@ case $cmd in
           qfile=${FLEET_QUEUE_MD:-$FLEET_BRIEFING/queue.md}
           msg="$name finished (see $qfile)"
         fi
-        got=$(bash "$here/send.sh" "$orch" - <<<"$msg" 2>/dev/null) || true
+        got=$(FLEET_SEND_REPORT=$at$'\t'$name bash "$here/send.sh" orchestrator - <<<"$msg" 2>/dev/null) || true
         got=${got##*$'\n'}
-        if [[ $got == sent || $got == queued ]]; then
-          if with_registry dr_deliver_row "$at" "$name" "$res" "$rep" "$got"; then
+        if [[ $got == sent || $got == queued || $got == kept ]]; then
+          # A send that had to wait has marked the row kept by now.
+          if with_registry dr_deliver_row "$at" "$name" "$res" "$rep" "$got" || with_registry dr_deliver_row "$at" "$name" kept "$rep" "$got"; then
             flog INFO "inbox: delivered report" event=fleet.inbox.delivered name="$name" result="$got"
             echo "delivered: $name ($got)"
           else
@@ -172,6 +173,8 @@ case $cmd in
             failed=1
           fi
         else
+          # Marked kept while it waited, but it ended otherwise: offered again.
+          [[ -z $got ]] || with_registry dr_deliver_row "$at" "$name" kept "$rep" "$got" || :
           flog WARN "inbox: delivery failed" event=fleet.inbox.not_delivered name="$name" result="$got"
           err "could not deliver $name: $got"
           failed=1
