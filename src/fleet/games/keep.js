@@ -35,11 +35,22 @@ function whole(was, first) {
 }
 /** The part of `state` that is the game `name`'s own. */
 export const ownOf = (state, name) => (name === "pour" ? state : state[name]);
+/** Write `state`; returns its text, or null when it was not taken: this visit still has it. */
 export function writeBox(state, storage) {
   try {
-    (storage ?? globalThis.localStorage).setItem(NAME, JSON.stringify(state));
+    const text = JSON.stringify(state);
+    (storage ?? globalThis.localStorage).setItem(NAME, text);
+    return text;
   } catch {
-    // Blocked or full: this visit still has it.
+    return null; // blocked or full
+  }
+}
+/** The entry as it stands, or null. */
+export function boxText(storage) {
+  try {
+    return (storage ?? globalThis.localStorage).getItem(NAME);
+  } catch {
+    return null;
   }
 }
 

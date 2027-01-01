@@ -107,14 +107,15 @@ test("of two boards half played of one day the further one stays, unless one goe
   const three = window();
   await three.read();
   assert.equal(three.begun(20270110), true);
-  assert.equal((await three.half(20270110)).pours, 9);
-  await three.leave(20270110, board(4));
+  const nine = await three.half(20270110);
+  assert.equal(nine.pours, 9);
+  await window().leave(20270110, board(4, { from: nine.at })); // the page was loaded again in between
   assert.equal(stored(), 4, "who went on from it may have begun again");
   await three.leave(20270110, board(12, { replay: true }));
   assert.equal(stored(), 4, "a solved board taken back does not replace it");
-  await three.leave(20270110, null);
+  await one.leave(20270110, null); // a window that knows of none
   assert.equal(kept.getItem("klepsydra.half.pour.20270110"), null);
-  assert.equal(await three.half(20270110), null);
+  assert.equal(await window().half(20270110), null);
   await three.leave(20270110, board(12, { replay: true }));
   await three.leave(20270110, board(2));
   assert.equal(stored(), 2, "but is replaced by one");
@@ -207,4 +208,119 @@ test("a vessel's room lies inside its clay", () => {
     const [[y0, w0], [y1, w1]] = [v.out[i - 1], v.out[i]];
     assert.ok(w < w0 + ((w1 - w0) * (y - y0)) / (y1 - y0), `${v.name} at ${y}`);
   }
+});
+
+// ------------------------------------------------------------ the two stores together
+/** As much of IndexedDB as days.js asks for. One transaction comes after the other; `refuses` aborts those that write. */
+const all = { days: new Map(), half: new Map(), refuses: false };
+function base() {
+  all.days.clear();
+  all.half.clear();
+  let queue = Promise.resolve();
+  const key = (k) => k.join();
+  const db = {
+    transaction(name, mode) {
+      const asks = [];
+      const ask = (find) => (asks.push({ find }), asks.at(-1));
+      const at = all[name];
+      const work = {
+        objectStore: () => ({
+          get: (k) => ask(() => structuredClone(at.get(key(k)))),
+          put: (v) => ask(() => void at.set(key([v.game, v.day]), structuredClone(v))),
+          delete: (k) => ask(() => void at.delete(key(k))),
+          getAll: () => ask(() => structuredClone([...at.values()])),
+          getAllKeys: () => ask(() => [...at.values()].map((v) => [v.game, v.day])),
+        }),
+      };
+      queue = queue.then(async () => {
+        if (mode === "readwrite" && all.refuses) return work.onabort(Object.assign(work, { error: new DOMException("full", "QuotaExceededError") }));
+        for (const a of asks) { // one that is asked in an answer comes after it
+          await null;
+          a.result = a.find();
+          a.onsuccess?.();
+        }
+        return work.oncomplete();
+      });
+      return work;
+    },
+  };
+  globalThis.indexedDB = { open: () => (queueMicrotask(() => ask.onsuccess()), ask) };
+  const ask = { result: db };
+  globalThis.IDBKeyRange = { bound: () => null };
+}
+const settled = () => new Promise((ok) => setTimeout(ok, 30));
+
+test("an entry leaves localStorage only once all it says is in the database", async () => {
+  const kept = store();
+  base();
+  const window = () => createDays("pour", { storage: () => kept, log: quiet });
+  const best = { moves: 13, fewest: 13, hints: 0, way: "01".repeat(13), on: 20270107 };
+  const names = () => Object.keys(kept);
+  all.refuses = true;
+  assert.equal(await window().keep(20270107, best), true);
+  assert.equal(all.days.size, 0);
+  assert.deepEqual(names(), ["klepsydra.day.pour.20270107"]);
+
+  // the same day again, from a page that has not read the entry, with less to say of it
+  all.refuses = false;
+  await window().keep(20270107, { moves: 16 });
+  assert.deepEqual(readDay(all.days.get("pour,20270107")), best, "the pours, the better count and the day it was solved");
+  assert.deepEqual(names(), []);
+  await window().keep(20270107, { moves: 15 });
+  assert.deepEqual(readDay(all.days.get("pour,20270107")), best, "nor does a page that knows less of it than the database");
+
+  // and a board half played
+  const board = (pours) => ({ number: 20270108, jars: [[0]], pours, past: [] });
+  all.refuses = true;
+  await window().leave(20270108, board(9));
+  all.refuses = false;
+  await window().leave(20270108, board(1));
+  assert.equal(all.half.get("pour,20270108").pours, 9);
+  assert.deepEqual(names(), []);
+
+  // one that was refused goes in when the page is there again, and both are read before that
+  all.refuses = true;
+  await window().keep(20270109, best);
+  await window().leave(20270110, board(5));
+  const again = window();
+  await again.read();
+  assert.deepEqual([again.known, again.solved(20270107), again.solved(20270109), again.begun(20270110)], [true, true, true, true]);
+  assert.equal((await again.half(20270110)).pours, 5);
+  all.refuses = false;
+  await again.read();
+  await settled();
+  assert.deepEqual([names(), all.days.size, all.half.size], [[], 2, 2]);
+
+  // solved in a window that did not know of the half-played one: it is no more
+  await window().leave(20270110, null);
+  assert.equal(await window().half(20270110), null);
+});
+
+test("what both stores refused is tried again, until one takes it", async () => {
+  const kept = store();
+  base();
+  let heard = 0;
+  const days = createDays("pour", { storage: () => kept, retry: 5, log: quiet, changed: () => (heard += 1) });
+  kept.room = 5;
+  all.refuses = true;
+  assert.equal(await days.keep(20270107, { moves: 14 }), false);
+  assert.equal(await days.leave(20270108, { number: 20270108, jars: [[0]], pours: 3, past: [] }), false);
+  await settled();
+  assert.deepEqual([days.owes(20270107), all.days.size, heard], [true, 0, 0]);
+  all.refuses = false;
+  await settled();
+  assert.deepEqual([days.owes(20270107), all.days.size, all.half.size, heard], [false, 1, 1, 1]);
+});
+
+test("two windows that write one day at once lose nothing", async () => {
+  const kept = store();
+  base();
+  const window = () => createDays("pour", { storage: () => kept, log: quiet });
+  const solve = (moves, on) => ({ moves, fewest: 13, hints: 0, way: "01".repeat(moves), on });
+  const [one, two] = [window(), window()];
+  assert.deepEqual(await Promise.all([one.keep(20270107, solve(15, 20270109)), two.keep(20270107, solve(13, 20270110)), one.keep(20270108, solve(14, 20270110)), two.read()]), [true, true, true, undefined]);
+  assert.deepEqual(readDay(all.days.get("pour,20270107")), { ...solve(13, 20270109) });
+  assert.equal(all.days.size, 2);
+  await two.read();
+  assert.equal(two.count(202701), 2);
 });

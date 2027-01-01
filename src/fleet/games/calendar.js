@@ -109,7 +109,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     const how = r.moves ? `${medal ? `${NAMES[medal]}: ` : "Solved in "}${many(r.moves, "pour")}${hints}.` : "Solved.";
     const perfect = r.moves > r.fewest && r.fewest ? ` ${r.fewest} is perfect.` : "";
     const on = r.on && r.on !== d ? ` Solved ${nameOf(r.on)}${partsOf(r.on)[0] === partsOf(d)[0] ? "" : `, ${partsOf(r.on)[0]}`}.` : "";
-    return how + perfect + on;
+    return how + perfect + on + (days.owes(d) ? " Not saved yet." : "");
   }
 
   // ------------------------------------------------------------ the month
@@ -328,10 +328,10 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     clearTimeout(clock);
     fall = null;
   }
-  /** Pick the day to begin with: the newest one that is not solved. */
+  /** Pick the day to begin with, in this month: a solved today is seen where it was won, and the other months are one tap away. */
   function aim() {
-    day = newestOpen(days, today()) ?? today();
-    month = monthOf(day);
+    month = monthOf(today());
+    day = dayFor(month);
   }
 
   // ------------------------------------------------------------ the keys and the finger
