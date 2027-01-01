@@ -9,6 +9,7 @@ rules (games/rules.js) and the engine's (pour.rs) agree is seen, not said.
 
 import functools
 import http.server
+import itertools
 import json
 import os
 import pathlib
@@ -35,7 +36,7 @@ FRAMES = """(() => {
   window.requestAnimationFrame = (f) => ask((t) => { window.__frames += 1; f(t); });
   // The picture is read small, from the canvas itself.
   const eye = Object.assign(document.createElement('canvas'), { width: 160, height: 90 }).getContext('2d', { willReadFrequently: true });
-  const see = () => { const c = document.querySelector('#box canvas'); eye.clearRect(0, 0, 160, 90); if (c?.width) eye.drawImage(c, 0, 0, 160, 90); return eye.getImageData(0, 0, 160, 90).data.join(); };
+  const see = () => { const c = document.querySelector('.box-play > canvas'); eye.clearRect(0, 0, 160, 90); if (c?.width) eye.drawImage(c, 0, 0, 160, 90); return eye.getImageData(0, 0, 160, 90).data.join(); };
   addEventListener('pointerdown', () => {
     if (!document.getElementById('box').open) return; // the pool's own press: there is no picture yet
     const was = see();
@@ -43,6 +44,8 @@ FRAMES = """(() => {
     look(1);
   }, true);
 })()"""
+PERFECT = "Olympian! Perfect. Nobody can do it in fewer."  # what a board says that was solved in the fewest moves
+NUMBERS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", *map(str, range(11, 99))]
 ESCAPE = {"game": "escape", "escape": {"lessons": 3, "tab": "small", "boards": {"small": {"number": 12}}}}
 STATE = """() => {
   const box = document.getElementById('box'), foot = box.querySelector('.box-foot');
@@ -177,7 +180,7 @@ def first_time(t):
         solve(page, way(page, "lesson", n))
         t.check(wait_until(page, "document.querySelector('.box-word')", 12), f"board {n + 1} is solved")
         s = state(page)
-        t.check(s["foot"] == "Solved Next board Score", "Solved stands alone, the score one tap away", s["foot"])
+        t.check(s["foot"] == "Solved! Next board" and s["said"] == "Solved!", "the word stands alone: a board that teaches has no medal", [s["foot"], s["said"]])
         page.get_by_text("Next board").click()
         wait_until(page, "!document.querySelector('.box-word')", 5)
     page.wait_for_timeout(300)
@@ -264,8 +267,6 @@ def first_three(t):
                 s = state(page)
                 t.check(s["foot"] == f"{kept_words} {REFUSED} This is board {n + 1} of 3." and page.evaluate(PLACES) == at and told(page, REFUSED), f"{tag}: after a solved one the words unfold under the row, and no button moves", s["foot"])
                 if name == "a first visit":
-                    page.get_by_role("button", name="Score").click()
-                    t.check(page.locator("#box-score").evaluate("(e) => getComputedStyle(e).visibility") == "visible", f"{tag}: with its score")
                     page.get_by_role("button", name="Next board").click()
                 else:  # shut and opened on a solved one, it goes on by itself
                     page.keyboard.press("Escape")
@@ -333,9 +334,9 @@ def close_alone(t):
             r = page.get_by_role("radio", name="Large").bounding_box()
             page.touchscreen.tap(r["x"] + r["width"] / 2, r["y"] + r["height"] / 2)
             fits = page.evaluate("""() => {
-              const r = (e) => e.getBoundingClientRect(), p = r(document.getElementById('box-score')), f = r(document.querySelector('.box-foot'));
+              const r = (e) => e.getBoundingClientRect(), p = r(document.getElementById('box-line')), f = r(document.querySelector('.box-foot'));
               const clear = [...document.querySelectorAll('.box-foot button')].filter((b) => b.checkVisibility({ visibilityProperty: true })).every((b) => r(b).right <= p.left + 1 || r(b).left >= p.right - 1 || r(b).bottom <= p.top + 1 || r(b).top >= p.bottom - 1);
-              return clear && p.top >= f.top - 1 && p.bottom <= f.bottom + 1 && p.left >= 0 && p.right <= innerWidth;
+              return clear && p.top >= document.querySelector('.box-head').getBoundingClientRect().bottom && p.bottom <= f.bottom + 1 && p.left >= 0 && p.right <= innerWidth;
             }""")
             t.check(REFUSED in state(page)["foot"] and page.evaluate(PLACES) == at and fits, f"{game} at {w}x{h}: what opens the sizes has its room at the end of a board, and moves nothing", [state(page)["foot"], fits])
             t.done(page, f"{game} at {w}x{h}, a refusal at the end")
@@ -370,13 +371,10 @@ def fast_hands(t):
     s = state(page)
     t.check(s["kept"]["boards"]["large"]["pours"] == len(pours) and s["kept"]["tally"] == {"large": {"solved": 1, "fewest": 1}}, "the engine's way solves it by the page's rules", s["kept"]["tally"])
     t.check(wait_until(page, "document.querySelector('.box-word')", 30), "the picture catches up")
-    t.check(state(page)["served"] == 8, "every guest has their drink", state(page)["served"])
+    t.check(wait_until(page, "document.querySelectorAll('.box-guest.is-served').length === 8", 2), "every guest has their drink", state(page)["served"])
     waits = page.evaluate("window.__waits")
     t.check(waits and max(waits) <= 4, "something moves within four frames of a tap, 67 ms at 60 a second", waits)
-    at = page.get_by_text("Next board").bounding_box()
-    page.get_by_text("Score", exact=True).click()
-    t.check(f"{len(pours)} pours, the fewest there can be, so the wreaths are gold." in state(page)["foot"], "the score", state(page)["foot"])
-    t.check(page.get_by_text("Next board").bounding_box() == at, "nothing moves for it")
+    t.check(state(page)["foot"] == f"{PERFECT} Next board Show me", "the medal, how far from perfect, and the way on", state(page)["foot"])
     asked = at_rest(page)
     t.check(asked[-1] <= 2, "a still board asks for no frame, nor does the wall behind it", asked)
     t.done(page, "fast hands")
@@ -411,6 +409,12 @@ def two_rows(t):
             t.check(got["guests"] == guests and not got["out"] and not got["meet"] and got["wants"] == guests, f"{name}: every guest is there, and says what for", got)
             t.check(got["sides"] == [guests // 2] * 2 and got["names"] == guests if wide else got["above"] == guests, f"{name}: the guests are {'beside' if wide else 'above'} the jars", got)
             t.done(page, name)
+    for w, h in ((1910, 873), (1020, 660)):
+        for n in range(3):  # few jars: the shelves are as wide as they get
+            page = t.play(w, h, box={"lessons": n})
+            got = page.evaluate(ROWS)
+            t.check(got["guests"] and not got["out"] and not got["meet"], f"board {n + 1} at {w}x{h}: its guests are on the screen, signs and all", got)
+            t.done(page, f"board {n + 1} at {w}x{h}")
     page = t.play(1910, 873, box=LARGE)
     pours = way(page, "large", 300)
     low = [b for _, b in pours if b > 4]
@@ -647,7 +651,7 @@ def keys_only(t):
         page.keyboard.press(str(b + 1))
     wait_until(page, "document.querySelector('.box-word')", 20)
     s = state(page)
-    t.check(s["focus"] == "Next board" and s["said"] == "Solved", "solved by keys, the next board is one press away", [s["focus"], s["said"]])
+    t.check(s["focus"] == "Next board" and s["said"] == "Gold! One pour from perfect, counting the hint.", "solved by keys, the next board is one press away", [s["focus"], s["said"]])
     page.keyboard.press("Enter")
     page.wait_for_timeout(500)
     t.check(state(page)["foot"] == "" and state(page)["focus"].startswith("Jar 1:"), "and the keys go on there", state(page)["focus"])
@@ -860,12 +864,16 @@ def day_board(t):
     t.check(number == page.evaluate("(() => { const d = new Date(); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); })()"), "its number is the date", number)
     solve(page, way(page, "middle", number))
     wait_until(page, "document.querySelector('.box-word')", 20)
-    t.check(state(page)["foot"] == "Solved Another board Score Close" and state(page)["focus"] == "Close", "it ends there: Close has the focus, and not the place of Next board", state(page)["foot"])
+    t.check(state(page)["foot"] == f"{PERFECT} Another board Show me Close" and state(page)["focus"] == "Close", "it ends there: Close has the focus, and not the place of Next board", state(page)["foot"])
+    page.keyboard.press("s")
+    wait_until(page, "document.activeElement.textContent === 'Stop'", 5)
+    page.keyboard.press("Enter")
+    t.check(state(page)["focus"] == "Close", "and has it again after Show me", state(page)["focus"])
     page.get_by_role("radio", name="Small").click()
     page.wait_for_timeout(400)
     page.get_by_role("radio", name="Today").click()
     page.wait_for_timeout(400)
-    t.check(state(page)["foot"].startswith("Solved") and state(page)["jars"] != first, "solved it stays")
+    t.check(state(page)["foot"].startswith("Olympian!") and state(page)["jars"] != first, "solved it stays")
     page.get_by_role("button", name="Menu").click()
     page.get_by_role("menuitemcheckbox", name="Symbols").click()
     t.check(state(page)["kept"]["symbols"] is False, "a switch is kept")
@@ -967,7 +975,7 @@ def nothing_lost(t):
     page.keyboard.press("Escape")
     page.locator(POOL).click()
     page.wait_for_timeout(300)
-    t.check(state(page)["foot"].startswith("Solved Another board Score Close"), "solved and shut at once, it says so when it opens again", state(page)["foot"])
+    t.check("! " in state(page)["foot"] and state(page)["foot"].endswith("Another board Try again Show me Close"), "solved and shut at once, it says so when it opens again", state(page)["foot"])
     page.get_by_text("Another board").click()
     page.wait_for_timeout(600)
     s = state(page)
@@ -1037,14 +1045,9 @@ def nothing_lost(t):
     t.check(state(page)["open"] and state(page)["picked"] == -1, "Escape held down is one press", state(page)["picked"])
     solve(page, way(page, "small", 12))
     wait_until(page, "document.querySelector('.box-word')", 20)
-    for _ in range(4):
-        page.get_by_text("Score", exact=True).click()
-        page.keyboard.press("Escape")
-        s = state(page)
-        t.check(s["open"] and "pours" not in s["foot"], "Escape folds the score first", s["foot"])
     t.check(state(page)["kept"]["left"] == {}, "a solved board keeps none behind it", state(page)["kept"]["left"])
     page.keyboard.press("Escape")
-    t.check(not state(page)["open"], "then it shuts the box")
+    t.check(not state(page)["open"], "Escape shuts the box")
     t.done(page, "one mouse")
 
     page = t.play(390, 844, box=SMALL, has_touch=True, is_mobile=True)
@@ -1122,7 +1125,7 @@ def late_boards(t):
     late.pop().continue_()
     page.wait_for_timeout(500)
     s = state(page)
-    t.check(s["tab"] == "Small" and len(s["jars"]) == 6 and s["foot"].startswith("Solved Next board"), "one kept stays, though the other comes after all", [s["tab"], s["foot"]])
+    t.check(s["tab"] == "Small" and len(s["jars"]) == 6 and s["foot"].startswith(f"{PERFECT} Next board"), "one kept stays, though the other comes after all", [s["tab"], s["foot"]])
     for _ in range(2):
         page.keyboard.press("Escape")
         page.locator(POOL).click()
@@ -1254,6 +1257,16 @@ STREAMS = """() => {
 PLACES = """() => [...document.querySelectorAll('.box-foot button')].map((b) => { const r = b.getBoundingClientRect(); return [b.textContent, Math.round(r.x), Math.round(r.y)]; })"""
 
 
+# How far the middle of the row at the end of a board is from the middle of the board, in px: each line of it, where it takes two.
+CENTERED = """() => {
+  const r = (e) => e.getBoundingClientRect(), mid = (...all) => (Math.min(...all.map((x) => x.left)) + Math.max(...all.map((x) => x.right))) / 2;
+  const board = document.querySelector('.box-bed') ? r(document.querySelector('.box-bed')) : r(document.querySelector('.box-stage'));
+  const lead = [r(document.querySelector('.box-lead'))]; // not the medal's own box: that one may still be on its way down
+  const row = [...document.querySelectorAll('.box-foot button')].filter((b) => b.checkVisibility()).map(r), lines = Math.max(...lead.map((x) => x.bottom)) <= Math.min(...row.map((x) => x.top)) + 1 ? [lead, row] : [[...lead, ...row]];
+  return Math.max(...lines.map((l) => Math.abs(mid(...l) - mid(board))));
+}"""
+
+
 def streams(page):
     return page.evaluate(STREAMS)
 
@@ -1316,20 +1329,20 @@ def escape_board(t):
     t.check(len(waits) == len(way) and max(waits) <= 4, "something moves within four frames of a tap, 67 ms at 60 a second", waits)
     t.check(streams(page)["kept"]["tally"] == {"large": {"solved": 1, "fewest": 1}}, "the marked one is free, after the fewest", streams(page)["kept"]["tally"])
     t.check(wait_until(page, "document.querySelector('.box-word')", 8), "the picture catches up")
-    t.check(state(page)["foot"] == "Free in the fewest Next board Score Story Clear the board", "the word stands alone, and says that there is a best way", state(page)["foot"])
-    t.check(state(page)["served"] == 1, "who waits has met her")
+    t.check(state(page)["foot"] == f"{PERFECT} Next board Show me Story Clear the board", "the medal, and the way on", state(page)["foot"])
+    t.check(wait_until(page, "document.querySelectorAll('.box-guest.is-served').length === 1", 5), "who waits meets her, in the middle of the show")
     page.wait_for_timeout(600)  # the word has risen
     at = page.evaluate(PLACES)
     page.get_by_role("button", name="Story").click()
     t.check("Sicily" in state(page)["foot"] and page.evaluate(PLACES) == at, "her story folds open and nothing moves for it", state(page)["foot"])
-    page.get_by_role("button", name="Score").click()
-    foot = state(page)["foot"]
-    t.check("the fewest there can be, so the dolphins are gold" in foot and "Sicily" not in foot, "the score takes its place", foot)
+    for _ in range(4):  # a browser lets a page refuse only so many `cancel`s in a row
+        page.keyboard.press("Escape")
+        t.check(state(page)["open"] and "Sicily" not in state(page)["foot"], "Escape folds it first", state(page)["foot"])
+        page.get_by_role("button", name="Story").click()
     page.keyboard.press("Escape")
-    t.check(state(page)["open"] and "dolphins" not in state(page)["foot"], "Escape folds it", state(page)["foot"])
     left = streams(page)["left"]
     page.keyboard.press("h")
-    t.check(streams(page)["kept"]["boards"]["large"]["hints"] == 0 and state(page)["foot"].startswith("Free in the fewest"), "there is no hint to ask for once she is free", state(page)["foot"])
+    t.check(streams(page)["kept"]["boards"]["large"]["hints"] == 0 and state(page)["foot"].startswith(PERFECT), "there is no hint to ask for once she is free", state(page)["foot"])
     page.keyboard.press("ArrowDown")
     t.check("row" in state(page)["focus"], "an arrow goes back to the streams that are left", state(page)["focus"])
     page.get_by_role("button", name="Clear the board").click()
@@ -1340,7 +1353,7 @@ def escape_board(t):
     page.wait_for_timeout(3000)
     t.check(page.evaluate(all_off) and page.evaluate(PLACES) == at and "Clear" not in state(page)["foot"], "and it stays away, with every other button where it was", [at, page.evaluate(PLACES)])
     page.get_by_role("button", name="Undo").click()
-    t.check(streams(page)["left"] == left and state(page)["foot"].startswith("Free in the fewest Next") and not page.evaluate(all_off), "as one step, which undo takes back", [streams(page)["left"], state(page)["foot"]])
+    t.check(streams(page)["left"] == left and state(page)["foot"].startswith(f"{PERFECT} Next") and not page.evaluate(all_off), "as one step, which undo takes back", [streams(page)["left"], state(page)["foot"]])
     asked = at_rest(page)
     t.check(asked[-1] <= 2, "a still board asks for no frame", asked)
     t.done(page, "Escape by the pointer")
@@ -1353,15 +1366,14 @@ def escape_board(t):
     for i in way:
         page.mouse.click(*spot(page, b, i, 0))
     wait_until(page, "document.querySelector('.box-word')", 8)
-    page.get_by_role("button", name="Score").click()
     foot = state(page)["foot"]
-    t.check(extra > 0 and foot.startswith("Free Next") and f"Free after {extra + len(way)} streams, and the fewest is {len(way)}." in foot, "one that need not have gone is told apart from the fewest", [extra, foot])
+    t.check(extra > 0 and "Olympian" not in foot and f"{NUMBERS[extra]} stream{'s' if extra > 1 else ''} from perfect." in foot and "Try again" in foot, "one that need not have gone is told apart from the fewest", [extra, foot])
     t.done(page, "Escape, not the fewest")
 
 
 # The squares of Escape's board that have changed since `window.__was` was taken, as [column, row]; "own" for a change on the squares of `own` or up to a twelfth beside them. `head` is the square the `nth` button stands on.
 CHANGED = """([side, head, nth, own]) => {
-  const c = document.querySelector('#box canvas'), now = c.getContext('2d').getImageData(0, 0, c.width, c.height), was = window.__was;
+  const c = document.querySelector('.box-play > canvas'), now = c.getContext('2d').getImageData(0, 0, c.width, c.height), was = window.__was;
   const b = document.querySelectorAll('.box-head-of')[nth], all = c.getBoundingClientRect(), dpr = c.width / all.width, r = b.getBoundingClientRect(), w = r.width * dpr;
   const [x0, y0] = [(r.x - all.x) * dpr - (head % side) * w, (r.y - all.y) * dpr - Math.floor(head / side) * w], seen = new Map();
   const mine = own.map((sq) => [sq % side, Math.floor(sq / side)]);
@@ -1378,7 +1390,7 @@ CHANGED = """([side, head, nth, own]) => {
 
 def escape_no_peek(t):
     """Only a small board shows where a stream would go before it is sent; on the others the stream lights up and nothing else, and a bounce looks the same on all (#1325)."""
-    keep = "(() => { const c = document.querySelector('#box canvas'); window.__was = c.getContext('2d').getImageData(0, 0, c.width, c.height); })()"
+    keep = "(() => { const c = document.querySelector('.box-play > canvas'); window.__was = c.getContext('2d').getImageData(0, 0, c.width, c.height); })()"
     for tab, number in (("small", 12), ("middle", 5), ("large", 7), ("day", None)):
         page = t.page(1280, 800, box={"game": "escape", "escape": {"lessons": 3, "tab": tab, "boards": {tab: {"number": number}} if number else {}}}, has_touch=True)
         page.locator(POOL).focus()
@@ -1486,6 +1498,34 @@ def escape_no_peek(t):
     t.done(page, "the chosen size")
 
 
+def escape_mouse(t):
+    """Who plays with the mouse has no keys on the board: undo, Restart and Goals by key light no stream (#1314)."""
+    page = t.play(box=graded("escape"))
+    board, go = order(page, "middle", 5)
+    for keys, what in ((("u",), "U"), (("r",), "R"), (("h", "g", "g"), "Goals over a hint")):
+        page.mouse.click(*spot(page, board, go[0], 0))
+        page.wait_for_timeout(300)
+        for k in keys:
+            page.keyboard.press(k)
+            page.wait_for_timeout(100)
+        t.check(not page.evaluate("document.activeElement.matches('.box-head-of')"), f"{what}: no stream has the keys", state(page)["focus"])
+        page.keyboard.press("r")
+        page.wait_for_timeout(200)
+    t.done(page, "played with the mouse")
+    seen = []
+    for stopped in (False, True):  # the mark on what stopped one is not left on the stream a hint rings
+        page = t.play(box=graded("escape"))
+        if stopped:
+            page.mouse.click(*spot(page, board, go[-1], 0))
+            page.wait_for_timeout(600)
+        page.keyboard.press("h")
+        page.mouse.move(5, 700)
+        page.wait_for_timeout(600)
+        seen.append(page.locator(".box-play > canvas").screenshot())
+        t.done(page, "a hint" + " after one was stopped" * stopped)
+    t.check(seen[0] == seen[1], "a hint shows the same, whatever was stopped before it")
+
+
 def escape_keys(t):
     """Escape with no pointer: arrows to the stream beside, Tab to every one, Enter sends, and what is said is true."""
     for game in ("pour", "escape"):
@@ -1494,7 +1534,7 @@ def escape_keys(t):
         page.wait_for_timeout(300)
         seen = []
         for _ in range(3):
-            seen.append(page.evaluate("document.querySelector('#box canvas').toDataURL()"))
+            seen.append(page.evaluate("document.querySelector('.box-play > canvas').toDataURL()"))
             page.get_by_role("menuitemcheckbox", name="Symbols").click()
             page.wait_for_timeout(300)
         t.check(seen[0] != seen[1] and seen[0] == seen[2], f"{game}: the symbols go and come at the switch", [hash(x) for x in seen])
@@ -1508,21 +1548,21 @@ def escape_keys(t):
     page.keyboard.press("ArrowRight")
     t.check(state(page)["focus"] != at["name"], "an arrow goes to another", state(page)["focus"])
     page.wait_for_timeout(300)
-    was = page.locator("#box canvas").screenshot()
+    was = page.locator(".box-play > canvas").screenshot()
     for width in (1000, 1280):
         page.set_viewport_size({"width": width, "height": 800})
         page.wait_for_timeout(300)
-    t.check(page.locator("#box canvas").screenshot() == was, "a window that changes its size leaves the way out of the one the keys are on")
+    t.check(page.locator(".box-play > canvas").screenshot() == was, "a window that changes its size leaves the way out of the one the keys are on")
     now = state(page)["focus"]
     page.mouse.move(*spot(page, b, next(i for i in way if s["heads"][sorted(range(len(b["streams"])), key=lambda j: b["streams"][j][0]).index(i)]["name"] != now), 1))
     page.wait_for_timeout(200)
-    over = page.locator("#box canvas").screenshot()
+    over = page.locator(".box-play > canvas").screenshot()
     page.mouse.move(5, 700)
     page.wait_for_timeout(200)
-    t.check(over != was and page.locator("#box canvas").screenshot() == was, "a mouse that passes over another leaves it too")
+    t.check(over != was and page.locator(".box-play > canvas").screenshot() == was, "a mouse that passes over another leaves it too")
     page.evaluate("document.activeElement.blur()")
     page.wait_for_timeout(200)
-    clear = page.locator("#box canvas").screenshot()
+    clear = page.locator(".box-play > canvas").screenshot()
     page.evaluate("document.querySelector('[data-first]').focus()")
     page.keyboard.press("ArrowDown")
     page.keyboard.press("ArrowUp")
@@ -1532,10 +1572,10 @@ def escape_keys(t):
     page.wait_for_timeout(900)
     page.evaluate("document.activeElement.blur()")  # the mouse rests on another all the while
     page.wait_for_timeout(200)
-    marked = page.locator("#box canvas").screenshot()
+    marked = page.locator(".box-play > canvas").screenshot()
     page.mouse.move(5, 700)
     page.wait_for_timeout(200)
-    t.check(marked != clear and page.locator("#box canvas").screenshot() == marked, "what stopped one that a key sent stays marked, and the light on it goes with the focus")
+    t.check(marked != clear and page.locator(".box-play > canvas").screenshot() == marked, "what stopped one that a key sent stays marked, and the light on it goes with the focus")
     # Each arrow from each head: to a stream that lies straight that way from some square of this one, the least way off.
     order_, wrong, far = sorted(range(len(b["streams"])), key=lambda i: b["streams"][i][0]), [], 0
     on = {sq: i for i, all_ in enumerate(b["streams"]) for sq in all_}
@@ -1578,7 +1618,7 @@ def escape_keys(t):
     t.check(len(handed) > 1 and all(handed), "one that ran off hands the focus to one that it alone held back", handed)
     t.check(streams(page)["kept"]["boards"]["small"]["freed"] is True, "each hint named one that could go, and the last was the marked one")
     wait_until(page, "document.querySelector('.box-word')", 8)
-    t.check(state(page)["focus"] == "Next board" and state(page)["said"] == "Free with a hint", "free by keys, the next board is one press away", [state(page)["focus"], state(page)["said"]])
+    t.check(state(page)["focus"] == "Next board" and state(page)["said"].endswith(f"from perfect, counting {len(way)} hints."), "free by keys, the next board is one press away", [state(page)["focus"], state(page)["said"]])
     page.keyboard.press("u")
     t.check(state(page)["foot"] == "" and streams(page)["left"] == len(s["heads"]) - len(way) + 1, "U takes the last one back", state(page)["foot"])
     page.evaluate("[...document.querySelectorAll('.box-head-of')].find((b) => !b.hidden && b.ariaLabel.endsWith('Nothing in its way')).focus()")
@@ -1623,7 +1663,7 @@ def escape_touch(t):
     for _ in range(2):
         page.touchscreen.tap(*spot(page, b, b["marked"], 0))
         page.wait_for_timeout(900)
-        marks.append(page.locator("#box canvas").screenshot())
+        marks.append(page.locator(".box-play > canvas").screenshot())
     t.check(marks[0] == marks[1], "a finger's first tap on the one the keys are on leaves its mark too")
     t.done(page, "keys, then a finger")
     page = t.play(390, 844, box=ESCAPE, has_touch=True, is_mobile=True)
@@ -1635,7 +1675,7 @@ def escape_touch(t):
         touch.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": u, "y": v} for u, v in at]})
 
     def shot():
-        return page.locator("#box canvas").screenshot()
+        return page.locator(".box-play > canvas").screenshot()
 
     marked = spot(page, b, b["marked"], 0)
     clear, shots = shot(), []
@@ -1819,12 +1859,10 @@ def escape_sizes(t):
                 t.check(wait_until(page, "document.querySelector('.box-word')", 8), f"{name}: every tap counts", [streams(page)["left"], len(b["streams"]) - len(go), state(page)["foot"]])
                 page.wait_for_timeout(600)
                 at = page.evaluate(PLACES)
-                words = page.evaluate("(places) => { const w = document.querySelector('.box-word'), was = w.textContent, all = ['Free', 'Free with a hint', 'Free in the fewest'].map((s) => { w.textContent = s; return JSON.stringify(eval(places)()); }); w.textContent = was; return new Set(all).size; }", PLACES)
-                t.check(words == 1, f"{name}: no word at the end moves a button", words)
-                for fold in ("Score", "Story"):
-                    page.get_by_role("button", name=fold).click()
-                    t.check(page.evaluate(PLACES) == at, f"{name}: {fold} moves no button", [at, page.evaluate(PLACES)])
-        low = page.evaluate("(() => { const r = document.getElementById('box-score').getBoundingClientRect(); return innerHeight - r.bottom; })()")
+                t.check(page.evaluate(CENTERED) <= 1, f"{name}: the row stands in the middle under the board", page.evaluate(CENTERED))
+                page.get_by_role("button", name="Story").click()
+                t.check(page.evaluate(PLACES) == at, f"{name}: the story moves no button", [at, page.evaluate(PLACES)])
+        low = page.evaluate("(() => { const r = document.getElementById('box-line').getBoundingClientRect(); return innerHeight - r.bottom; })()")
         t.check(low >= 0, f"{name}: the whole story is on the screen", low)
         if SHOT:
             page.screenshot(path=f"{SHOT}-escape-{w}-{tab}.png")
@@ -1845,7 +1883,7 @@ def escape_sizes(t):
 # Stands in for the box's sounds: writes down what the games ask of them.
 DEAF = """window.__heard = [];
 const ask = (name) => (...args) => void window.__heard.push([name, ...args]);
-export const createSound = () => ({ on: false, lack: null, wake() {}, rest() {}, ...Object.fromEntries(["clay", "water", "full", "solved"].map((n) => [n, ask(n)])) });"""
+export const createSound = () => ({ on: false, lack: null, wake() {}, rest() {}, ...Object.fromEntries(["clay", "water", "full", "solved", "beat"].map((n) => [n, ask(n)])) });"""
 
 # The app's own sounds, with every note that is started written down: its pitch, and when.
 NOTES = """() => {
@@ -1889,7 +1927,9 @@ def asked_sounds(t):
             want.append(["full", sum(len(j) == 4 and len(set(j)) == 1 for j in jars), kinds])
     solve(page, pours)
     wait_until(page, "document.querySelector('.box-word')", 12)
-    got = page.evaluate("window.__heard")
+    got = [h for h in page.evaluate("window.__heard") if h[0] != "beat"]
+    beats = [b for name, b, *_ in page.evaluate("window.__heard.filter((h) => h[0] === 'beat')")] if wait_until(page, "window.__heard.some((h) => h[1] === 'organ')", 5) else None
+    t.check(beats == ["krotala", "drum", "organ"], "a perfect board: the krotala, the drum and the water organ, each once", beats)
     t.check(kinds == 8 and got == [*want, ["solved", kinds]], "a large board: every pour, every full jar and the finish", [next(((i, a, b) for i, (a, b) in enumerate(zip(got, want)) if a != b), None), len(got), len(want)])
     t.done(page, "Pour's sounds")
     page = t.page(box={"sound": True})
@@ -1914,7 +1954,7 @@ def asked_sounds(t):
         t.check(len(got) == 1 and got[0][:2] == ["clay", "bump"] and abs(got[0][2] - meets) < 0.002, f"{motion}: a stream that is stopped knocks once, when it gets there", got)
         for i in go:
             page.mouse.click(*spot(page, b, i, 0))
-        got = page.evaluate("window.__heard")[1:]
+        got = [h for h in page.evaluate("window.__heard")[1:] if h[0] != "beat"]
         t.check(got == [*(["water", min(4, len(b["streams"][i]) / 2)] for i in go), ["solved", 4]], f"{motion}: and one that leaves runs, as long as it is", got)
         t.done(page, f"Escape's sounds, {motion}")
 
@@ -1936,7 +1976,7 @@ HEAR = """async ([rows, secs]) => {
   const there = async () => { for (let i = 0; i < 250 && made < due; i += 1) await new Promise((ok) => setTimeout(ok, 20)); };
   const at = Map.groupBy(rows, ([s]) => Math.floor((s * rate) / 128) * 128 / rate);
   for (const [s, all] of at) ctx.suspend(s).then(async () => {
-    due += all.filter(([, name]) => name === "clay" || name === "water").length;
+    due += all.filter(([, name]) => ["clay", "water", "beat"].includes(name)).length;
     for (const [, name, ...args] of all) sound[name](...args);
     await there();
     ctx.resume();
@@ -1969,7 +2009,328 @@ def loudness(t):
     for _ in range(3):
         got = hear(4, *fast, *last)
         t.check(got["peak"] < 0.6 and got["leap"] < 0.06 and got["lost"] == 0 and got["loud"] < alone["loud"] + 1, "ten fast taps, five pours and the finish together: no clipping, no click, and no louder than the finish", [got, alone])
+    beats = {name: hear(3.5, [0, "beat", name]) for name in ("krotala", "drum", "organ")}
+    t.check(all(-45 < b["loud"] < min(chimes) - 1 and b["leap"] < 0.06 for b in beats.values()), "each beat of the show is under every chime, is heard, and does not click", [beats, min(chimes)])
+    show = hear(5, [0, "solved", 8], [0.24, "beat", "krotala"], [0.3, "beat", "drum"], [0.9, "beat", "organ"])
+    t.check(show["peak"] < 0.6 and show["leap"] < 0.06 and show["lost"] == 0 and show["loud"] < alone["loud"] + 2, "an Olympian's whole show: no clipping, no click, and the chimes still have the tune", [show, alone])
     t.done(page, "loudness")
+
+
+# What the bar and Goals say: the medal and the count, each medal with its price, the one the player is on, and those that are lost.
+GOALS = """() => {
+  const b = document.querySelector('.box-goal'), g = document.querySelector('.box-goals'), r = (e) => e.getBoundingClientRect(), stage = r(document.querySelector('.box-stage'));
+  const text = (e) => e.innerText.replace(/\\s+/g, ' ').trim(), all = [...g.querySelectorAll('li')];
+  return {
+    bar: b.checkVisibility() ? b.textContent : null, name: b.ariaLabel, open: g.checkVisibility(), says: b.getAttribute('aria-expanded') === 'true',
+    marks: all.map((li) => [li.querySelector('strong').textContent, li.querySelector('.box-mark > span').textContent]), on: all.findIndex((li) => li.getAttribute('aria-current') === 'true'),
+    lost: all.filter((li) => li.classList.contains('is-gone') && li.textContent.includes('out of reach')).length, line: g.querySelector('.box-say')?.textContent ?? null,
+    covers: g.checkVisibility() && r(g).top < stage.bottom - 1 && r(g).left < stage.right && r(g).right > stage.left, cut: g.checkVisibility() && [...g.querySelectorAll('li, .box-say')].some((e) => r(e).bottom > innerHeight + 1 || r(e).right > innerWidth + 1 || r(e).left < 0),
+  };
+}"""
+
+
+def graded(game, size="middle", number=5, **kept):
+    """What is kept of `game`, with board `number` of `size` to open and what is known of it."""
+    own = {"lessons": 3, "tab": size, "boards": {size: {"number": number, **kept}}}
+    return {"game": game, **(own if game == "pour" else {"escape": own})}
+
+
+def begun(page, game, size="middle", number=5, hints=0):
+    """Open a board on which `hints` hints were taken already. Returns the fewest moves there can be, and `move(i)`, which makes the i-th of a shortest way."""
+    if game == "pour":
+        go = way(page, size, number)
+        return len(go), lambda i: solve(page, [go[i]])
+    b, go = order(page, size, number)
+    return len(go), lambda i: page.mouse.click(*spot(page, b, go[i], 0))
+
+
+def with_hints(t, game, hints, *size, **more):
+    """A page with board 5 of Middle as it starts, `hints` hints taken."""
+    page = t.page(*size, **more)
+    if game == "pour":
+        kept = graded(game, jars=page.evaluate("fetch('/pour/middle/5').then((r) => r.json()).then((b) => b.jars)"), pours=0, hints=hints, past=[])
+    else:
+        kept = graded(game, gone=[], hints=hints, past=[])
+    page.evaluate("(k) => { localStorage['klepsydra.box'] = JSON.stringify(k); }", kept)
+    page.locator(POOL).click()
+    wait_until(page, "document.querySelectorAll('.box-jar, .box-head-of').length > 0", 15)
+    return page
+
+
+def medals(t):
+    """Each medal has a clear price, the bar counts the moves, and both go by the marks of the end (#1314)."""
+    for game, one in (("pour", "pour"), ("escape", "stream")):
+        page = t.play(1920, 1080, box=graded(game))
+        best, move = begun(page, game)
+        begun_jars = page.evaluate("fetch('/pour/middle/5').then((r) => r.json()).then((b) => b.jars)")
+        way_out = order(page, "middle", 5)[1] if game == "escape" else []
+        gold, silver = best + max(1, int(best / 10 + 0.5)), best + max(2, int(best / 4 + 0.5))
+        price = lambda n, low: str(n) if n == low + 1 else f"up to {n}"  # noqa: E731
+        want = [["Olympian", str(best)], ["Gold", price(gold, best)], ["Silver", price(silver, gold)], ["Bronze", "any solve"]]
+        g = page.evaluate(GOALS)
+        t.check(g["open"] and g["says"] and g["marks"] == want and g["on"] == 0 and not g["covers"], f"{game}: the first board with medals has Goals open, with the price of each, and not over the board", g)
+        t.check(g["bar"] == f"0 {one}s" and g["line"] == f"{best} {one}s left for Olympian. A hint counts as one.", f"{game}: the count, and how many are left", [g["bar"], g["line"]])
+        move(0)
+        g = page.evaluate(GOALS)
+        t.check(g["bar"] == f"1 {one}" and g["name"] == f"1 {one}, Olympian. Goals" and g["line"].startswith(f"{best - 1} {one}s left"), f"{game}: a move counts", g)
+        page.keyboard.press("u")
+        t.check(page.evaluate(GOALS)["bar"] == f"0 {one}s", f"{game}: undo takes it back", page.evaluate(GOALS)["bar"])
+        page.keyboard.press("h")
+        t.check(page.evaluate("document.querySelector('.box-goal').textContent") == f"1 {one}" or wait_until(page, f"document.querySelector('.box-goal').textContent === '1 {one}'", 5), f"{game}: a hint counts as one", page.evaluate(GOALS)["bar"])
+        hinted = state(page)["foot"]
+        t.check(told(page, "Now Gold."), f"{game}: what a hint costs is said behind its words", state(page)["said"])
+        page.keyboard.press("g")
+        g = page.evaluate(GOALS)
+        t.check(g["open"] and told(page, "Silver: "), f"{game}: G opens Goals over a hint's words, and says them", g)
+        t.check(g["on"] == 1 and g["line"].startswith(f"{gold - 1} {one}s left for Gold."), f"{game}: with a hint the best there is is Gold", g)
+        page.keyboard.press("g")
+        t.check(state(page)["foot"] == hinted and not page.evaluate(GOALS)["open"], f"{game}: G again, and the hint's words are back", state(page)["foot"])
+        page.keyboard.press("Escape") if game == "pour" else None  # the jar is put down
+        page.keyboard.press("h")
+        page.wait_for_timeout(300)
+        t.check(page.evaluate(GOALS)["bar"] == f"1 {one}", f"{game}: the same hint asked for again counts once", page.evaluate(GOALS)["bar"])
+        page.keyboard.press("r")
+        page.wait_for_timeout(100)
+        g = page.evaluate(GOALS)
+        t.check(g["bar"] == f"0 {one}s" and g["name"].startswith(f"0 {one}s, Olympian"), f"{game}: Restart clears a hint, though no move was made", g)
+        page.keyboard.press("g")
+        page.locator(".box-goal").click()
+        g = page.evaluate(GOALS)
+        t.check(not g["open"] and not g["says"], f"{game}: a press shuts it", g)
+        page.reload()
+        wait_until(page, "document.querySelectorAll('.card').length > 0", 15)
+        page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
+        page.locator(POOL).click()
+        wait_until(page, "document.querySelector('.box-goal')?.checkVisibility()", 10)
+        t.check(not page.evaluate(GOALS)["open"], f"{game}: and shut it stays")
+        page.locator(".box-goal").focus()
+        page.keyboard.press("Enter")
+        t.check(page.evaluate(GOALS)["open"], f"{game}: Enter on it opens it")
+        page.get_by_role("button", name="Menu").click()
+        page.get_by_role("menuitemcheckbox", name="Medals and count").click()
+        g = page.evaluate(GOALS)
+        t.check(g["bar"] is None and not g["open"], f"{game}: the menu hides it all", g)
+        t.done(page, f"{game}, Goals")
+        for w, h in ((960, 600), (390, 844), (320, 568), (844, 390), (640, 360)):
+            page = t.play(w, h, box=graded(game, "large", 7), has_touch=w < 900)
+            g = page.evaluate(GOALS)
+            t.check(g["open"] and not g["covers"] and not g["cut"], f"{game} at {w}x{h}: Goals is all in sight, and covers nothing of the board", g)
+            page.locator(".box-goal").click()
+            t.check(not page.evaluate(GOALS)["open"], f"{game} at {w}x{h}: and a tap shuts it")
+            t.done(page, f"{game}, Goals at {w}x{h}")
+        page = t.play(box={"game": game})
+        g = page.evaluate(GOALS)
+        t.check(g["bar"] is None and not g["open"], f"{game}: the boards that teach have no medals", g)
+        t.done(page, f"{game}, no medals yet")
+        if game == "pour":
+            kept = {"jars": begun_jars, "pours": best - 1, "hints": 0, "past": []}
+        else:
+            kept = {"gone": way_out[:-1], "hints": 0, "past": []}
+        page = t.play(1280, 800, box=graded(game, **kept))
+        before = page.evaluate(GOALS)
+        if game == "pour":
+            begun(page, game)[1](0)
+        else:  # one that is not in her way
+            page.evaluate("[...document.querySelectorAll('.box-head-of')].find((b) => !b.hidden && b.ariaLabel.endsWith('Nothing in its way') && !b.ariaLabel.includes('the marked')).click()")
+        after = page.evaluate(GOALS)
+        t.check(before["on"] == 0 and after["on"] == 1 and after["lost"] == 1 and after["line"].startswith(f"{gold - best} {one}"), f"{game}: the move after which a medal is out of reach dims it", [before, after])
+        t.check(told(page, "Now Gold."), f"{game}: and a screen reader hears it", state(page)["said"])
+        for scheme, palette in (("dark", "gray"), ("light", "paper")):  # one medal dimmed, one marked, two plain
+            page.evaluate("(id) => import('/fleet/palette.js').then((m) => void m.wear(document.documentElement, id))", palette)
+            page.wait_for_timeout(300)
+            t.check(page.evaluate(FAINT) == [] and page.evaluate(EDGES) == [], f"{game}, {scheme}: every word of Goals is 4.5:1 or more, and the count shows that it can be pressed", [page.evaluate(FAINT), page.evaluate(EDGES)])
+        page.keyboard.press("u")
+        t.check(page.evaluate(GOALS)["on"] == 0 and told(page, "Olympian is within reach again."), f"{game}: undo brings it back, aloud too", state(page)["said"])
+        t.done(page, f"{game}, a medal lost")
+
+
+def finishes(t):
+    """The end says the medal and how far from perfect; Next board, Try again and Show me work from its first moment, and a tap skips it (#1314)."""
+    for game, one in (("pour", "pour"), ("escape", "stream")):
+        page = t.page()
+        best = begun(page, game)[0]
+        page.context.close()
+        steps = [max(1, int(best / 10 + 0.5)), max(2, int(best / 4 + 0.5))]
+        kept = "JSON.stringify((({ tally, boards }) => [tally, boards.middle])(JSON.parse(localStorage['klepsydra.box'])%s))" % ("" if game == "pour" else ".escape")
+        ends = [(1, "Gold"), (steps[1], "Silver"), (steps[1] + 1, "Bronze")]
+        for over, medal in ends:
+            page = with_hints(t, game, over)
+            page.evaluate("() => { window.__buzz = []; navigator.vibrate = (n) => window.__buzz.push(n); }")
+            move = begun(page, game)[1]
+            for i in range(best):
+                move(i)
+            if medal == "Silver":  # S a moment too soon: her own end is not taken from under the player
+                page.keyboard.press("s")
+            wait_until(page, "document.querySelector('.box-word')", 12)
+            hinted = "the hint" if over == 1 else f"{over} hints"
+            words = f"{medal}! {NUMBERS[over]} {one}{'s' if over > 1 else ''} from perfect, counting {hinted}."
+            s, g = state(page), page.evaluate(GOALS)
+            t.check(s["foot"].startswith(f"{words} Next board Try again Show me") and s["said"] == words, f"{game}, {over} over: {words}", [s["foot"], s["said"]])
+            t.check(g["bar"] == f"{best + over} {one}s" and medal in g["name"] and page.evaluate("document.querySelector('.box-goal').dataset.medal") == medal.lower(), f"{game}, {over} over: and the bar says the same", g)
+            t.check(page.evaluate(CENTERED) <= 1.5, f"{game}, {over} over: in the middle under the board", page.evaluate(CENTERED))
+            won = page.evaluate(kept)
+            if game == "escape" and medal == "Silver":  # the story unfolds under the row, and the row stays
+                at = page.evaluate(PLACES)
+                page.get_by_role("button", name="Story").click()
+                page.wait_for_timeout(300)
+                t.check(page.evaluate(PLACES) == at and page.evaluate("document.querySelector('#box-line').classList.contains('is-on')"), f"{game}, {over} over: the story unfolds, and no button moves", [at, page.evaluate(PLACES)])
+            if game == "escape" and medal == "Silver":  # the others sent off by keys, one by one
+                page.keyboard.press("ArrowUp")
+                streams = "document.querySelectorAll('.box-head-of:not([hidden])').length"
+                while left := page.evaluate(streams):
+                    page.evaluate("[...document.querySelectorAll('.box-head-of')].find((b) => !b.hidden && b.ariaLabel.endsWith('Nothing in its way')).focus()")
+                    page.keyboard.press("Enter")
+                    if not wait_until(page, f"{streams} < {left}", 3):
+                        break
+                t.check(state(page)["focus"] == "Next board", "escape: the last stream gone, the keys are on Next board", state(page)["focus"])
+                page.keyboard.press("u")
+                wait_until(page, f"{streams} === 1", 3)
+                page.get_by_role("button", name="Clear the board").focus()
+                page.keyboard.press("g")
+                t.check("Goals" in state(page)["focus"], "escape: while Goals has the strip, the count that shuts it has the keys", state(page)["focus"])
+                page.evaluate("[...document.querySelectorAll('.box-head-of')].find((b) => !b.hidden).focus()")
+                page.keyboard.press("Enter")
+                wait_until(page, f"{streams} === 0", 3)
+                page.keyboard.press("g")
+                t.check(state(page)["focus"] == "Next board" and state(page)["foot"].startswith(words), "escape: and so they are if the button that had them is spent by then", state(page)["focus"])
+                won = page.evaluate(kept)
+            if medal == "Gold":  # Try again at the first moment of the show, then ten taps as fast as they go
+                page.get_by_role("button", name="Try again").click()
+                t.check(page.evaluate("!document.querySelector('.box-word')") and page.evaluate(GOALS)["bar"] == f"0 {one}s", f"{game}: Try again opens the same board from its start", page.evaluate(GOALS)["bar"])
+                n = 5 if game == "pour" else min(10, best - 1)
+                for i in range(n):
+                    move(i)
+                g = page.evaluate(GOALS)
+                t.check(g["bar"] == f"{n} {one}s", f"{game}: right after it no tap is lost", g["bar"])
+                tally = page.evaluate(f"JSON.parse({kept})[0]")
+                t.check(tally == json.loads(won)[0] and page.evaluate(f"JSON.parse({kept})[1].won") == best + over, f"{game}: and the solve that was won is kept", tally)
+            elif medal == "Silver":  # Show me: a shortest way, and then the player's own end again
+                page.get_by_role("button", name="Show me").click()
+                t.check(wait_until(page, f"document.querySelector('.box-foot').innerText.includes('1 of {best}')", 5), f"{game}: Show me plays a shortest way", state(page)["foot"])
+                page.get_by_role("button", name="Stop").click()
+                t.check(state(page)["foot"].startswith(words) and page.evaluate(kept) == won, f"{game}: Stop ends it, and the solve is as it was", state(page)["foot"])
+                t.check(wait_until(page, "!document.querySelector('.box-guest:not(.is-served)')", 2), f"{game}: and the picture is the solved board again, where everyone has their drink", state(page)["served"])
+                page.keyboard.press("s")
+                wait_until(page, f"document.querySelector('.box-foot').innerText.includes('2 of {best}')", 8)
+                page.set_viewport_size({"width": 844, "height": 390})  # a phone turned goes on with it
+                t.check(wait_until(page, f"document.querySelector('.box-foot').innerText.includes('3 of {best}')", 8), f"{game}: another size does not end it", state(page)["foot"])
+                t.check(state(page)["served"] == 0, f"{game}: and the picture is the shown board's still, where nobody has their drink yet", state(page)["served"])
+                page.set_viewport_size({"width": 1280, "height": 800})
+                page.keyboard.press("Escape")
+                t.check(state(page)["open"] and state(page)["foot"].startswith(words), f"{game}: S plays it too, and Escape ends it", state(page)["foot"])
+                page.keyboard.press("s")
+                wait_until(page, f"document.querySelector('.box-foot').innerText.includes('1 of {best}')", 8)
+                page.keyboard.press("u")
+                t.check(state(page)["foot"].startswith(words) and page.evaluate(kept) == won, f"{game}: undo ends it, and takes back none of the player's own moves", state(page)["foot"])
+                page.get_by_role("button", name="Show me").click()
+                wait_until(page, f"document.querySelector('.box-foot').innerText.includes('1 of {best}')", 5)
+                t.check(wait_until(page, "document.querySelector('.box-word')", 40) and page.evaluate(kept) == won, f"{game}: to its end, and the solve is there again", state(page)["foot"])
+                t.check(told(page, f"That was a shortest way: {best} {one}s."), f"{game}: and it is said", state(page)["said"])
+                page.keyboard.press("g")
+                page.keyboard.press("g")
+                t.check(state(page)["focus"] == "Next board" and state(page)["foot"].startswith(words), f"{game}: Goals opened and shut gives Next board its keys back", state(page)["focus"])
+                page.get_by_role("button", name="Try again").focus()
+                page.keyboard.press("g")
+                page.keyboard.press("g")
+                t.check(state(page)["focus"] == "Try again", f"{game}: and Try again too, if that had them", state(page)["focus"])
+            else:  # a tap skips it
+                page.wait_for_timeout(450)  # so soon after the last move a tap is still that move's
+                wait_until(page, "window.__buzz.length", 5)  # at the medal's landing, by the picture's clock
+                t.check(page.evaluate("window.__buzz") == [35], f"{game}: the drum is felt once, where a device can", page.evaluate("window.__buzz"))
+                page.mouse.click(5, 790)
+                going = page.evaluate("document.getElementById('box').getAnimations({ subtree: true }).filter((a) => a.playState === 'running' && a.effect.getComputedTiming().duration > 300).length")
+                page.wait_for_timeout(100)
+                before = page.evaluate("window.__frames")
+                page.wait_for_timeout(400)
+                t.check(going == 0 and page.evaluate("window.__frames") - before <= 2, f"{game}: a tap brings the last picture at once", [going, page.evaluate("window.__frames") - before])
+                t.check(state(page)["foot"].startswith(words), f"{game}: and the words stay", state(page)["foot"])
+                if game == "escape":  # a board with no stream left has nothing for the keys to go to
+                    page.get_by_role("button", name="Clear the board").click()
+                    wait_until(page, "!document.querySelector('.box-head-of:not([hidden])')", 5)
+                    page.keyboard.press("g")
+                    page.keyboard.press("g")
+                    s = state(page)
+                    t.check(s["focus"] == "Next board" and s["foot"].startswith(words), "escape: on a cleared board Goals gives the end back, and Next board its keys", s)
+                    page.keyboard.press("Escape")
+                    page.locator(POOL).click()
+                    t.check(wait_until(page, "document.getElementById('box').open", 5) and state(page)["focus"] == "Next board", "escape: and so does the box, shut and opened again", state(page)["focus"])
+                    page.keyboard.press("g")
+                    page.keyboard.press("r")
+                    t.check("the marked stream" in state(page)["focus"], "escape: Restart under Goals gives the keys to the marked stream", state(page)["focus"])
+                    page.keyboard.press("u")
+                    wait_until(page, "document.querySelector('.box-word')", 5)
+                    page.keyboard.press("g")
+                    page.keyboard.press("g")
+                    page.locator(".box-goal").focus()
+                    page.keyboard.press("Enter")
+                    page.keyboard.press("Enter")
+                    t.check("Goals" in state(page)["focus"] and state(page)["foot"].startswith(words), "escape: who goes to the count keeps the keys there when Goals is shut", state(page)["focus"])
+            if medal == "Bronze" and game == "pour":  # held, the Enter that opens the next board does nothing on it
+                page.get_by_role("button", name="Next board").focus()
+                page.keyboard.down("Enter")
+                wait_until(page, "!document.querySelector('.box-word') && document.activeElement.matches('.box-jar')", 5)
+                for _ in range(3):  # an odd number: each would pick the jar or put it down
+                    page.keyboard.down("Enter")
+                page.wait_for_timeout(400)
+                t.check(page.locator(".box-jar[aria-pressed='true']").count() == 0, "pour: an Enter still held picks no jar of the next board")
+                page.keyboard.up("Enter")
+                page.keyboard.press("Enter")
+                t.check(page.locator(".box-jar[aria-pressed='true']").count() == 1, "pour: and let go and pressed again it picks one")
+                page.keyboard.up("Enter")
+            elif medal != "Gold":
+                page.get_by_role("button", name="Next board").click()
+            t.check(medal == "Gold" or wait_until(page, "!document.querySelector('.box-word')", 5), f"{game}, {medal}: and the next board comes")
+            t.done(page, f"{game}, {medal}")
+        for name, context, motion in (("reduced motion", {"reduced_motion": "reduce"}, True), ("Motion off", {}, False)):
+            page = t.play(box={**graded(game), "motion": motion}, **context)
+            page.evaluate("() => { window.__buzz = []; navigator.vibrate = (n) => window.__buzz.push(n); }")
+            best, move = begun(page, game)
+            for i in range(best):
+                move(i)
+            t.check(wait_until(page, "document.querySelector('.box-word')", 3) and state(page)["foot"].startswith(PERFECT) and "Try again" not in state(page)["foot"], f"{game}, {name}: the medal at once, and nothing to try again", state(page)["foot"])
+            page.wait_for_timeout(100)
+            one_, two = "document.querySelector('.box-play > canvas').toDataURL()", "document.getElementById('box').getAnimations({ subtree: true }).filter((a) => a.playState === 'running' && a.effect.getComputedTiming().duration > 50).length"
+            first = page.evaluate(one_)
+            page.wait_for_timeout(700)
+            t.check(page.evaluate(one_) == first and page.evaluate(two) == 0 and page.evaluate("window.__buzz") == [], f"{game}, {name}: it is the last picture, and nothing moves or buzzes", [page.evaluate(two), page.evaluate("window.__buzz")])
+            t.done(page, f"{game}, {name}")
+
+
+def tight_ends(t):
+    """An end with every button there is, the words at their longest and someone waiting: all of it on the smallest screens, and Goals before it (#1314)."""
+    t.fleet(2)
+    cut = "[...document.querySelectorAll('#box button')].filter((e) => e.checkVisibility() && !e.matches('.box-jar, .box-head-of') && (e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > innerWidth + 1)).map((e) => e.textContent)"
+    first = t.page()
+    _, go = order(first, "large", 7)
+    jars = first.evaluate("fetch('/pour/large/7').then((r) => r.json()).then((b) => b.jars)")
+    fewest = len(way(first, "large", 7))
+    first.context.close()
+    full = [[c] * 4 for c in sorted({c for j in jars for c in j})]
+    ends = {"pour": {"jars": full + [[]] * (len(jars) - len(full)), "pours": fewest, "hints": 7, "past": []}, "escape": {"gone": go, "hints": 7, "past": []}}  # "Seven" is the widest word
+    fit = FIT.replace("filter((b) => b.checkVisibility())", "filter((b) => b.checkVisibility() && !b.matches('.box-head-of'))")
+    t.fleet(0)
+    for game, kept in ends.items():  # a count of two digits moves nothing
+        high = []
+        for own in ({}, {**kept, "hints": 17, **({"jars": jars, "pours": 9} if game == "pour" else {"gone": []})}):
+            page = t.play(320, 568, box=graded(game, "large", 7, **own), has_touch=True)
+            high.append(page.evaluate("document.querySelector('.box-stage').getBoundingClientRect().height"))
+            t.done(page, f"{game} at 320x568")
+        t.check(high[0] == high[1], f"{game} at 320x568: a longer count takes no row of its own", high)
+    t.fleet(2)
+    for game, kept in ends.items():
+        phones = ((320, 568), (360, 640), (568, 320), (640, 360), (667, 375), (740, 360), (844, 390), (932, 430))
+        for (step, own), (sizes, touch) in itertools.product((("Goals", {}), ("the end", kept)), ((phones, True), (((701, 900), (960, 600)), False))):
+            page = t.play(*sizes[0], box=graded(game, "large", 7, **own), has_touch=touch)
+            if step == "the end":
+                page.evaluate("document.querySelector('.box-counting').textContent = ', counting the hint'")  # wider than "7 hints"
+            for w, h in sizes:
+                page.set_viewport_size({"width": w, "height": h})
+                page.wait_for_timeout(200)
+                got = page.evaluate(fit if game == "pour" else fit.replace("'.box-jar'", "'.box-bed'"))
+                g, words = page.evaluate(GOALS), page.evaluate(cut)
+                t.check(not got["out"] and not got["meet"] and not got["covered"] and got["scroll"] <= 0 and not words, f"{game} at {w}x{h}, {step}: all in its place, and no word cut", [got, words])
+                t.check(g["open"] and not g["cut"] and not g["covers"] if step == "Goals" else page.evaluate(CENTERED) <= 1, f"{game} at {w}x{h}, {step}: {'whole, and clear of the board' if step == 'Goals' else 'in the middle under the board'}", g if step == "Goals" else page.evaluate(CENTERED))
+            t.done(page, f"{game}, {step}")
 
 
 # The words on screen under 4.5:1, by WCAG 2's formula; colors through a canvas, which reads every notation.
@@ -1978,7 +2339,7 @@ FAINT = """() => {
   const over = (colors) => { g.clearRect(0, 0, 1, 1); for (const c of colors) { g.fillStyle = c; g.fillRect(0, 0, 1, 1); } return [...g.getImageData(0, 0, 1, 1).data].slice(0, 3); };
   const light = (rgb) => rgb.map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
   const box = document.getElementById('box'), faint = [];
-  for (const e of box.querySelectorAll('.box-which, .box-games span, .box-games strong, .box-word, .box-tab, .box-act, .box-go, .box-name, .box-say, .box-acts button')) {
+  for (const e of box.querySelectorAll('.box-which, .box-goal, .box-games span, .box-games strong, .box-word, .box-far, .box-mark strong, .box-mark span, .box-tab, .box-act, .box-go, .box-name, .box-say, .box-acts button')) {
     if (!e.checkVisibility() || !e.textContent || e.getAttribute('aria-disabled') === 'true') continue;
     const grounds = [];
     for (let up = e; up && up !== box.parentElement; up = up.parentElement) grounds.unshift(getComputedStyle(up).backgroundColor);
@@ -1993,7 +2354,7 @@ FAINT = """() => {
 # Buttons of the box whose shape shows at less than 3:1 on what is round them: by their edge, or by their ground (WCAG 1.4.11).
 EDGES = FAINT.split("  const box =")[0] + """  const box = document.getElementById('box'), faint = [];
   const ratio = (a, b) => { const [x, y] = [light(a), light(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
-  for (const e of box.querySelectorAll('.box-act, .box-go, .box-asked')) {
+  for (const e of box.querySelectorAll('.box-act, .box-go, .box-asked, .box-goal')) {
     if (!e.checkVisibility() || e.getAttribute('aria-disabled') === 'true') continue;
     const round = [];
     for (let up = e.parentElement; up && up !== box.parentElement; up = up.parentElement) round.unshift(getComputedStyle(up).backgroundColor);
@@ -2054,7 +2415,7 @@ def in_the_app(t):
         t.check(sheet.startswith("Escape on screen now") and "the stream beside" in sheet and "jar" not in sheet, "the list of keys is Escape's alone", sheet[:200])
         page.keyboard.press("?")
         free = page.evaluate("(() => { const r = [...document.querySelectorAll('.box-head-of')].find((b) => b.ariaLabel.endsWith('Nothing in its way')).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()")
-        picture = "document.querySelector('#box canvas').toDataURL()"
+        picture = "document.querySelector('.box-play > canvas').toDataURL()"
         page.evaluate("document.activeElement.blur()")
         page.wait_for_timeout(300)
         clear = page.evaluate(picture)
@@ -2074,12 +2435,13 @@ def in_the_app(t):
         for _ in range(2):
             page.evaluate("[...document.querySelectorAll('.box-head-of')].find((b) => !b.hidden && b.ariaLabel.endsWith('Nothing in its way') && !b.ariaLabel.includes('row 5')).click()")
         wait_until(page, "document.querySelector('.box-go')", 8)
-        for fold in ("Score", "Story"):
-            page.get_by_role("button", name=fold).click()
+        for fold in ("medal", "story"):
+            if fold == "story":
+                page.get_by_role("button", name="Story").click()
             page.locator(".box-go").hover()
             page.wait_for_timeout(600)
             faint = page.evaluate(FAINT)
-            t.check(faint == [], f"{scheme}: every word of Escape too, with its {fold}", faint)
+            t.check(faint == [], f"{scheme}: every word of Escape too, with the {fold}", faint)
             edges = page.evaluate(EDGES)
             t.check(edges == [], f"{scheme}: and every button of it", edges)
         if SHOT:
@@ -2088,7 +2450,7 @@ def in_the_app(t):
     server.shutdown()
 
 
-CASES = [first_time, first_three, close_alone, fast_hands, two_rows, both_pools, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_no_peek, escape_keys, escape_touch, escape_first, escape_sizes, asked_sounds, loudness]
+CASES = [first_time, first_three, close_alone, fast_hands, two_rows, both_pools, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_no_peek, escape_mouse, escape_keys, escape_touch, escape_first, escape_sizes, asked_sounds, loudness, medals, finishes, tight_ends]
 
 
 def main() -> int:

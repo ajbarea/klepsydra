@@ -1,7 +1,10 @@
 // Pour's rules as the page needs them, free of the DOM (#1000): a tap counts at once and the picture follows, so no tap
 // ever waits. The boards and the hints are the app's own engine's (src-tauri/fleet/src/pour.rs), whose rules these are too.
 // A jar is a list of liquids, bottom first.
+import { joined, readHints, withHint } from "./hints.js";
 
+/** One word for a board: which jar stands where changes nothing. */
+const key = (jars) => jars.map((j) => j.join("")).sort().join("|");
 /** Units in a full jar (pour.rs CAP). */
 export const CAP = 4;
 
@@ -33,7 +36,6 @@ export const pours = (jars) => jars.some((_, a) => jars.some((_, b) => fits(jars
 const FEW = 12;
 /** Whether the board is lost and next to nothing is left to try: at most FEW boards can still be reached, and none is solved. */
 export function stuck(jars) {
-  const key = (j) => j.map((x) => x.join("")).sort().join("|");
   const seen = new Set([key(jars)]);
   const next = [jars];
   for (const now of next) {
@@ -71,19 +73,19 @@ export class Round {
     this.offered = -1; // the jar a hint lifted: a tap on it follows the hint, and does not put it down
     const past = saved?.past;
     const good = sameLiquids(saved?.jars, start) && Array.isArray(past) && past.every((p) => sameLiquids(p?.jars, start) && Number.isInteger(p.pours));
-    Object.assign(this, good ? { jars: saved.jars, pours: saved.pours | 0, hints: saved.hints | 0, past } : { jars: start, pours: 0, hints: 0, past: [] });
+    Object.assign(this, good ? { jars: saved.jars, pours: saved.pours | 0, past } : { jars: start, pours: 0, past: [] }, readHints(good ? saved : null));
   }
   get state() {
-    return { jars: this.jars, pours: this.pours, hints: this.hints, past: this.past };
+    return { jars: this.jars, pours: this.pours, hints: this.hints, shown: this.shown, past: this.past };
   }
   get solved() {
     return solved(this.jars);
   }
   get begun() {
-    return this.pours > 0;
+    return this.pours > 0 || this.hints > 0; // a hint alone costs a medal: it can be begun again, too
   }
-  #step(jars, pours) {
-    this.past = [...this.past.slice(1 - KEPT), { jars: this.jars, pours: this.pours }];
+  #step(jars, pours, more = null) {
+    this.past = [...this.past.slice(1 - KEPT), { jars: this.jars, pours: this.pours, ...more }];
     Object.assign(this, { jars, pours, picked: -1, offered: -1 });
   }
   /** Jar `i` is tapped: it is picked, put down, or poured into. */
@@ -100,6 +102,10 @@ export class Round {
       this.picked = i;
       this.tell({ kind: "pick", at: i, was });
     }
+  }
+  /** A hint was given for the board as it stands. */
+  hinted() {
+    Object.assign(this, withHint(this, key(this.jars)));
   }
   /** Put the picked jar down, a hint's too. */
   down() {
@@ -132,12 +138,13 @@ export class Round {
     const last = this.past.at(-1);
     if (!last) return;
     this.past = this.past.slice(0, -1);
-    Object.assign(this, last, { picked: -1, offered: -1 });
+    Object.assign(this, { jars: last.jars, pours: last.pours, picked: -1, offered: -1 }, joined(readHints(last), this)); // a hint is not taken back with its pour, and one from before a restart is there again
     this.tell({ kind: "set", why: "undo" });
   }
   restart() {
-    if (!this.pours) return;
-    this.#step(this.start, 0);
+    if (!this.begun) return;
+    this.#step(this.start, 0, { hints: this.hints, shown: this.shown });
+    Object.assign(this, readHints(null));
     this.tell({ kind: "set", why: "restart" });
   }
   /** Go back to the step `at` of the past, as a step of its own. */

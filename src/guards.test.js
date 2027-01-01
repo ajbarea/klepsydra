@@ -341,7 +341,7 @@ test("only Ping, a card's reply button and the hidden box make a sound", () => {
   assert.equal(box.match(/new AudioContext\(/g).length, 1);
   assert.match(box, /let on = false;/);
   const sounds = box.slice(box.indexOf("  return {\n    set on("), box.indexOf("    /** The box is open. */")).split(/^ {4}(?=\w+: )/m).slice(1);
-  assert.deepEqual(sounds.map((f) => f.slice(0, f.indexOf(":"))), ["clay", "water", "full", "solved"]);
+  assert.deepEqual(sounds.map((f) => f.slice(0, f.indexOf(":"))), ["clay", "water", "full", "solved", "beat"]);
   for (const f of sounds) assert.match(f, /^\w+: \([^)]*\) => play\(\(\) => /, "each asks first");
   assert.match(read("src/fleet/games/keep.js"), /^const FIRST = \{.*, sound: false,/m, "off until it is switched on");
   // A card's idle loop plays a video it made muted, and nothing else in its module sounds.

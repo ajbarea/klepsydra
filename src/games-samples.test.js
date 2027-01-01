@@ -1,7 +1,7 @@
 // The box's water, clay and chimes (#1316): what can be measured of them. How they sound is for a person to say.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import { clay, pour, runs } from "./fleet/games/samples.js";
+import { clay, drum, krotala, organ, pour, runs } from "./fleet/games/samples.js";
 import { createSound } from "./fleet/games/sound.js";
 
 const RATE = 24000;
@@ -35,6 +35,7 @@ const mean = (n, f) => Array.from({ length: n }, f).reduce((a, b) => a + b) / n;
 test("every sample is sound: no gap, its highest point at 1, and it starts and ends in silence", () => {
   const all = [["lift"], ["down"], ["bump"]].map(([kind]) => clay({ kind }));
   for (let from = 0; from < 4; from += 1) for (let n = 1; n <= 4 - from; n += 1) all.push(pour({ n, from, rate: RATE }));
+  all.push(krotala(), drum(), organ());
   for (const x of all) {
     assert.ok(x.every(Number.isFinite));
     assert.ok(Math.abs(Math.max(...x.map(Math.abs)) - 1) < 1e-6);
@@ -43,7 +44,7 @@ test("every sample is sound: no gap, its highest point at 1, and it starts and e
 });
 
 test("two pours are never the same, nor two taps", () => {
-  for (const make of [() => pour({ n: 2, rate: RATE }), () => clay({ kind: "down" })]) {
+  for (const make of [() => pour({ n: 2, rate: RATE }), () => clay({ kind: "down" }), krotala, drum]) {
     const [a, b] = [make(), make()];
     assert.ok(a.some((v, i) => Math.abs(v - b[i]) > 0.1));
   }
@@ -62,6 +63,27 @@ test("more units run longer, and a fuller jar rings higher", () => {
 test("a jar put down knocks on the table, and a lifted one does not", () => {
   const low = (kind) => mean(8, (_, i) => at(clay({ kind, random: dice(i) }), 172, 0, 8000, 48000));
   assert.ok(low("down") > 10 * low("lift") && low("bump") > 10 * low("lift"));
+});
+
+test("the krotala click as often as asked, the last time the loudest, far above the drum", () => {
+  const x = krotala({ hits: 4, gap: 0.05, rate: RATE, random: dice(1) });
+  const hits = [0, 1, 2, 3].map((n) => Math.max(...x.slice(n * 1200, (n + 1) * 1200).map(Math.abs)));
+  assert.ok(hits.every((h) => h > 0.3) && hits[3] === 1, `${hits}`);
+  const between = Math.max(...x.slice(1200 - 240, 1200 - 24).map(Math.abs));
+  assert.ok(between < hits[0] * 0.2, `each click is over before the next: ${between}`);
+  const skin = drum({ random: dice(1) });
+  assert.ok(pitch(x, 0, x.length) > 1000 && at(skin, 98, 0, 9000) > 20 * at(skin, 1200, 0, 9000));
+});
+
+test("the drum rings at the pitches of a round skin, and the organ plays the chimes' own chord, coming slowly", () => {
+  const skin = drum({ random: dice(3) });
+  const [on, off] = [[1, 1.593, 2.295], [1.28, 1.86, 2.6]].map((all) => all.map((k) => at(skin, 98 * k, 0, 6000)));
+  assert.ok(on.every((e, i) => e > 2 * off[i]), `${on.map(Math.round)} over ${off.map(Math.round)}`);
+  const pipes = organ({ random: dice(3) });
+  for (const f of [146.83, 293.66, 440, 587.33]) assert.ok(at(pipes, f, 12000, 36000) > 20 * at(pipes, f * 1.06, 12000, 36000), `${f} Hz`);
+  for (const f of [349.23, 415.3, 466.16]) assert.ok(at(pipes, 440, 12000, 36000) > 20 * at(pipes, f, 12000, 36000), `${f} Hz is not in it`);
+  const high = (from, to) => Math.max(...pipes.slice(from, to).map(Math.abs));
+  assert.ok(high(0, 480) < 0.25 && high(6000, 24000) > 0.8, "no click at its start");
 });
 
 // What sound.js does with them, against a browser that only writes down what it is given.
@@ -133,7 +155,7 @@ test("off, no sample is made, not even ahead of time; on, none before the first 
   sound.clay("lift");
   await quiet(t);
   assert.deepEqual([buffers, later.length], [1, 1]);
-  assert.equal(idle(), 13, "one of each, and then it is done");
+  assert.equal(idle(), 16, "one of each, and then it is done");
   sound.water(1, 3);
   await quiet(t);
   assert.equal(idle(), 1, "one is played, one is made");

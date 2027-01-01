@@ -3,7 +3,9 @@
 
 import { CAP, done } from "./rules.js";
 import { CAVITY, SHAPE, level, over, standing, tipFor, turned } from "./amphora.js";
+import { LANDS_S, beats, much } from "./finish.js";
 import { LIQUIDS, drawSymbol } from "./liquids.js";
+import { leaf } from "./medals.js";
 
 const TAU = Math.PI * 2;
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -13,8 +15,8 @@ const out = (t) => 1 - (1 - t) ** 3;
 
 /** The clay, by scheme: the jar's line, its glaze and its dark inside, the shelf's edge, face and scroll. */
 const CLAY = {
-  dark: { line: "#c08a63", picked: "#ffe2c4", mark: "#ffe2c4", gold: "#ffd76a", glaze: "#1d1613", inside: "#0b0908", edge: "#5b4435", face: "#241b16", groove: "#0d0a09", scroll: "#7a5943" }, // raw-ok: painted clay, a picture and not a surface of the app
-  light: { line: "#8a5534", picked: "#ffc890", mark: "#1d0f05", gold: "#ffd76a", glaze: "#2a1f1a", inside: "#15100e", edge: "#b08a6e", face: "#d8c3b0", groove: "#4a382d", scroll: "#8d6b54" }, // raw-ok: painted clay, a picture and not a surface of the app
+  dark: { line: "#c08a63", picked: "#ffe2c4", mark: "#ffe2c4", gold: "#ffd76a", laurel: "#a9c26b", glaze: "#1d1613", inside: "#0b0908", edge: "#5b4435", face: "#241b16", groove: "#0d0a09", scroll: "#7a5943" }, // raw-ok: painted clay, a picture and not a surface of the app
+  light: { line: "#8a5534", picked: "#ffc890", mark: "#1d0f05", gold: "#ffd76a", laurel: "#7f9a3f", glaze: "#2a1f1a", inside: "#15100e", edge: "#b08a6e", face: "#d8c3b0", groove: "#4a382d", scroll: "#8d6b54" }, // raw-ok: painted clay, a picture and not a surface of the app
 };
 const SHADE = [[0, "#0007"], [0.16, "#0000"], [0.24, "#fff3"], [0.34, "#fff0"], [0.72, "#0000"], [1, "#0008"]]; // raw-ok: light and shadow on a round jar
 
@@ -29,6 +31,11 @@ const LOW = 130;
 const PAST = 0.62;
 /** Seconds the end takes: the jars empty and their streams run off. */
 const FEAST_S = 4.2;
+/** Before a jar empties a splash leaps out of it: seconds after the board was solved, and how much later for each jar along the row. */
+const LEAP_S = 0.24;
+const AFTER_S = 0.05;
+/** An Olympian's laurel leaves. */
+const LEAVES = 18;
 /** How much faster a pour goes for each one that waits behind it. */
 const HURRY = 0.7;
 
@@ -65,7 +72,7 @@ export function grid(n, w, h) {
  * - `show(round)` draws the board as it is; `event(e)` takes what the round tells; `ring(i)` marks jar `i`, or none;
  * - `frame(t)` draws at `t` seconds and says whether to ask for another; `busy()` whether a pour is still to be seen.
  */
-export function createScene(canvas, { still, marks, light }) {
+export function createScene(canvas, { still, marks, light, beat }) {
   const g = canvas.getContext("2d");
   const back = document.createElement("canvas");
   let [W, dpr, high, per] = [0, 1, 0, 1];
@@ -80,6 +87,9 @@ export function createScene(canvas, { still, marks, light }) {
   let feast = -1; // seconds since the board was solved
   let won = false;
   let gold = false; // solved in the fewest pours with no hint: the wreaths say so
+  let medal = null; // what the board was solved with: its show has more for a better one
+  let brims = -1; // the jar that was filled last
+  let pass = null; // the beats of the show
   let marked = -1;
   let last = 0;
   const clay = () => CLAY[light() ? "light" : "dark"];
@@ -268,6 +278,13 @@ export function createScene(canvas, { still, marks, light }) {
       const [cx, cy] = place([[0, 0.47]])[0];
       const L = LIQUIDS[j.of];
       const held = sum(j.layers);
+      const shine = feast < 0 ? 0 : ease(clamp((feast - 2.7) / 1.2)); // at the end the wreath glows, and goes on glowing
+      if (shine) {
+        const glow = g.createRadialGradient(cx, cy, 0, cx, cy, high * 0.27);
+        for (const [at, a] of [[0, 107], [0.5, 66], [1, 0]]) glow.addColorStop(at, `${gold ? clay().gold : L.lit}${Math.round(a * shine).toString(16).padStart(2, "0")}`);
+        g.fillStyle = glow;
+        g.fillRect(cx - high * 0.27, cy - high * 0.27, high * 0.54, high * 0.54);
+      }
       if (held < CAP && !a) { // it empties at the end: the sign stays, light on the dark clay, and dark on what is left
         wreath(j.of, cx, cy, j.paint, L.lit, gold ? clay().gold : line);
         g.beginPath();
@@ -314,8 +331,10 @@ export function createScene(canvas, { still, marks, light }) {
       Object.assign(b, { full: true, of: p.c });
       if (!still()) rings.push({ i: p.to, c: p.c, t: 0 });
     }
-    if (p.solved) [won, gold] = [true, p.best];
-    if (won && !line.length) feast = 0;
+    if (p.solved) [won, gold, medal, brims] = [true, p.best, p.medal, p.to];
+    if (!won || line.length) return;
+    feast = 0;
+    pass = beats([[LEAP_S, "krotala"], [LANDS_S, "drum"], ...(medal === "olympian" ? [[0.9, "organ"]] : [])], beat, still());
   }
   /** Move the pours on by `dt`: one waits for an earlier one that uses either of its jars. */
   function step(dt) {
@@ -375,6 +394,31 @@ export function createScene(canvas, { still, marks, light }) {
   }
   const splash = (x, y, c) => drops.push({ x, y, vx: (Math.random() - 0.5) * high * 0.35, vy: -high * (0.25 + Math.random() * 0.3), r: high * (0.004 + Math.random() * 0.005), c, life: 0.3 });
 
+  /** The splash that leaps out of the mouth of a full jar, in its color; an Olympian's is gold. */
+  function leap(x, y, c) {
+    const ink = medal === "olympian" ? clay().gold : null;
+    for (let n = 0; n < 7 * much(medal); n += 1) {
+      const up = 0.85 + Math.random() * 0.75;
+      drops.push({ x: x + (Math.random() - 0.5) * high * 0.1, y: y - high * 0.97, vx: (Math.random() - 0.5) * high * 0.75, vy: -high * up, r: high * (0.007 + Math.random() * 0.011), c, ink, life: 0.45 + up * 0.25 });
+    }
+  }
+  /** Laurel for an Olympian: a few leaves sway down over the jars. Where each is goes by the time alone. */
+  function drawLeaves() {
+    const [top, floor] = [-room.y, canvas.height / dpr - room.y];
+    g.globalAlpha = clamp((FEAST_S - feast) / 0.6);
+    for (let i = 0; i < LEAVES; i += 1) {
+      const own = (i * 0.618) % 1; // spread, and never in step
+      const t = feast - LANDS_S - own * 0.9;
+      if (t <= 0) continue;
+      const sway = Math.sin(t * 2.1 + i * 2.4);
+      const x = mix(shelf.from, shelf.to, (i + 0.5) / LEAVES) + sway * high * 0.13;
+      const y = top + (floor - top) * (t / (2.9 + own));
+      g.fillStyle = i % 3 ? clay().gold : clay().laurel;
+      leaf(g, x, y, sway * 0.9 + i, high * 0.1);
+    }
+    g.globalAlpha = 1;
+  }
+
   /** Solved: each jar empties through its foot into the channel under it, as a klepsydra does, and the channel runs off to the sea: out of the picture, or over the shelf's end. */
   function drawFeast() {
     const thick = high * SHELF * 0.62;
@@ -383,6 +427,11 @@ export function createScene(canvas, { still, marks, light }) {
     const edge = shelf.ends ? shelf.to : W + 20;
     full.forEach(({ j, i, x, y, row }, k) => {
       const now = feast - 0.55 - k * 0.07;
+      if (i === brims && now <= 0) j.layers = [{ c: j.of, n: CAP + 0.5 * Math.sin(clamp(feast / 0.55) * Math.PI) }]; // the last drop was one too many
+      if (!j.leapt && feast >= LEAP_S + k * AFTER_S) {
+        j.leapt = true;
+        if (!still()) leap(x, y, j.of);
+      }
       if (now <= 0) return;
       const empty = ease(clamp(now / 1.5));
       j.layers = [{ c: j.of, n: CAP * (1 - empty) }];
@@ -478,6 +527,7 @@ export function createScene(canvas, { still, marks, light }) {
   function draw(t, dt) {
     step(dt);
     if (feast >= 0) feast += still() ? FEAST_S : dt;
+    pass?.(feast);
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, canvas.width, canvas.height);
     g.setTransform(dpr, 0, 0, dpr, room.x * dpr, room.y * dpr);
@@ -539,13 +589,14 @@ export function createScene(canvas, { still, marks, light }) {
       d.x += d.vx * dt;
       d.y += d.vy * dt;
       d.vy += high * 3.4 * dt;
-      g.fillStyle = LIQUIDS[d.c].color;
+      g.fillStyle = d.ink ?? LIQUIDS[d.c].color;
       g.globalAlpha = clamp(d.life * 4);
       g.beginPath();
       g.arc(d.x, d.y, d.r, 0, TAU);
       g.fill();
     }
     g.globalAlpha = 1;
+    if (medal === "olympian" && feast > LANDS_S && feast < FEAST_S) drawLeaves();
     return busy || drops.length > 0;
   }
 
@@ -600,9 +651,11 @@ export function createScene(canvas, { still, marks, light }) {
       rings = [];
       feast = round.solved ? FEAST_S : -1;
       won = false;
+      pass = medal = null;
+      brims = -1;
       marked = -1;
       jars = round.jars.map((jar) => Object.assign(fresh(jar), done(jar) && { of: jar[0] }));
-      if (round.solved) for (const j of jars) if (j.full) j.layers = [];
+      if (round.solved) for (const j of jars) if (j.full) Object.assign(j, { layers: [], leapt: true }); // the show is over: no splash is left to leap
       if (round.picked >= 0) jars[round.picked].up = 1;
     },
     ring(i) {

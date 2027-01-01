@@ -5,18 +5,22 @@
 import { announcer, focusLost, setOff } from "../dom.js";
 import { showFace } from "../face.js";
 import { keyRow, keysTo, wearKeys } from "../keys.js";
-import { createMenuButton } from "../menu.js";
+import { createMenuButton, heldEnter } from "../menu.js";
 import { radioGroup } from "../radios.js";
 import { setTip } from "../tips.js";
 import { createEscape } from "./escape.js";
+import { LANDS_S } from "./finish.js";
 import { TABS, counted, dayNumber, ownOf, readBox, writeBox } from "./keep.js";
+import { MEDALS, NAMES, many, medalIcon, price, verdict, within } from "./medals.js";
 import { createPour } from "./pour.js";
 import { createSound } from "./sound.js";
 
 const LABELS = { small: "Small", middle: "Middle", large: "Large", day: "Today" };
 const LESSONS = 3;
-/** The board has its moment before the word: ms from the end of the last move. */
-const WORD_MS = 2600;
+/** ms: a press this soon after the show began still belongs to the last move. A later one skips the show. */
+const GRACE = 300;
+/** ms Show me rests between two moves; a move that is simply there, with no motion, stays longer to be seen. */
+const REST = { moving: 160, still: 900 };
 const SLOW_MS = 700; // a board that takes longer is said to be on its way
 const LOCKED = "Opens once the first three boards are solved"; // no way past them (#1331)
 
@@ -62,9 +66,11 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   title.id = "box-title";
   const tabs = el("div", "box-tabs");
   tabs.setAttribute("aria-label", "Board");
-  const undo = button("box-act", "Undo", () => now()?.undo());
-  const restart = button("box-act", "Restart", () => now()?.restart());
+  const undo = button("box-act", "Undo", () => back());
+  const restart = button("box-act", "Restart", () => mine()?.restart());
   const hint = button("box-act", "Hint", () => now() && game.hint());
+  const goal = button("box-act box-goal", "", () => aims());
+  goal.setAttribute("aria-controls", "box-goals");
   const asked = button("box-asked", "", () => leave(waiting[0]?.id));
   asked.hidden = true;
   const more = button("box-act box-more", "Menu");
@@ -83,17 +89,24 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   const stage = el("div", "box-stage");
   stage.setAttribute("role", "group");
   const foot = el("div", "box-foot");
+  const goals = el("div", "box-goals"); // in the strip's place: it covers nothing of the board
+  goals.id = "box-goals";
+  goals.hidden = true;
+  goals.setAttribute("role", "group");
+  goals.setAttribute("aria-label", "Goals");
   const live = el("p", "visually-hidden");
   live.setAttribute("aria-live", "polite");
-  const say = announcer(live);
+  const announce = announcer(live);
+  let spoken = ""; // what a screen reader was told last
+  const say = (text) => announce((spoken = text));
   const pause = el("div", "box-pause");
   pause.hidden = true;
   pause.tabIndex = -1;
   pause.setAttribute("role", "group");
-  const play = el("div", "box-play", guests, stage, canvas, foot);
+  const play = el("div", "box-play", guests, stage, canvas, foot, goals);
   dialog.tabIndex = -1;
   dialog.setAttribute("aria-labelledby", "box-title");
-  const head = el("header", "box-head", title, tabs, asked, el("div", "box-acts", undo, restart, hint, more, shut), menu, list);
+  const head = el("header", "box-head", title, tabs, goal, asked, el("div", "box-acts", undo, restart, hint, more, shut), menu, list);
   dialog.replaceChildren(head, play, pause, live);
 
   let round = null;
@@ -108,7 +121,23 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   const known = new Set(); // the asks that were there before, or that have paused the game once
   let stopped = null; // the id of who the pause names
   let raf = 0;
-  const now = () => (loading ? null : round);
+  let began = -1; // when the show at the end of a board began; -1 with none on
+  let showing = null; // the way that Show me plays
+  let watching = null; // the timer of Show me until its next move; null while nothing is shown
+  let on = null; // the medal the player was on a move ago
+  let behind = null; // what Goals took the place of in the strip, the button that had the keys, and whether the next move takes it away
+  let shows = 0; // the newest Show me asked for: one whose way comes after the box was shut is let be
+  const now = () => (loading || watching !== null ? null : round);
+  /** The round, for what acts on it whatever is on the screen: Show me gives way. */
+  const mine = () => {
+    if (unwatch()) standing();
+    return now();
+  };
+  /** Undo: while Show me is on, that is what it takes back, and no move of the player's own. */
+  const back = () => {
+    if (unwatch()) standing();
+    else now()?.undo();
+  };
   /** Until a game's first three boards are solved it has no others. Every way to a board asks this, and nothing else. */
   const locked = () => own.lessons < LESSONS;
 
@@ -120,7 +149,8 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     if (!owed || game.busy()) return;
     const what = owed;
     owed = null;
-    due = setTimeout(() => ending(what), what === "solved" && !still() ? (game.wait ?? WORD_MS) : 0);
+    if (what === "solved") ending(what, !still());
+    else due = setTimeout(() => ending(what), 0);
   };
   const kick = () => {
     if (!raf && dialog.open) raf = requestAnimationFrame(loop);
@@ -128,11 +158,13 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   function size() {
     const { width: w, height: h, left, top } = stage.getBoundingClientRect();
     if (!round || !w || !h) return;
+    skip();
     const all = play.getBoundingClientRect();
     const dpr = Math.min(devicePixelRatio || 1, 2);
     canvas.width = Math.round(all.width * dpr);
     canvas.height = Math.round(all.height * dpr);
     game.place({ x: left - all.left, y: top - all.top, w, h }, dpr);
+    showing?.show(); // a phone that is turned goes on with Show me
     kick();
   }
   new ResizeObserver(size).observe(stage);
@@ -147,25 +179,118 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     kick();
   }).observe(document.documentElement, { attributeFilter: ["data-scheme"] });
 
+  // ------------------------------------------------------------ the medals
+  /** Whether this board has one. The first three teach the game and have none; the menu can hide it all. */
+  const graded = () => state.medals && board.tab !== "lesson";
+  /** The bar's medal and count, and Goals. Both go by the marks the end goes by (medals.js). */
+  function measure() {
+    const has = Boolean(round && board) && graded();
+    goal.hidden = !has;
+    goals.hidden = !has || state.goals === "shut" || foot.childElementCount > 0;
+    if (!has) return null;
+    const { moves, best, one } = game.count;
+    const { medal, left } = within(game.count, round.solved);
+    const at = MEDALS.indexOf(medal);
+    if (goal.dataset.medal !== medal) goal.replaceChildren(medalIcon(medal, 22), el("span"));
+    goal.dataset.medal = medal;
+    goal.lastChild.replaceChildren(String(moves), el("span", "box-kind", ` ${many(moves, one).split(" ")[1]}`));
+    goal.setAttribute("aria-label", `${many(moves, one)}, ${NAMES[medal]}. Goals`);
+    goal.setAttribute("aria-expanded", String(!goals.hidden));
+    if (goals.hidden) return medal;
+    const marks = MEDALS.map((m, i) => {
+      const li = el("li", "", medalIcon(m, 30), el("span", "box-mark", el("strong", "", NAMES[m]), el("span", "", price(m, best))));
+      if (i === at) li.setAttribute("aria-current", "true");
+      if (i < at) {
+        li.className = "is-gone";
+        li.append(el("span", "visually-hidden", "out of reach"));
+      }
+      return li;
+    });
+    const room = round.solved ? "" : left === Infinity ? "Every solve earns Bronze. " : `${many(left, one)} left for ${NAMES[medal]}. `;
+    goals.replaceChildren(el("ol", "", ...marks), line(`${room}A hint counts as one.${board.won ? ` Your best here: ${board.won}.` : ""}`));
+    return medal;
+  }
+  /** Say that the medal is another one now, after what the move itself had said. */
+  function heed(medal) {
+    const [was, is] = [MEDALS.indexOf(on), MEDALS.indexOf(medal)];
+    if (on && medal && was !== is) say(`${spoken} ${is > was ? `Now ${NAMES[medal]}.` : `${NAMES[medal]} is within reach again.`}`);
+    on = medal;
+  }
+  /** Put back into the strip what Goals took the place of. Returns whether there was something. */
+  function uncover() {
+    if (!behind) return false;
+    const { kids, at } = behind;
+    ({ passing } = behind);
+    behind = null;
+    foot.replaceChildren(...kids);
+    foot.firstChild.classList.remove("is-new"); // it has come down already
+    measure();
+    if (at && (stage.contains(document.activeElement) || adrift())) at.focus({ preventScroll: true });
+    if (waits() || (round.solved && adrift())) seat(); // the button that had them may be spent by now; and at the end the way on has them, as it did
+    return true;
+  }
+  /** Open Goals, or shut it. It stays as the player left it; what the strip said comes back after it. */
+  function aims() {
+    if (unwatch()) standing();
+    const opens = goals.hidden;
+    state.goals = opens ? "open" : "shut";
+    if (opens) {
+      const was = foot.childElementCount ? { kids: [...foot.childNodes], passing, at: foot.contains(document.activeElement) ? document.activeElement : null } : null;
+      tell();
+      behind = was;
+    } else if (owed) measure(); // the end is on its way, and comes with its show
+    else if (!uncover()) standing();
+    if (opens) say(`${MEDALS.map((m) => `${NAMES[m]}: ${price(m, game.count.best)}`).join(", ")}. ${goals.lastChild.textContent}`);
+    save();
+  }
+
   // ------------------------------------------------------------ the words
   function label() {
-    game.label();
+    relabel();
+    heed(measure());
     setOff(undo, !round.undoable);
     setOff(restart, !round.begun);
     setOff(hint, game.over);
     tidy();
   }
-  /** The board's button the keys begin at. */
-  const first = () => stage.querySelector("[data-first]:not([hidden])") ?? stage.querySelector("button:not([hidden])");
+  /**
+   * Where the keys begin: the way on at the end of a board (a phone may have room for the bar's Close alone), else the board's own button. With
+   * neither, the count under Goals has them, or the box itself, and what comes next takes them from it. `strip`: they were in the strip,
+   * and stay there if it has a button.
+   */
+  function home(strip = false) {
+    const go = strip ? foot.querySelector(".box-go") ?? foot.querySelector("button") : round?.solved && foot.querySelector(".box-go");
+    if (go) return go.checkVisibility() ? go : shut;
+    if (round?.solved && !goals.hidden) return goal; // Goals has the strip, and this shuts it
+    return stage.querySelector("[data-first]:not([hidden])") ?? stage.querySelector("button:not([hidden])") ?? dialog;
+  }
+  let parked = null; // what has the keys for want of a better place. The box has them after a press beside a button, too, and then the player uses none
+  function seat(strip = false) {
+    const to = home(strip);
+    to.focus({ preventScroll: true });
+    parked = to === dialog || to === goal ? to : null;
+  }
+  /** Whether keys that were in use wait for a button to go to. */
+  const waits = () => focusLost() || document.activeElement === parked;
+  /** Whether nobody would miss the keys where they are: these, and those on the box itself. */
+  const adrift = () => waits() || document.activeElement === dialog;
+  /** The board's buttons as the round stands. The last one that goes gives the keys back. */
+  function relabel() {
+    const held = stage.contains(document.activeElement);
+    game.label();
+    if (held && adrift()) seat();
+  }
   /** How far along the first three are. */
   const step = () => `Board ${board.number + 1} of ${LESSONS}`;
   /** The strip under the board: `words`, then its buttons. Nothing covers the board. With nothing to say, one of the first three says which it is. */
   function tell(words = null, ...buttons) {
     passing = false;
+    behind = null;
     if (!words && board?.tab === "lesson") words = el("p", "box-say box-step", step());
     const held = foot.contains(document.activeElement);
     foot.replaceChildren(...(words ? [words] : []), ...(buttons.length ? [el("div", "box-row", ...buttons)] : []));
-    if (held && focusLost()) (foot.querySelector("button") ?? first())?.focus({ preventScroll: true });
+    measure();
+    if (held && focusLost()) seat(true);
   }
   /** `text` in the strip, and to a screen reader, whose focus is elsewhere. */
   const word = (text, ...buttons) => {
@@ -173,67 +298,171 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     say(text);
   };
 
-  /** How many boards like this one were solved, and how many with gold. */
-  function tallied() {
-    const tally = own.tally[board.tab];
-    return tally ? `${board.tab === "day" ? "Daily" : LABELS[board.tab]} boards solved: ${tally.solved}, with gold: ${tally.fewest}.` : "";
-  }
-  function ending(what) {
+  /** How far from perfect, the hints in a part of its own: a small phone leaves them out (games.css). */
+  const sized = (far) => {
+    const [way, hints] = far.split(/(?=, counting)/);
+    return hints ? [way, el("span", "box-counting", hints.slice(0, -1)), "."] : [way];
+  };
+  /** Put into the strip what `what` stands for: the end of a board, its own show beginning with `show`, or a word of the game's. */
+  function ending(what, show = false) {
     if (what !== "solved") {
       game.ending(what);
       return;
     }
+    began = -1;
     const today = board.tab === "day";
+    const taught = board.tab === "lesson";
+    const { medal, name, far } = graded() ? verdict(game.count) : { name: `${game.word}!` };
+    const keyed = (b, goes, tip) => {
+      if (!served) wearKeys(b, keysTo(goes, game.name), tip);
+      return b;
+    };
     const go = today ? button("box-go box-end", "Close", () => dialog.close()) : button("box-go", "Next board", () => next());
-    const on = today ? button("box-act", "Another board", () => next("small")) : go; // a finger used to "Next board" finds a board there, and never the way out
-    const score = [...game.score(), tallied()].filter(Boolean).join(" ");
-    const p = line(score);
-    p.id = "box-score";
-    const onward = () => (go.checkVisibility() ? go : shut).focus({ preventScroll: true }); // a phone may have room for the bar's Close alone
+    const onto = today ? button("box-act", "Another board", () => next("small")) : go; // a finger used to "Next board" finds a board there, and never the way out
+    const again = medal === "olympian" || taught ? [] : [keyed(button("box-act", "Try again", () => mine()?.restart()), "box-restart", "The same board from its start")];
+    const way = taught ? [] : [keyed(button("box-act", "Show me", showMe), "box-show", "See a shortest way")];
+    const p = line("");
+    p.id = "box-line";
     tidy = () => {};
-    const folds = [{ label: "Score", text: score }, ...(game.more ?? [])].map(({ label: words, text, act, spent }) => {
+    const folds = (game.more ?? []).map(({ label: words, text, act, spent }) => {
       if (act) {
         const b = button("box-act", words, act);
         tidy = () => {
           const held = b === document.activeElement;
           b.classList.toggle("is-spent", spent()); // its place is kept: no other button moves under a finger
-          if (held && spent()) onward();
+          if (held && spent()) seat();
         };
         return b;
       }
-      const open = button("box-act", words, () => {
-        const on = open.getAttribute("aria-expanded") !== "true";
-        for (const b of folds) if (b.hasAttribute("aria-expanded")) b.setAttribute("aria-expanded", String(on && b === open));
-        p.classList.toggle("is-on", on);
-        if (!on) return;
-        p.textContent = text;
-        say(text);
-      });
+      const open = button("box-act", words, () => (open.getAttribute("aria-expanded") === "true" ? fold() : unfold(text, open)));
       open.setAttribute("aria-expanded", "false");
       open.setAttribute("aria-controls", p.id);
       return open;
     });
-    tell(el("p", "box-word", game.word), on, ...folds, ...(today ? [go] : []));
+    const icon = medal ? [medalIcon(medal, 64, game.medalAt ? 256 : 128)] : [];
+    tell(el("div", "box-lead", ...icon, el("div", "", el("p", "box-word", name), ...(far ? [el("p", "box-far", ...sized(far))] : []))), onto, ...again, ...way, ...folds, ...(today ? [go] : []));
     foot.append(p); // under the row, its place kept while it is not seen: nothing moves for it
     tidy();
-    say(game.word);
-    if (stage.contains(document.activeElement) || document.activeElement === dialog || focusLost()) onward();
+    say(far ? `${name} ${far}` : name);
+    if (stage.contains(document.activeElement) || adrift()) seat();
+    if (!show) return;
+    began = performance.now();
+    foot.firstChild.classList.add("is-new");
+    if (medal) land(...icon);
+  }
+  /** Show `text` in the line under the end's buttons; `by` is the one that unfolds it. */
+  function unfold(text, by = null) {
+    const p = foot.querySelector("#box-line");
+    for (const b of foot.querySelectorAll("[aria-expanded]")) b.setAttribute("aria-expanded", String(b === by));
+    p.textContent = text;
+    p.classList.add("is-on");
+    say(text);
+  }
+  function fold() {
+    foot.querySelector("#box-line").classList.remove("is-on");
+    for (const b of foot.querySelectorAll("[aria-expanded]")) b.setAttribute("aria-expanded", "false");
+  }
+  /** The medal comes down: over the board, where the game has a place for it (`medalAt`), and from there to its own beside the word. */
+  function land(icon) {
+    const to = icon.getBoundingClientRect();
+    const all = play.getBoundingClientRect();
+    const at = game.medalAt?.();
+    const k = at ? at.size / to.width : 1;
+    const [x, y] = at ? [all.left + at.x - to.left - to.width / 2, all.top + at.y - to.top - to.height / 2] : [0, 0];
+    const over = (scale) => `translate(${x}px, ${y}px) scale(${k * scale})`;
+    const falls = [{ transform: over(1.9), opacity: 0, easing: "cubic-bezier(.5, 0, .9, .5)" }, { transform: over(0.93), opacity: 1, easing: "ease-out" }, { transform: over(1) }];
+    const long = at ? 2100 : 620;
+    const offsets = [0, (LANDS_S * 1000) / long, (LANDS_S * 1000 + 130) / long];
+    const stays = at ? [{ transform: over(1), offset: 0.68, easing: "cubic-bezier(.6, 0, .2, 1)" }, { transform: "none", offset: 1 }] : [{ transform: "none", offset: 1 }];
+    icon.animate([...falls.map((f, i) => ({ ...f, offset: offsets[i] })), ...stays], { duration: long, fill: "backwards" });
+  }
+  /** Go to the last picture of the show at once. */
+  function skip() {
+    if (began < 0) return;
+    began = -1;
+    game.settle();
+    for (const a of play.getAnimations({ subtree: true })) a.finish();
+    kick();
+  }
+  /** A press or a key while the show is on. */
+  const hurry = () => began >= 0 && performance.now() - began > GRACE && skip();
+
+  // ------------------------------------------------------------ Show me
+  /** Play a shortest way on this board from its start. The player's own solve stays as it is, and comes back after it. */
+  async function showMe() {
+    if (!now()?.solved || board.tab === "lesson" || owed) return; // the last move is on its way still: its own end comes first
+    skip();
+    const newest = ask();
+    const shown = ++shows;
+    const solved = round.state;
+    const here = () => newest() && shown === shows && dialog.open && now()?.solved && pause.hidden;
+    let demo = null;
+    try {
+      demo = await game.demo();
+    } catch (err) {
+      if (here() && foot.querySelector("#box-line")) unfold(`The shortest way did not come: ${err?.message ?? err}`);
+      return;
+    }
+    if (!here() || round.state.past !== solved.past) return;
+    const { one } = game.count;
+    const words = line("");
+    const later = (f, ms) => {
+      watching = setTimeout(f, ms);
+    };
+    const wait = () => (game.busy() ? later(wait, 50) : later(step, still() ? REST.still : REST.moving));
+    const step = () => {
+      if (!demo.left) {
+        later(() => {
+          unwatch();
+          standing();
+          say(`That was a shortest way: ${many(demo.many, one)}.`);
+        }, 900);
+        return;
+      }
+      const at = `${one[0].toUpperCase()}${one.slice(1)} ${demo.many - demo.left + 1} of ${demo.many}`;
+      words.textContent = at;
+      say(`${at}: ${demo.step()}`);
+      kick();
+      later(wait, 50);
+    };
+    showing = demo;
+    demo.show();
+    words.textContent = `The shortest way: ${many(demo.many, one)}`;
+    later(step, 700);
+    tell(words, button("box-go", "Stop", mine));
+    foot.querySelector("button").focus({ preventScroll: true });
+    say(words.textContent);
+    kick();
+  }
+  /** End Show me: the picture is the player's own board again. Returns whether it was on. */
+  function unwatch() {
+    if (watching === null) return false;
+    clearTimeout(watching);
+    watching = showing = null;
+    game.settle();
+    kick();
+    return true;
   }
 
   // ------------------------------------------------------------ a board
   function save() {
-    if (board) own.boards[board.tab] = { number: board.number, mine: board.mine, ...round.state };
+    if (board) own.boards[board.tab] = { number: board.number, mine: board.mine, won: board.won, ...round.state };
     writeBox(state);
   }
   /** A move changes the board: what was said of it, or is still to be said, goes. */
   function moved() {
     clearTimeout(due);
     owed = null;
+    began = -1;
     tell();
   }
-  /** The board is solved, `clean` if in the fewest moves with no hint; the word comes once the picture is there. The chimes play `notes` of their climb. */
-  function won(clean, notes) {
+  /** The board is solved; the word comes once the picture is there. The chimes play `notes` of their climb. */
+  function won(notes) {
     sound.solved(notes);
+    const { moves, best } = game.count;
+    const clean = moves <= best; // a hint is a move: with one it is more than the fewest
+    board.won = Math.min(board.won ?? Infinity, moves);
+    if (state.goals === "first" && graded()) state.goals = "shut";
     delete own.left[board.tab];
     if (board.tab === "lesson") {
       own.lessons = Math.max(own.lessons, board.number + 1);
@@ -244,6 +473,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   }
   /** After every step of a round; `shown` is one a hint made, whose words stay. */
   function stepped(shown = false) {
+    if (behind?.passing && !shown) behind = null;
     if (passing && !shown) standing(); // what else the strip says is true still
     label();
     save();
@@ -256,6 +486,8 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   function standing(words = null) {
     clearTimeout(due);
     owed = null;
+    began = -1;
+    relabel(); // the streams that undo or a restart brought back can have the keys
     const before = round.past.length || board.tab === "lesson" ? null : own.left[board.tab]; // the first three are in their order
     if (round.solved) ending("solved");
     else if (!game.standing()) {
@@ -263,15 +495,18 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       else tell();
       if (words) say(before ? `${words} The way back to the one before is under it.` : words);
     }
+    if (words && waits()) seat(); // undo or a restart may have brought back a button for them
   }
-  /** Lay `made` (the engine's board) out and play it on from `saved`. `behind` is the half-played one it takes the place of. */
-  function lay(made, saved, behind) {
-    if (behind) own.left[made.tab] = behind;
+  /** Lay `made` (the engine's board) out and play it on from `saved`. `half` is the half-played one it takes the place of. */
+  function lay(made, saved, half) {
+    if (half) own.left[made.tab] = half;
     if (made.tab !== "lesson") own.tab = made.tab; // one asked for again after it failed, too
     board = made;
     loading = false;
     clearTimeout(due);
     owed = null;
+    began = -1;
+    on = null;
     round = game.begin(made, saved);
     pick.check(made.tab);
     if (!there(made.tab, own.left[made.tab]) || own.left[made.tab].number === made.number) delete own.left[made.tab];
@@ -279,7 +514,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     size();
     label();
     standing(round.past.length ? "Your board, as you left it." : made.tab === "lesson" ? `${step()}.` : "A new board.");
-    if (focusLost() || document.activeElement === dialog) first()?.focus({ preventScroll: true });
+    if (adrift()) seat();
     save();
     kick();
   }
@@ -299,6 +534,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   /** Open board `number` of `size` under `tab`. The one on screen gives way only once it is here; until then a reload opens the size last played. */
   async function deal(tab, size, number, saved = null, behind = null) {
     if (tab !== "lesson" && locked()) return refuse();
+    if (unwatch()) standing();
     const newest = ask();
     loading = true;
     clearTimeout(due); // nor is the end of the old one said over the new one's name
@@ -307,7 +543,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     const slow = setTimeout(() => newest() && word("The board is on its way."), SLOW_MS);
     try {
       const made = await game.deal(size, number);
-      if (newest()) lay({ ...made, tab, size, number, mine: saved?.mine ?? null }, saved, behind);
+      if (newest()) lay({ ...made, tab, size, number, mine: saved?.mine ?? null, won: Number.isInteger(saved?.won) ? saved.won : undefined }, saved, behind);
     } catch (err) {
       if (!newest()) return;
       loading = false;
@@ -334,12 +570,8 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   /** Say what opens the other boards. What can be done on the board on screen stays beside it. The next move takes the words away, but at the end of a board what unfolds next does. */
   function refuse() {
     const text = `The other boards open once the first three are solved.${board ? ` This is ${step().toLowerCase()}.` : ""}`;
-    const unfolds = foot.querySelector("#box-score");
-    if (unfolds) { // a solved board: where its score unfolds there is room on every screen
-      for (const b of foot.querySelectorAll("[aria-expanded]")) b.setAttribute("aria-expanded", "false");
-      unfolds.textContent = text;
-      unfolds.classList.add("is-on");
-      say(text);
+    if (foot.querySelector("#box-line")) { // a solved board: its line has room on every screen
+      unfold(text);
       return;
     }
     word(text, ...foot.querySelectorAll("button"));
@@ -370,7 +602,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   pick.list(TABS.map((value) => ({ value, label: LABELS[value] })));
 
   // ------------------------------------------------------------ the menu and the keys
-  const CHECKS = { sound: "Sound", motion: "Motion", symbols: "Symbols" };
+  const CHECKS = { sound: "Sound", motion: "Motion", symbols: "Symbols", medals: "Medals and count" };
   const SILENT = { "no speaker": "Sound: no speaker yet", "did not start": "Sound: none yet" };
   const soundWords = () => (state.sound && SILENT[sound.lack]) || CHECKS.sound;
   /** The sound found its way out, or lost it: the switch says so, aloud too while the menu is open. */
@@ -420,12 +652,17 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
           chosen.textContent = soundWords();
           sound.clay("down");
         }
+        if (act === "medals" && round && board) {
+          if (round.solved && watching === null && !owed) standing();
+          else if (state.medals || !uncover()) measure();
+          on = null;
+        }
         save();
         moves();
       }
     },
   });
-  setTip(more, "New board, sound, motion, symbols");
+  setTip(more, "New board, sound, motion, symbols, medals");
   const choice = createMenuButton({
     button: which,
     menu: list,
@@ -456,10 +693,12 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     stage.setAttribute("aria-label", game.pieces);
     dialog.dataset.game = name;
     locks();
-    for (const [b, goes] of [[undo, "box-undo"], [restart, "box-restart"], [hint, "box-hint"], [shut, "box-shut"]]) wearKeys(b, served ? [] : keysTo(goes, name), b.textContent);
+    for (const [b, goes] of [[undo, "box-undo"], [restart, "box-restart"], [hint, "box-hint"], [goal, "box-goal"], [shut, "box-shut"]]) wearKeys(b, served ? [] : keysTo(goes, name), b === goal ? "What each medal costs on this board" : b.textContent);
   }
   /** Turn to another game: the board on screen is kept, and its own comes back as it was left. */
   function turnGame(name) {
+    unwatch();
+    skip();
     save();
     ask(); // whatever was on its way for the other one comes too late
     clearTimeout(due);
@@ -481,14 +720,18 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     game.release?.();
     openKeys();
   }
-  /** Escape folds the score or lets go of what is picked first; then it shuts the box, which keeps the board. */
+  /** Escape ends Show me, folds the line under the end or lets go of what is picked first; then it shuts the box, which keeps the board. */
   function escape(e) {
     if (!menu.hidden || !list.hidden || !pause.hidden) return;
-    const open = foot.querySelector("[aria-controls='box-score'][aria-expanded='true']");
-    if (open) open.click();
+    if (watching !== null) mine();
+    else if (foot.querySelector("[aria-expanded='true']")) fold();
     else if (!round || !game.letGo()) return;
     e.preventDefault();
   }
+  let down = null; // where the newest key went down, outside the box too: the Enter that opened it may still be held
+  window.addEventListener("keydown", (e) => {
+    if (!e.repeat) down = e.target;
+  }, true);
   dialog.addEventListener("keydown", (e) => {
     if (e.defaultPrevented || !menu.hidden || !list.hidden || !pause.hidden || !round) return;
     if (e.key === "Escape") { // at the key: a browser lets a page refuse only so many `cancel`s in a row
@@ -496,9 +739,11 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       else escape(e);
       return;
     }
+    if (heldEnter(e) && (e.target !== down || foot.contains(e.target) || e.target === goal)) e.preventDefault(); // held, it acts where it went down alone: the one that sent the last stream is not one for Next board. In the strip and on the count it is one press
+    if (!["Shift", "Control", "Alt", "Meta", "Tab"].includes(e.key)) hurry();
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
       e.preventDefault();
-      now()?.undo();
+      back();
       return;
     }
     if (e.key.startsWith("Arrow") && !tabs.contains(document.activeElement)) {
@@ -508,17 +753,24 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     }
     if (e.altKey || e.repeat || game.key(e)) return;
     const act = keyRow(e, "box", game.name)?.act;
-    if (act === "undo") now()?.undo();
-    else if (act === "restart") now()?.restart();
+    if (act === "undo") back();
+    else if (act === "restart") mine()?.restart();
     else if (act === "hint") now() && game.hint();
-    else if (act === "next" && now()?.solved && board.tab !== "day") next();
+    else if (act === "next" && board.tab !== "day" && mine()?.solved) next();
+    else if (act === "goals" && !goal.hidden) aims();
+    else if (act === "show") showMe();
     else if (act === "keys" && !served) sheet();
     else return;
     e.preventDefault();
     e.stopPropagation();
   });
+  dialog.addEventListener("focusin", (e) => {
+    if (e.target !== parked) parked = null; // the keys have left: who comes back there does so on purpose
+  });
   dialog.addEventListener("pointerdown", (e) => {
+    parked = null;
     for (const m of [drop, choice]) if (!m.has(e.target)) m.close(false);
+    hurry();
   }, true);
   dialog.addEventListener("cancel", (e) => {
     if (e.target === dialog) escape(e); // a phone's Back
@@ -527,6 +779,9 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     if (e.target !== dialog) return;
     game.release?.(); // one still held is over, though the box opens again before it ends
     lift(); // who waits has been seen; opened again, the board is there and the count says how many
+    skip();
+    unwatch();
+    shows += 1;
     clearTimeout(due);
     sound.rest();
     save();
@@ -546,13 +801,14 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   function resume() {
     if (pause.hidden) return;
     lift();
-    if (focusLost()) (first() ?? shut).focus({ preventScroll: true });
+    if (adrift()) seat();
     kick();
   }
   function stop(who) {
     drop.close(false);
     choice.close(false);
     game.release?.();
+    if (unwatch()) standing();
     stopped = who.id;
     const img = el("img");
     img.alt = "";
@@ -567,9 +823,16 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     pause.focus({ preventScroll: true });
   }
 
+  /** One beat of the show: heard, and the deep one felt where the browser can. */
+  function beat(name) {
+    sound.beat(name);
+    if (name === "drum" && !still()) navigator.vibrate?.(35);
+  }
+
   const parts = {
-    el, button, line, guests, stage, canvas, cast, still, sound, say, tell, word, now, moved, won, stepped, standing, ask, kick,
+    el, button, beat, line, guests, stage, canvas, cast, still, sound, say, tell, word, now, moved, won, stepped, standing, ask, kick,
     marks: () => state.symbols,
+    graded,
     get board() {
       return board;
     },
@@ -605,8 +868,8 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       } else begin();
       dialog.focus({ preventScroll: true }); // the board has it once a board is there
       if (!round) return;
-      first()?.focus({ preventScroll: true });
       if (!loading && !game.hinting) standing(); // a hint stands as it was
+      if (adrift()) seat();
     },
     /** Who waits on the person now. A new one pauses the game; the board stays. */
     asks(list) {
