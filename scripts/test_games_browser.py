@@ -320,6 +320,19 @@ def both_pools(t):
     wait_until(page, "!document.getElementById('box').open", 5)
     t.check(page.evaluate(focused) == "agents", "shut in another window than it was opened in, the focus is on the pool in sight", page.evaluate(focused))
     page.close()
+    # Put out by a passing line, it stays out in that window; once the window has been another width it is measured again.
+    page = wall_suite.open_app(wall_suite.Wall(t.browser, server.server_address[1]), 1440, 1000, motion="reduce", init=answers)
+    spots = []
+    for act in ("0", "document.querySelector('.tally').append(Object.assign(document.createElement('i'), { id: 'passing', textContent: ' and a good many more words'.repeat(4) }))", "document.getElementById('passing').remove()", 800, 1440):
+        if isinstance(act, int):
+            page.set_viewport_size({"width": act, "height": 1000})
+        else:
+            page.evaluate(act)
+        page.wait_for_timeout(400)
+        wall_suite.laid(page)
+        spots.append(page.evaluate(shown))
+    t.check([spots[0], spots[1], spots[2], spots[4]] == [["agents"], ["foot"], ["foot"], ["agents"]], "a passing line puts it out for that window, and not for good", spots)
+    page.close()
     # At the foot the cards leave it its room: a wall that fits its window still does. With nobody there the bar has room for it.
     for w, h, keep in ((700, 900, None), (1024, 800, None), (1024, 1100, None), (700, 900, lambda s: False)):
         page = wall_suite.open_app(wall_suite.Wall(t.browser, server.server_address[1]), w, h, motion="reduce", keep=keep)

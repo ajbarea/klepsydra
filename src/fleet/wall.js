@@ -2999,6 +2999,7 @@ function dressBar() {
   // Put out once, it stays out till the window has another width: bar and pool would take turns for ever where either brings the scrollbar
   // the other goes by, and no count that comes and goes moves it. Outside Agents there is none to measure.
   const pooled = (t) => {
+    for (const [size, width] of poolOut) if (width !== innerWidth) poolOut.delete(size); // back at that width later, it is measured again
     const out = document.body.dataset.view !== "agents" || poolOut.get(density) === innerWidth;
     const fit = out ? { ...t, pool: "away" } : withPool(t, laid.get(t), lay);
     if (!out && fontsLoaded && fit.pool === "away") poolOut.set(density, innerWidth);
