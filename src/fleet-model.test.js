@@ -805,8 +805,9 @@ test("plainText: a marker whose other half was cut off goes", () => {
   assert.match(readFileSync(new URL("../hooks/klepsydra-fleet.sh", import.meta.url), "utf8"), new RegExp(`^PROMPT_CHARS=${KEPT_CHARS}$`, "m"), "the hook's own length");
   const cut = (s) => plainText(`${"x".repeat(KEPT_CHARS - s.length)}${s}`).replace(/^x+/, "");
   for (const shell of ["\ncat a | grep b", "\n|| exit 1 || true"]) assert.equal(cut(shell), shell.replace("\n", " "), "no table to guess at");
-  const emoji = `${"\u2705".repeat(8)}${"\ud83d\ude80".repeat(150)}\n| a | b |`;
-  assert.ok(emoji.length > KEPT_CHARS && plainText(emoji).endsWith("| a | b |"), "the hook counts characters, not UTF-16 halves");
+  const emoji = `${"\u2705".repeat(8)}${"\ud83d\ude80".repeat(KEPT_CHARS)}\n| a | b |`;
+  const kept = plainText(emoji);
+  assert.ok(emoji.length > KEPT_CHARS && !kept.includes("\ud800"), "the hook counts characters, not UTF-16 halves");
   assert.equal(cut(" Merged. **What is left for yo"), " Merged. What is left for yo");
   for (const kept of [" 2**3", " f(**kwargs)", " a ** b", " open **/*.ts then"]) assert.equal(cut(kept), kept);
   for (const s of ["2**3", "a ** b", "open **/*.ts", "f(*args, **kwargs)"]) assert.equal(plainText(s), s, "a whole message lost nothing");

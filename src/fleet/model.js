@@ -552,7 +552,20 @@ export function tally(sessions) {
 }
 
 /** Where the hook cuts a message (PROMPT_CHARS in klepsydra-fleet.sh): only one this long may have lost its end. */
-export const KEPT_CHARS = 300;
+export const KEPT_CHARS = 600;
+
+/** Cut at a whole grapheme, and at the end of a word when the text has room. The stored card text gains no ellipsis. */
+export function previewText(text, cut = false) {
+  if (!text || !cut) return text ?? "";
+  const clusters = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(String(text))]
+    .map(({ segment }) => segment);
+  if (clusters.length <= KEPT_CHARS) return text;
+  let prefix = clusters.slice(0, KEPT_CHARS).join("");
+  const lastSpace = prefix.search(/\s\S*$/);
+  if (lastSpace >= 0) prefix = prefix.slice(0, lastSpace).trimEnd();
+  else if (/^[^\s]*$/.test(prefix)) prefix = prefix.trimEnd();
+  return `${prefix}…`;
+}
 
 /** Whether `line` is the row under a table's headings, all dashes (GFM), `cut` when the text may end inside it. */
 function isRule(line, cut) {
@@ -705,8 +718,8 @@ export function engineInfo(engine, model) {
   };
 }
 
-/** Whether the hook cut `text` at its 300 characters (PROMPT_CHARS): the rest is one question away. */
-const hookCut = (text) => [...(text ?? "")].length >= 300;
+/** Whether the hook cut `text` past its kept characters (PROMPT_CHARS): the rest is one question away. */
+const hookCut = (text) => [...(text ?? "")].length > KEPT_CHARS;
 
 /** One card on the wall; `request` is the snapshot's wrap-up, when one is shown, and `native` its flag for a native Linux app, which reaches tmux itself. */
 export function card(s, cast, nowMs, request = null, native = false) {
@@ -783,8 +796,8 @@ export function card(s, cast, nowMs, request = null, native = false) {
     status: s.status,
     quiet: isQuiet(s),
     badge: badgeSvg(s.status, isQuiet(s)),
-    prompt: plainText(s.prompt?.text ?? null),
-    reply: plainText(nowReply),
+    prompt: previewText(plainText(s.prompt?.text ?? null), hookCut(s.prompt?.text)),
+    reply: previewText(plainText(nowReply), hookCut(nowReply)),
     said: plainText(s.said?.text ?? null),
     message: nowReply, // as the hook sent it, for the session view (sessionview.js)
     messageAt: Math.max(saidAt, replyAt),

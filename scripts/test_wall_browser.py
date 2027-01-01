@@ -8671,6 +8671,35 @@ def ledger_reflows_at_every_size(wall):
     side_panel_reflows(wall, "ledger", opened)
 
 
+def card_preview_capacity(wall):
+    """The largest 1920 card holds the same 600-character preview as the hook."""
+    measured = {}
+    for chars in (300, 600):
+        snapshot = crowd(12, True)
+        for row in snapshot["sessions"]:
+            text = row.get("reply", {}).get("text")
+            if isinstance(text, str):
+                row["reply"]["text"] = text[:chars].ljust(chars, "x")
+        page = app_wall(wall, 1920, 1080, snapshot, "E")
+        laid(page)
+        got = page.evaluate("""() => {
+          const e = [...document.querySelectorAll('#wall .card:not(.slim) .reply')].filter((p) => p.checkVisibility())
+            .sort((a, b) => b.getBoundingClientRect().width - a.getBoundingClientRect().width)[0];
+          if (!e) return null;
+          const r = e.getBoundingClientRect();
+          return { text: e.textContent.length, width: Math.round(r.width), height: Math.round(r.height),
+                   scrollHeight: e.scrollHeight, clientHeight: e.clientHeight, lineHeight: parseFloat(getComputedStyle(e).lineHeight) };
+        }""")
+        measured[chars] = got
+        if chars == 600:
+            shot = os.environ.get("KLEPSYDRA_CARD_SHOT")
+            if shot:
+                page.screenshot(path=shot)
+        page.close()
+    wall.check(measured[600] is not None and measured[600]["text"] >= 599,
+               "the largest 1920 card holds the 600-character preview", measured)
+
+
 def needs_reflows_at_every_size(wall):
     """So does Needs you, whose rows hold buttons that do not break (#1072)."""
 
@@ -16436,6 +16465,7 @@ def main() -> int:
             open_work,
             work_reflows_at_every_size,
             needs_reflows_at_every_size,
+            card_preview_capacity,
             work_icon_costs_no_row,
             themes_switch_live,
             gauge_opacity_slider,

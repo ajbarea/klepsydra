@@ -26,7 +26,7 @@ export function withPage(talk, page, asked) {
 
 /** The letters and digits of `text` as a card shows it: the marks go, a link's address cut with the text too, the tags round a paste, and what a space changed. */
 const bare = (text) => (plainText(String(text ?? "").replace(/<\/?pasted_content\b[^>]*(>|$)/g, "").replace(/\]\([^)\s]*$/, "")) ?? "").replace(/[^\p{L}\p{N}]+/gu, "");
-const CUT_AT = 280; // a card keeps 300 characters of a text: one shorter than this was not cut
+const CUT_AT = 580; // a card keeps 600 characters of a text: one shorter than this was not cut
 /** Whether `text` is what the card shows as `card`: its marks may be gone there, and a long one cut. */
 export function shows(text, card) {
   const [all, words] = [bare(text), bare(card)];

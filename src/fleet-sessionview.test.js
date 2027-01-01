@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CARD_CHARS, VIEW_CHARS, decoded, factsOf, growFrom, isMessageCut, isWholeOf, messageSource } from "./fleet/sessionview.js";
-import { card } from "./fleet/model.js";
+import { card, previewText, KEPT_CHARS } from "./fleet/model.js";
 
 const hook = readFileSync(new URL("../hooks/klepsydra-fleet.sh", import.meta.url), "utf8");
 
@@ -35,7 +35,28 @@ const cast = { characters: {}, voices: {} };
 test("a card says whether its message or prompt was cut at the hook", () => {
   const at = (n) => card(session({ reply: { text: "🙂".repeat(n), at: 1 }, prompt: { text: "p".repeat(n), at: 1 } }), cast, 2000);
   assert.deepEqual([at(CARD_CHARS - 1).messageCut, at(CARD_CHARS - 1).promptCut], [false, false]);
-  assert.deepEqual([at(CARD_CHARS).messageCut, at(CARD_CHARS).promptCut], [true, true], "characters, not UTF-16 units");
+  assert.deepEqual([at(CARD_CHARS).messageCut, at(CARD_CHARS).promptCut], [false, false], "exactly the limit is complete");
+  assert.deepEqual([at(CARD_CHARS + 1).messageCut, at(CARD_CHARS + 1).promptCut], [true, true], "characters, not UTF-16 units");
+});
+
+test("card text cuts at words and never inside a grapheme", () => {
+  assert.equal(previewText("short message", false), "short message");
+  assert.equal(previewText("x".repeat(KEPT_CHARS), true), "x".repeat(KEPT_CHARS));
+
+  const sentence = `word ${"x".repeat(KEPT_CHARS)} tail`;
+  const shown = previewText(sentence, true);
+  assert.match(shown, /…$/);
+  assert.equal(shown.includes("tail"), false);
+
+  const family = "👨‍👩‍👧‍👦";
+  const flag = "🇺🇸";
+  const skin = "👍🏽";
+  for (const cluster of [family, flag, skin]) {
+    const text = `${"a".repeat(KEPT_CHARS - 1)}${cluster}more`;
+    const got = previewText(text, true);
+    assert.equal(got.endsWith("…"), true);
+    assert.equal(got.includes(cluster), true);
+  }
 });
 
 test("the facts name every repo and leave out what the card does not have", () => {

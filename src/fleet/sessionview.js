@@ -4,9 +4,10 @@
 
 import { say } from "./dom.js";
 import { createCopier, renderMarkdown } from "./markdown.js";
+import { previewText } from "./model.js";
 
 /** The hook keeps this much of a prompt or message on the card, and this much for the view (klepsydra-fleet.sh). */
-export const CARD_CHARS = 300;
+export const CARD_CHARS = 600;
 export const VIEW_CHARS = 8000;
 
 /** Whether the view's message is a truncated prefix of the full reply. */
@@ -75,7 +76,7 @@ export function fillTold(view, c, read, copy) {
   });
   renderMarkdown(msg, src, { copy: fallbackCopy, comments: true });
   put($(".view-wrapup"), c.wrapup?.text);
-  put($(".view-prompt"), c.promptCut ? `${c.prompt}…` : c.prompt);
+  put($(".view-prompt"), previewText(c.prompt, c.promptCut));
   $(".view-yours").hidden = !c.prompt;
   const facts = factsOf(c);
   const list = $(".view-facts");
