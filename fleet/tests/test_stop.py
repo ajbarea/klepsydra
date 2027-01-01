@@ -461,9 +461,12 @@ class Stop(Case):
         self.assertTrue(wait_for((self.top / "closed").exists))
         with self.assertRaises(PermissionError):
             Path(f"/proc/{p.pid}/environ").read_bytes()
+        self.session(SIDS[1], "%77", p.pid)
+        (self.state / "panes.tsv").write_text(f"%7\tw1\t{self.brief('w1')}\t{SIDS[1]}\t{self.top}\t\n")
         r = self.stop(FLEET_STOP_PASSES="2")
         self.assertEqual((r.returncode, running(p.pid)), (1, True), r)
         self.assertIn(f"process {p.pid} was left: it was started as an agent is", r.stderr)
+        self.assertNotIn("the session of w1 runs on", r.stderr, "said twice")
 
     def test_a_recorded_session_taken_up_elsewhere_is_left_and_named(self):
         """In a shell that has the agent's names from its parent: it may be a person's own window."""
@@ -1734,7 +1737,7 @@ MUTANTS = {
         ("the server's name alone", STOP, '[[ $(readlink -m -- "$sock") == "$SOCK_F" ]]', '[[ ${sock##*/} == "$FLEET_SOCK" ]]'),
     ],
     "Stop.test_an_agent_that_sees_other_files_is_of_another_fleet": [("the path alone", STOP, " && [[ /proc/$1/ns/mnt -ef /proc/self/ns/mnt ]] || return 1", " || return 1")],
-    "Stop.test_an_agent_outside_its_pane_that_does_not_read_is_named": [("passed over", STOP, 'env=$(proc_env "$1" /proc) || return 2', 'env=$(proc_env "$1" /proc) || return 1')],
+    "Stop.test_an_agent_outside_its_pane_that_does_not_read_is_named": [("passed over", STOP, 'env=$(proc_env "$1" /proc) || return 2', 'env=$(proc_env "$1" /proc) || return 1'), ("named twice", STOP, '        seen_pids+="$pid "\n        continue', "        continue")],
     "Stop.test_the_stop_file_waits_for_no_tmux": [("a question first", STOP, "  local v server env=\"\"\n", "  local v server env=\"\"\n  t display-message -p x >/dev/null 2>&1\n")],
     "Who.test_his_call_leaves_while_the_tmux_server_hangs": [("a question first", STOP, "  local v server env=\"\"\n", "  local v server env=\"\"\n  t display-message -p x >/dev/null 2>&1\n")],
     "Stop.test_a_recorded_session_taken_up_elsewhere_is_left_and_named": [

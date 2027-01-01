@@ -324,7 +324,16 @@ jobs:
       - name: Set up the test box's sandbox
         run: |
           { command -v bwrap && command -v tmux; } >/dev/null || bash scripts/ci-apt.sh apt-get install -y bubblewrap tmux
-          bwrap --dev-bind / / --unshare-pid --proc /proc true || sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # One test makes a second mount namespace inside the sandbox. Ubuntu's own profile for bwrap lets bwrap make one
+          # and takes that right from what runs in it; with the limit off, a loaded profile may still hold.
+          # research(2027-01): https://discourse.ubuntu.com/t/understanding-apparmor-user-namespace-restriction/58007
+          inside() { bwrap --dev-bind / / --unshare-pid --proc /proc unshare --user --map-current-user --mount true; }
+          inside || {
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            profile=/etc/apparmor.d/bwrap-userns-restrict
+            [[ ! -f $profile ]] || sudo apparmor_parser -R "$profile"
+            inside
+          }
       - name: Fleet stop tests
         run: python3 -I fleet/tests/test_stop.py && python3 -I fleet/tests/test_stop.py --mutate
       - name: Keep the logs of a failed suite

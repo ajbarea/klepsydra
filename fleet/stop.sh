@@ -393,6 +393,7 @@ look_loose() {
       2) # Another user's process is no agent of this fleet.
         alive "$pid:$at" && grep -q "^Uid:[[:space:]]${UID}[[:space:]]" "/proc/$pid/status" 2>/dev/null &&
           trouble "process $pid was left: it was started as an agent is, with --session-id, but its environment does not read, so it may be a Claude window of your own"
+        seen_pids+="$pid "
         continue ;;
     esac
     tree "$pid" && seen_pids+="${TREE[*]%%:*} "
