@@ -1,11 +1,27 @@
-// The sounds of the hidden box (#1000), made here and not recorded: clay, water and a soft chord. Off until switched on;
-// nothing is made before that, and the browser's audio is let go when the box shuts.
+// The sounds of the hidden box (#1000), made here and not recorded: clay and water (samples.js), and chimes that climb as the
+// jars fill. Off until switched on; nothing is made before that, and the browser's audio is let go when the box shuts.
 // They go wherever the system sends sound (#1319). A speaker may come or go at any time: the game neither stops nor asks, the
 // next sound plays on what is there then, and one that had nowhere to go is not played later.
 import { createLog } from "../../log.js";
+import { CAP } from "./rules.js";
+import { clay, pour } from "./samples.js";
 
-const CHORD = [293.66, 369.99, 440, 587.33]; // D major
-const LOUD = 0.16;
+/** The chimes, D major from deep to the top: a board with n jars to fill takes the last n, so its last jar always lands on the top note (#1316). */
+const CLIMB = [110, 146.83, 185, 220, 293.66, 369.99, 440, 587.33];
+const FINISH = 4; // notes at the end of a board, at least: a first board has one, two or three jars to fill, and its finish is the whole chord all the same
+const CHIME = 0.128; // how high a chime goes, of 1; the others are set under it, by what was measured (scripts/test_games_browser.py loudness)
+/** What is made of samples, by name: how, at how many a second, and how high it goes. Pours are "units what-the-jar-held". */
+const MADE = Object.fromEntries([
+  ...Object.entries({ lift: 0.06, down: 0.1, bump: 0.1 }).map(([kind, peak]) => [kind, { peak, rate: 48000, take: () => clay({ kind, rate: 48000 }) }]),
+  // A pour has next to nothing over 12,000 Hz: made at 24,000 a second it is half the work.
+  ...Array.from({ length: CAP }, (_, from) => Array.from({ length: CAP - from }, (_, i) => [`${i + 1} ${from}`, { peak: 0.1, rate: 24000, take: () => pour({ n: i + 1, from, cap: CAP, rate: 24000 }) }])).flat(),
+]);
+const KINDS = Object.keys(MADE);
+/** Once the page has nothing to do; WebKit cannot say when that is. */
+const idle = (f) => (globalThis.requestIdleCallback ?? ((g) => setTimeout(g, 200)))(f);
+/** Once what has just changed is on the screen: a timer alone may come before the frame. */
+const shown = (f) => (globalThis.requestAnimationFrame ?? ((g) => g()))(() => setTimeout(f, 0));
+const LATE = 0.5; // s: a sound that could not begin by then is left out
 /** A context that does not run this many ms after a sound was asked of it will not. */
 export const SOON = 400;
 /** One speaker that comes is told of several times: the last telling counts. */
@@ -31,7 +47,8 @@ export function createSound({ listed = false, changed = () => {}, log = createLo
   let audio = null;
   let on = false;
   let awake = false; // the box is open
-  let noise = null;
+  const takes = new Map(); // samples made before one asks for them, one of each name: a move never waits for its sound
+  let filling = false;
   let there = !listed; // an output is known to be there: no need to look before a sound
   let seen = false; // the list has shown one, so that an empty list means none
   let why = "the box opened"; // what the next context is made for
@@ -194,23 +211,56 @@ export function createSound({ listed = false, changed = () => {}, log = createLo
     if (!there && !(await find())) return;
     if (ready()) sound();
   }
-  /** A gain that rises to `peak` in `rise` s and is gone after `long` s, from `at`. */
-  function swell(at, peak, rise, long) {
+  /** One pitch that rises to `peak` in `rise` s and is gone after `long` s, from `at`. */
+  function tone(freq, at, peak, rise, long) {
     const gain = audio.createGain();
     gain.gain.setValueAtTime(0, at);
-    gain.gain.linearRampToValueAtTime(peak * LOUD, at + rise);
+    gain.gain.linearRampToValueAtTime(peak, at + rise);
     gain.gain.exponentialRampToValueAtTime(0.0001, at + long);
     gain.connect(audio.destination);
-    return gain;
-  }
-  function tone(freq, at, peak, rise, long, type = "sine") {
     const osc = audio.createOscillator();
-    osc.type = type;
     osc.frequency.setValueAtTime(freq, at);
-    osc.connect(swell(at, peak, rise, long));
+    osc.connect(gain);
     osc.start(at);
     osc.stop(at + long + 0.05);
-    return osc;
+  }
+  /** A chime. One under the four of a small board has a little of its octave, more the deeper it is: a small speaker carries that. */
+  function note(freq, at, rise, long) {
+    tone(freq, at, CHIME, rise, long);
+    if (freq < 290) tone(2 * freq, at, CHIME * 0.45 * Math.min(1, (330 - freq) / 220), rise, long * 0.7);
+  }
+  /** Play a take of `name`, `wait` s from now. Each is heard once; one that is not ready is made after the move is on the screen. */
+  function sampled(name, wait) {
+    const [ctx, at] = [audio, audio.currentTime + wait];
+    const take = takes.get(name);
+    takes.delete(name);
+    if (take) start(name, take, at);
+    else shown(() => audio === ctx && ctx.currentTime < at + LATE && start(name, MADE[name].take(), Math.max(at, ctx.currentTime)));
+  }
+  function start(name, samples, at) {
+    const buffer = audio.createBuffer(1, samples.length, MADE[name].rate);
+    buffer.getChannelData(0).set(samples);
+    const src = audio.createBufferSource();
+    src.buffer = buffer;
+    const gain = audio.createGain();
+    gain.gain.value = MADE[name].peak;
+    src.connect(gain).connect(audio.destination);
+    src.start(at);
+    fill();
+  }
+  /** Have one take of each ready, made one at a time. Begun by the first sound that is heard. */
+  function fill() {
+    if (filling || takes.size === KINDS.length) return;
+    filling = true;
+    const ctx = audio;
+    idle(() => {
+      filling = false;
+      if (audio !== ctx) return; // switched off, shut, or another speaker: the next sound begins it again
+      const name = KINDS.find((k) => !takes.has(k));
+      if (!name) return;
+      takes.set(name, MADE[name].take());
+      fill();
+    });
   }
 
   return {
@@ -218,6 +268,7 @@ export function createSound({ listed = false, changed = () => {}, log = createLo
       if (v === on) return;
       on = v;
       turn += 1;
+      takes.clear();
       forget("switched on");
       prepare();
     },
@@ -225,36 +276,14 @@ export function createSound({ listed = false, changed = () => {}, log = createLo
     get lack() {
       return lack;
     },
-    /** A jar is lifted or put down: a tap on clay. */
-    clay: (high = 1) => play(() => {
-      const at = audio.currentTime;
-      tone(420 * high, at, 0.7, 0.002, 0.07, "triangle");
-      tone(1130 * high, at, 0.25, 0.002, 0.04);
-    }),
-    /** `n` units run: noise through a filter that rises as the jar fills. */
-    water: (n) => play(() => {
-      const at = audio.currentTime + 0.18;
-      const long = 0.2 + 0.13 * n;
-      if (!noise) {
-        noise = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
-        const data = noise.getChannelData(0);
-        for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
-      }
-      const src = audio.createBufferSource();
-      src.buffer = noise;
-      src.loop = true;
-      const band = audio.createBiquadFilter();
-      band.type = "bandpass";
-      band.Q.value = 5;
-      band.frequency.setValueAtTime(480, at);
-      band.frequency.linearRampToValueAtTime(1150, at + long);
-      src.connect(band).connect(swell(at, 2.2, 0.05, long));
-      src.start(at);
-      src.stop(at + long + 0.05);
-    }),
-    /** A jar is full: one note, a step higher for each. */
-    full: (nth) => play(() => tone(CHORD[nth % CHORD.length], audio.currentTime + 0.35, 0.8, 0.02, 0.9)),
-    solved: () => play(() => CHORD.forEach((f, i) => tone(f, audio.currentTime + 0.5 + i * 0.09, 0.8, 0.04, 2.4))),
+    /** A jar is lifted ("lift") or put down ("down"), or something is stopped ("bump"), `wait` s from now. */
+    clay: (kind, wait = 0) => play(() => sampled(kind, wait)),
+    /** `n` units run into what holds `from` of `CAP`. */
+    water: (n, from = 0) => play(() => sampled(`${Math.min(CAP - from, Math.max(1, Math.round(n)))} ${from}`, 0.18)),
+    /** `full` of the `all` jars there are to fill are full: one note, a step higher for each. */
+    full: (full, all) => play(() => note(CLIMB[Math.max(0, CLIMB.length - all + full - 1)], audio.currentTime + 0.35, 0.02, 0.9)),
+    /** The end of a board: every note of its climb, and never fewer than `FINISH`. */
+    solved: (all) => play(() => CLIMB.slice(-Math.max(FINISH, all)).forEach((f, i) => note(f, audio.currentTime + 0.5 + i * 0.09, 0.04, 2.4))),
     /** The box is open. */
     wake() {
       awake = true;
@@ -264,6 +293,7 @@ export function createSound({ listed = false, changed = () => {}, log = createLo
     rest() {
       awake = false;
       turn += 1;
+      takes.clear();
       forget("the box opened");
     },
   };

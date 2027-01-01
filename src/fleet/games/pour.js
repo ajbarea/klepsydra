@@ -21,6 +21,7 @@ export function createPour(box) {
   const scene = createScene(box.canvas, { still, marks: box.marks, light: () => document.documentElement.dataset.scheme === "light" });
   let round = null;
   let jars = []; // the button over each jar
+  let toFill = 0; // how many jars are full in the end: one for each liquid
   let hinted = null; // the jars a hint was last given for: asked again, it is the same hint
   let aim = -1; // the jar that hint points at
   const lost = new WeakSet(); // the jars no way was found for: undo comes back to the same ones
@@ -106,19 +107,20 @@ export function createPour(box) {
       box.standing(SET[e.why]);
     } else if (e.kind === "pour") {
       box.moved();
-      sound.water(e.n);
-      if (e.full) sound.full(round.jars.filter(done).length - 1);
+      sound.water(e.n, round.jars[e.to].length - e.n);
+      if (e.full) sound.full(round.jars.filter(done).length, toFill);
       say(`${e.n} ${LIQUIDS[e.c].name} into jar ${e.to + 1}.${e.full ? ` Jar ${e.to + 1} is full.` : ""}`);
-      if (e.solved) box.won(best());
+      if (e.solved) box.won(best(), toFill);
       else if (stuck(round.jars)) box.owe("stuck");
     } else if (e.kind === "no") say(e.from >= 0 ? `It does not fit in jar ${e.at + 1}.` : done(round.jars[e.at]) ? `Jar ${e.at + 1} is full.` : `Jar ${e.at + 1} is empty.`);
-    else sound.clay(e.kind === "pick" ? 1 : 0.8);
+    else sound.clay(e.kind === "pick" ? "lift" : "down");
     box.stepped(e.shown);
   }
   /** Lay `made` out and play it on from `saved`: a button over each jar. */
   function begin(made, saved) {
     hinted = null;
     round = new Round(made.jars, heard, saved);
+    toFill = new Set(made.jars.flat()).size;
     jars = made.jars.map((_, i) => {
       const b = button("box-jar", "");
       // At the press, not at its end: the jar moves under the finger. The click that follows is the same tap; a key or a screen reader sends only the click.

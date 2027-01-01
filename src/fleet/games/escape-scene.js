@@ -27,6 +27,8 @@ const SILVER = { deep: "#4a5a66", lit: "#d6e4ee" }; // raw-ok: the silver of a c
 const COIN = [[-0.42, 1.62], [0.42, 1.62]];
 const SPEED = 30; // squares a second, once it runs
 const BUMP_S = 0.34;
+/** A blocked stream meets what stops it this many seconds after it set out. */
+export const MEETS_S = BUMP_S * 0.5 ** (1 / 0.7);
 const WAVE_S = 0.13; // when all go, each waits this long for the one in its way
 const SPRING_S = 1.4;
 const BEND = 0.46; // how early a stream turns before a corner, in squares
@@ -87,7 +89,9 @@ export function createEscapeScene(canvas, { still, marks, light }) {
   let rim = 0;
   let dpr = 1;
   let reach = 0; // squares from the head to where nothing is seen any more
-  let shown = -1; // the stream whose way out is shown
+  let shown = -1; // the stream that is looked at
+  let told = false; // its way out is shown too
+  let met = -1; // the stream that was last stopped: with no other way shown, its own is, up to what stopped it
   let focus = -1;
   let aim = -1; // the stream a hint points at
   let last = 0;
@@ -477,18 +481,22 @@ export function createEscapeScene(canvas, { still, marks, light }) {
     /** Show `game` as it stands, at rest. `best`: the marked one was freed in the fewest, with no hint. */
     show(game, best = false) {
       state = board.streams.map((_, i) => fresh(game.gone.includes(i)));
-      [aim, shown, gold, drops, stale] = [-1, -1, best, [], true];
+      [aim, shown, met, gold, drops, stale] = [-1, -1, -1, best, [], true];
       spring = game.solved ? SPRING_S : -1;
     },
     /** Where the spring comes up. */
     well(at) {
       well = at;
     },
-    /** Show stream `i`'s way out; -1 for none. Returns whether that is another than before. */
-    look(i) {
-      const other = shown !== i;
-      shown = i;
+    /** Light stream `i` up, and with `way` show its way out; -1 for none. Returns whether that is another look than before. */
+    look(i, way = false) {
+      const other = shown !== i || told !== way;
+      [shown, told] = [i, way];
       return other;
+    },
+    /** Keep what stopped stream `i` marked, whatever is looked at; -1 for none. */
+    mark(i) {
+      met = i;
     },
     focus(i) {
       focus = i;
@@ -545,10 +553,9 @@ export function createEscapeScene(canvas, { still, marks, light }) {
       g.clearRect(0, 0, canvas.width, canvas.height);
       g.drawImage(rest, 0, 0);
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      if (shown >= 0 && !state[shown].gone) {
-        if (!moving(state[shown])) drawStream(shown);
-        drawWay(shown);
-      }
+      if (shown >= 0 && !state[shown].gone && !moving(state[shown])) drawStream(shown);
+      const way = told && shown >= 0 ? shown : met;
+      if (way >= 0 && !state[way].gone) drawWay(way);
       for (const i of go) drawStream(i);
       if (spring >= 0) drawSpring();
       drawDrops(dt);
