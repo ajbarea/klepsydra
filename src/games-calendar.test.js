@@ -265,10 +265,10 @@ test("a tilted vessel keeps its liquid level", () => {
 // ------------------------------------------------------------ the two stores together
 /** As much of IndexedDB as days.js asks for. One transaction comes after the other; `refuses` aborts those that write. */
 const all = { days: new Map(), half: new Map(), refuses: false, held: null, lost: false };
+let queue = Promise.resolve(); // one for every connection, as the browser has it
 function base() {
   all.days.clear();
   all.half.clear();
-  let queue = Promise.resolve();
   const key = (k) => k.join();
   const db = {
     transaction(name, mode) {
