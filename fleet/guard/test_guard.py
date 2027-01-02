@@ -4616,6 +4616,27 @@ REFUSED += [(x.replace("@CO@", CO), KM, "protected") for x in [
 ]]
 REFUSED += [(x, "ajsoftworks/other", "launch") for x in ['J=(-c "$code"); python3 "${J[@]}"', 'J=(--git-dir "$P/.git" "$y"); git "${J[@]}" reset --hard', 'args+=(--run "$P/x-$r.json"); python3 x.py "${args[@]}"']]
 
+# What follows the close of a compound command is a command of its own, and a << in arithmetic is a
+# shift; beside them, text that only looks like a close.
+CLOSES = ["[[ -n $a ]]", "[[ a == ']]' ]]", "[[ a =~ (]]) || b ]]", "[[ ( a && b ) ]]", "[[ a ]] 2>/dev/null", "! [[ a ]]", "time -p [[ a ]]", "case x in esac", "(( 1 ))", "(( '1' << 2 ))"]
+for _run, _kind in (("git reset --hard", "protected"), ("claude hi", "launch"), ("tmux kill-server", "send"), ("rm fleet/cap.sh", "protected")):
+    REFUSED += [(f.replace("%", c).replace("@", _run), KM if _kind != "launch" else "ajsoftworks/other", _kind) for c in (CLOSES if _kind == "launch" else CLOSES[:1]) for f in (
+        "if % then @; fi", "while % do @; done", "until ! % do @; done", "if ls; then % else @; fi", "if ls; then ls; elif % then @; fi", "{ { % } @; }",
+    )]
+REFUSED += [(x, "ajsoftworks/other", "launch") for x in (
+    "echo $(if [[ a ]] then claude hi; fi)", "bash -c 'if [[ a ]] then claude hi; fi'", "f() if [[ a ]] then claude hi; fi; f", "if f() [[ a ]] then claude hi; fi", "if function f [[ a ]] then claude hi; fi", "if coproc N [[ a ]] then claude hi; fi",
+    "if [[ a ]] # c\nthen claude hi; fi", "if [[ a &&\n b ]] then claude hi; fi", "if [[ a ]] \\\n then claude hi; fi", "if [[ a ]] {fd}>/dev/null then claude hi; fi", "for i in 1; do if [[ a ]] then claude hi; fi done",
+    "function f (( 1 << 2 ))\n$x", "y=$(( '1' << 2 ))\n$x\n2", 'y="$(( \'1\' << 2 ))"\n$x\n2', "(( '1' << 2 ))\n$x\n2", "(( ')' << 2 ))\n$x\n2", "a[1<<2]=3\n$x\n2]=3", "a[1 << 2]+=3\n$x\n2]+=3",
+)]
+REFUSED += [(f"[[ -n $a && -n ${{{x}git reset --hard; }} ]]", KM, "protected") for x in (" ", "| ", "\n")]
+ALLOWED += [(x, "ajsoftworks/other") for x in (
+    "if [[ -n $a ]] then ls; fi", "while [[ a ]] do ls; break; done", "if case x in esac then ls; fi", "echo [[ claude ]] then", "echo ']]' claude", "echo ]] claude hi", "echo [[ a ]] claude hi", "echo esac claude", "if [[ a ]] then grep claude f; fi", "[[ -n $a && -n ${b:-c} ]]",
+    "if [[ a ]] 2>/dev/null then ls; fi", "a[1<<2]=3; ls", "cat <<E\nclaude hi\nE", "(cat <<E\nclaude hi\nE\n)", "( (cat <<E\nclaude hi\nE\n) )", "( (cat <<E; ls))\nclaude hi\nE", "x=$((1 << 2)); ls", "y=$(( '1' << 2 )); ls ${b}", 'y="$(( \'1\' << 2 ))"; ls ${b}', "sh -c -o", "bash -c -o posix 'ls'",
+)]
+ALLOWED += [("function f (( 2 > 1 ))", KM)]
+REFUSED += [("bash -c -o posix 'claude hi'", "", "launch"), ("sh -c -- 'claude hi'", "", "launch")]
+
+
 # Python read as Python: a keyword before a bracket calls nothing, and the folder a name holds after git's -C is unknown, as
 # any folder the command does not type out.
 def gitrun(argv):
@@ -4916,11 +4937,10 @@ MUTANTS = [
     ('needs-you: a wrapped sed under find dropped', 'fleet_guard.py', 'if base(s.words[k]) == "sed" and not (pg == "find" and s.words[k - 1] in FIND_VALUED)]', 'if base(s.words[k]) == "sed" and not (pg == "find" and s.words[k - 1].startswith("-") and s.words[k - 1] not in FIND_EXEC)]'),
     ("a command's !(..) read as a pattern", 'shellpath.py', '                (st["word"] == ["!"] and command_position(st["seg"].words))', '                False'),
     ("an argument's !(..) read as negation", 'shellpath.py', '                (st["word"] == ["!"] and command_position(st["seg"].words))', '                st["word"] == ["!"]'),
-    ('!(..) after a keyword read as a pattern', 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (i == len(words) or closed)', '    return False'),
-    ("!(..) after a program's word read as negation", 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (i == len(words) or closed)', '    return words[-1] in NEGATE_AFTER'),
-    ('!(..) after [[ .. ]] do read as a pattern', 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (i == len(words) or closed)', '    return words[-1] in NEGATE_AFTER and i == len(words)'),
-    ('!(..) after any word with no program read as negation', 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (i == len(words) or closed)', '    return i == len(words) or closed'),
-    ("!(..) at a command's start read as a pattern", 'shellpath.py', '    if not words:\n        return True\n    i = program_index(words)', '    if not words:\n        return False\n    i = program_index(words)'),
+    ('!(..) after a keyword read as a pattern', 'shellpath.py', '    return words[-1] in NEGATE_AFTER and program_index(words) == len(words)', '    return False'),
+    ("!(..) after a program's word read as negation", 'shellpath.py', '    return words[-1] in NEGATE_AFTER and program_index(words) == len(words)', '    return words[-1] in NEGATE_AFTER'),
+    ('!(..) after any word with no program read as negation', 'shellpath.py', '    return words[-1] in NEGATE_AFTER and program_index(words) == len(words)', '    return program_index(words) == len(words)'),
+    ("!(..) at a command's start read as a pattern", 'shellpath.py', '    if not words:\n        return True\n    return words[-1]', '    if not words:\n        return False\n    return words[-1]'),
     ('!(..) after function NAME read as a pattern', 'shellpath.py', '        elif prev == "function" and i < len(words):\n            i += 1  # function NAME: never a program', '        elif False:\n            i += 1  # function NAME: never a program'),
     ('!(..) after coproc NAME read as a pattern', 'shellpath.py', '        elif prev == "coproc" and words[i + 1 : i + 2] and words[i] not in KEYWORDS and not ASSIGN.match(words[i]) and words[i + 1] in COMPOUND_OPEN:', '        elif False:'),
     ("coproc's program read as its name", 'shellpath.py', '        elif prev == "coproc" and words[i + 1 : i + 2] and words[i] not in KEYWORDS and not ASSIGN.match(words[i]) and words[i + 1] in COMPOUND_OPEN:', '        elif prev == "coproc" and words[i + 1 : i + 2] and words[i] not in KEYWORDS and not ASSIGN.match(words[i]):'),
@@ -4987,7 +5007,7 @@ MUTANTS = [
     ("a shell's flag values read as the shell", 'fleet_guard.py', '        while k >= max(pi, i - 16) and not shellish(words[k]) and (words[k][:1] in ("-", "+") or (k > pi and words[k - 1][:1] in ("-", "+"))):', '        while k >= max(pi, i - 16) and not shellish(words[k]) and (words[k][:1] in ("-", "+")):'),
     ("bash's options after -c read as its code", 'fleet_guard.py', '        while j < min(len(words), i + 17) and re.fullmatch(r"[-+][a-zA-Z]+|--", words[j]):', '        while False:'),
     ("bash -c -o's value read as its code", 'fleet_guard.py', '            j += 2 if words[j] in ("-o", "+o", "-O", "+O") else 1  # bash -c -e, -o pipefail, -O extglob', '            j += 1  # bash -c -e, -o pipefail, -O extglob'),
-    ('bash -c -- read as its code', 'fleet_guard.py', '            if words[j - 1] == "--":\n                break', '            if False:\n                break'),
+    ('bash -c -- read as its code', 'fleet_guard.py', '            if words[j - 1 : j] == ["--"]:  # (sh -c -o: no value follows)\n                break', '            if False:\n                break'),
     ('a here-string to a shell read as text', 'fleet_guard.py', '    fed = {words[i] for i in s.herestrings if i < len(words) and not re.search(r"[$`]", words[i])} if reads_code else set()', '    fed = set()'),
     ('a built here-string read as code', 'fleet_guard.py', '    fed = {words[i] for i in s.herestrings if i < len(words) and not re.search(r"[$`]", words[i])} if reads_code else set()', '    fed = {words[i] for i in s.herestrings if i < len(words)} if reads_code else set()'),
     ("eval's words not joined", 'fleet_guard.py', '        code.add(" ".join(ev[1:] if ev[:1] == ["--"] else ev))', '        pass'),
@@ -5329,7 +5349,7 @@ MUTANTS = [
     ("links not followed", "fleet_guard.py", "    for q in (p, real):", "    for q in (p,):"),
     ("~/.claude copies not protected", "fleet_guard.py", '    if os.path.dirname(p) == claude_dir and fnmatch.fnmatch(os.path.basename(p), "klepsydra-*") and ".bak" not in p:', "    if False:"),
     ('cd targets not followed', 'shellpath.py', '        if p in CDS:\n            rest = w[ci + 1 :]', '        if False:\n            rest = w[ci + 1 :]'),
-    ("globs not expanded", "fleet_guard.py", "                out += [os.path.normpath(g) for g in glob.glob(p)[:256]]", "                pass"),
+    ("globs not expanded", "fleet_guard.py", "                out += [os.path.normpath(g) for g in matches(p, ctx)[:256]]", "                pass"),
     ("quoted globs expanded", "fleet_guard.py", "            if globs and re.search(r\"[*?[]\", x):", "            if re.search(r\"[*?[]\", x):"),
     ('unquoted globs not marked', 'shellpath.py', '                st["glob"] = st.get("glob") or c in "*?[{"', '                pass'),
     ("tmux counts as writing", "fleet_guard.py", "    if p == \"tmux\":\n        return not any(", "    if False:\n        return not any("),
@@ -5610,7 +5630,7 @@ MUTANTS = [
     ("a function's body read as plain parts", 'fleet_guard.py', 'if "function" in w[:q] or', 'if'),
     ("a command right behind ]] read as a test's word", 'fleet_guard.py', ' or "]]" in w[:-1]:', ':'),
     ("a coproc's output read as kept on the terminal", 'fleet_guard.py', 'or "coproc" in w[:q] or', 'or'),
-    ("a command's text in an operand read as a string", 'fleet_guard.py', ' and not any("$(" in w or "`" in w for w in s.words):', ':'),
+    ("a command's text in an operand read as a string", 'fleet_guard.py', ' and not any(re.search(r"\\$\\(|`|\\$\\{[\\s|]", w) for w in s.words):', ':'),
     ("parts in a group read as joined plainly", 'fleet_guard.py', 'if s.parent is None and (s.groups or s.sep not in ("", ";", "\\n", "&", "&&", "||", "|", "|&", None)):', 'if False:'),
     ("a name read through another name", 'fleet_guard.py', '(?!\\w)|BASH_|!)', '(?!\\w)|BASH_)'),
     ("what a nested shell prints read as kept on the terminal", 'fleet_guard.py', 'held_names[""] = depth == 0 and prints_stay', 'held_names[""] = prints_stay'),
@@ -6309,6 +6329,30 @@ MUTANTS = [
     ("a || never over", 'shellpath.py', '(s.sep in ("|", "|&", "||") or nexts', '(s.sep in ("|", "|&") or nexts'),
     ("an if or a loop over at a line's end", 'shellpath.py', 'sc.bent = sc.bent or bool(bent and not one_line)', 'pass'),
     ("a piped loop read as a pipeline", 'shellpath.py', ' and not (w[:1] and (w[0] in KEYWORDS or w[0].endswith("()")))\n        sc.bent', '\n        sc.bent'),
+    ("a word behind ]] or esac left in its part", "shellpath.py", 'if st["ended"] and not st["has"]', 'if False and not st["has"]'),
+    ("an empty case left in its part", "shellpath.py", 'st["ended"] = sg.words[-1:] == ["in"]', 'pass'),
+    ("any ]] ends a part", "shellpath.py", 'w == "]]" and st["test"]', 'w == "]]"'),
+    ("any [[ a test", "shellpath.py", '(w == "[[" and compound_position(sg.words))', 'w == "[["'),
+    ("a [[ only behind a keyword a test", "shellpath.py", '(w == "[[" and compound_position(sg.words))', '(w == "[[" and command_position(sg.words))'),
+    ("a (( only behind a keyword arithmetic", "shellpath.py", "(compound_position(st[\"seg\"].words) or st", "(command_position(st[\"seg\"].words) or st"),
+    ("a << in arithmetic read as a heredoc", "shellpath.py", 'i <= self.number_until', 'False'),
+    ("a << in $(( )) read as a heredoc", "shellpath.py", """                self.numbers(i + 1)
+                i = self.parse(i + 2, ")", here())
+                st["word"].append(SUBST)
+                st["has"]""", """                i = self.parse(i + 2, ")", here())
+                st["word"].append(SUBST)
+                st["has"]"""),
+    ('a << in "$(( ))" read as a heredoc', "shellpath.py", """                self.numbers(i + 1)
+                i = self.parse(i + 2, ")", here())
+                st["word"].append(SUBST)
+                st["subst"]""", """                i = self.parse(i + 2, ")", here())
+                st["word"].append(SUBST)
+                st["subst"]"""),
+    ("a << in (( )) read as a heredoc", "shellpath.py", "                self.numbers(i)\n", ""),
+    ("a << in NAME[..]= read as a heredoc", "shellpath.py", 'if c == "[" and re.fullmatch(r"[A-Za-z_]', 'if False and re.fullmatch(r"[A-Za-z_]'),
+    ("every ( arithmetic", "shellpath.py", ' or not self.s.startswith("((", i)', ''),
+    ("a ${ cmd; } between brackets not seen to run", "fleet_guard.py", '|\\$\\{[\\s|]", w)', '", w)'),
+    ("an option with no value behind sh -c", "fleet_guard.py", 'if words[j - 1 : j] == ["--"]:', 'if words[j - 1] == "--":'),
     ("fleet heavy's own path read as a file it writes", 'fleet_guard.py', "None if ei is None else slot_index(s.words, pi, ei)", "None"),
 ]
 

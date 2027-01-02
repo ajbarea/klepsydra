@@ -400,6 +400,7 @@ class Ctx:
         self.sources = False  # it reads another file's functions in (fleet/lib.sh's t)
         self.once = {}  # what tracks_main and curl_prints found in the whole command
         self.text = ""  # the whole command as bash joins it: no quote, backslash or line continuation
+        self.listed = {}  # a folder -> its names, read once a call (matches)
         self.values = {}  # value_hits's answers
         self.ifs = False  # it may set IFS for more than one read: any value may be split anywhere
         self.careful = []  # the folders the command being read may stand in by the walk's careful reading
@@ -2125,7 +2126,7 @@ def shell_code(words, pi):
         j = i + 1
         while j < min(len(words), i + 17) and re.fullmatch(r"[-+][a-zA-Z]+|--", words[j]):
             j += 2 if words[j] in ("-o", "+o", "-O", "+O") else 1  # bash -c -e, -o pipefail, -O extglob
-            if words[j - 1] == "--":
+            if words[j - 1 : j] == ["--"]:  # (sh -c -o: no value follows)
                 break
         if j < len(words):
             out.add(words[j])
@@ -2169,7 +2170,7 @@ def operands(segs, ctx):
         return out
     for s in segs:
         if s.scope in inside:
-            if s.sep in ("&&", "||") and not any("$(" in w or "`" in w for w in s.words):
+            if s.sep in ("&&", "||") and not any(re.search(r"\$\(|`|\$\{[\s|]", w) for w in s.words):  # (${ cmd; } runs, from bash 5.3)
                 out.add(id(s))
             if s.sep not in ("&&", "||") or "]]" in s.words:
                 inside.discard(s.scope)
@@ -2650,8 +2651,25 @@ def _candidates(w, ctx, bases, globs):
             if ".." in x.split("/") and not p.startswith(UNKNOWN_DIR):
                 out.append(realpath(os.path.join(b, x) if b else x))  # a link before .. (the kernel's reading)
             if globs and re.search(r"[*?[]", x):
-                out += [os.path.normpath(g) for g in glob.glob(p)[:256]]
+                out += [os.path.normpath(g) for g in matches(p, ctx)[:256]]
     return out
+
+
+def matches(p, ctx):
+    """glob.glob(P), with a folder's names read once for the whole call: each [[ is a pattern
+    too, and /tmp may hold tens of thousands of names."""
+    folder, name = os.path.split(p)
+    if not glob.has_magic(name) or glob.has_magic(folder):
+        return glob.glob(p)
+    if folder not in ctx.listed:
+        try:
+            ctx.listed[folder] = os.listdir(folder)
+        except (OSError, ValueError):
+            ctx.listed[folder] = []
+    names = ctx.listed[folder]
+    if p not in ctx.listed:
+        ctx.listed[p] = [os.path.join(folder, x) for x in fnmatch.filter(names, name) if name.startswith(".") or not x.startswith(".")]
+    return ctx.listed[p]
 
 
 def realpath(p):

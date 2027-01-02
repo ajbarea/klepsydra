@@ -348,6 +348,12 @@
 - **After, light checks** (`after/results.tsv`, 47 of 51 at the time of writing): 0 left, 0 processes, once the last of `test_root.py` was mended. Red in the rig on `main` too, for its `/tmp` has no ACLs: `holding`, `holding-mutate`.
 - **pharos** (one run): 3 entries: one `pharos-log-*` folder (`tests/conftest.py:37`; 307 in `/tmp` on 12-30), pytest's own folder (it keeps three runs) and uv's lock. `ariadne-ratify-*` (551) comes from ariadne, `src/ariadne/learning/ratify.py:243`.
 
+## Branch fix/guard-reading-mask (after #1277): the guard's splitter follows bash past a close, and one list of secrets
+- **Step 1, done**: the splitter (`shellpath.Lexer`) starts a new part at the word behind a closing `]]` or an empty `case x in esac`, as it did behind `)`, `))`, `}`, `fi` and `done`; a `<<` inside `(( ))`, `$(( ))` or `NAME[..]=` is a shift, not a heredoc; a `${ cmd; }` between `[[` and `]]` is no plain operand; `sh -c -o` no longer crashes the reader; a folder is listed once a call (many `[[` in `/tmp` took 15 to 40 s).
+- **Time limit**: a hook that runs past its 15 s refuses the call everywhere: Claude Code by `onFailure: "block"` ([hooks](https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails)), agy and Copilot because phylax's adapter stops the guard at the entry's own limit and refuses, before the engines' 90 s.
+- **Step 2, next**: one source for the secrets that the guard's log, the session's reason and `fleet/flog.jq` mask. Then step 3 (nine reports of wrong refusals) and step 4 (two nits of #1168).
+- **Verify**: `python3 -I fleet/guard/test_readings.py 300 SEED` (its part `parts` runs random compound commands in bash and asks the splitter for every command that ran); `fleet heavy bash fleet/guard/test_all.sh checks`.
+
 ## Branch fix/guard-quiet-1277 (#1277): fewer wrong refusals, and each one says what it matched
 - **Slice, commit 1** (no verdict changes): a refusal and its log line name the piece and its place (`matched`, `at`), secrets masked; `check_sed` offers `sed --sandbox` first; `fleet doctor`'s self-test logs `fleet.guard.tested` at INFO.
 - **Slice, commit 2 on**: seven causes pass, each only as far as the program settles it (docs/fleet-guard.md, "What passes beside a protected name"): a path only looked at, Python's keywords, programs that print, `[[ ]]`, `git config KEY`, `push --delete`, awk's `>`.

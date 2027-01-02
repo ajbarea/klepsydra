@@ -7,7 +7,9 @@ empty folder, where the one thing it may not do leaves a file:
   bash    a command that passes never runs the stand-in named claude, or one held by an unset
           name: the operands of [[ ]], a variable only read, an array's options
   python  code that only a keyword before a bracket made a write writes no file
-  time    a long text is read once, whatever words it holds
+  parts   each command bash runs inside compound commands is one the splitter found, whatever
+          stands between them: a ;, a newline, or nothing where a ]], )), }, fi or esac ends one
+  time    a long text is read once, whatever words it holds, and a folder is listed once
 
 Each part also fails when the guard lets too few through to have tested anything.
 Run: python3 -I fleet/guard/test_readings.py [N] [SEED]
@@ -17,6 +19,7 @@ import importlib.util
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -140,6 +143,81 @@ def python_part(g, r, n, fails):
     return len(tried), n // 40
 
 
+# What bash reads as a number, a pattern or a word, though it looks like an operator or a close.
+TESTS = ["a", "-n a", "a == ']]'", "a =~ (a|b)", "a =~ (]]) || b", "a =~ ( ]] ) || b", "! b", "( a && b )", "a &&\n b", "a < b", "-n $(m)", "-n ${x:-b}", "a == @(a|b)", "a # c\n", '-n "]]" && a', "a =~ [a]]", "a == [[]"]
+NUMBERS = ["1", "1 << 2", "'1' << 2", '"1" << 2', "`echo 1`<<2", "x = 1 << '2'", "a[1]", "1, 2", "x ? 1 : 2", "$(m) 1", "(1) << 2", "(1 << '2')", "')' << 2"]
+WORDS = ["a[1<<2]=3", "a[1 << 2]=3", "a[1<<2]+=3", 'x=$(( "1" << 2 ))', 'x="$(( \'1\' << 2 ))"', "x=$((1<<2))", "x=$[1<<2]", "x=${y:1<<2}", "a=([1]=3)", "echo ]] m", "echo [[ m", "echo esac m", "echo a[1", "m <<E\nm\nE", "m <<'E' # c\nm\nE", "cat <<-E\nm\n\tE"]
+
+
+def compound(r, depth=0):
+    """A random compound or simple command: (its text, whether a word may follow it with no ; between)."""
+    def part():
+        text, closes = compound(r, depth + 1)
+        return text + (r.choice([" ", " ", "; ", "\n"]) if closes else "\n" if "\n" in text else r.choice(["; ", "\n"]))
+
+    def body():
+        return "".join(part() for _ in range(r.randrange(1, 3)))
+
+    kind = r.randrange(5 if depth > 2 else 15)
+    if kind < 2:
+        return r.choice(["m", "m", "! m", "m && m", "m || m", "m | m", r.choice(WORDS)]), False
+    if kind == 2:
+        text = f"[[ {r.choice(TESTS)} ]]"
+    elif kind == 3:
+        text = f"(( {r.choice(NUMBERS)} ))"
+    elif kind == 4:
+        text = r.choice(["case x in esac", "case x in\nesac", "case x in x) m;; esac", "case x in (x) m; esac", "case x in x) [[ a ]] esac"])
+    elif kind < 8:
+        text = f"if {part()}then {body()}" + (f"elif {part()}then {body()}" if r.random() < 0.3 else "") + (f"else {body()}" if r.random() < 0.4 else "") + "fi"
+    elif kind == 8:
+        text = f"{r.choice(['while', 'until !'])} {part()}do {body()}break; done"
+    elif kind == 9:
+        text = r.choice(["for i in 1", "for ((i=0; i<'1'; i++))", "for ((i=0; i<1; i++))"]) + r.choice(["; ", "\n"]) + f"do {body()}done"
+    elif kind == 10:
+        text = f"{{ {body()}}}"
+    elif kind == 11:
+        text = f"( {body()})"
+    elif kind == 12:
+        inner = compound(r, 3)
+        text = r.choice(["f() ", "function f ", "function f() "]) + (inner[0] if inner[1] else f"{{ {body()}}}") + "\nf"
+        return text, False
+    elif kind == 13:
+        return f"{r.choice(['m', 'echo'])} $({body()})", False
+    else:
+        text = f"case x in x) {body()}esac"
+    return r.choice(["", "", "", "! ", "time "]) + text + r.choice(["", "", "", " 2>/dev/null", " >/dev/null 2>&1"]), True
+
+
+def parts_part(g, r, n, fails):
+    """Each m is a program of its own number, which leaves it in the file ran."""
+    import shellpath
+
+    tried = []
+    for _ in range(n * 4):
+        text = "\n".join(compound(r)[0] for _ in range(r.randrange(1, 3)))
+        number = iter(range(1, 1000))
+        tried.append(re.sub(r"(?<![\w$])m(?!\w)", lambda _: f"m{next(number)}", text))
+    head = 'R=$PWD/ran; command_not_found_handle() { echo "$1" >>"$R"; }\n'
+
+    def ran(cmd):
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["bash", "-c", head + cmd], cwd=d, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+            left = Path(d, "ran")
+            return set(left.read_text().split()) if left.exists() else set()
+
+    count = 0
+    with ThreadPoolExecutor(2) as pool:
+        for cmd, names in zip(tried, pool.map(ran, tried)):
+            segs, ok = shellpath.lex(cmd)
+            found = {w for s in segs for w in s.words[shellpath.program_index(s.words) :][:1]}
+            count += bool(names)
+            if ok and names - found:
+                fails.append(f"parts: {cmd!r} runs {sorted(names - found)}, which the splitter did not find")
+            elif not ok:
+                fails.append(f"parts: {cmd!r} was not read")
+    return count, n // 2
+
+
 def time_part(g, r, n, fails):
     """A long text beside a name only looked at is read once: words the guard looks for cost no more than others."""
     took = {}
@@ -154,13 +232,24 @@ def time_part(g, r, n, fails):
         like = word.replace("set", "get") if word.startswith("echo") else "get"
         if took[word] > 0.5 + 2.5 * took[like]:
             fails.append(f"time: {word!r} took {took[word]:.1f} s, {like!r} {took[like]:.1f} s")
-    return len(took), 5
+    # Many words that are patterns too, in a folder of many names: it is listed once.
+    with tempfile.TemporaryDirectory() as d:
+        for k in range(8000):
+            Path(d, f"{k}.txt").touch()
+        cmd = "\n".join(f"[[ a && b ]]; ls x{k}*" for k in range(150))
+        for where in (d, "/"):
+            t0 = time.process_time()
+            g.decide_detail(json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": where}), d)
+            took[where] = time.process_time() - t0
+        if took[d] > 0.6 + 2.5 * took["/"]:
+            fails.append(f"time: a folder of 8,000 names took {took[d]:.1f} s, a small one {took['/']:.1f} s")
+    return len(took), 7
 
 
 def main(argv):
     n, seed = int(argv[1]) if len(argv) > 1 else 300, int(argv[2]) if len(argv) > 2 else 1277
     g, fails = load(), []
-    for name, part in (("awk", awk_part), ("bash", bash_part), ("python", python_part), ("time", time_part)):
+    for name, part in (("awk", awk_part), ("bash", bash_part), ("python", python_part), ("parts", parts_part), ("time", time_part)):
         tried, least = part(g, random.Random(f"{seed}{name}"), n, fails)
         print(f"{name}: {tried} let through and run")
         if tried < least:
