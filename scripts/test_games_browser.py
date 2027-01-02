@@ -2304,6 +2304,13 @@ def finish_cut(t):
     t.check(wait_until(page, SHOWS, 3), "and has it when the player is back", fest(page))
     t.done(page, "left in the middle")
 
+    # An eager hand: the second press is over before the show is there.
+    page = at_calendar(t, rows=month_of(202702, 20270228), at="2027-02-28T12:00:00")
+    solve_day(page, play_day(page))
+    page.evaluate("() => { document.querySelector('.box-foot .box-go').click(); document.querySelector('.box-pick .box-go').click(); }")
+    t.check(wait_until(page, SHOWS, 3), "a second press on the way to the calendar does not go past the finish", fest(page))
+    t.done(page, "an eager hand")
+
     # Killed in the middle, and back at once: nobody can tell yet whether it is still on elsewhere. The calendar looks again when it cannot be.
     page = at_calendar(t, rows=month_of(202702), at="2027-02-28T12:00:00")
     page.clock.pause_at("2027-02-28T13:00:00")

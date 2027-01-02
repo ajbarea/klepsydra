@@ -21,6 +21,7 @@ export const shortName = (day) => `${monthName(monthOf(day)).slice(0, 3)} ${day 
 /** In the place of what is said of a day, while the database gives nothing. */
 const UNREAD = "The days kept here could not be read. klepsydra looks for them again each time you come back.";
 const FIRST_DROP = "Each day you solve fills it a little."; // in the place of what an empty vessel was for
+const EAGER = 500; // ms: a second press this soon after the one that opened the calendar was meant for that one
 const SWIPE = 48; // px to the side that turn the page
 /** Seconds: a solved day's drop falls, the liquid rises, and its surface comes to rest. */
 const FALL = 0.42;
@@ -44,6 +45,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
   let held = null; // the month whose last drop waits for its finish to begin
   let on = 0; // the month whose vessel has the Tab key on the shelf
   let waking = null; // the timer of the next look for a finish that is on elsewhere
+  let comes = 0; // until when a press still belongs to what opened the calendar: a finish is about to begin
   let acts = 0; // counts what the player turns to
   let skipping = false; // the press that skipped a show is not over: its click opens nothing
   let raf = 0;
@@ -545,8 +547,9 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
     return true;
   }
   page.addEventListener("click", (e) => {
-    if (!skipping || !e.detail) return; // a key's has no count
-    skipping = false;
+    const eager = performance.now() < comes;
+    if (!eager && (!skipping || !e.detail)) return; // a key's has no count
+    if (!eager) skipping = false;
     e.stopPropagation();
   }, true);
   page.addEventListener("pointerdown", (e) => {
@@ -607,7 +610,10 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
       refresh();
       say(`${title.textContent}, ${count.textContent}. ${nameOf(day)}. ${detail.textContent}`);
       if (owed === null) wait();
-      else celebrate(owed);
+      else {
+        comes = performance.now() + EAGER;
+        celebrate(owed);
+      }
       const was = acts;
       days.read().then(() => { // another window may have had the days that were missing
         if (held === null && acts === was) more();
