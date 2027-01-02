@@ -885,9 +885,9 @@ class Repeats(unittest.TestCase):
         got = self.run_("set -eu; flog_change_end send-7; flog_change_sweep; try 1 a; try 2 a; try 3 b; flog_change_sweep")
         self.assertEqual([w for _, _, w in got], ["a", "a", "b"])
 
-    def test_a_repeat_starts_no_process(self) -> None:
+    def test_a_repeat_is_counted_with_no_program_to_be_had(self) -> None:
         self.run_("try 1 a; PATH=/nonexistent; for i in {2..50}; do try $i a; done; PATH=/usr/bin:/bin; flog_change_end send-7")
-        self.assertEqual(self.rows[1]["times"], 50)  # counted with no program to be had
+        self.assertEqual(self.rows[1]["times"], 50)
 
 
 class DoctorDetails(unittest.TestCase):

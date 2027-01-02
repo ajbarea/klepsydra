@@ -107,12 +107,16 @@ this checkout's guard, `log` lists the last refusals, and `stats` gives refusals
 guarded calls. Marking changes no verdict: the call stays refused.
 For text that Antigravity or Copilot sends to a running shell, the line holds the rule, the check and the ids: the
 text may be a password for a prompt, so its command, folder, path, piece and reason stay out. The session still reads the whole reason.
+The list of secrets is the fleet log's own (`fleet/flog.jq`) and more; `test_flog.py` fails when the guard
+lacks one. The reason the session is shown is masked the same way.
 
 What passes beside a protected name (#1277), each only as far as the program itself settles it:
 
 - **awk**: a `>` compares unless a `print` or `printf` is in the program, where it may name a file. The program is typed out, only
   `-v` and `-F`, each with its value, stand before it, and it holds no `|`, `system`, `getline` or `@`. The words in it count as text when what the
   command prints stays on the terminal, as in the next point.
+- **The close of a compound command**: as in bash, a new command starts right behind `]]`, `))`, `)`, `}`, `fi`, `done` and `esac`, and
+  a `<<` between `((` and `))` is a shift. `test_readings.py` runs random ones in bash and compares.
 - **`[[ ]]`**: what stands behind its `&&` and `||` is an operand. bash alone has `[[`, and only where a command could start.
 - **A path only looked at**: `B=$(readlink -f ~/.local/bin/claude); ls -la "$B" | cut -c1-80`. Each place the name stands must be an
   argument of a program that reads or prints, and what the whole command prints may reach only the terminal, `/dev/null` and programs
@@ -125,6 +129,8 @@ What passes beside a protected name (#1277), each only as far as the program its
   on the terminal. `TMUX_TMPDIR=DIR` in front of tmux is read as tmux's folder, and the rest of the call is judged as before.
 - **git**: `git config KEY` prints, and `git push origin --delete BRANCH` changes no file here; neither `main` nor `master` passes.
   Both only where the call itself types the whole command: in a variable, an array, `sh -c` or other code, more words may follow.
+  `git merge-base A B | xargs -I{} git log --oneline {}..origin/main` reads too: one range with a branch of origin's at one end.
+- **`wslpath`**: it prints a path. It passes alone or with `>/dev/null`; where something takes the path, that may write there.
 
 An array's words (`J=(--plan "$p")`), the words `set -- $x` fills, and a path a script only compares with stay refused: what becomes
 of them later is not in the words the guard reads. The same holds for a sandbox: `bwrap`'s folders count as written, also

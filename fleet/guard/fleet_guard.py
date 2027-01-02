@@ -3803,6 +3803,12 @@ def xargs_reads(words, ei):
     if k is None:
         return False
     p, rest = base(words[k]), words[k + 1 :]
+    if p == "git" and replace and rest[:1] == ["log"]:
+        # A range with origin's branch behind or before the input: behind it, a file that --output
+        # could name would stand in a folder called ..origin; before it, no option starts there.
+        span, other = re.escape(replace), r"origin/[A-Za-z0-9][\w./-]*"
+        held = [w for w in rest[1:] if not re.fullmatch(r"-\d+|--oneline", w)]
+        return len(held) == 1 and re.fullmatch(rf"{span}\.\.\.?{other}|{other}\.\.\.?{span}", held[0]) is not None
     if p == "git":
         rest = rest[2:] if rest[:1] == ["-C"] else rest
         if replace and words[k + 1 : k + 3] == ["-C", replace] and rest[:1] == ["log"]:  # its input is the folder alone
@@ -4165,6 +4171,14 @@ def typed_unknown(ctx, bases, ours):
     return ctx.typed and UNKNOWN_DIR in bases and not any(b != UNKNOWN_DIR and ours(b, ctx) for b in bases)
 
 
+def prints_nowhere(s, ctx):
+    """Whether nothing takes what part S prints: it goes to /dev/null, or S is the whole call. What
+    takes a path (F=$(wslpath x), a pipe, a coproc) may write there."""
+    text = (s.source or "")[s.start : s.stop]
+    text = text[shellpath.PART_LEAD.match(text).end() :]
+    return bool(re.fullmatch(r"[^|&;<>(`]*[^|&;<>(`\d}]>\s*/dev/null\s*", text)) or not re.search(r"[|&;<>(`\n]", ctx.command)
+
+
 def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None, operand=False, whole=False):
     words = s.words
     nw = len(words)
@@ -4298,6 +4312,8 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None, opera
             INSTALL,
         )
     if no_write(p, rest, sed_read(ctx, s, pi, env, bases) if p == "sed" else None) or (p == "xargs" and xargs_reads(words, pi)) or (p == "curl" and curl_prints(rest, ctx)) or (p in ("awk", "gawk", "mawk") and awk_reads(s, pi)):
+        return None
+    if p == "wslpath" and prints_nowhere(s, ctx):
         return None
     if p in ("git", "gh"):
         # Their checkout rule is above; their words are refs and folders, and the
