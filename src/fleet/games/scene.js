@@ -96,6 +96,8 @@ export function createScene(canvas, { still, marks, light, beat }) {
   const back = document.createElement("canvas");
   const glass = document.createElement("canvas"); // light and shadow on the round wall in front of the liquids, the same for every jar
   let pictures = []; // of each jar as it last stood at rest, { key, canvas }: most jars do, and each is drawn once
+  let shells = []; // and of its clay alone, { back, front }, for a jar whose liquids move
+  let origin = [0, 0]; // where what `g` draws on begins, in px of the canvas: a picture of one jar is a part of it
   let [W, dpr, high, per] = [0, 1, 0, 1];
   let shelf = { from: 0, to: 0, ends: false }; // in px of the room
   let room = { x: 0, y: 0 }; // where the jars' part begins on the canvas
@@ -242,16 +244,6 @@ export function createScene(canvas, { still, marks, light, beat }) {
         });
         const front = [[left, skin[0][1]], ...skin.map(([px, py, b]) => [px, py + b]), [right, skin.at(-1)[1]]];
         g.lineCap = "butt";
-        if (over) { // the one above is deep at its foot
-          g.strokeStyle = over.deep;
-          g.globalAlpha = 0.08;
-          for (let n = 1; n <= 5; n += 1) { // up to the foot of a symbol, and no further
-            path(front, high * n * -0.0027);
-            g.lineWidth = high * n * 0.0054;
-            g.stroke();
-          }
-          g.globalAlpha = 1;
-        }
         trace([[left, foot], ...front, [right, foot]]);
         g.fillStyle = L.color;
         g.fill();
@@ -269,6 +261,12 @@ export function createScene(canvas, { still, marks, light, beat }) {
         g.strokeStyle = over ? L.deep : L.lit;
         g.lineWidth = high * (over ? 0.008 : 0.01);
         g.stroke();
+        if (over) { // a bowed line is softer than a level one, so it is darker
+          g.strokeStyle = SHADOW;
+          g.globalAlpha = 0.3;
+          g.stroke();
+          g.globalAlpha = 1;
+        }
         // One symbol a unit, in the middle of what is left of it: it sinks with the surface and fades. `thick` keeps it inside its layer in a tilted jar.
         for (let u = Math.floor(from + 0.001); u < to - 0.001; u += 1) {
           const [low, up] = [Math.max(u, from), Math.min(u + 1, to)];
@@ -351,22 +349,23 @@ export function createScene(canvas, { still, marks, light, beat }) {
     g.restore();
   }
 
-  /** Jar `j` with the middle of its foot at x,y, turned by `a`. */
-  function drawJar(j, x, y, a, t) {
-    const { line, picked, glaze, inside: dark } = clay();
-    const rim = j.up ? picked : line;
+  /** The outline and the cavity of a jar with the middle of its foot at x,y, turned by `a`, in px; `place` brings any points there, and `local` is the cavity turned only. */
+  function form(x, y, a) {
     const place = (pts) => (a ? turned(pts, a) : pts).map(([u, v]) => [x + u * high, y - v * high]);
-    const shape = place(SHAPE);
     const local = a ? turned(CAVITY, a) : CAVITY;
-    const inside = local.map(([u, v]) => [x + u * high, y - v * high]);
-    g.save();
+    return { x, y, a, place, local, shape: place(SHAPE), inside: local.map(([u, v]) => [x + u * high, y - v * high]) };
+  }
+
+  /** What is behind the liquids: the handles, the clay and the dark inside. */
+  function drawBack({ place, shape, inside }, up) {
+    const { line, picked, glaze, inside: dark } = clay();
     g.lineCap = g.lineJoin = "round";
     for (const m of [1, -1]) { // the handles
       const h = place([[m * 0.083, 0.93], [m * 0.2, 0.96], [m * 0.245, 0.86], [m * 0.2, 0.73]]);
       g.beginPath();
       g.moveTo(...h[0]);
       g.bezierCurveTo(...h[1], ...h[2], ...h[3]);
-      for (const [color, width] of [[rim, 0.034], [glaze, 0.02]]) {
+      for (const [color, width] of [[up ? picked : line, 0.034], [glaze, 0.02]]) {
         g.strokeStyle = color;
         g.lineWidth = high * width;
         g.stroke();
@@ -380,14 +379,17 @@ export function createScene(canvas, { still, marks, light, beat }) {
     for (const [at, color] of SHEEN) sheen.addColorStop(at, color);
     g.fillStyle = sheen;
     g.fill();
-    g.save();
     trace(inside);
     g.fillStyle = dark;
     g.fill();
-    g.clip();
-    const found = liquids(j, local, inside, x, y, a, t);
-    drawBubbles(j, x, y);
+  }
+
+  /** What is in front of them: the glass, the edge of the opening, and the clay's own lines. */
+  function drawFront({ x, y, a, place, shape, inside }, up) {
+    const { line, picked, glaze, inside: dark } = clay();
     g.save();
+    trace(inside);
+    g.clip();
     g.translate(x, y);
     g.rotate(a);
     const over = clamp(-2 * Math.sin(a)); // tipped to the left, its right wall is the one in the light
@@ -398,21 +400,13 @@ export function createScene(canvas, { still, marks, light, beat }) {
       g.drawImage(glass, -GLASS.u * high, -GLASS.v * high, 2 * GLASS.u * high, GLASS.v * high);
     }
     g.restore();
-    if (j.paint < 0.02 && marks()) {
-      for (const [c, my, k, thick] of found) {
-        const room = across(inside, my);
-        g.globalAlpha = k;
-        if (room) drawSymbol(g, c, room.x, my, Math.min(high * 0.1 * clamp(room.w / (high * 0.16), 0.4, 1), thick * 0.9));
-      }
-      g.globalAlpha = 1;
-    }
-    g.restore();
+    g.lineCap = g.lineJoin = "round";
     trace(inside); // the edge of the opening, over the liquids' own
     g.strokeStyle = glaze;
     g.lineWidth = Math.max(1, high * 0.005);
     g.stroke();
     trace(shape); // the clay's own line, a key around the neck and rays at the foot
-    g.strokeStyle = rim;
+    g.strokeStyle = up ? picked : line;
     g.lineWidth = Math.max(1.5, high * 0.009);
     g.stroke();
     g.lineWidth = Math.max(1, high * 0.006);
@@ -433,47 +427,114 @@ export function createScene(canvas, { still, marks, light, beat }) {
     }
     for (let i = -3; i <= 3; i += 1) stroke([[i * 0.024, 0.03], [i * 0.034, 0.085]]);
     g.stroke();
-    if (j.paint > 0) {
-      const [cx, cy] = place([[0, 0.47]])[0];
-      const L = LIQUIDS[j.of];
-      const held = sum(j.layers);
-      const shine = feast < 0 ? 0 : ease(clamp((feast - 2.7) / 1.2)); // at the end the wreath glows, and goes on glowing
-      if (shine) {
-        const glow = g.createRadialGradient(cx, cy, 0, cx, cy, high * 0.27);
-        for (const [at, a] of [[0, 107], [0.5, 66], [1, 0]]) glow.addColorStop(at, `${gold ? clay().gold : L.lit}${Math.round(a * shine).toString(16).padStart(2, "0")}`);
-        g.fillStyle = glow;
-        g.fillRect(cx - high * 0.27, cy - high * 0.27, high * 0.54, high * 0.54);
-      }
-      if (held < CAP && !a) { // it empties at the end: the sign stays, light on the dark clay, and dark on what is left
-        wreath(j.of, cx, cy, j.paint, L.lit, gold ? clay().gold : line);
-        g.beginPath();
-        g.rect(x - high, y - surface(j) * high, high * 2, high);
-        g.clip();
-      }
-      if (held > 0.001) wreath(j.of, cx, cy, j.paint, L.ink);
+  }
+
+  /** How far the wreaths glow, 0 to 1: at the end of the show they do, and go on. */
+  const shining = () => (feast < 0 ? 0 : ease(clamp((feast - 2.7) / 1.2)));
+
+  /** The sign on a full jar. */
+  function drawSign(j, { x, y, a, place }) {
+    const [cx, cy] = place([[0, 0.47]])[0];
+    const L = LIQUIDS[j.of];
+    const held = sum(j.layers);
+    const shine = shining();
+    if (shine) {
+      const glow = g.createRadialGradient(cx, cy, 0, cx, cy, high * 0.27);
+      for (const [at, a] of [[0, 107], [0.5, 66], [1, 0]]) glow.addColorStop(at, `${gold ? clay().gold : L.lit}${Math.round(a * shine).toString(16).padStart(2, "0")}`);
+      g.fillStyle = glow;
+      g.fillRect(cx - high * 0.27, cy - high * 0.27, high * 0.54, high * 0.54);
     }
+    g.save();
+    if (held < CAP && !a) { // it empties at the end: the sign stays, light on the dark clay, and dark on what is left
+      wreath(j.of, cx, cy, j.paint, L.lit, gold ? clay().gold : clay().line);
+      g.beginPath();
+      g.rect(x - high, y - surface(j) * high, high * 2, high);
+      g.clip();
+    }
+    if (held > 0.001) wreath(j.of, cx, cy, j.paint, L.ink);
     g.restore();
   }
 
+  /** Jar `j` with the middle of its foot at x,y, turned by `a`. Its clay comes from the pictures of jar `home`, if it stands there or right above. Returns what draws its symbols: they go over everything that moves. */
+  function drawJar(j, x, y, a, t, home = -1) {
+    const at = form(x, y, a);
+    const shell = home < 0 ? null : shellOf(home);
+    const hop = shell && y - cells[home].y;
+    g.save();
+    g.lineCap = g.lineJoin = "round";
+    if (shell) stamp(home, cells[home].y, shell.back, hop);
+    else drawBack(at, j.up);
+    g.save();
+    trace(at.inside);
+    g.clip();
+    const found = liquids(j, at.local, at.inside, x, y, a, t);
+    drawBubbles(j, x, y);
+    g.restore();
+    if (shell) stamp(home, cells[home].y, shell.front, hop);
+    else drawFront(at, j.up);
+    if (j.paint > 0) drawSign(j, at);
+    g.restore();
+    return () => {
+      if (j.paint >= 0.02 || !marks()) return;
+      g.save();
+      if (a) { // a thin layer's may reach the wall
+        trace(at.inside);
+        g.clip();
+      }
+      for (const [c, my, k, thick] of found) {
+        const room = across(at.inside, my);
+        g.globalAlpha = k;
+        if (room) drawSymbol(g, c, room.x, my, Math.min(high * 0.1 * clamp(room.w / (high * 0.16), 0.4, 1), thick * 0.9));
+      }
+      g.restore();
+    };
+  }
+
+  /** Where the picture of jar `i` begins with its foot at `y`, in px of the canvas: whole ones, so that it is the same as drawn there. */
+  const corner = (i, y) => [Math.floor((room.x + cells[i].x - high * 0.27) * dpr), Math.floor((room.y + y - high * 1.03) * dpr)];
+  /** What `paint` draws of jar `i`, as a picture on `own`. */
+  function picture(i, y, own, paint) {
+    const [left, top] = corner(i, y);
+    own.width = Math.ceil(high * 0.54 * dpr) + 1;
+    own.height = Math.ceil(high * 1.16 * dpr) + 1; // down to its shadow, lifted or not
+    const was = [g, origin];
+    [g, origin] = [own.getContext("2d"), [left, top]];
+    inRoom();
+    paint();
+    [g, origin] = was;
+    return own;
+  }
+  /** Back to px of the room. */
+  const inRoom = () => g.setTransform(dpr, 0, 0, dpr, room.x * dpr - origin[0], room.y * dpr - origin[1]);
+  /** Put the picture of jar `i` with its foot at `y` where it was made, or `down` from there. */
+  function stamp(i, y, own, down = 0) {
+    const [left, top] = corner(i, y);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.drawImage(own, left - origin[0], top - origin[1] + down * dpr);
+    inRoom();
+  }
+  /** The clay of jar `i` where it stands, behind its liquids and in front of them. */
+  function shellOf(i) {
+    if (!shells[i]) {
+      const at = form(cells[i].x, cells[i].y, 0);
+      const [back, front] = [drawBack, drawFront].map((part) => picture(i, at.y, document.createElement("canvas"), () => part(at, 0)));
+      shells[i] = { back, front };
+    }
+    return shells[i];
+  }
+  /** All that a jar at rest shows. */
+  const looks = (j) => `${j.layers.map((l) => `${l.c}:${l.n}`)} ${j.up} ${j.paint} ${marks()} ${j.full ? shining() : 0}`;
   /** Jar `i` at rest, lifted to `y` or not: from its picture, made anew when what it shows has changed. */
   function drawCalm(j, i, y) {
-    const key = `${j.layers.map((l) => `${l.c}:${l.n}`)} ${j.up} ${j.paint} ${marks()}`;
-    const [left, top] = [Math.floor((room.x + cells[i].x - high * 0.27) * dpr), Math.floor((room.y + y - high * 1.03) * dpr)];
+    const key = looks(j);
     if (pictures[i]?.key !== key) {
-      const own = pictures[i]?.canvas ?? document.createElement("canvas");
-      own.width = Math.ceil(high * 0.54 * dpr) + 1;
-      own.height = Math.ceil(high * 1.16 * dpr) + 1; // down to its shadow, lifted or not
-      const all = g;
-      g = own.getContext("2d");
-      g.setTransform(dpr, 0, 0, dpr, room.x * dpr - left, room.y * dpr - top); // the same pixels as on the board
-      drawShadow(cells[i], j.up);
-      drawJar(j, cells[i].x, y, 0, 0);
-      g = all;
+      const own = picture(i, y, pictures[i]?.canvas ?? document.createElement("canvas"), () => {
+        drawShadow(cells[i], j.up);
+        drawJar(j, cells[i].x, y, 0, 0, j.up ? -1 : i)();
+      });
       pictures[i] = { key, canvas: own };
     }
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.drawImage(pictures[i].canvas, left, top);
-    g.setTransform(dpr, 0, 0, dpr, room.x * dpr, room.y * dpr);
+    stamp(i, y, pictures[i].canvas);
   }
 
   /** The parts of a pour in seconds: go there, pour, come back. */
@@ -494,6 +555,7 @@ export function createScene(canvas, { still, marks, light, beat }) {
   /** What both jars hold before the first drop of `p`. */
   function begin(p) {
     const [a, b] = [jars[p.from], jars[p.to]];
+    a.bubbles = [];
     p.whole = sum(a.layers);
     p.top = a.layers.at(-1).n;
     if (b.layers.at(-1)?.c !== p.c) b.layers.push({ ...b.layers.at(-1), c: p.c, n: 0 }); // it moves as the surface it lands on
@@ -556,7 +618,7 @@ export function createScene(canvas, { still, marks, light, beat }) {
 
   function drawStream(s, t) {
     const L = LIQUIDS[s.c];
-    const end = cells[s.to].y - surface(jars[s.to]) * high;
+    const end = topOf(s.to);
     const wide = high * 0.05 * (s.k > 0.9 ? mix(1, 0.5, (s.k - 0.9) / 0.1) : 1);
     const from = s.k > 0.9 ? (s.k - 0.9) / 0.1 : 0; // how far down its first and its last drop are
     const to = s.k < 0.12 ? s.k / 0.12 : 1;
@@ -571,9 +633,11 @@ export function createScene(canvas, { still, marks, light, beat }) {
       g.lineWidth = width;
       g.stroke();
     }
-    if (to === 1 && !still() && Math.random() < 0.4) splash(cells[s.to].x, end, s.c);
+    if (to === 1 && !still() && Math.random() < 0.4) splash(s.to, end, s.c);
   }
-  const splash = (x, y, c) => drops.push({ x, y, floor: y, vx: (Math.random() - 0.5) * high * 0.35, vy: -high * (0.25 + Math.random() * 0.3), r: high * (0.004 + Math.random() * 0.005), c, life: 0.3 });
+  /** Where the surface in jar `i` is on the board. */
+  const topOf = (i) => cells[i].y - surface(jars[i]) * high;
+  const splash = (i, y, c) => drops.push({ x: cells[i].x, y, from: i, floor: y, vx: (Math.random() - 0.5) * high * 0.35, vy: -high * (0.25 + Math.random() * 0.3), r: high * (0.004 + Math.random() * 0.005), c, life: 0.3 });
 
   /** The splash that leaps out of the mouth of a full jar, in its color; an Olympian's is gold. */
   function leap(x, y, c) {
@@ -708,13 +772,13 @@ export function createScene(canvas, { still, marks, light, beat }) {
   /** Jar `i` was lifted or put down: its surface feels it. */
   const rock = (i, by) => !still() && nudge(jars[i].layers, by);
 
-  /** The bubbles a stream takes down with it: they rise, wobbling, and are gone at the surface. */
+  /** The bubbles a stream takes down with it: they rise on either side of the symbols, wobbling, and are gone at the surface. */
   function bubble(j, filling, dt) {
     const top = j.layers.at(-1);
     if (!top) j.bubbles = [];
     else if (filling && LIQUIDS[top.c].gloss > 0.5 && j.bubbles.length < 6 && Math.random() < dt * 14) {
       const deep = Math.min(0.13, standing(sum(j.layers)) - standing(sum(j.layers) - top.n));
-      if (deep > 0.03) j.bubbles.push({ u: (Math.random() - 0.5) * 0.2, down: mix(0.4, 0.95, Math.random()) * deep, r: mix(0.004, 0.009, Math.random()), t: Math.random() * 6 });
+      if (deep > 0.03) j.bubbles.push({ u: (Math.random() < 0.5 ? -1 : 1) * mix(0.066, 0.105, Math.random()), down: mix(0.4, 0.95, Math.random()) * deep, r: mix(0.004, 0.009, Math.random()), t: Math.random() * 6 });
     }
     for (const b of j.bubbles) {
       b.t += dt;
@@ -753,6 +817,20 @@ export function createScene(canvas, { still, marks, light, beat }) {
     g.globalAlpha = 1;
   }
 
+  function drawDrops(some, dt) {
+    for (const d of some) {
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      d.vy += high * 3.4 * dt;
+      g.fillStyle = d.ink ?? LIQUIDS[d.c].color;
+      g.globalAlpha = clamp(d.life * 4);
+      g.beginPath();
+      g.arc(d.x, d.y, d.r, 0, TAU);
+      g.fill();
+    }
+    g.globalAlpha = 1;
+  }
+
   function draw(t, dt) {
     step(dt);
     if (feast >= 0) feast += still() ? FEAST_S : dt;
@@ -769,12 +847,14 @@ export function createScene(canvas, { still, marks, light, beat }) {
     const filling = new Set();
     const late = [];
     const streams = [];
+    const symbols = []; // of the jars that stand: over the streams and the splashes, under a jar that is carried past
     let busy = line.length > 0 || rings.length > 0 || (feast >= 0 && feast < FEAST_S);
     jars.forEach((j, i) => {
       let { x, y } = cells[i];
       let [a, near] = [0, 0];
       j.lift += (j.up - j.lift) * (still() ? 1 : 1 - Math.exp(-dt * 22));
-      let moves = (feast >= 0 && (j.full || feast < i * 0.05 + 0.45)) || j.chop > 0 || j.shake > 0 || j.bubbles.length > 0;
+      const hops = feast >= 0 && !still() && feast < i * 0.05 + 0.45;
+      let moves = hops || j.chop > 0 || j.shake > 0 || j.bubbles.length > 0;
       if (Math.abs(j.up - j.lift) > 0.004) moves = busy = true;
       else j.lift = j.up;
       y -= j.lift * high * 0.09;
@@ -792,7 +872,12 @@ export function createScene(canvas, { still, marks, light, beat }) {
         x += Math.sin(j.shake * 55) * j.shake * high * 0.08;
         busy = true;
       }
-      if (feast >= 0 && !still()) y -= Math.sin(clamp((feast - i * 0.05) / 0.45) * Math.PI) * high * 0.07;
+      if (hops) y -= Math.sin(clamp((feast - i * 0.05) / 0.45) * Math.PI) * high * 0.07;
+      if (feast >= 0) { // in the show most jars stand still for most of it
+        const now = looks(j);
+        if (now !== j.seen) moves = true;
+        j.seen = now;
+      }
       if (sway(j, x, dt)) moves = busy = true;
       if (j.full && j.paint < 1) {
         j.paint = still() ? 1 : Math.min(1, j.paint + dt / 0.75);
@@ -803,7 +888,7 @@ export function createScene(canvas, { still, marks, light, beat }) {
         late.push({ j, x, y, a });
         return;
       }
-      if (moves) drawJar(j, x, y, a, t);
+      if (moves) symbols.push(drawJar(j, x, y, a, t, x === cells[i].x && (hops || y === cells[i].y) && !j.up ? i : -1));
       else drawCalm(j, i, y);
       if (i === marked) drawMark(x, y);
     });
@@ -816,19 +901,16 @@ export function createScene(canvas, { still, marks, light, beat }) {
       else j.chop = 0;
     });
     for (const s of streams) drawStream(s, t);
-    for (const { j, x, y, a } of late) drawJar(j, x, y, a, t);
-    drops = drops.filter((d) => (d.life -= dt) > 0 && !(d.y > d.floor)); // one that is back at the surface is gone
-    for (const d of drops) {
-      d.x += d.vx * dt;
-      d.y += d.vy * dt;
-      d.vy += high * 3.4 * dt;
-      g.fillStyle = d.ink ?? LIQUIDS[d.c].color;
-      g.globalAlpha = clamp(d.life * 4);
-      g.beginPath();
-      g.arc(d.x, d.y, d.r, 0, TAU);
-      g.fill();
+    for (const d of drops) if (d.from >= 0) { // it goes up with the surface it came from
+      const floor = topOf(d.from);
+      d.y += floor - d.floor;
+      d.floor = floor;
     }
-    g.globalAlpha = 1;
+    drops = drops.filter((d) => (d.life -= dt) > 0 && !(d.y > d.floor)); // one that is back at the surface is gone
+    drawDrops(drops.filter((d) => d.from >= 0), dt);
+    for (const draw of symbols) draw();
+    for (const { j, x, y, a } of late) drawJar(j, x, y, a, t)();
+    drawDrops(drops.filter((d) => !(d.from >= 0)), dt);
     if (medal === "olympian" && feast > LANDS_S && feast < FEAST_S) drawLeaves();
     return busy || drops.length > 0;
   }
@@ -867,6 +949,7 @@ export function createScene(canvas, { still, marks, light, beat }) {
       backdrop();
       polish();
       pictures = [];
+      shells = [];
       const wide = Math.min(pitch, high * 0.6);
       return cells.map((c) => ({ x: c.x - wide / 2, y: c.y - high * 1.04, w: wide, h: high * 1.08 }));
     },
@@ -927,6 +1010,7 @@ export function createScene(canvas, { still, marks, light, beat }) {
     repaint() {
       backdrop();
       pictures = [];
+      shells = [];
     },
   };
 }

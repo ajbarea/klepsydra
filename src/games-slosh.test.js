@@ -6,19 +6,22 @@ import { Round } from "./fleet/games/rules.js";
 import { createScene } from "./fleet/games/scene.js";
 import { DOWN, LIFT, SEEN, bow, face, flow, half, level, nudge, offset } from "./fleet/games/surface.js";
 
-/** A canvas that notes each path it fills or strokes, { kind, style, alpha, width, pts }, and those of a canvas that is drawn on it. */
+/** A canvas that notes each path it fills or strokes, { kind, style, alpha, width, pts, ovals }, those of a canvas that is drawn on it, and each symbol, { kind, box }. Boxes are [left, top, right, bottom]. */
 function paper() {
   const drawn = [];
   const canvas = { width: 1000, drawn, get height() { return 600; }, set height(_) { drawn.length = 0; } }; // a new size clears it
   let pts = [];
+  let ovals = []; // the box of each
   const own = {
     globalAlpha: 1,
-    beginPath: () => { pts = []; },
+    beginPath: () => { pts = []; ovals = []; },
     moveTo: (...p) => pts.push(p),
     lineTo: (...p) => pts.push(p),
-    fill: () => drawn.push({ kind: "fill", style: g.fillStyle, alpha: g.globalAlpha, pts }),
-    stroke: () => drawn.push({ kind: "stroke", style: g.strokeStyle, alpha: g.globalAlpha, width: g.lineWidth, pts }),
-    drawImage: (from) => drawn.push(...(from.drawn ?? [])),
+    arc: (x, y, r) => ovals.push([x - r, y - r, x + r, y + r]),
+    ellipse: (x, y, w, h) => ovals.push([x - w, y - h, x + w, y + h]),
+    fill: () => drawn.push({ kind: "fill", style: g.fillStyle, alpha: g.globalAlpha, pts, ovals }),
+    stroke: () => drawn.push({ kind: "stroke", style: g.strokeStyle, alpha: g.globalAlpha, width: g.lineWidth, pts, ovals }),
+    drawImage: (from, x, y, w, h) => drawn.push(...(w && w === h ? [{ kind: "symbol", box: [x, y, x + w, y + h] }] : from.drawn ?? [])),
     getTransform: () => ({ a: 1 }),
     createLinearGradient: () => ({ addColorStop() {} }),
     createRadialGradient: () => ({ addColorStop() {} }),
@@ -30,9 +33,9 @@ function paper() {
 globalThis.document ??= { createElement: () => paper().canvas };
 
 /** The game's picture of `jars`, with a round that is played on it and a clock. */
-function table(jars, { still = false } = {}) {
+function table(jars, { still = false, marks = false } = {}) {
   const { canvas, take } = paper();
-  const scene = createScene(canvas, { still: () => still, marks: () => false, light: () => false, beat() {} });
+  const scene = createScene(canvas, { still: () => still, marks: () => marks, light: () => false, beat() {} });
   scene.place(jars.length, { x: 0, y: 0, w: 1000, h: 600 }, 1);
   const round = new Round(jars, (e) => scene.event(e));
   scene.show(round);
@@ -187,4 +190,38 @@ test("the oval of a surface is thin and stays inside the jar at every height", (
     const [low, up] = [standing(u), standing(u + 1)];
     assert.ok((up - low) / 2 - 0.05 > bow(0, up) - face(half(up)) + 0.004, `unit ${u + 1}: ${(up - low) / 2 - 0.05} of room`);
   }
+});
+
+const meet = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+/** What moves in front of a jar or in it: a bubble, a ring, the glint, a drop, or the stream, whose line has 15 points. */
+function moving({ kind, pts, ovals, width, style }, c) {
+  if (kind === "symbol") return [];
+  const stream = kind === "stroke" && pts.length === 15 && [LIQUIDS[c].color, LIQUIDS[c].lit].includes(style);
+  return stream ? pts.map(([x, y]) => [x - width / 2, y - width / 2, x + width / 2, y + width / 2]) : ovals;
+}
+test("at no moment of a pour is anything that moves drawn over a symbol, and no bubble touches one", (t) => {
+  let seed = 7;
+  t.mock.method(Math, "random", () => (seed = (seed * 16807) % 2147483647) / 2147483647);
+  const seen = { symbols: 0, bubbles: 0, drops: 0 };
+  for (const c of LIQUIDS.keys()) for (const jars of [[[c, c], [c]], [[c, c, c], []], [[(c + 1) % 8, c], [c, c]]]) {
+    const at = table(jars, { marks: true });
+    at.settle();
+    at.round.tap(0);
+    at.round.tap(1);
+    for (let n = 0, more = true; more; n += 1) {
+      const got = at.frame();
+      more = got.more;
+      const where = `${LIQUIDS[c].name}, ${JSON.stringify(jars)}, frame ${n}`;
+      got.drawn.forEach((mark, i) => {
+        if (mark.kind !== "symbol") return;
+        seen.symbols += 1;
+        for (const d of got.drawn.slice(i + 1)) assert.ok(!moving(d, c).some((box) => meet(box, mark.box)), `over a symbol: ${where}`);
+      });
+      const bubbles = got.drawn.filter((d) => d.kind === "stroke" && d.ovals.length === 1 && d.style === LIQUIDS[c].lit);
+      seen.bubbles += bubbles.length;
+      seen.drops += got.drawn.filter((d) => d.kind === "fill" && d.ovals.length === 1 && d.style === LIQUIDS[c].color).length;
+      for (const b of bubbles) for (const m of got.drawn) if (m.kind === "symbol") assert.ok(!meet(b.ovals[0], m.box), `a bubble on a symbol: ${where}`);
+    }
+  }
+  assert.ok(seen.symbols > 1000 && seen.bubbles > 200 && seen.drops > 200, JSON.stringify(seen));
 });
