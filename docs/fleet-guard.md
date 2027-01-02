@@ -116,7 +116,8 @@ What passes beside a protected name (#1277), each only as far as the program its
   `-v` and `-F`, each with its value, stand before it, and it holds no `|`, `system`, `getline` or `@`. The words in it count as text when what the
   command prints stays on the terminal, as in the next point.
 - **The close of a compound command**: as in bash, a new command starts right behind `]]`, `))`, `)`, `}`, `fi`, `done` and `esac`, and
-  a `<<` between `((` and `))`, or in an array's `[ ]`, is a shift; what still stands open at that `))` leaves the command unread. `test_readings.py` runs random ones in bash and compares.
+  a `<<` between `((` and `))`, or in an array's `[ ]`, is a shift. Where this differs from the plain reading, the guard reads the command
+  both ways and refuses what either shows it: the second reading only adds refusals. `test_readings.py` runs random ones in bash and compares.
 - **`[[ ]]`**: what stands behind its `&&` and `||` is an operand. bash alone has `[[`, and only where a command could start.
 - **A path only looked at**: `B=$(readlink -f ~/.local/bin/claude); ls -la "$B" | cut -c1-80`. Each place the name stands must be an
   argument of a program that reads or prints, and what the whole command prints may reach only the terminal, `/dev/null` and programs

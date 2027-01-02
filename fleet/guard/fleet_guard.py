@@ -6197,17 +6197,29 @@ def decide_detail(payload, ctx_home=None):
     if cwd is not None and not isinstance(cwd, str):
         return bad("the hook input's cwd is not a string.")
     home = ctx_home or pwd.getpwuid(os.getuid()).pw_dir
-    ctx = Ctx(home, cwd if cwd and cwd.startswith("/") else UNKNOWN_DIR)
-    ctx.typed = bool(data.get("typed"))  # phylax's adapter says so for Antigravity's and Copilot's
+
+    def call():
+        ctx = Ctx(home, cwd if cwd and cwd.startswith("/") else UNKNOWN_DIR)
+        ctx.typed = bool(data.get("typed"))  # phylax's adapter says so for Antigravity's and Copilot's
+        return ctx
+
+    ctx = call()
     if tool in ("Bash", "Monitor"):  # Monitor runs a shell command as Bash does
         cmd = ti.get("command")
         if not isinstance(cmd, str):
             return None if tool == "Monitor" and "ws" in ti else bad(f"the {tool} call has no command string.")
         try:
+            Lexer.as_bash = Lexer.differs = False
             ctx.command = cmd
             analyze(cmd, ctx)
+            if Lexer.differs and not ctx.findings:  # the second reading adds refusals and takes none away
+                Lexer.as_bash, ctx = True, call()
+                ctx.command = cmd
+                analyze(cmd, ctx)
         except RecursionError:
             return bad("the command nests substitutions too deeply to read.", SPLIT, SCRIPT)
+        finally:
+            Lexer.as_bash = False
     elif tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
         check_file(tool, ti, ctx)
     else:

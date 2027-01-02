@@ -170,13 +170,31 @@ class Seg:
 
 class Lexer:
     """Splits a command into Segs wherever bash could start a command. ok is
-    False when the text ends inside a quote, substitution or heredoc."""
+    False when the text ends inside a quote, substitution or heredoc.
+
+    There are two readings. The plain one knows no more of [[ ]], (( )) and NAME[..] than where
+    one word ends and the next starts. The close one (AS_BASH) ends a [[ ]] or an empty case at its
+    close, and takes arithmetic and subscripts whole. Where they part, DIFFERS says so, and the
+    guard reads the command both ways and refuses what either shows it (decide_detail)."""
+
+    as_bash = False
+    differs = False
 
     def __init__(self, s, arith=True):
         self.s, self.segs, self.ok = s, [], True
         self.compound = arith  # the shell has (( )) (bash, zsh): in sh and dash it is two subshells
         self.number_until = 0  # the )) the arithmetic being read ends at, or 0: a << before it shifts, and starts no heredoc
         self.extglob = False  # an extglob pattern (@(..), !(..), +(..)) the guard cannot read
+
+    def close_reading(self):
+        """Called where the readings part: whether this is the close one."""
+        Lexer.differs = True
+        return self.as_bash
+
+    def nested(self, text):
+        """A Lexer for TEXT, which the same shell reads."""
+        sh = not self.compound and re.search(r"\(\(|\[\[", text) and self.close_reading()
+        return Lexer(text, arith=not sh)
 
     def run(self):
         i = self.parse(0, None, None)
@@ -224,9 +242,7 @@ class Lexer:
                         st["ended"] = sg.words[-1:] == ["in"]  # (case x in esac then ..)
                     elif not st["quoted"] and w in ("[[", "]]"):
                         if st["test"] is None:
-                            # (behind X=1 or >f bash runs a program named [[)
-                            opens = w == "[[" and self.compound and compound_position(sg.words) and not (sg.redirected or sg.words and ASSIGN.match(sg.words[-1]))
-                            st["test"] = st["depth"] if opens else None
+                            st["test"] = st["depth"] if w == "[[" and compound_position(sg.words) else None
                         elif w == "]]" and st["depth"] <= st["test"]:  # (a =~ (]]): a pattern's)
                             st["test"], st["ended"] = None, True
                     if st.get("subst"):
@@ -269,9 +285,13 @@ class Lexer:
         while i < n:
             c = s[i]
             if self.number_until and i >= self.number_until:  # bash ends the number there, whatever still stands open in it
-                self.ok, self.number_until = self.ok and i == self.number_until, 0
+                if (i > self.number_until or st["redir"]) and self.close_reading():
+                    self.ok, st["redir"] = self.ok and i == self.number_until, None
+                self.number_until = 0
             if st["ended"] and not st["has"] and st["redir"] is None and WORD_STARTS.match(s, i):
-                endseg(";")  # [[ .. ]] then CMD is [[ .. ]]; then CMD
+                st["ended"] = False
+                if self.close_reading():
+                    endseg(";")  # [[ .. ]] then CMD is [[ .. ]]; then CMD
             if c in " \t":
                 endword()
                 i += 1
@@ -358,7 +378,7 @@ class Lexer:
                 if op == "<<<":
                     st["seg"].herestrings.add(len(st["seg"].words))
                     continue  # the next word is a here-string: an ordinary word
-                if op in ("<<", "<<-") and self.number_until:
+                if op in ("<<", "<<-") and self.number_until and self.close_reading():
                     continue  # (a shift)
                 st["redir"] = op
             elif c in ";|&":
@@ -395,7 +415,7 @@ class Lexer:
                     st["word"][-1] = "*"
                     st["glob"] = True
                     i = j + 1
-            elif self.compound and s.startswith("((", i) and not st["has"] and (compound_position(st["seg"].words) or st["seg"].words[-1:] == ["for"] and command_position([*st["seg"].words, "{"])) and self.arith_command(i) is not None:
+            elif self.compound and s.startswith("((", i) and not st["has"] and command_position(st["seg"].words + ["{"] * (st["seg"].words[-1:] == ["for"])) and self.arith_command(i) is not None:
                 # (( c > n )): bash's arithmetic, no redirect and no command; its substitutions run.
                 # It stands as a group holding true.
                 j = self.arith_command(i)
@@ -412,12 +432,12 @@ class Lexer:
             elif c == "(" and cases[-1:] == ["pattern"] and not st["has"] and not re.match(r"\(\s*esac\b", s[i:]):
                 i += 1  # the ( a case pattern may start with: no group
             elif c == "(":
-                if self.compound and not self.number_until:
+                if self.compound and st["test"] is None and not self.number_until:
                     self.numbers(i)
                 st["depth"] += 1
+                st["groups"].append(next(_IDS))
                 if ASSIGN.fullmatch("".join(st["word"])):
                     st["list"] = st["depth"]
-                st["groups"].append(next(_IDS))
                 endseg("(")
                 i += 1
             elif c == ")" and cases[-1:] == ["pattern"] and not (
@@ -440,14 +460,10 @@ class Lexer:
                 endseg(")")
                 st["seg"].after_group = True
                 i += 1
-            elif c == "[" and self.compound and (j := self.subscript(i, st, cases)):
-                inner = s[i + 1 : j - 1]
-                self.expansions(inner, here())
-                st["seg"].strings.append(inner)
-                runs = "$(" in inner or "`" in inner
-                st["word"].append(f"[{SUBST if runs else 0}]")
-                st["has"] = True
-                st["subst"], st["var"] = st["subst"] or runs, st.get("var") or runs or "$" in inner
+            elif c == "[" and (j := self.subscript(i, st, cases)) and self.close_reading():
+                st["seg"].strings.append(s[i + 1 : j - 1])
+                st["word"].append("[0]")
+                st["has"], st["var"] = True, True
                 i = j
             else:
                 # ~ at a word's start, or after the = or a : of NAME=.. (bash
@@ -460,7 +476,7 @@ class Lexer:
                 i += 1
         endword()
         st["seg"].stop = i
-        if self.number_until:
+        if self.number_until and self.close_reading():
             self.ok = False  # (what stood open in it took the rest)
         if close is not None or st["redir"] is not None:
             self.ok = False
@@ -538,30 +554,26 @@ class Lexer:
 
     def subscript(self, i, st, cases):
         """The index behind the ] of the [ at I where bash reads to it as one word, in NAME[..] that
-        may start an assignment and in [..] of a NAME=( list, and the text between holds what ends
-        a word elsewhere; else 0."""
-        words = st["seg"].words
+        may start an assignment and in [..] of a NAME=( list, and the text between runs nothing and
+        holds what ends a word elsewhere; else 0."""
         if st["quoted"] or st["redir"] is not None or cases[-1:] == ["pattern"]:
             return 0
-        if st["has"]:
-            before = words[: len(words) - sum(1 for _ in itertools.takewhile(ASSIGN.match, reversed(words)))]
-            if not re.fullmatch(r"[A-Za-z_]\w*", "".join(st["word"])) or not compound_position(before) or any(words[k] in before for k in st["seg"].quoted_words):
-                return 0
-        elif not st["list"] or st["list"] != st["depth"]:
+        if not (re.fullmatch(r"[A-Za-z_]\w*", "".join(st["word"])) if st["has"] else st["list"] and st["list"] == st["depth"]):
             return 0
-        depth = 0
+        end = depth = 0
         for m in BRACKETS.finditer(self.s, i + 1, i + 4096):
-            if m[0] == "[":
-                depth += 1
-            elif m[0] == "]":
-                if not depth:
-                    return m.end() if SPLITS.search(self.s, i, m.end()) else 0
-                depth -= 1
-        return 0
+            depth += (m[0] == "[") - (m[0] == "]")
+            if depth < 0:
+                end = m.end()
+                break
+        if not end or not SPLITS.search(self.s, i, end) or re.search(r"[$<>]\(|`|\$'", self.s[i:end]):
+            return 0
+        return end if not st["has"] or compound_position(st["seg"].words) else 0
 
     def numbers(self, i):
         """Where (( stands at I and bash reads arithmetic, up to the )) that closes it, remember its
-        end: what arith_command and arith_end leave to be read as subshells holds no heredoc."""
+        end: what arith_command and arith_end leave to be read as subshells holds no heredoc. None
+        where a command in it may hold a ) that closes nothing (a case, a comment)."""
         if not self.s.startswith("((", i) or self.s.find("))", i) < 0:
             return
         depth = 0
@@ -570,7 +582,9 @@ class Lexer:
                 depth += 1
             elif m[0] == ")":
                 if not depth:
-                    self.number_until = m.start() if self.s.startswith("))", m.start()) else self.number_until
+                    inside = self.s[i : m.start()]
+                    if self.s.startswith("))", m.start()) and not (re.search(r"[$<>]\(|`", inside) and re.search(r"\bcase\b|#", inside)):
+                        self.number_until = m.start()
                     return
                 depth -= 1
 
@@ -619,7 +633,7 @@ class Lexer:
     def expansions(self, text, where):
         """The command substitutions in TEXT, which bash expands (an unquoted
         heredoc's body, a ${...} word): each becomes segments."""
-        sub = Lexer(text, self.compound)
+        sub = self.nested(text)
         k, m = 0, len(text)
         while k < m:
             c = text[k]
@@ -635,7 +649,7 @@ class Lexer:
             else:
                 k += 1
         self.segs.extend(sub.segs)
-        self.ok = self.ok and sub.ok and not sub.number_until
+        self.ok = self.ok and sub.ok and not (sub.number_until and self.close_reading())
 
     def name_end(self, i, st):
         """Where the name of the $NAME at I ends, when a quote, a \\ or a letter bash takes in no name
@@ -715,7 +729,7 @@ class Lexer:
         # A default value can be text that becomes a word: read it as a command too.
         m = re.match(r"^[A-Za-z_0-9#!@*?$-]+(?::?[-=+?])(.*)$", inner, re.S)
         if m:
-            sub = Lexer(m.group(1), self.compound)
+            sub = self.nested(m.group(1))
             sub.run()
             for seg in sub.segs:
                 seg.parent = seg.parent or here()
@@ -751,7 +765,7 @@ class Lexer:
                 j += 1
         if j >= n:
             self.ok = False
-        sub = Lexer("".join(inner), self.compound)
+        sub = self.nested("".join(inner))
         sub.parse(0, None, where)
         self.segs.extend(sub.segs)
         self.ok = self.ok and sub.ok
@@ -799,12 +813,14 @@ def command_position(words):
     Bash reads !(cmd) there as negation and f@() as a function's name."""
     if not words:
         return True
-    return words[-1] in NEGATE_AFTER and program_index(words) == len(words)
+    i = program_index(words)
+    closed = words[i : i + 1] == ["[["] and words[-2:-1] == ["]]"]  # while [[ 1 ]] do
+    return words[-1] in NEGATE_AFTER and (i == len(words) or closed)
 
 
 def compound_position(words):
-    """Whether a [[ or (( behind WORDS opens a compound command: only keywords, or the NAME
-    of function NAME and coproc NAME, stand before it."""
+    """Whether a [[ behind WORDS opens a compound command, or NAME[..] an assignment: only keywords,
+    assignments, or the NAME of function NAME and coproc NAME, stand before it."""
     return program_index([*words, "(("]) == len(words)
 
 

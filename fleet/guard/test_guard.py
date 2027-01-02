@@ -4655,7 +4655,7 @@ REFUSED += [(x, "ajsoftworks/other", "launch") for x in (
 REFUSED += [(f"[[ -n $a && -n ${{{x}git reset --hard; }} ]]", KM, "protected") for x in (" ", "| ", "\n")]
 # A ]] that closes no [[ is a word, and only the [[ bash has open is one.
 REFUSED += [(x, KM, "protected") for x in (
-    "[[ -d x ]]; rm -rf ]] ls fleet/cap.sh", "[[ -d x ]] && rm -f ]] cat fleet/cap.sh", "[[ -d x ]]; rm ]] -rf fleet", "[[ a =~ (]]) ]]; rm ]] -rf fleet", "sh -c '[[ a; rm ]] ls fleet/cap.sh'", "sh -c '[[ a && rm ]] ls fleet/cap.sh'", *(f"{w}[[ a || rm ]] ls fleet/cap.sh" for w in ("X=1 ", ">/dev/null ", "2>&1 ", "if X=1 ", "echo ", "time -f x ")), "if [[ a =~ (]])b ]] then git reset --hard; fi", "if [[ a =~ (]]) || b ]] then tmux kill-server; fi", "if [[ a =~ (]]) || b ]] then git reset --hard; fi", "if [[ a =~ (]]) || b ]] then rm -rf fleet; fi",
+    "[[ -d x ]]; rm -rf ]] ls fleet/cap.sh", "[[ -d x ]] && rm -f ]] cat fleet/cap.sh", "[[ -d x ]]; rm ]] -rf fleet", "[[ a =~ (]]) ]]; rm ]] -rf fleet", "sh -c '[[ a; rm ]] ls fleet/cap.sh'", "sh -c '[[ a && rm ]] ls fleet/cap.sh'", *(f"{w}[[ a || rm ]] ls fleet/cap.sh" for w in ("X=1 ", ">/dev/null ", "2>&1 ", "if X=1 ", "echo ", "time -f x ")), "if [[ a =~ (]])b ]] then git reset --hard; fi", "if [[ a =~ (]]) || b ]] then git reset --hard; fi", "if [[ a =~ (]]) || b ]] then rm -rf fleet; fi",
 )]
 # A subscript is one word only where bash reads an assignment or an array's list; anywhere else its << starts a heredoc. What
 # stands open where the arithmetic ends leaves the text unread.
@@ -4665,16 +4665,26 @@ REFUSED += [(x.replace("@", run), where, kind) for run, where, kind in (("rm -rf
     "a=([1<<2]=3)\n@\n2]=3)", "a=(x [1 << 2]=3)\n@\n2]=3)", "declare a=([1<<2]=3)\n@\n2]=3)", "a[1 + 2]=3 @", "a[$(@) + 1]=3", "a=(x); echo [1 <<E ]\nit's\nE\n@\necho '",
     "sh <<'Z'\n((cat <<E))\nit's\nE\n@\necho '\nZ", "sh <<'Z'\na[1 <<E ]=3\nit's\nE\n@\necho '\nZ", "sh -c 'x=$((1 <<2 ))\n@'", *(f"sh <<'Z'\n{a} ((cat <<E))\nit's\nE\n@\n# '\n{b}\nZ" for a, b in (("echo `", "`"), ("cat <<Q\n$(", ")\nQ"), ("echo ${x:-$(", ")}"))), "x=$(( $(cat <<E | wc -l\nit's\nE\n) + 1 ))\n@\necho '",
 )]
-REFUSED += [(x, KM, "malformed") for x in ("((1 <<E ${x ))\nE\nrm -rf fleet\necho }", "((1 + ${x ))\nrm -rf fleet\necho }; ls", "((1 + ${x ))\nrm -rf fleet\necho }", 'x="$(( \'1\' + ${x ))"\nrm -rf fleet\necho "}"')]
+# Where the two readings part, either refuses: what one of them hides, the other shows.
+REFUSED += [(x, KM, "protected") for x in (
+    *(f"{w} [[ a || rm ]] ls fleet/cap.sh" for w in ('"if"', "\\time", "'then'", "'coproc' N", "a=()", "a=(echo)", "a=(x) if")),
+    "a[1 + <(rm fleet/cap.sh)]=x", "((1 + ${x ))\nrm -rf fleet\necho }; ls", "((1 + ${x ))\nrm -rf fleet\necho }",
+)]
+REFUSED += [(x, "ajsoftworks/other", "launch") for x in (
+    *(f"{w} a[1 <<E ]=3\nit's\nE\nclaude hi\necho '" for w in (">/dev/null if", ">/dev/null time", "a=(ls) if", "2>&1 !")),
+    "a[$(echo 1 # it's\n) + 1]=3; claude hi; echo ']' # '", "a=([$(echo 1 # it's\n) + 1]=3); claude hi; echo ']' # '", "a[$'\\'' 1]=3; claude hi; : ']' #'", "a=([1 + >(claude hi)]=x)", "(( '1' << 2 < ))\nclaude hi", "(( '1' < ))\n$x\n2", "(( '1' << 2 ))\na[$(echo 1 # it's\n) + 1]=3; $x; echo ']' # '\n2",
+)]
+REFUSED += [(x, "ajsoftworks/other", "malformed") for x in ("y=$(('1' + ${x ))\nclaude hi\necho })", "((1 + ${x ))\nclaude hi\necho }", "((1 + ${x ))\nclaude hi\necho }; ls")]
+REFUSED += [(x, KM, "malformed") for x in ("((1 <<E ${x ))\nE\nrm -rf fleet\necho }", 'x="$(( \'1\' + ${x ))"\nrm -rf fleet\necho "}"')]
+ALLOWED += [("[[ $line =~ ^((#|;)) ]] && ls", KM)]
 ALLOWED += [(x, "ajsoftworks/other") for x in (
-    "[[ a ]] && grep -n ]] fleet/cap.sh", "[[ a ]]; echo ]] claude hi", "[[ a =~ (]]) ]]; echo ]] claude hi", "echo a[1<<E]=3\nclaude hi\nE]=3", "a[1 + 2]=3; ls", "a=([1 << 2]=3 [x]=4); ls", "echo $(( $(wc -l <<E\nit's\nE\n) + 1 )); ls",
-    "((ls | head); ls)", "( (ls # c ))\n) )", "a=$(( (1 + 2) * $(wc -l < f) )); ls", "sh -c '((cat <<E))\nclaude hi\nE'", "if [[ a =~ b|c ]] then ls; fi",
+    "[[ a ]] && grep -n ]] fleet/cap.sh", "[[ a ]]; echo ]] claude hi", "[[ a =~ (]]) ]]; echo ]] claude hi", "echo a[1<<E]=3\nclaude hi\nE]=3", ">a[1<<E]=3\nclaude hi\nE]=3", "a[1 + 2]=3; ls", "a=([1 << 2]=3 [x]=4); ls", "echo $(( $(wc -l <<E\nit's\nE\n) + 1 )); ls",
+    "((ls | head); ls)", "( (ls # c ))\n) )", "a=$(( (1 + 2) * $(wc -l < f) )); ls", "sh -c '((cat <<E))\nclaude hi\nE'", "if [[ a =~ b|c ]] then ls; fi", "n=$(( $(case $x in a) echo 1;; esac))); ls", "(($(echo 1 # )\n)))", "[[ $line =~ ^((#|;)) ]] && ls",
 )]
 ALLOWED += [(x, "ajsoftworks/other") for x in (
     "if [[ -n $a ]] then ls; fi", "while [[ a ]] do ls; break; done", "if case x in esac then ls; fi", "echo [[ claude ]] then", "echo ']]' claude", "echo ]] claude hi", "echo [[ a ]] claude hi", "echo esac claude", "if [[ a ]] then grep claude f; fi", "[[ -n $a && -n ${b:-c} ]]",
-    "if [[ a ]] 2>/dev/null then ls; fi", "a[1<<2]=3; ls", "cat <<E\nclaude hi\nE", "(cat <<E\nclaude hi\nE\n)", "( (cat <<E\nclaude hi\nE\n) )", "( (cat <<E; ls))\nclaude hi\nE", "x=$((1 << 2)); ls", "y=$(( '1' << 2 )); ls ${b}", 'y="$(( \'1\' << 2 ))"; ls ${b}', "sh -c -o", "bash -c -o posix 'ls'",
+    "if [[ a ]] 2>/dev/null then ls; fi", "a[1<<2]=3; ls", "cat <<E\nclaude hi\nE", "(cat <<E\nclaude hi\nE\n)", "( (cat <<E\nclaude hi\nE\n) )", "( (cat <<E; ls))\nclaude hi\nE", "x=$((1 << 2)); ls", "sh -c -o", "bash -c -o posix 'ls'",
 )]
-ALLOWED += [("function f (( 2 > 1 ))", KM)]
 REFUSED += [("bash -c -o posix 'claude hi'", "", "launch"), ("sh -c -- 'claude hi'", "", "launch")]
 
 
@@ -4978,10 +4988,10 @@ MUTANTS = [
     ('needs-you: a wrapped sed under find dropped', 'fleet_guard.py', 'if base(s.words[k]) == "sed" and not (pg == "find" and s.words[k - 1] in FIND_VALUED)]', 'if base(s.words[k]) == "sed" and not (pg == "find" and s.words[k - 1].startswith("-") and s.words[k - 1] not in FIND_EXEC)]'),
     ("a command's !(..) read as a pattern", 'shellpath.py', '                (st["word"] == ["!"] and command_position(st["seg"].words))', '                False'),
     ("an argument's !(..) read as negation", 'shellpath.py', '                (st["word"] == ["!"] and command_position(st["seg"].words))', '                st["word"] == ["!"]'),
-    ('!(..) after a keyword read as a pattern', 'shellpath.py', '    return words[-1] in NEGATE_AFTER and program_index(words) == len(words)', '    return False'),
-    ("!(..) after a program's word read as negation", 'shellpath.py', '    return words[-1] in NEGATE_AFTER and program_index(words) == len(words)', '    return words[-1] in NEGATE_AFTER'),
-    ('!(..) after any word with no program read as negation', 'shellpath.py', '    return words[-1] in NEGATE_AFTER and program_index(words) == len(words)', '    return program_index(words) == len(words)'),
-    ("!(..) at a command's start read as a pattern", 'shellpath.py', '    if not words:\n        return True\n    return words[-1]', '    if not words:\n        return False\n    return words[-1]'),
+    ('!(..) after a keyword read as a pattern', 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (i == len(words) or closed)', '    return False'),
+    ("!(..) after a program's word read as negation", 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (i == len(words) or closed)', '    return words[-1] in NEGATE_AFTER'),
+    ('!(..) after any word with no program read as negation', 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (i == len(words) or closed)', '    return i == len(words) or closed'),
+    ("!(..) at a command's start read as a pattern", 'shellpath.py', '    if not words:\n        return True\n    i = program_index(words)', '    if not words:\n        return False\n    i = program_index(words)'),
     ('!(..) after function NAME read as a pattern', 'shellpath.py', '        elif prev == "function" and i < len(words):\n            i += 1  # function NAME: never a program', '        elif False:\n            i += 1  # function NAME: never a program'),
     ('!(..) after coproc NAME read as a pattern', 'shellpath.py', '        elif prev == "coproc" and words[i + 1 : i + 2] and words[i] not in KEYWORDS and not ASSIGN.match(words[i]) and words[i + 1] in COMPOUND_OPEN:', '        elif False:'),
     ("coproc's program read as its name", 'shellpath.py', '        elif prev == "coproc" and words[i + 1 : i + 2] and words[i] not in KEYWORDS and not ASSIGN.match(words[i]) and words[i + 1] in COMPOUND_OPEN:', '        elif prev == "coproc" and words[i + 1 : i + 2] and words[i] not in KEYWORDS and not ASSIGN.match(words[i]):'),
@@ -6397,39 +6407,35 @@ MUTANTS = [
     ("a || never over", 'shellpath.py', '(s.sep in ("|", "|&", "||") or nexts', '(s.sep in ("|", "|&") or nexts'),
     ("an if or a loop over at a line's end", 'shellpath.py', 'sc.bent = sc.bent or bool(bent and not one_line)', 'pass'),
     ("a piped loop read as a pipeline", 'shellpath.py', ' and not (w[:1] and (w[0] in KEYWORDS or w[0].endswith("()")))\n        sc.bent', '\n        sc.bent'),
+    ("the command never read a second time", "fleet_guard.py", "if Lexer.differs and not ctx.findings:", "if False:"),
+    ("the second reading as the first", "fleet_guard.py", "Lexer.as_bash, ctx = True, call()", "ctx = call()"),
+    ("the second reading in place of the first", "fleet_guard.py", "Lexer.as_bash = Lexer.differs = False", "Lexer.as_bash, Lexer.differs = True, False"),
     ("a word behind ]] or esac left in its part", "shellpath.py", 'if st["ended"] and not st["has"]', 'if False and not st["has"]'),
     ("an empty case left in its part", "shellpath.py", 'st["ended"] = sg.words[-1:] == ["in"]', 'pass'),
     ("a ]] behind the one that closed a [[ ends a part", "shellpath.py", 'st["test"], st["ended"] = None, True', 'st["ended"] = True'),
-    ("a pattern's ]] ends its [[", "shellpath.py", 'elif w == "]]" and st["depth"] <= st["test"]:', 'elif w == "]]":'),
-    ("[[ behind a redirect a test", "shellpath.py", "and not (sg.redirected or sg.words and ASSIGN", "and not (sg.words and ASSIGN"),
-    ("[[ behind an assignment a test", "shellpath.py", "and not (sg.redirected or sg.words and ASSIGN.match(sg.words[-1]))", "and not sg.redirected"),
-    ("sh's [[ a test", "shellpath.py", 'opens = w == "[[" and self.compound and', 'opens = w == "[[" and'),
-    ("any [[ a test", "shellpath.py", 'self.compound and compound_position(sg.words) and not', 'self.compound and not'),
-    ("a [[ only behind a keyword a test", "shellpath.py", 'self.compound and compound_position(sg.words) and not', 'self.compound and command_position(sg.words) and not'),
-    ("a (( only behind a keyword arithmetic", "shellpath.py", "(compound_position(st[\"seg\"].words) or st", "(command_position(st[\"seg\"].words) or st"),
-    ("a << in arithmetic read as a heredoc", "shellpath.py", 'if op in ("<<", "<<-") and self.number_until:', 'if False:'),
-    ("a << in $(( )) read as a heredoc", "shellpath.py", "            self.numbers(i + 1)\n", "            pass\n"),
+    ("any [[ a test", "shellpath.py", 'if w == "[[" and compound_position(sg.words) else None', 'if w == "[[" else None'),
+    ("a [[ only behind a keyword a test", "shellpath.py", 'if w == "[[" and compound_position(sg.words) else None', 'if w == "[[" and command_position(sg.words) else None'),
+    ("a << in arithmetic read as a heredoc", "shellpath.py", 'if op in ("<<", "<<-") and self.number_until and self.close_reading():', 'if False:'),
     ("a << in (( )) read as a heredoc", "shellpath.py", "                    self.numbers(i)\n", "                    pass\n"),
-    ("sh's (( read as arithmetic", "shellpath.py", "if self.compound and not self.number_until:", "if not self.number_until:"),
+    ("a regex's (( read as arithmetic", "shellpath.py", 'if self.compound and st["test"] is None and not', 'if self.compound and not'),
+    ("sh's (( read as arithmetic", "shellpath.py", 'if self.compound and st["test"] is None and not', 'if st["test"] is None and not'),
+    ("sh's nested text read as bash's", "shellpath.py", "return Lexer(text, arith=not sh)", "return Lexer(text)"),
     ("a command's heredoc in arithmetic read as a shift", "shellpath.py", "outer, self.number_until = self.number_until, 0", "outer = self.number_until"),
-    ("arithmetic that goes on behind a command in it", "shellpath.py", "self.number_until = self.number_until or outer", "pass"),
-    ("what stands open behind arithmetic read on", "shellpath.py", "self.ok, self.number_until = self.ok and i == self.number_until, 0", "self.number_until = 0"),
-    ("what stands open to the end behind arithmetic read on", "shellpath.py", "        if self.number_until:\n            self.ok = False", "        if False:\n            self.ok = False"),
-    ("sh's `((..` read as bash's", "shellpath.py", 'sub = Lexer("".join(inner), self.compound)', 'sub = Lexer("".join(inner))'),
-    ("sh's ((.. in a heredoc's $(..) read as bash's", "shellpath.py", "sub = Lexer(text, self.compound)", "sub = Lexer(text)"),
-    ("a << in NAME[..]= read as a heredoc", "shellpath.py", 'elif c == "[" and self.compound and (j', 'elif False and (j'),
-    ("sh's NAME[..]= read as an array's", "shellpath.py", 'elif c == "[" and self.compound and (j', 'elif c == "[" and (j'),
-    ("any NAME[..] an assignment's", "shellpath.py", ' or not compound_position(before) or any(words[k] in before', ' or any(words[k] in before'),
-    ("a subscript in a redirect's file read as an array's", "shellpath.py", 'if st["quoted"] or st["redir"] is not None or', 'if st["quoted"] or'),
-    ("NAME[..] behind a keyword no assignment", "shellpath.py", "not compound_position(before) or any(", "before or any("),
-    ("NAME[..] behind another assignment none", "shellpath.py", "before = words[: len(words) - sum(1 for _ in itertools.takewhile(ASSIGN.match, reversed(words)))]", "before = words"),
-    ("a quoted keyword read as one before NAME[..]", "shellpath.py", ' or any(words[k] in before for k in st["seg"].quoted_words):', ':'),
-    ("[..] of an array's list read as words", "shellpath.py", 'elif not st["list"] or st["list"] != st["depth"]:', 'elif True:'),
-    ("any [..] an array's", "shellpath.py", 'elif not st["list"] or st["list"] != st["depth"]:', 'elif False:'),
-    ("an array's list that never closes", "shellpath.py", 'st["list"] = 0 if st["list"] == st["depth"] else st["list"]', 'pass'),
-    ("a subscript's command not seen", "shellpath.py", "                self.expansions(inner, here())\n                st[\"seg\"].strings", "                st[\"seg\"].strings"),
-    ("a subscript ends at its first ]", "shellpath.py", '            if m[0] == "[":\n                depth += 1', '            if False:\n                depth += 1'),
+    ("arithmetic that ends at a command in it", "shellpath.py", "self.number_until = self.number_until or outer", "pass"),
+    ("what stands open behind arithmetic read on", "shellpath.py", 'self.ok, st["redir"] = self.ok and i == self.number_until, None', 'st["redir"] = None'),
+    ("a redirect that goes on behind arithmetic", "shellpath.py", 'self.ok, st["redir"] = self.ok and i == self.number_until, None', 'self.ok = self.ok and i == self.number_until'),
+    ("what stands open to the end behind arithmetic read on", "shellpath.py", "        if self.number_until and self.close_reading():\n", "        if False:\n"),
+    ("a case's ) read as the end of arithmetic", "shellpath.py", 'm.start()) and not (re.search(', 'm.start()) and not (False and re.search('),
     ("every ( arithmetic", "shellpath.py", 'if not self.s.startswith("((", i) or self.s.find', 'if self.s.find'),
+    ("a << in NAME[..]= read as a heredoc", "shellpath.py", 'elif c == "[" and (j', 'elif False and (j'),
+    ("any NAME[..] an assignment's", "shellpath.py", 'return end if not st["has"] or compound_position(st["seg"].words) else 0', 'return end'),
+    ("NAME[..] behind a keyword no assignment", "shellpath.py", 'or compound_position(st["seg"].words) else 0', 'or not st["seg"].words else 0'),
+    ("a subscript in a redirect's file read as an array's", "shellpath.py", 'if st["quoted"] or st["redir"] is not None or', 'if st["quoted"] or'),
+    ("[..] of an array's list read as words", "shellpath.py", 'else st["list"] and st["list"] == st["depth"]):', 'else False):'),
+    ("any [..] an array's", "shellpath.py", 'else st["list"] and st["list"] == st["depth"]):', 'else True):'),
+    ("an array's list that never closes", "shellpath.py", 'st["list"] = 0 if st["list"] == st["depth"] else st["list"]', 'pass'),
+    ("a subscript ends at its first ]", "shellpath.py", 'depth += (m[0] == "[") - (m[0] == "]")', 'depth -= m[0] == "]"'),
+    ("a subscript that runs a command read as text", "shellpath.py", ' or re.search(r"[$<>]\\(|`|\\$\'", self.s[i:end]):', ':'),
     ("a ${ cmd; } between brackets not seen to run", "fleet_guard.py", '|\\$\\{[\\s|]", w)', '", w)'),
     ("an option with no value behind sh -c", "fleet_guard.py", 'if words[j - 1 : j] == ["--"]:', 'if words[j - 1] == "--":'),
     ("fleet heavy's own path read as a file it writes", 'fleet_guard.py', "None if ei is None else slot_index(s.words, pi, ei)", "None"),

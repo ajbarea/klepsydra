@@ -210,7 +210,12 @@ def parts_part(g, r, n, fails):
     count = 0
     with ThreadPoolExecutor(2) as pool:
         for cmd, (names, broken) in zip(tried, pool.map(ran, tried)):
+            shellpath.Lexer.differs = False
             segs, ok = shellpath.lex(cmd)
+            if shellpath.Lexer.differs:  # (read again, as decide_detail does)
+                shellpath.Lexer.as_bash = True
+                more, ok = shellpath.lex(cmd)
+                shellpath.Lexer.as_bash, segs = False, segs + more
             found = {w for s in segs for w in s.words[shellpath.program_index(s.words) :][:1]}
             count += bool(names)
             if ok and names - found:
