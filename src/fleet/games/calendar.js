@@ -332,14 +332,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
   /** Begin the finish that is owed, if one is. */
   function more() {
     const owed = days.due();
-    if (owed === null) wait();
-    else if (clear()) celebrate(owed);
-  }
-  /** One that is on in another window may have ended with it: look again when it would be owed. */
-  function wait() {
-    clearTimeout(waking);
-    const ms = days.back();
-    if (ms !== null) waking = setTimeout(more, ms);
+    if (owed !== null && clear()) celebrate(owed);
   }
   /** Begin the finish `of` a month or a year: one that is owed, which only one window may, or one that is seen `again`, or asked for the first time. */
   async function celebrate(of, again = false) {
@@ -348,10 +341,14 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
     if (!again) {
       if (of >= 10_000) held = of;
       asking = true;
-      const ours = await days.begin(of); // it may take seconds: whatever the player turned to meanwhile, it begins there
+      const ms = await days.begin(of); // it may take seconds: whatever the player turned to meanwhile, it begins there
       asking = false;
-      if (!ours || !clear()) {
-        if (ours) days.unbegin(of);
+      if (ms !== 0 || !clear()) {
+        if (ms === 0) days.release(of);
+        else if (ms !== null) { // another window has it on: it may have ended with that one
+          clearTimeout(waking);
+          waking = setTimeout(more, ms + 50);
+        }
         held = null;
         if (!page.hidden && !one.hidden) paint();
         return;
@@ -389,6 +386,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
         setTimeout(() => acts === now && more(), 500); // and with its month, the year
       },
     });
+    if (!again) days.shown(of);
     say(n ? `${monthName(of)} ${y} is full, all ${n} days. The ${name.toLowerCase()} brims over, and goes to its place on the shelf.` : `All twelve vessels of ${y} are full. They pour together into the prize amphora, and it runs over with gold.`);
   }
   /** The show is over, or is taken away: the shelf is what is there. */
@@ -401,7 +399,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
   /** Take the show away, if one is on. One that had shown little is owed once more. */
   function halt() {
     if (!festival.on) return;
-    days.giveBack(shown);
+    days.release(shown);
     festival.stop();
     quiet();
   }
@@ -611,8 +609,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
       held = owed >= 10_000 ? owed : null;
       refresh();
       say(`${title.textContent}, ${count.textContent}. ${nameOf(day)}. ${detail.textContent}`);
-      if (owed === null) wait();
-      else {
+      if (owed !== null) {
         comes = performance.now() + EAGER;
         celebrate(owed);
       }

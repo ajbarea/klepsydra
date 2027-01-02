@@ -2341,6 +2341,11 @@ def finish_cut(t):
         t.done(page, f"the finish, {how}")
 
 
+# The days' store is another window's, until `__free`.
+HOLD = """() => new Promise((ok) => { const ask = indexedDB.open('klepsydra.box'); ask.onsuccess = () => { const db = ask.result, work = db.transaction('days', 'readwrite'), all = work.objectStore('days');
+      window.__free = false; work.oncomplete = () => db.close(); const go = () => window.__free || (all.get(['pour', 1]).onsuccess = go); go(); ok(); }; })"""
+
+
 def finish_lent(t):
     """A month's finish is lent to one window until its name is there: reloaded, left, killed, hidden or held up, it is not lost, and no two windows have it (#1313)."""
     # Reloaded, or hidden and then killed, before its name was there: nobody told the box, and nothing is lost.
@@ -2364,7 +2369,7 @@ def finish_lent(t):
     hide = "(no) => { Object.defineProperty(document, 'hidden', { value: no, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }"
     page.evaluate(hide, True)
     page.wait_for_timeout(200)
-    t.check(not fest(page)["on"] and page.evaluate(KEPT)["pour 202702"]["step"] == 2, "a window that is left before its name was there gives it back", page.evaluate(KEPT)["pour 202702"])
+    t.check(not fest(page)["on"] and page.evaluate(KEPT)["pour 202702"]["step"] == 1 and page.evaluate(KEPT)["pour 202702"]["by"] is None, "a window that is left before its name was there gives it back", page.evaluate(KEPT)["pour 202702"])
     page.evaluate(hide, False)
     t.check(wait_until(page, SHOWS, 3), "and has it when the player is back", fest(page))
     t.done(page, "left in the middle")
@@ -2386,8 +2391,7 @@ def finish_lent(t):
     # A database that another window holds for a while, and a player who goes on meanwhile.
     page = at_calendar(t, rows=month_of(202702, 20270228), at="2027-02-28T12:00:00")
     solve_day(page, play_day(page))
-    page.evaluate("""() => new Promise((ok) => { const ask = indexedDB.open('klepsydra.box'); ask.onsuccess = () => { const db = ask.result, work = db.transaction('days', 'readwrite'), all = work.objectStore('days');
-      window.__free = false; work.oncomplete = () => db.close(); const go = () => window.__free || (all.get(['pour', 1]).onsuccess = go); go(); ok(); }; })""")
+    page.evaluate(HOLD)
     page.keyboard.press("Enter")
     wait_until(page, "document.querySelector('.box-days')?.checkVisibility()", 5)
     page.keyboard.press("ArrowLeft")
@@ -2396,24 +2400,38 @@ def finish_lent(t):
     page.evaluate("window.__free = true")
     t.check(not was and wait_until(page, SHOWS, 5), "a finish waits for the database, and begins whatever the player picked meanwhile", was)
     t.done(page, "a slow database")
+    page = at_calendar(t, rows=month_of(202702, 20270228), at="2027-02-28T12:00:00")
+    solve_day(page, play_day(page))
+    page.evaluate(HOLD)
+    page.keyboard.press("Enter")
+    wait_until(page, "document.querySelector('.box-days')?.checkVisibility()", 5)
+    page.wait_for_timeout(300)
+    page.evaluate(hide, True)
+    page.evaluate("window.__free = true")
+    page.wait_for_timeout(600)
+    kept = page.evaluate(KEPT)["pour 202702"]
+    t.check(not fest(page)["on"] and kept["step"] == 0 and not kept.get("by"), "left before the finish came to the screen: it is as if it had not begun", kept)
+    page.evaluate(hide, False)
+    t.check(wait_until(page, SHOWS, 3) and page.evaluate(KEPT)["pour 202702"]["step"] == 1, "and begins as soon as the player is back, for the first time", [page.evaluate(KEPT)["pour 202702"], fest(page)])
+    t.done(page, "left on the way")
 
     # Killed in the middle, and back at once: nobody can tell yet whether it is still on elsewhere. The calendar looks again when it cannot be.
     page = at_calendar(t, rows=month_of(202702), at="2027-02-28T12:00:00")
     page.clock.pause_at("2027-02-28T13:00:00")
-    page.evaluate(PUT, [{"day": 202702, "step": 1, "at": page.evaluate("Date.now()") - 3000}])
+    page.evaluate(PUT, [{"day": 202702, "step": 1, "by": "another", "at": page.evaluate("Date.now()") - 3000}])
     reopen(page)
     runs(page, 11)
     t.check(not fest(page)["on"], "a finish that may be on in another window is left to it", fest(page))
     runs(page, 2)
-    t.check(wait_until(page, SHOWS, 3) and page.evaluate(KEPT)["pour 202702"]["step"] == 3, "and when that window cannot be there any more, it begins, for the last time", fest(page))
+    t.check(wait_until(page, SHOWS, 3) and page.evaluate(KEPT)["pour 202702"]["step"] == 2, "and when that window cannot be there any more, it begins, for the last time", fest(page))
     t.done(page, "killed in the middle")
     page = at_calendar(t, rows=month_of(202702), at="2027-02-28T12:00:00")
     page.clock.pause_at("2027-02-28T13:00:00")
-    page.evaluate(PUT, [{"day": 202702, "step": 1, "at": page.evaluate("Date.now()") - 3000}])
+    page.evaluate(PUT, [{"day": 202702, "step": 1, "by": "another", "at": page.evaluate("Date.now()") - 3000}])
     reopen(page)
     page.evaluate(hide, True)
     runs(page, 14)
-    t.check(not fest(page)["on"] and page.evaluate(KEPT)["pour 202702"]["step"] == 1, "a hidden window begins nothing", page.evaluate(KEPT)["pour 202702"])
+    t.check(not fest(page)["on"] and page.evaluate(KEPT)["pour 202702"]["by"] == "another", "a hidden window begins nothing", page.evaluate(KEPT)["pour 202702"])
     page.evaluate(hide, False)
     t.check(wait_until(page, SHOWS, 3), "and what is owed comes when it is looked at", fest(page))
     runs(page, 4)
@@ -2443,7 +2461,7 @@ def finish_lent(t):
 def calendar_year(t):
     """A full year: after its last month's finish the twelve pour together into the prize amphora; and what is in that one, for who opens it (#1313)."""
     page = at_calendar(t, rows=[*year_of(2026, 20260712), *month_of(202701)], at="2027-02-02T12:00:00")
-    page.evaluate(STEP, [[202601, 3]])
+    page.evaluate(STEP, [[202601, 2]])
     for _ in range(7):
         page.keyboard.press("PageUp")
     choose(page, 20260712)
