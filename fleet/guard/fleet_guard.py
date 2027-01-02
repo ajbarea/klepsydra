@@ -3803,9 +3803,11 @@ def xargs_reads(words, ei):
     if k is None:
         return False
     p, rest = base(words[k]), words[k + 1 :]
+    if p == "git" and replace and sum(w.count(replace) for w in words[k:]) != 1:
+        return False  # (xargs replaces it in every word: -I -1 git log -1 gives git any option)
     if p == "git" and replace and rest[:1] == ["log"]:
         # A range with origin's branch behind or before the input: behind it, a file that --output
-        # could name would stand in a folder called ..origin; before it, no option starts there.
+        # could name would stand in a folder whose name ends in ..origin; before it, no option starts.
         span, other = re.escape(replace), r"origin/[A-Za-z0-9][\w./-]*"
         held = [w for w in rest[1:] if not re.fullmatch(r"-\d+|--oneline", w)]
         return len(held) == 1 and re.fullmatch(rf"{span}\.\.\.?{other}|{other}\.\.\.?{span}", held[0]) is not None
@@ -4315,7 +4317,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None, opera
         )
     if no_write(p, rest, sed_read(ctx, s, pi, env, bases) if p == "sed" else None) or (p == "xargs" and xargs_reads(words, pi)) or (p == "curl" and curl_prints(rest, ctx)) or (p in ("awk", "gawk", "mawk") and awk_reads(s, pi)):
         return None
-    if words[:1] == ["wslpath"] and prints_nowhere(s, ctx):
+    if words[:1] == ["wslpath"] and not ctx.renames and prints_nowhere(s, ctx):
         return None
     if p in ("git", "gh"):
         # Their checkout rule is above; their words are refs and folders, and the
@@ -6243,14 +6245,14 @@ LOG_TOKENS = (
 # A name that holds a secret's word: every name the log filter masks, and more. Tried once per
 # name, from its start: free to start anywhere in it, the time grows with the cube of a long
 # name's length. A short word counts only as a word of its own (no hotpath), and a shell's PWD
-# and OLDPWD are folders.
+# and OLDPWD are folders, as is a pwd= that starts as a path or an expansion does.
 SECRET_WORDS = (
     r"token|secret|passw(?:or)?d|passphrase|passcode|auth|credential|cookie|bearer|jwt|"
     r"(?:api|private|access|signing|encryption|master|session|ssh|account|shared)[_-]?key|connection[_-]?string|database[_-]?url|"
     r"(?:db|smtp|mail|user|admin|root|ftp|proxy|login)[_-]?pass(?![a-z])|"
     r"(?-i:(?<![A-Za-z])(?:pwd|otp|dsn|creds?)(?![a-z])|(?:Pwd|Otp|Dsn|Creds?)(?![a-z])|(?<![A-Z])(?:PWD|OTP|DSN|CREDS?)(?![A-Z]))"
 )
-SECRET_NAME = rf"(?!(?-i:(?:OLD)?PWD)(?![\w-]))(?=[\w-]*(?:{SECRET_WORDS}))[\w-]+"
+SECRET_NAME = rf"(?!(?-i:(?:OLD)?PWD)(?![\w-])|(?-i:pwd)=[\"']?[~/.$])(?=[\w-]*(?:{SECRET_WORDS}))[\w-]+"
 SECRETS = [  # patterns, compiled on the first refusal (an allowed call never needs them)
     (
         LOG_TOKENS + r"|github_pat_[A-Za-z0-9_]{40,}|glpat-[A-Za-z0-9_-]{20,}|"
@@ -6272,16 +6274,25 @@ SECRETS = [  # patterns, compiled on the first refusal (an allowed call never ne
 
 
 def redact(text, hidden=None):
-    """TEXT with its secrets masked; what was masked goes to the list HIDDEN."""
-
-    def mask(m):
-        kept = m.group(1) if m.re.groups else ""
-        if hidden is not None:
-            hidden.append(m.group()[len(kept) :])
-        return kept + "<redacted>"
-
-    for rx in SECRETS:
-        text = re.sub(rx, mask, text)  # re caches the compile
+    """TEXT with its secrets masked; what was masked goes to the list HIDDEN. Read twice: a value
+    masked the first time no longer ends the one around it (Cookie: a="x"; b=y)."""
+    for hide in (hidden, None):
+        spans = []
+        for rx in SECRETS:
+            rx, at = re.compile(rx), 0  # (re caches it)
+            while m := rx.search(text, at):
+                start = m.end(1) if rx.groups else m.start()
+                spans.append((start, m.end()))
+                # the next name may stand in this value (--no-cookies --password x): its end is read again
+                at = max(start, m.end() - 256) if rx.groups else m.end()
+        out, end = [], 0
+        for a, b in sorted(spans):
+            if hide is not None:
+                hide.append(text[a:b])
+            if a >= end:
+                out += [text[end:a], "<redacted>"]
+            end = max(end, b)
+        text = "".join(out) + text[end:]
     return text
 
 

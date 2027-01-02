@@ -160,6 +160,7 @@ class Seg:
         self.plain_words = set()  # indexes of words holding a $ that is text ('a$b', \$, a lone $)
         self.late_words = set()  # the indexes of those with an expansion behind such a $ ('a$b/'"$f")
         self.redirected = False  # a redirect, heredoc included, seen in it
+        self.begun = False  # its program is known to stand in the words so far (compound_at)
         self.source, self.start, self.stop = None, 0, 0  # where it stands: source[start:stop], its operator first
 
     @property
@@ -242,7 +243,7 @@ class Lexer:
                         st["ended"] = sg.words[-1:] == ["in"]  # (case x in esac then ..)
                     elif not st["quoted"] and w in ("[[", "]]"):
                         if st["test"] is None:
-                            st["test"] = st["depth"] if w == "[[" and compound_position(sg.words) else None
+                            st["test"] = st["depth"] if w == "[[" and self.compound_at(sg) else None
                         elif w == "]]" and st["depth"] <= st["test"]:  # (a =~ (]]): a pattern's)
                             st["test"], st["ended"] = None, True
                     if st.get("subst"):
@@ -561,14 +562,20 @@ class Lexer:
         if not (re.fullmatch(r"[A-Za-z_]\w*", "".join(st["word"])) if st["has"] else st["list"] and st["list"] == st["depth"]):
             return 0
         end = depth = 0
-        for m in BRACKETS.finditer(self.s, i + 1, i + 4096):
+        window = i + 1024  # (no subscript is longer: a text full of [ is read once)
+        for m in BRACKETS.finditer(self.s, i + 1, window) if self.s.find("]", i, window) > 0 else ():
             depth += (m[0] == "[") - (m[0] == "]")
             if depth < 0:
                 end = m.end()
                 break
         if not end or not SPLITS.search(self.s, i, end) or re.search(r"[$<>]\(|`|\$'", self.s[i:end]):
             return 0
-        return end if not st["has"] or compound_position(st["seg"].words) else 0
+        return end if not st["has"] or self.compound_at(st["seg"]) else 0
+
+    def compound_at(self, seg):
+        """compound_position of SEG's words so far; once a program stands there, none follows."""
+        seg.begun = seg.begun or not compound_position(seg.words)
+        return not seg.begun
 
     def numbers(self, i):
         """Where (( stands at I and bash reads arithmetic, up to the )) that closes it, remember its
