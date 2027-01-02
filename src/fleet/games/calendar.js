@@ -326,8 +326,8 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
     const { x, y, width, height } = c.getBoundingClientRect();
     return { x: x + edge, y: y + over, w: width - 2 * edge, h: height - over - edge };
   };
-  /** Whether the player would see a finish: no other one is on, no scroll lies over it, nobody waits on them, and the window is not hidden. */
-  const clear = () => shown === null && !scroll.shown && !page.inert && page.checkVisibility() && !document.hidden;
+  /** Whether the player would see a finish: no other one is on, no scroll and no list of keys lies over it, nobody waits on them, and the window is not hidden. */
+  const clear = () => shown === null && !scroll.shown && !page.inert && page.checkVisibility() && !document.hidden && [...document.querySelectorAll("dialog:modal")].every((d) => d.contains(page));
   /** Begin the finish that is owed, if one is. */
   function more() {
     const owed = days.due();
@@ -488,7 +488,8 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
     if (page.checkVisibility() && !document.hidden) days.read().then(refresh).then(more);
   }
   document.addEventListener("visibilitychange", look);
-  /** A window that is left, reloaded or closed gives back a finish that had not shown its name. */
+  document.addEventListener("close", () => more(), true); // what lay over it is gone: the event does not bubble
+  /** A window that is left lets go of a finish that had not shown its name. One that is closed or reloaded does so by itself. */
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) more();
     else if (festival.on && days.lent(shown)) halt();
@@ -553,7 +554,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
     if (e.isPrimary) pressed = { x: e.clientX, y: e.clientY };
   });
   page.addEventListener("pointerup", (e) => {
-    if (!pressed || !e.isPrimary || skipping || scroll.shown) return;
+    if (!pressed || !e.isPrimary || skipping || scroll.shown || festival.on) return;
     const [x, y] = [e.clientX - pressed.x, e.clientY - pressed.y];
     pressed = null;
     if (e.pointerType === "mouse" || Math.abs(x) < SWIPE || Math.abs(x) < 1.5 * Math.abs(y)) return;

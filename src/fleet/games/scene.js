@@ -91,7 +91,7 @@ export function grid(n, w, h) {
  *   jar and the rings go past it), and returns each jar's box in that room. The shelves go from side to side, or, with `ends`,
  *   stop past the last jar; `block` is then where jars and shelves stand, in px of the canvas;
  * - `show(round)` draws the board as it is; `event(e)` takes what the round tells; `ring(i)` marks jar `i`, or none;
- * - `release()` lets go of what is kept between two frames, as the box is shut;
+ * - `release()` lets go of what is kept between two frames, as the box is shut or something comes over it;
  * - `frame(t)` draws at `t` seconds and says whether to ask for another; `busy()` whether a pour is still to be seen.
  */
 export function createScene(canvas, { still, marks, light, beat }) {
@@ -1038,7 +1038,7 @@ export function createScene(canvas, { still, marks, light, beat }) {
       shells = [];
     },
     repaint() {
-      backdrop();
+      if (back.width) backdrop(); // let go, it is made when it is next drawn
       pictures = [];
       shells = [];
     },

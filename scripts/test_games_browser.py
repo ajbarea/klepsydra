@@ -550,6 +550,25 @@ def true_liquids(t):
     page.wait_for_timeout(300)
     t.check(page.evaluate(look) == was, "as it does after the card of an agent that waits, which lets go of them too")
     t.fleet(0)
+    page.evaluate("document.getElementById('box').close()")
+    page.evaluate("document.documentElement.dataset.scheme = 'light'")
+    page.wait_for_timeout(300)
+    left = page.evaluate(kept)
+    t.check(left < had / 10, "a new scheme brings none of them back while the box is shut", round(left, 1))
+    page.evaluate("document.documentElement.dataset.scheme = 'dark'")
+    page.locator(POOL).click()
+    wait_until(page, "[...document.querySelectorAll('#box canvas')].some((c) => c.checkVisibility())", 10)
+    t.fleet(1)
+    wait_until(page, "document.querySelector('.box-pause').checkVisibility()", 10)
+    page.evaluate("document.documentElement.dataset.scheme = 'light'")
+    page.wait_for_timeout(300)
+    page.get_by_text("Keep playing").click()
+    t.fleet(0)
+    page.keyboard.press("1")
+    page.wait_for_timeout(300)
+    page.keyboard.press("1")
+    page.wait_for_timeout(300)
+    t.check(page.evaluate(look) != was, "and one that comes under the card is there after it")
     t.done(page, "the kept pictures")
 
 
@@ -2350,6 +2369,30 @@ def finish_cut(t):
             page.get_by_role("button", name="The year").click()
             t.check(fest(page)["again"] == ["See it brim again: February"], "it waits on the shelf", fest(page)["again"])
         t.done(page, f"shut {'late' if late else 'early'}")
+
+    # Under a list that lies over the box nothing begins; it does when that is closed.
+    page = at_calendar(t, rows=month_of(202702), at="2027-02-28T12:00:00")
+    page.evaluate("() => { const d = document.body.appendChild(document.createElement('dialog')); d.id = 'over'; d.showModal(); }")
+    page.evaluate(STEP, [[202702, 0]])
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    page.wait_for_timeout(800)
+    t.check(not fest(page)["on"] and page.evaluate(KEPT)["pour 202702"]["step"] == 0, "a finish does not begin under what lies over the box", fest(page))
+    page.evaluate("document.getElementById('over').close()")
+    t.check(wait_until(page, SHOWS, 3), "and does when that is gone", fest(page))
+    t.done(page, "under a list")
+
+    # A swipe as it begins turns no page under it.
+    page = at_calendar(t, 390, 844, rows=month_of(202701), at="2027-02-10T12:00:00", has_touch=True)
+    page.get_by_role("button", name="The year").click()
+    page.evaluate("""() => {
+      document.querySelector('.box-again').click();
+      const fire = (kind, x) => document.querySelector('.box-fest').dispatchEvent(new PointerEvent(kind, { bubbles: true, isPrimary: true, pointerType: 'touch', pointerId: 7, clientX: x, clientY: 400 }));
+      fire('pointerdown', 100);
+      fire('pointerup', 300);
+    }""")
+    page.wait_for_timeout(200)
+    t.check(fest(page)["on"] and fest(page)["year"] == "2027" and "January 2027 is full" in fest(page)["said"], "a swipe as a finish begins turns nothing under it", fest(page))
+    t.done(page, "a swipe as it begins")
 
     # Full before there was a finish: nothing is thrown at the player, and the shelf has it.
     page = at_calendar(t, rows=month_of(202701), at="2027-02-10T12:00:00")
