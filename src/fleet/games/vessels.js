@@ -256,9 +256,10 @@ export const sizeIn = (m, w, h) => Math.min(h / made[m].top, w / (made[m].left +
  * Draw month `m`'s vessel, its foot in the middle of `box` ({ x, y, w, h }) at the bottom. `up`: how high the liquid stands (heightOf).
  * `days` marks the room's side as a water clock's, one line a day; `wave` the height of its surface's swell, `t` its time, in seconds.
  * `lean`: how far the whole picture is turned, clockwise, so that the liquid stays level. `gold`: the clay is. `over`: the liquid stands this much
- * of the vessel's height over the brim. `sign`: what stands in a wreath on its side. Returns where things are, in the same px: `mouth` (with `half` its width) and `surface`, each { x, y }, and `high`.
+ * of the vessel's height over the brim. `sign`: what stands in a wreath on its side.
+ * `strong`: what is painted on it is as plain at any size as on a large one. Returns where things are, in the same px: `mouth` (with `half` its width) and `surface`, each { x, y }, and `high`.
  */
-export function drawVessel(g, m, box, { up = 0, days = 0, light = false, wave = 0, t = 0, lean = 0, gold = false, over = 0, sign = null } = {}) {
+export function drawVessel(g, m, box, { up = 0, days = 0, light = false, wave = 0, t = 0, lean = 0, gold = false, over = 0, sign = null, strong = false } = {}) {
   const v = ALL[m];
   const { shape, room, stand, left, right, low, brim } = made[m];
   const high = sizeIn(m, box.w, box.h);
@@ -369,7 +370,7 @@ export function drawVessel(g, m, box, { up = 0, days = 0, light = false, wave = 
   g.save(); // what is painted on the clay goes over the liquid, fainter, as if it shone through
   trace(shape);
   g.clip();
-  paint(g, v.bands, v.out, line, edge, high > 120 ? 0.8 : 0.6);
+  paint(g, v.bands, v.out, line, edge, strong ? 1 : high > 120 ? 0.8 : 0.6);
   g.restore();
   trace(shape);
   g.strokeStyle = line;
@@ -377,13 +378,36 @@ export function drawVessel(g, m, box, { up = 0, days = 0, light = false, wave = 
   g.stroke();
   g.restore();
   if (sign) wreath(g, String(sign), x, y - high * 0.47, high * 0.15, line, glaze);
-  return { mouth: { x, y: y - brim * high, half: half * high }, surface: { x, y: y - at * high }, high };
+  return { mouth: mouthOf(m, box), surface: { x, y: y - at * high }, high };
+}
+/** What is painted on vessel `m` once more, in full strength, where its liquid is seen: in that one's own ink, `much` of it (0 to 1). Its `box` is the one it was drawn in. */
+export function drawPattern(g, m, box, much = 1) {
+  const v = ALL[m];
+  const { room, left, right } = made[m];
+  const high = sizeIn(m, box.w, box.h);
+  g.save();
+  g.translate(box.x + box.w / 2 + ((left - right) / 2) * high, box.y + box.h);
+  g.scale(high, -high);
+  g.lineCap = g.lineJoin = "round";
+  g.beginPath();
+  for (const [a, b] of room) g.lineTo(a, b);
+  g.closePath();
+  g.clip();
+  paint(g, v.bands, v.out, LIQUIDS[v.liquid].ink, Math.max(1.6, Math.min(box.w, box.h) * 0.009) / high, 0.9 * much);
+  g.restore();
 }
 /** The side of vessel `m`'s clay from its lip down to the ground, in `n` steps: each its height and half its width. What runs over follows it. */
 export function sideOf(m, n) {
-  const { out } = ALL[m];
+  const { out, stand = [] } = ALL[m];
   const top = out.at(-1)[0];
-  return Array.from({ length: n + 1 }, (_, i) => [top * (1 - i / n), widthAt(out, Math.max(out[0][0], top * (1 - i / n)))]);
+  const wide = (pts, y) => (pts.length && y >= pts[0][0] && y <= pts.at(-1)[0] ? widthAt(pts, y) : 0);
+  return Array.from({ length: n + 1 }, (_, i) => top * (1 - i / n)).map((y) => [y, Math.max(wide(out, y), wide(stand, y))]);
+}
+/** Where the mouth of vessel `m` is when it is drawn in `box`, and half its width. */
+export function mouthOf(m, box) {
+  const { left, right, brim } = made[m];
+  const high = sizeIn(m, box.w, box.h);
+  return { x: box.x + box.w / 2 + ((left - right) / 2) * high, y: box.y + box.h - brim * high, half: widthAt(ALL[m].in, brim) * high };
 }
 /** A round field on the clay at x,y, `r` px wide: `text` in a wreath of laurel. */
 function wreath(g, text, x, y, r, ink, field) {

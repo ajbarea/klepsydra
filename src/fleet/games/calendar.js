@@ -354,7 +354,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
     festival.begin({
       of, again, days: n,
       title: n ? `${monthName(of)} ${y}` : String(of),
-      line: n ? `Full to the brim, all ${n} days.` : "Twelve vessels, one prize.",
+      line: n ? `${name}, full to the brim, all ${n} days.` : "Twelve vessels, one prize.",
       from: n ? (pot ? () => spotOf(picture, headroom(picture.getBoundingClientRect().height), 4) : own) : places,
       to: n ? own : places,
       onHome: () => page.classList.add("is-home"),

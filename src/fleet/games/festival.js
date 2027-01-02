@@ -7,7 +7,7 @@ import { guestOf, regulars } from "./guests.js";
 import { LIQUIDS } from "./liquids.js";
 import { leaf } from "./medals.js";
 import { EIGHTH, LINE_S } from "./samples.js";
-import { PRIZE, VESSELS, drawVessel, heightOf, sideOf } from "./vessels.js";
+import { PRIZE, VESSELS, drawPattern, drawVessel, heightOf, mouthOf, sideOf } from "./vessels.js";
 
 const TAU = Math.PI * 2;
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -286,6 +286,7 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
       sheets(m, at, span(t, M.brims, M.brims + 0.5), span(t, M.off - 0.1, M.off + 0.7), t, L);
       apron(m, at, out(span(t, M.brims, M.brims + 1.3)), ebb, t, L);
     }
+    drawPattern(g, m, box, span(t, M.brims, M.brims + 0.7) * (1 - back)); // what is on it comes out as it brims over, over all that runs down: each month is known by its own
     if (t > M.falls && t < M.lands) drop(at.mouth.x, mix(-20, at.surface.y, span(t, M.falls, M.lands) ** 2), Math.max(7, room * 0.022), L);
   }
 
@@ -295,7 +296,7 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
    * each other. Returns the `size` of each, and { x, y, s: the side it pours to } of every one.
    */
   function arch(room, at) {
-    const most = Math.min(room * 0.2, W * 0.16);
+    const most = Math.min(room * 0.27, W * 0.17);
     const rx = Math.min(W / 2 - most * 0.55, room * 1.3);
     const ry = at.y - top - most * 0.62;
     const way = [[0, -ry, 0]];
@@ -306,7 +307,7 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
     }
     const step = way.at(-1)[2] / 6.5; // with room in the middle, for what rises there
     const spots = Array.from({ length: 6 }, (_, k) => way.find((p) => p[2] >= step * (k + 1)));
-    const size = Math.min(most, step * 1.05);
+    const size = Math.min(most, step * 1.12);
     return { size, spots: Array.from({ length: 12 }, (_, i) => {
       const s = i < 6 ? 1 : -1;
       const [x, y] = spots[i < 6 ? 5 - i : i - 6];
@@ -355,7 +356,7 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
   }
   function drawYear(t) {
     const room = floor - top;
-    const high = Math.min(room * 0.62, W * 0.75);
+    const high = Math.min(room * 0.56, W * 0.72);
     act.places ??= { from: act.from().map(here), to: act.to().map(here), ...arch(room, { y: floor - high }) };
     const { size } = act.places;
     const middle = { x: W / 2 - high * 0.5, y: floor - high, w: high, h: high };
@@ -375,30 +376,33 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
     }
     jet({ x: mouth.x, y: mouth.y, high: room * 0.26, wide: 0.56, strands: 9, deep: high * 0.99, size: Math.max(3, room * 0.013), L: GOLD, seed: 3 }, t, Y.brims, Y.off);
 
-    const lips = [];
-    for (let i = 0; i < 12; i += 1) {
+    const jugs = act.places.spots.map(({ s, x, y }, i) => {
       const starts = Y.pours + i * EIGHTH;
       const go = ease(span(t, Y.up + i * Y.each, Y.up + i * Y.each + Y.glide));
-      const place = act.places.spots[i];
-      const own = { x: place.x - size / 2, y: place.y - size / 2, w: size, h: size };
+      const own = { x: x - size / 2, y: y - size / 2, w: size, h: size };
       const at = back ? between(own, act.places.to[i], back) : between(act.places.from[i], own, go);
-      const k = span(t, starts + 0.2, Y.full - 0.35);
+      const k = span(t, starts + 0.2, Y.full - 0.35); // how much of it is poured
       const tip = ease(span(t, starts - 0.45, starts + 0.15)) * (1 - ease(span(t, Y.full - 0.2, Y.brims)));
-      const lean = place.s * tip * mix(0.85, 1.5, k);
-      const sways = t > Y.brims ? Math.sin(t * 5 + i) * 0.05 * ebb : 0;
-      const flip = place.s > 0 ? -1 : 1; // a jug's handle is on the side away from the middle
+      const lean = s * tip * mix(0.6, 1.05, k); // no further than it can still be known by its shape
+      const box = { x: -at.w / 2, y: -at.h / 2, w: at.w, h: at.h };
+      return { i, s, starts, go, at, k, tip, lean, box, flip: s > 0 ? -1 : 1 }; // a jug's handle is on the side away from the middle
+    });
+    for (const { i, s, starts, at, lean, box, flip } of jugs) { // all the streams go behind the jugs: each of those is seen whole
+      const lip = mouthOf(i, box);
+      const [lx, ly] = [flip * lip.x + s * lip.half * 0.8, lip.y];
+      const from = { x: at.x + at.w / 2 + lx * Math.cos(lean) - ly * Math.sin(lean), y: at.y + at.h / 2 + lx * Math.sin(lean) + ly * Math.cos(lean) };
+      stream(from, { x: mouth.x + (i - 5.5) * high * 0.011, y: mouth.y + high * 0.05 }, Math.max(3, size * 0.075), LIQUIDS[VESSELS[i].liquid], span(t, starts, starts + 0.4), span(t, Y.full - 0.45, Y.full - 0.05), t);
+    }
+    for (const { i, go, at, k, tip, lean, box, flip } of jugs) {
       g.save();
       g.translate(at.x + at.w / 2, at.y + at.h / 2);
-      g.rotate(lean + sways);
+      g.rotate(lean + (t > Y.brims ? Math.sin(t * 5 + i) * 0.05 * ebb : 0));
       g.scale(mix(flip, 1, back || 1 - go) || 0.01, 1); // it turns round on its way
-      const fills = back ? out(back) : 0; // on the shelf they are full again: each has its month in it
-      const got = drawVessel(g, i, { x: -at.w / 2, y: -at.h / 2, w: at.w, h: at.h }, { up: fills || 1 - k, light: light(), wave: tip, t: t + i, lean: flip * lean, gold: t >= Y.brims && !back });
+      const up = back ? out(back) : 1 - k; // on the shelf they are full again: each has its month in it
+      drawVessel(g, i, box, { up, light: light(), wave: tip, t: t + i, lean: flip * lean, gold: t >= Y.brims && !back, strong: !back });
+      if (!back) drawPattern(g, i, box, (1 - k) * span(t, Y.up, Y.pours));
       g.restore();
-      const [lx, ly] = [flip * got.mouth.x + place.s * got.mouth.half * 0.8, got.mouth.y];
-      const [c, s] = [Math.cos(lean), Math.sin(lean)];
-      lips.push({ a: { x: at.x + at.w / 2 + lx * c - ly * s, y: at.y + at.h / 2 + lx * s + ly * c }, head: span(t, starts, starts + 0.4), tail: span(t, Y.full - 0.45, Y.full - 0.05), L: LIQUIDS[VESSELS[i].liquid] });
     }
-    for (const [i, { a, head, tail, L }] of lips.entries()) stream(a, { x: mouth.x + (i - 5.5) * high * 0.011, y: mouth.y + high * 0.05 }, Math.max(3, size * 0.085), L, head, tail, t);
     const shakes = span(t, Y.full, Y.brims);
     const up = act.again && t < Y.pours ? 1 - grows : span(t, Y.pours + 0.35, Y.full);
     const over = t < Y.brims ? 0.03 * shakes : 0.03 * ebb;

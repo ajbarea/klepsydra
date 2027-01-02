@@ -158,15 +158,15 @@ export function createDays(game, { changed = () => {}, wayTo = () => null, stora
   const write = (day) => use("days", "readwrite", (store) => {
     const ask = store.get([game, day]);
     ask.onsuccess = () => {
+      if (!ask.result) spansOf(day).forEach((span) => fills(store, span, day)); // asked before the day is put: a refusal ends the transaction there
       store.put({ ...ask.result, ...joined(ask.result && readDay(ask.result), all.get(day)), game, day });
-      if (!ask.result) spansOf(day).forEach((span) => fills(store, span));
     };
   });
-  /** A day is new in `store`: if it was the last one of `span`, whichever window had the others, its finish is earned. */
-  function fills(store, span) {
+  /** `day` is about to come into `store`: if all others of `span` are there, whichever window had them, its finish is earned. */
+  function fills(store, span, day) {
     const [first, last] = endsOf(span);
     const ask = store.getAllKeys(IDBKeyRange.bound([game, first], [game, last]));
-    ask.onsuccess = () => ask.result.filter(([, d]) => isDay(d)).length === daysOf(span) && putStep(store, span, EARNED);
+    ask.onsuccess = () => ask.result.filter(([, d]) => isDay(d) && d !== day).length === daysOf(span) - 1 && putStep(store, span, EARNED);
   }
   const raise = (span, step) => steps.set(span, Math.max(step, steps.get(span) ?? EARNED));
   /** In `store`, and here, the higher of the two steps. */
