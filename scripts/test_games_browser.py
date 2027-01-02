@@ -2211,6 +2211,21 @@ def calendar_finish(t):
         t.check(not got["on"] and got["open"] and got["year"] == "2027", f"{press!r} skips it, and the box stays at the shelf", got)
     t.done(page, "a month's finish")
 
+    # By a finger, whose click comes after the show has gone: it opens nothing that lay under it.
+    page = at_calendar(t, 390, 844, rows=month_of(202701), at="2027-02-10T12:00:00", has_touch=True, is_mobile=True)
+    page.get_by_role("button", name="The year").click()
+    page.clock.pause_at("2027-02-10T13:00:00")
+    for under in ("[data-month='202701']", "[data-of='202701']"):
+        spot = page.locator(under).bounding_box()
+        page.locator("[data-of='202701']").tap()
+        wait_until(page, SHOWS, 5)
+        page.clock.run_for(600)
+        page.touchscreen.tap(spot["x"] + spot["width"] / 2, spot["y"] + spot["height"] / 2)
+        page.clock.run_for(100)
+        got = fest(page)
+        t.check(not got["on"] and got["year"] == "2027", f"a tap skips it, and does not also open {under} under it", got)
+    t.done(page, "a month's finish, by touch")
+
     # Shut before much of it was seen, it is owed once more, and not a third time. Past its heart it has been seen.
     for late in (False, True):
         page = at_calendar(t, rows=month_of(202702, 20270228), at="2027-02-28T12:00:00")
