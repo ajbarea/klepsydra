@@ -3,6 +3,7 @@
 
 import { CAP, done } from "./rules.js";
 import { CAVITY, SHAPE, level, over, standing, tipFor, turned } from "./amphora.js";
+import { clay as clayOf } from "./clay.js";
 import { LANDS_S, beats, much } from "./finish.js";
 import { LIQUIDS, drawSymbol } from "./liquids.js";
 import { leaf } from "./medals.js";
@@ -13,11 +14,6 @@ const mix = (a, b, t) => a + (b - a) * t;
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (2 - 2 * t) ** 3 / 2);
 const out = (t) => 1 - (1 - t) ** 3;
 
-/** The clay, by scheme: the jar's line, its glaze and its dark inside, the shelf's edge, face and scroll. */
-const CLAY = {
-  dark: { line: "#c08a63", picked: "#ffe2c4", mark: "#ffe2c4", gold: "#ffd76a", laurel: "#a9c26b", glaze: "#1d1613", inside: "#0b0908", edge: "#5b4435", face: "#241b16", groove: "#0d0a09", scroll: "#7a5943" }, // raw-ok: painted clay, a picture and not a surface of the app
-  light: { line: "#8a5534", picked: "#ffc890", mark: "#1d0f05", gold: "#ffd76a", laurel: "#7f9a3f", glaze: "#2a1f1a", inside: "#15100e", edge: "#b08a6e", face: "#d8c3b0", groove: "#4a382d", scroll: "#8d6b54" }, // raw-ok: painted clay, a picture and not a surface of the app
-};
 const SHADE = [[0, "#0007"], [0.16, "#0000"], [0.24, "#fff3"], [0.34, "#fff0"], [0.72, "#0000"], [1, "#0008"]]; // raw-ok: light and shadow on a round jar
 
 /** A shelf takes this much of a jar's height under the jars, its channel included; the pouring jar this much above them. */
@@ -92,7 +88,7 @@ export function createScene(canvas, { still, marks, light, beat }) {
   let pass = null; // the beats of the show
   let marked = -1;
   let last = 0;
-  const clay = () => CLAY[light() ? "light" : "dark"];
+  const clay = () => clayOf(light());
 
   function trace(poly) {
     g.beginPath();

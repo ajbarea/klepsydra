@@ -10,7 +10,7 @@ const OUTSIDE = [[0, 0.125], [0.022, 0.13], [0.045, 0.1], [0.075, 0.085], [0.14,
 const INSIDE = [[0.095, 0.05], [0.14, 0.12], [0.24, 0.18], [0.38, 0.213], [0.54, 0.221], [0.66, 0.213], [0.74, 0.183], [0.795, 0.13], [0.84, 0.08], [0.88, 0.066], [0.945, 0.066], [1, 0.09]];
 
 /** A smooth outline (Catmull-Rom) through half widths `pts`, `n` steps between two of them: up the right side, down the left. */
-function outline(pts, n) {
+export function outline(pts, n) {
   const at = (i) => pts[clamp(i, 0, pts.length - 1)];
   const side = [];
   for (let i = 0; i < pts.length - 1; i += 1) {

@@ -1857,6 +1857,11 @@ Undo and restart are free, and there is no clock. Every board can be solved. Eac
 needs you the game stops and keeps your board. Nothing of it loads until you open it,
 and your boards and records stay in this browser.
 
+In Pour, **Today** opens a calendar of the daily boards, back to January 1, 2026. Each day you solve adds to the month's
+vessel, a Greek shape with its own use, and the last day fills it to the brim; **The year** shows all twelve. Play any day in any order:
+nothing counts the ones you leave out, and a day to come opens on its date. A solved day keeps your pours, so **See it again** and
+**My pours** play them back, and **Play anew** keeps the better solve. Each solve is saved the moment it is made.
+
 Sound is off until you turn it on in the menu. It plays wherever your system sends sound: connect or unplug a
 speaker during a game, and the next sound follows. With no speaker the game goes on in silence, and on Windows the menu says so.
 The log has one `box_sound` line for each change, with no device names.

@@ -6,8 +6,12 @@ import { showFace } from "../face.js";
 import { pourAnswer, pourBoard } from "./engine.js";
 import { LIQUIDS, symbolOf } from "./liquids.js";
 import { medalFor } from "./medals.js";
-import { Round, done, pours, solved, stuck } from "./rules.js";
+import { Round, done, played, pours, solved, stuck, wayOf } from "./rules.js";
 import { createScene } from "./scene.js";
+
+/** The pours of a solve as they are kept: two figures each. */
+const written = (way) => way?.map((p) => p.join("")).join("") ?? null;
+const read = (way) => way.match(/../g).map((p) => [...p].map(Number));
 
 /** What a screen reader hears of a step that is no pour. */
 const SET = { undo: "Undone.", restart: "From the start.", back: "Back at a good spot: from here it can be solved." };
@@ -168,10 +172,12 @@ export function createPour(box) {
       box.pass();
     }
   }
-  /** The shortest way from the board's start, for Show me: pours of a round of its own, and not one of the player's. */
-  async function demo() {
+  /** The player's own pours that led to `kept`, a board saved by the box; null when its steps do not say. */
+  const wayTo = ({ jars, pours: n, past }) => ([past, jars].every(Array.isArray) && jars.every(Array.isArray) && past.every((p) => Array.isArray(p?.jars) && p.jars.length === jars.length && p.jars.every(Array.isArray)) ? written(wayOf({ jars, pours: n, past })) : null);
+  /** A way from the board's start, played by a round of its own and not the player's: the pours `kept` of a solve, or the shortest. */
+  async function demo(kept = null) {
     const { jars: start } = box.board;
-    const way = await pourAnswer(start);
+    const way = kept ? read(kept) : await pourAnswer(start);
     let at = 0;
     const shown = new Round(start, (e) => {
       scene.event({ ...e, solved: false });
@@ -279,8 +285,25 @@ export function createPour(box) {
     get over() {
       return round.solved;
     },
+    /** What the calendar keeps of this round's solve (days.js). */
+    get solve() {
+      return { moves: counted(), hints: round.hints, fewest: box.board.length, way: written(wayOf(round.state)) };
+    },
+    /** The same of `kept`, a board saved by the box; null if it was never solved. One solved and begun again has its count alone. */
+    solveOf(kept) {
+      if (!Array.isArray(kept?.jars) || !kept.jars.every(Array.isArray) || !Array.isArray(kept.past)) return kept?.mine ? { moves: kept.won } : null;
+      if (!solved(kept.jars)) return kept.mine ? { moves: kept.won } : null;
+      const { pours: n, hints = 0 } = kept;
+      return kept.won < n + hints ? { moves: kept.won } : { moves: n + hints, hints, way: wayTo(kept) };
+    },
+    wayTo,
+    /** The board `start` as the solve `kept` left it, to lay out again; null when its pours are not known or do not solve it. */
+    replayed({ jars: start }, { way, hints }) {
+      const state = way && played(start, read(way));
+      return state && { ...state, hints };
+    },
     /** Whether what is kept of a board is one not solved yet. */
-    unsolved: (kept) => Array.isArray(kept.jars) && !solved(kept.jars),
+    unsolved: (kept) => Array.isArray(kept.jars) && kept.jars.every(Array.isArray) && !solved(kept.jars),
     /** Put the picked jar down; false when none is. */
     letGo() {
       if (round.picked < 0) return false;

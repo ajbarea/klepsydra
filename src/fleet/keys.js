@@ -63,8 +63,11 @@ export const KEYS = [
   { key: "g", on: GAMES, by: "box", act: "goals", goes: "box-goal", where: "box", does: "Show what each medal costs on this board" },
   { key: "n", on: GAMES, by: "box", act: "next", where: "box", does: "Next board, once this one is solved" },
   { key: "s", on: GAMES, by: "box", act: "show", goes: "box-show", where: "box", does: "See a shortest way, once this one is solved" },
+  { key: "c", on: ["pour"], by: "box", act: "calendar", goes: "box-calendar", where: "box", does: "Open the calendar of daily boards" },
+  { key: "ArrowUp", cap: "↑ ↓ ← →", on: ["pour"], by: "box", act: "to-day", where: "box", does: "In the calendar: go to another day; Home and End go to the week's first and last" },
+  { key: "PageUp", cap: "Page Up, Page Down", on: ["pour"], by: "box", act: "to-month", where: "box", does: "In the calendar: go to another month, and with Shift to another year" },
   { key: "?", on: GAMES, by: "box", act: "keys", where: "box", does: "Show or close these keys" },
-  { key: "Escape", on: ["pour"], by: "box", act: "shut", goes: "box-shut", where: "box", does: "Put the jar down, or end a menu or Show me; then close, and the board stays" },
+  { key: "Escape", on: ["pour"], by: "box", act: "shut", goes: "box-shut", where: "box", does: "Put the jar down, or end a menu, Show me or the year; then close, and the board stays" },
   { key: "Escape", on: ["escape"], by: "box", act: "shut", goes: "box-shut", where: "box", does: "End a menu, the story or Show me; then close, and the board stays" },
 
   { key: "a", on: ["agents", "needs"], by: "rooms", act: "agents", goes: "agents", does: "Show the agents" },

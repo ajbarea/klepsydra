@@ -8,9 +8,11 @@ import { keyRow, keysTo, wearKeys } from "../keys.js";
 import { createMenuButton, heldEnter } from "../menu.js";
 import { radioGroup } from "../radios.js";
 import { setTip } from "../tips.js";
+import { createCalendar, nameOf, shortName } from "./calendar.js";
+import { FIRST, createDays, isDay } from "./days.js";
 import { createEscape } from "./escape.js";
 import { LANDS_S } from "./finish.js";
-import { TABS, counted, dayNumber, ownOf, readBox, writeBox } from "./keep.js";
+import { NAME, TABS, boxText, counted, dayNumber, ownOf, readBox, writeBox } from "./keep.js";
 import { MEDALS, NAMES, many, medalIcon, price, verdict, within } from "./medals.js";
 import { createPour } from "./pour.js";
 import { createSound } from "./sound.js";
@@ -22,6 +24,9 @@ const GRACE = 300;
 /** ms Show me rests between two moves; a move that is simply there, with no motion, stays longer to be seen. */
 const REST = { moving: 160, still: 900 };
 const SLOW_MS = 700; // a board that takes longer is said to be on its way
+/** Each said once, when neither store of the browser takes a solve, or a board half played. */
+const UNKEPT = (day) => `${nameOf(day)} is solved but not saved: the browser refused it. It stays here until klepsydra closes, and saving is tried again until then.`;
+const UNLEFT = (day) => `${nameOf(day)}, half played, is not saved: the browser refused it. It stays here until klepsydra closes, and saving is tried again until then.`;
 const LOCKED = "Opens once the first three boards are solved"; // no way past them (#1331)
 
 const el = (tag, cls, ...kids) => {
@@ -46,6 +51,7 @@ const line = (text) => el("p", "box-say", text);
  * (`[{ id, name, face, face2x, ask }]`) and `shown`.
  */
 export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = () => {} }) {
+  let ours = boxText(); // the entry as this window read it, or wrote it, last
   const state = readBox();
   let game = null; // the one on screen
   let own = null; // what is kept of it: its boards, tab, lessons and tally
@@ -127,8 +133,10 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   let watching = null; // the timer of Show me until its next move; null while nothing is shown
   let on = null; // the medal the player was on a move ago
   let behind = null; // what Goals took the place of in the strip, the button that had the keys, and whether the next move takes it away
+  let unsaid = []; // what is still to be said of boards that were not saved: { words, day }, with UNKEPT or UNLEFT
+  const told = new Set(); // which of the two was
   let shows = 0; // the newest Show me asked for: one whose way comes after the box was shut is let be
-  const now = () => (loading || watching !== null ? null : round);
+  const now = () => (loading || watching !== null || calendar.shown ? null : round);
   /** The round, for what acts on it whatever is on the screen: Show me gives way. */
   const mine = () => {
     if (unwatch()) standing();
@@ -141,6 +149,13 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   };
   /** Until a game's first three boards are solved it has no others. Every way to a board asks this, and nothing else. */
   const locked = () => own.lessons < LESSONS;
+  /** Whether the game's daily boards have a calendar behind them: Pour's, so far. */
+  const yearly = () => game.name === "pour";
+  const today = () => Math.max(FIRST, dayNumber()); // a clock that is years behind shuts nobody out
+  /** Whether `kept` is a board half played. */
+  const begun = (kept, of = game) => (kept?.past?.length > 0 || kept?.pours > 0) && of.unsolved(kept);
+  /** The board of `day` that is the day's last one played, if it is half played. */
+  const halfOf = (day) => (own.boards.day?.number === day && begun(own.boards.day) ? own.boards.day : null);
 
   // ------------------------------------------------------------ the picture
   const loop = (t) => {
@@ -177,6 +192,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   reduce.addEventListener("change", moves);
   new MutationObserver(() => {
     game?.repaint();
+    calendar.repaint();
     kick();
   }).observe(document.documentElement, { attributeFilter: ["data-scheme"] });
 
@@ -185,7 +201,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   const graded = () => state.medals && board.tab !== "lesson";
   /** The bar's medal and count, and Goals. Both go by the marks the end goes by (medals.js). */
   function measure() {
-    const has = Boolean(round && board) && graded();
+    const has = Boolean(round && board) && !calendar.shown && graded();
     goal.hidden = !has;
     goals.hidden = !has || state.goals === "shut" || foot.childElementCount > 0;
     if (!has) return null;
@@ -247,6 +263,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
 
   // ------------------------------------------------------------ the words
   function label() {
+    named();
     relabel();
     heed(measure());
     setOff(undo, !round.undoable);
@@ -260,6 +277,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
    * and stay there if it has a button.
    */
   function home(strip = false) {
+    if (calendar.shown) return calendar.home;
     const go = strip ? foot.querySelector(".box-go") ?? foot.querySelector("button") : round?.solved && foot.querySelector(".box-go");
     if (go) return go.checkVisibility() ? go : shut;
     if (round?.solved && !goals.hidden) return goal; // Goals has the strip, and this shuts it
@@ -311,17 +329,20 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       return;
     }
     began = -1;
-    const today = board.tab === "day";
+    const daily = board.tab === "day";
+    const dated = daily && yearly(); // the way on is the calendar
     const taught = board.tab === "lesson";
     const { medal, name, far } = graded() ? verdict(game.count) : { name: `${game.word}!` };
     const keyed = (b, goes, tip) => {
       if (!served) wearKeys(b, keysTo(goes, game.name), tip);
       return b;
     };
-    const go = today ? button("box-go box-end", "Close", () => dialog.close()) : button("box-go", "Next board", () => next());
-    const onto = today ? button("box-act", "Another board", () => next("small")) : go; // a finger used to "Next board" finds a board there, and never the way out
-    const again = medal === "olympian" || taught ? [] : [keyed(button("box-act", "Try again", () => mine()?.restart()), "box-restart", "The same board from its start")];
-    const way = taught ? [] : [keyed(button("box-act", "Show me", showMe), "box-show", "See a shortest way")];
+    const closes = daily && !dated;
+    const go = closes ? button("box-go box-end", "Close", () => dialog.close()) : dated ? keyed(button("box-go", "Calendar", openCalendar), "box-calendar", "See the day in its month") : button("box-go", "Next board", () => next());
+    const onto = closes ? button("box-act", "Another board", () => next("small")) : go; // a finger used to "Next board" finds a board there, and never the way out
+    const theirs = board.seen ? days.get(board.number)?.way : null;
+    const again = theirs ? [button("box-act", "My pours", () => showMe(theirs))] : medal === "olympian" || taught ? [] : [keyed(button("box-act", "Try again", () => mine()?.restart()), "box-restart", "The same board from its start")];
+    const way = taught ? [] : [keyed(button("box-act", "Show me", () => showMe()), "box-show", "See a shortest way")];
     const p = line("");
     p.id = "box-line";
     tidy = () => {};
@@ -341,23 +362,41 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       return open;
     });
     const icon = medal ? [medalIcon(medal, 64, game.medalAt ? 256 : 128)] : [];
-    tell(el("div", "box-lead", ...icon, el("div", "", el("p", "box-word", name), ...(far ? [el("p", "box-far", ...sized(far))] : []))), onto, ...again, ...way, ...folds, ...(today ? [go] : []));
+    tell(el("div", "box-lead", ...icon, el("div", "", el("p", "box-word", name), ...(far ? [el("p", "box-far", ...sized(far))] : []))), onto, ...again, ...way, ...folds, ...(closes ? [go] : []));
     foot.append(p); // under the row, its place kept while it is not seen: nothing moves for it
     tidy();
-    say(far ? `${name} ${far}` : name);
+    const best = dated && medal ? days.get(board.number)?.moves : null;
+    const safe = best && best < game.count.moves ? `Your ${many(best, game.count.one)} are still this day's best.` : "";
+    if (safe) put(p, safe);
+    say([name, far, safe].filter(Boolean).join(" "));
+    warn();
     if (stage.contains(document.activeElement) || adrift()) seat();
     if (!show) return;
     began = performance.now();
     foot.firstChild.classList.add("is-new");
     if (medal) land(...icon);
   }
+  /** Say once that a solve was not saved, where the player is looking: under the end of the board, or in the calendar. */
+  function warn() {
+    unsaid = unsaid.filter((u) => days.owes(u.day)); // the others were saved meanwhile
+    const { words, day } = unsaid.find((u) => u.words === UNKEPT) ?? unsaid[0] ?? {};
+    if (!words || !dialog.open || !yearly()) return; // it waits for who can read it
+    if (calendar.shown) calendar.tell(words(day), () => days.owes(day));
+    else if (foot.querySelector("#box-line")) unfold(words(day));
+    else return;
+    unsaid = unsaid.filter((u) => u.words !== words);
+    told.add(words);
+  }
   /** Show `text` in the line under the end's buttons; `by` is the one that unfolds it. */
   function unfold(text, by = null) {
     const p = foot.querySelector("#box-line");
     for (const b of foot.querySelectorAll("[aria-expanded]")) b.setAttribute("aria-expanded", String(b === by));
+    put(p, text);
+    say(text);
+  }
+  function put(p, text) {
     p.textContent = text;
     p.classList.add("is-on");
-    say(text);
   }
   function fold() {
     foot.querySelector("#box-line").classList.remove("is-on");
@@ -389,8 +428,8 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   const hurry = () => began >= 0 && performance.now() - began > GRACE && skip();
 
   // ------------------------------------------------------------ Show me
-  /** Play a shortest way on this board from its start. The player's own solve stays as it is, and comes back after it. */
-  async function showMe() {
+  /** Play a shortest way on this board from its start, or the one the player `took`. Their solve stays as it is, and comes back after it. */
+  async function showMe(took = null) {
     if (!now()?.solved || board.tab === "lesson" || owed) return; // the last move is on its way still: its own end comes first
     skip();
     const newest = ask();
@@ -399,7 +438,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     const here = () => newest() && shown === shows && dialog.open && now()?.solved && pause.hidden;
     let demo = null;
     try {
-      demo = await game.demo();
+      demo = await game.demo(took);
     } catch (err) {
       if (here() && foot.querySelector("#box-line")) unfold(`The shortest way did not come: ${err?.message ?? err}`);
       return;
@@ -416,7 +455,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
         later(() => {
           unwatch();
           standing();
-          say(`That was a shortest way: ${many(demo.many, one)}.`);
+          say(`That was ${took ? "your way" : "a shortest way"}: ${many(demo.many, one)}.`);
         }, 900);
         return;
       }
@@ -428,7 +467,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     };
     showing = demo;
     demo.show();
-    words.textContent = `The shortest way: ${many(demo.many, one)}`;
+    words.textContent = `${took ? "Your way" : "The shortest way"}: ${many(demo.many, one)}`;
     later(step, 700);
     tell(words, button("box-go", "Stop", mine));
     foot.querySelector("button").focus({ preventScroll: true });
@@ -447,14 +486,24 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
 
   // ------------------------------------------------------------ a board
   function save() {
-    if (board) own.boards[board.tab] = { number: board.number, mine: board.mine, won: board.won, ...round.state };
-    writeBox(state);
+    if (board) own.boards[board.tab] = { number: board.number, mine: board.mine, won: board.won, from: board.from, ...round.state };
+    const there = boxText();
+    if (there !== ours) spare(there);
+    ours = writeBox(state) ?? there;
+  }
+  /** Another window wrote `text` into the entry, and this one is about to write over it: its day, solved or half played, is kept first. */
+  function spare(text) {
+    const other = readBox({ getItem: () => text });
+    take(other);
+    const day = other.boards.day;
+    if (begun(day, games.pour)) sure(days.leave(day.number, day), UNLEFT, day.number);
   }
   /** A move changes the board: what was said of it, or is still to be said, goes. */
   function moved() {
     clearTimeout(due);
     owed = null;
     began = -1;
+    board.seen = false;
     tell();
   }
   /** The board is solved; the word comes once the picture is there. The chimes play `notes` of their climb. */
@@ -471,6 +520,20 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     } else own.tally = counted(own.tally, board.tab, clean, board.mine);
     board.mine = clean || board.mine === "clean" ? "clean" : "solved";
     owed = "solved";
+    if (board.tab === "day" && yearly()) keepDay(board.number);
+  }
+  /** Keep the solve of `day`, at once: whatever comes after it, it is not lost. */
+  function keepDay(day) {
+    if (!days.solved(day)) calendar.filled(day);
+    const again = days.retraces(day, round.state); // the solve that is kept, taken back and made once more: a try of another kind still waits
+    sure(days.keep(day, { ...game.solve, on: dayNumber() }), UNKEPT, day);
+    days.finish(day, again);
+  }
+  /** Wait for the solve of `day`, or its board half played, to be `kept`; if no store took it, `words` say so, once. */
+  async function sure(kept, words, day) {
+    if ((await kept) || told.has(words)) return;
+    unsaid.push({ words, day });
+    warn();
   }
   /** After every step of a round; `shown` is one a hint made, whose words stay. */
   function stepped(shown = false) {
@@ -501,6 +564,9 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   /** Lay `made` (the engine's board) out and play it on from `saved`. `half` is the half-played one it takes the place of. */
   function lay(made, saved, half) {
     if (half) own.left[made.tab] = half;
+    shutCalendar();
+    const last = own.boards.day;
+    if (made.tab === "day" && yearly() && begun(last) && saved?.past !== last.past) sure(days.leave(last.number, last), UNLEFT, last.number); // half played, it waits for its day to be opened again
     if (made.tab !== "lesson") own.tab = made.tab; // one asked for again after it failed, too
     board = made;
     loading = false;
@@ -519,11 +585,17 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     save();
     kick();
   }
+  /** The day's tab says which day is on screen, when it is another than today. */
+  function named() {
+    const day = yearly() && !calendar.shown && board?.tab === "day" && board.number !== today() ? board.number : null;
+    tabs.lastChild.textContent = day ? shortName(day) : LABELS.day;
+  }
   /** Stay on the board on screen: whatever was asked for comes too late. */
   function stay() {
     asking += 1;
     loading = false;
     pick.check(board.tab);
+    named();
     standing();
     save();
   }
@@ -532,7 +604,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     const mine = ++asking;
     return () => mine === asking;
   }
-  /** Open board `number` of `size` under `tab`. The one on screen gives way only once it is here; until then a reload opens the size last played. */
+  /** Open board `number` of `size` under `tab`, as `saved` has it, or what `saved(made)` finds. The one on screen gives way only once it is here; until then a reload opens the size last played. */
   async function deal(tab, size, number, saved = null, behind = null) {
     if (tab !== "lesson" && locked()) return refuse();
     if (unwatch()) standing();
@@ -541,15 +613,23 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     clearTimeout(due); // nor is the end of the old one said over the new one's name
     owed = null;
     pick.check(tab); // at once, so that the last of two quick taps is the one that counts
-    const slow = setTimeout(() => newest() && word("The board is on its way."), SLOW_MS);
+    const slow = setTimeout(() => {
+      if (!newest()) return;
+      shutCalendar();
+      word("The board is on its way.");
+      if (adrift()) seat(true);
+    }, SLOW_MS);
     try {
       const made = await game.deal(size, number);
-      if (newest()) lay({ ...made, tab, size, number, mine: saved?.mine ?? null, won: Number.isInteger(saved?.won) ? saved.won : undefined }, saved, behind);
+      const kept = typeof saved === "function" ? await saved(made) : saved;
+      if (newest()) lay({ ...made, tab, size, number, mine: kept?.mine ?? null, won: Number.isInteger(kept?.won) ? kept.won : undefined, seen: Boolean(kept?.seen), from: kept?.at ?? kept?.from }, kept, behind);
     } catch (err) {
       if (!newest()) return;
       loading = false;
+      shutCalendar();
       if (board) pick.check(board.tab);
-      word(`No board came: ${err?.message ?? err}`, button("box-go", "Try again", () => deal(tab, size, number, saved, behind)), ...(board ? [button("box-act", "Keep this one", stay)] : []));
+      word(`No board came: ${err?.message ?? err}`, button("box-go", "Try again", () => deal(tab, size, number, saved, behind)), ...(tab === "day" && yearly() ? [button("box-act", "Calendar", openCalendar)] : board ? [button("box-act", "Keep this one", stay)] : []));
+      if (adrift()) seat(true); // the calendar went, and its button with it
       passing = true;
     } finally {
       clearTimeout(slow);
@@ -561,6 +641,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   function turnTo(tab) {
     if (!board && tab !== "lesson" && !locked()) own.tab = tab; // with none on screen, the one asked for is the one to open next, whether it comes or not
     const kept = own.boards[tab];
+    if (tab === "day" && yearly()) return openCalendar();
     if (tab === "day") {
       const number = dayNumber();
       return deal(tab, "middle", number, kept?.number === number ? kept : null);
@@ -568,6 +649,101 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     if (there(tab, kept) && !(tab === "lesson" && locked() && kept.number !== own.lessons)) return deal(tab, tab, kept.number, kept);
     return tab === "lesson" ? deal(tab, tab, Math.min(own.lessons, LESSONS - 1)) : fresh(tab);
   }
+  // ------------------------------------------------------------ the calendar
+  const days = createDays("pour", { changed: () => calendar.refresh(), wayTo: (kept) => games.pour.wayTo(kept) });
+  /** In place of the board, once what is kept is there: it never shows a month as empty that is not. What was on its way is let be, and the board under it stays as it is. */
+  async function openCalendar() {
+    if (locked()) return refuse();
+    if (calendar.shown) return undefined;
+    if (unwatch()) standing();
+    skip();
+    const newest = ask();
+    if (!days.known) {
+      loading = true;
+      pick.check("day");
+      const slow = setTimeout(() => {
+        if (!newest()) return;
+        word("The calendar is on its way.");
+        if (adrift()) seat(true);
+      }, SLOW_MS);
+      await days.read();
+      clearTimeout(slow);
+      if (!newest()) return undefined;
+    }
+    loading = false;
+    clearTimeout(due);
+    owed = null;
+    began = -1;
+    const at = board?.tab === "day" && (round.solved || begun(round.state)) ? board.number : null; // from one that was only looked at, the calendar goes on where it was
+    own.tab = "day";
+    own.calendar = true;
+    pick.check("day");
+    play.hidden = true;
+    for (const b of [undo, restart, hint, goal]) b.hidden = true;
+    dialog.dataset.page = "days";
+    calendar.show(at);
+    named();
+    warn();
+    save();
+    if (adrift()) seat();
+    return undefined;
+  }
+  function shutCalendar() {
+    if (!calendar.shown) return;
+    calendar.hide();
+    own.calendar = false;
+    delete dialog.dataset.page;
+    play.hidden = false;
+    for (const b of [undo, restart, hint]) b.hidden = false;
+    measure();
+  }
+  /** Open the board of `day`: to "play" it, from where it was left; to "see" it as it was solved; or to play it "anew". */
+  function openDay(day, how) {
+    const solve = days.get(day);
+    const was = solve && { won: solve.moves, mine: solve.moves && solve.moves === solve.fewest ? "clean" : "solved" };
+    const saved = {
+      play: async () => (await days.further(day, halfOf(day))) ?? was,
+      see(made) {
+        const state = game.replayed(made, solve);
+        return state ? { ...was, ...state, seen: true } : was; // its pours do not solve it: it is played anew
+      },
+      anew: () => was,
+    }[how];
+    return deal("day", "middle", day, saved);
+  }
+  const calendar = createCalendar({
+    el, button, say, still, sound, days, today,
+    begun: (day) => Boolean(halfOf(day)) || days.begun(day),
+    graded: () => state.medals,
+    light: () => document.documentElement.dataset.scheme === "light",
+    open: openDay,
+  });
+  play.after(calendar.page);
+  /** Keep the board of the day that `from`, a saved state, has solved. */
+  async function take(from) {
+    const kept = from.boards.day;
+    const solve = isDay(kept?.number) ? games.pour.solveOf(kept) : null;
+    if (solve) await sure(days.keep(kept.number, solve), UNKEPT, kept.number);
+  }
+  /** Read what is kept, and take over the board of the day that an older klepsydra, or a page that was stopped, had solved. */
+  async function takeOver() {
+    await Promise.all([take(state), days.read()]);
+    for (const day of days.unmeasured) {
+      const made = await games.pour.deal("middle", day).catch(() => null); // the next time, then
+      if (made) await days.keep(day, { ...days.get(day), fewest: made.length });
+    }
+    calendar.refresh();
+  }
+  // Another window wrote, and this one's next write takes the place of it: the solve of a window with an older klepsydra, which keeps it nowhere
+  // else, and one of the first three, which must not lock the boards again.
+  window.addEventListener("storage", (e) => {
+    if (e.key !== NAME) return;
+    const other = readBox({ getItem: () => e.newValue });
+    take(other).then(calendar.refresh);
+    for (const name of Object.keys(games)) ownOf(state, name).lessons = Math.max(ownOf(state, name).lessons, ownOf(other, name).lessons);
+    locks();
+  });
+
   /** Say what opens the other boards. What can be done on the board on screen stays beside it. The next move takes the words away, but at the end of a board what unfolds next does. */
   function refuse() {
     const text = `The other boards open once the first three are solved.${board ? ` This is ${step().toLowerCase()}.` : ""}`;
@@ -591,7 +767,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     const tab = size ?? (board.tab === "lesson" ? "small" : board.tab);
     if (!size && board.tab === "lesson" && board.number + 1 < LESSONS) return deal("lesson", "lesson", board.number + 1);
     const kept = own.boards[tab];
-    const half = kept?.past?.length > 0 && game.unsolved(kept); // one restarted counts: undo brings its pours back
+    const half = begun(kept); // one restarted counts: undo brings its pours back
     if (half && tab !== board.tab && !anew) return turnTo(tab); // one half played there is the next one
     return fresh(tab, half ? kept : null); // one never played on takes no other's place
   }
@@ -601,6 +777,15 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     b.textContent = o.label;
   });
   pick.list(TABS.map((value) => ({ value, label: LABELS[value] })));
+  tabs.addEventListener("click", (e) => { // heard before the tab itself: from another month or the year back to this one, and a board on its way is let be
+    if (!tabs.lastChild.contains(e.target) || !calendar.shown) return;
+    ask();
+    loading = false;
+    own.tab = "day";
+    pick.check("day");
+    calendar.now();
+  }, true);
+  tabs.lastChild.addEventListener("click", () => (!board || board.tab === "day") && yearly() && !locked() && openCalendar()); // it is the chosen one already, and leads back to the calendar
 
   // ------------------------------------------------------------ the menu and the keys
   const CHECKS = { sound: "Sound", motion: "Motion", symbols: "Symbols", medals: "Medals and count" };
@@ -627,7 +812,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
         return b;
       };
       const another = item("new", "New board");
-      setOff(another, !board || board.tab === "day" || locked()); // the day has one board
+      setOff(another, !board || board.tab === "day" || calendar.shown || locked()); // the day has one board
       setTip(another, locked() ? LOCKED : "");
       const rule = el("hr");
       menu.replaceChildren(
@@ -653,7 +838,8 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
           chosen.textContent = soundWords();
           sound.clay("down");
         }
-        if (act === "medals" && round && board) {
+        calendar.refresh();
+        if (act === "medals" && round && board && !calendar.shown) {
           if (round.solved && watching === null && !owed) standing();
           else if (state.medals || !uncover()) measure();
           on = null;
@@ -700,6 +886,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   function turnGame(name) {
     unwatch();
     skip();
+    shutCalendar();
     save();
     ask(); // whatever was on its way for the other one comes too late
     clearTimeout(due);
@@ -710,20 +897,30 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     tell();
     canvas.width = 0;
     wear(name);
+    named();
     dialog.focus({ preventScroll: true }); // the board has it once it is there
     begin();
   }
-  /** The board to open with: the first of the three that is not solved, and after them the one left. */
-  const begin = () => turnTo(locked() ? "lesson" : own.tab ?? "small");
+  /** What to open with: the first of the three that is not solved, and after them the board left, or the calendar. */
+  function begin() {
+    const tab = locked() ? "lesson" : own.tab ?? "small";
+    const kept = own.boards.day;
+    if (tab === "day" && yearly() && !own.calendar && isDay(kept?.number) && begun(kept)) return deal(tab, "middle", kept.number, kept); // half played, it goes on, unless the calendar was over it
+    return turnTo(tab);
+  }
 
   /** The list of keys, over the board: as at the pause, a press that is still held does nothing under it. */
   function sheet() {
     game.release?.();
     openKeys();
   }
-  /** Escape ends Show me, folds the line under the end or lets go of what is picked first; then it shuts the box, which keeps the board. */
+  /** Escape goes from the year's shelf back to the month; or ends Show me, folds the line under the end or lets go of what is picked first; then it shuts the box, which keeps the board. */
   function escape(e) {
     if (!menu.hidden || !list.hidden || !pause.hidden) return;
+    if (calendar.shown) {
+      if (calendar.back()) e.preventDefault();
+      return;
+    }
     if (watching !== null) mine();
     else if (foot.querySelector("[aria-expanded='true']")) fold();
     else if (!round || !game.letGo()) return;
@@ -734,10 +931,29 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     if (!e.repeat) down = e.target;
   }, true);
   dialog.addEventListener("keydown", (e) => {
-    if (e.defaultPrevented || !menu.hidden || !list.hidden || !pause.hidden || !round) return;
+    if (e.defaultPrevented || !menu.hidden || !list.hidden || !pause.hidden) return;
+    if (!round && !calendar.shown) { // no board came: the calendar needs none
+      if (e.altKey || e.repeat || keyRow(e, "box", game.name)?.act !== "calendar") return;
+      openCalendar();
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     if (e.key === "Escape") { // at the key: a browser lets a page refuse only so many `cancel`s in a row
       if (e.repeat) e.preventDefault(); // held down, it is one press
       else escape(e);
+      return;
+    }
+    if (calendar.shown) {
+      if (heldEnter(e)) e.preventDefault(); // one press opens one thing
+      if (!tabs.contains(document.activeElement) && calendar.key(e)) {
+        e.preventDefault();
+        return;
+      }
+      if (e.altKey || e.repeat || served || keyRow(e, "box", game.name)?.act !== "keys") return;
+      sheet();
+      e.preventDefault();
+      e.stopPropagation();
       return;
     }
     if (heldEnter(e) && (e.target !== down || foot.contains(e.target) || e.target === goal)) e.preventDefault(); // held, it acts where it went down alone: the one that sent the last stream is not one for Next board. In the strip and on the count it is one press
@@ -757,7 +973,9 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     if (act === "undo") back();
     else if (act === "restart") mine()?.restart();
     else if (act === "hint") now() && game.hint();
+    else if (act === "calendar") openCalendar();
     else if (act === "next" && board.tab !== "day" && mine()?.solved) next();
+    else if (act === "next" && yearly() && mine()?.solved) openCalendar();
     else if (act === "goals" && !goal.hidden) aims();
     else if (act === "show") showMe();
     else if (act === "keys" && !served) sheet();
@@ -782,6 +1000,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     lift(); // who waits has been seen; opened again, the board is there and the count says how many
     skip();
     unwatch();
+    calendar.rest();
     shows += 1;
     clearTimeout(due);
     sound.rest();
@@ -797,7 +1016,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   const lift = () => {
     pause.hidden = true;
     stopped = null;
-    head.inert = play.inert = false;
+    head.inert = play.inert = calendar.page.inert = false;
   };
   function resume() {
     if (pause.hidden) return;
@@ -820,7 +1039,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     pause.replaceChildren(el("div", "box-card", img, el("p", "box-who", words), ...(who.ask ? [el("p", "box-what", who.ask)] : []),
       el("p", "box-kept", "Your board is kept."), el("div", "box-row", button("box-go", `Go to ${who.name}`, () => leave(who.id)), button("box-act", "Keep playing", resume))));
     pause.hidden = false;
-    head.inert = play.inert = true;
+    head.inert = play.inert = calendar.page.inert = true;
     pause.focus({ preventScroll: true });
   }
 
@@ -848,6 +1067,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   };
   const games = { pour: createPour(parts), escape: createEscape(parts) };
   wear(state.game);
+  takeOver();
 
   return {
     get shown() {
@@ -863,14 +1083,21 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       dialog.showModal();
       onShown(true);
       sound.wake();
-      if (round && !(board.tab === "day" && board.number !== dayNumber()) && !(locked() && round.solved)) {
+      const over = round && board.tab === "day" && (yearly() ? !begun(round.state) : board.number !== dayNumber());
+      if (calendar.shown) calendar.show();
+      else if (round && !over && !(locked() && round.solved)) {
         size();
         label();
       } else begin();
       dialog.focus({ preventScroll: true }); // the board has it once a board is there
-      if (!round) return;
+      if (calendar.shown) {
+        seat();
+        warn();
+      }
+      if (!round || calendar.shown) return;
       if (!loading && !game.hinting) standing(); // a hint stands as it was
       if (adrift()) seat();
+      warn();
     },
     /** Who waits on the person now. A new one pauses the game; the board stays. */
     asks(list) {

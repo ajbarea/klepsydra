@@ -1,9 +1,9 @@
 // What the hidden box remembers on this device (#1000), as other views keep their own small choices: in the page's own
 // storage, never on the PC's disk by the app. Read with care: a board from an older version is dropped, not trusted.
 
-const NAME = "klepsydra.box";
-/** What is kept of one game. */
-const OWN = { lessons: 0, tab: null, boards: {}, left: {}, tally: {} };
+export const NAME = "klepsydra.box";
+/** What is kept of one game; `calendar` is whether that stood in the place of the board. */
+const OWN = { lessons: 0, tab: null, calendar: false, boards: {}, left: {}, tally: {} };
 /** The whole entry. Pour's own stands at its top, as it did when Pour was the only game. */
 const FIRST = { ...OWN, escape: OWN, game: "pour", sound: false, motion: true, symbols: true, medals: true, goals: "first" };
 const GAMES = ["pour", "escape"];
@@ -35,11 +35,22 @@ function whole(was, first) {
 }
 /** The part of `state` that is the game `name`'s own. */
 export const ownOf = (state, name) => (name === "pour" ? state : state[name]);
+/** Write `state`; returns its text, or null when it was not taken: this visit still has it. */
 export function writeBox(state, storage) {
   try {
-    (storage ?? globalThis.localStorage).setItem(NAME, JSON.stringify(state));
+    const text = JSON.stringify(state);
+    (storage ?? globalThis.localStorage).setItem(NAME, text);
+    return text;
   } catch {
-    // Blocked or full: this visit still has it.
+    return null; // blocked or full
+  }
+}
+/** The entry as it stands, or null. */
+export function boxText(storage) {
+  try {
+    return (storage ?? globalThis.localStorage).getItem(NAME);
+  } catch {
+    return null;
   }
 }
 
