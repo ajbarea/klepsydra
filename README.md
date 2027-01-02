@@ -1858,7 +1858,7 @@ needs you the game stops and keeps your board. Nothing of it loads until you ope
 and your boards and records stay in this browser.
 
 In Pour, **Today** opens a calendar of the daily boards, back to January 1, 2026. Each day you solve adds to the month's
-vessel, a Greek shape with its own use, and the last day fills it to the brim; **The year** shows all twelve. Play any day in any order:
+vessel, a Greek shape with its own use, and the last day fills it to the brim; **The year** shows all twelve ([what each one was for](docs/games/vessels.md)). Play any day in any order:
 nothing counts the ones you leave out, and a day to come opens on its date. A solved day keeps your pours, so **See it again** and
 **My pours** play them back, and **Play anew** keeps the better solve. Each solve is saved the moment it is made.
 

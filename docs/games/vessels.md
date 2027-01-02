@@ -13,8 +13,7 @@ tells what each one was for.
 
 ## The shelf
 
-Each line on a vessel's use is the one the calendar shows once you solve a day of its
-month. What fills it is the game's own choice: wine, oil and milk sit beside nectar and
+The calendar shows what a vessel was for once you solve a day of its month. What fills it is the game's own choice: wine, oil and milk sit beside nectar and
 ambrosia, which the myths give to the gods.
 
 | Month | Vessel | What it was for | Filled with |
@@ -40,13 +39,14 @@ has a shape from the shelf in it.
 
 **A party of gods and satyrs.** On one amphora Dionysos, the god of wine, holds up his
 large kantharos. The wine stands in a dinos, which the handbook calls a lebes. A satyr,
-one of the wild companions of Dionysos, dips it out with an oinochoe, "without taking the trouble to use a ladle".
+one of the wild companions of Dionysos, dips it out with an oinochoe, "without taking
+the trouble to use a ladle".
 
 **A rest for Herakles.** On a kylix he sits on a rock, tired from his labors.
 Athena pours him wine from an oinochoe into a kantharos, and the clover-leaf lip of
 the jug can be seen plainly.
 
-**At the fountain.** Two girls fill their hydriai (more than one hydria). One lifts hers onto her head. The
+**At the fountain.** Two girls fill their water jars, or hydriai. One lifts hers onto her head. The
 other lays a small cushion on her own head first, and holds her dress away from the
 water.
 
@@ -65,8 +65,8 @@ standing on its steps.
 
 ## Why the days are holes in a tablet
 
-Beside the vessel, each day is a small hole in a clay tablet, and a solved day has its
-medal set into the hole. That is an old idea too.
+Beside the vessel, each day is a small hole in a clay tablet, and a solved day
+has its hole filled, with its medal if you show them. That is an old idea too.
 A parapegma was a Greek way to keep track of the star year and the weather that came
 with it. The best example on stone comes from Miletos. It survives in pieces, most
 likely from two inscriptions, one from about 130 BC and one from about 109 BC. The
