@@ -24,6 +24,8 @@ const chance = (n) => {
 
 /** ms: a press this soon after a show began still belongs to what opened it. */
 const GRACE = 300;
+/** Seconds from where the fountains end until all of it has come down: as long there is water under them. */
+const DRY = 0.7;
 /** Gold as a liquid, for what the twelve become in the amphora. */
 const GOLD = LIQUIDS.find((l) => l.name === "honey");
 
@@ -269,11 +271,10 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
     const back = ease(span(t, M.leaves, M.home));
     const box = back ? between(middle, act.places.to, back) : between(act.places.from, middle, go);
     const ebb = 1 - ease(span(t, M.off, M.off + 0.8));
-    const wet = out(span(t, M.brims, M.brims + 1)) * ebb;
     const wide = Math.min(free * 0.47, room * 1.5);
     const tall = Math.min(room, free * 1.1);
     glow(W / 2, top + room * 0.55, room * 0.95, L, 0.34 * out(span(t, M.lands, M.brims + 0.6)) * ebb);
-    pool(W / 2, floor, wide * wet, L, t);
+    pool(W / 2, floor, wide * out(span(t, M.brims, M.brims + 1)) * (1 - ease(span(t, M.off + DRY, M.off + DRY + 0.7))), L, t);
     for (const [k, on] of M.jets.entries()) for (const s of [1, -1]) {
       jet({ x: W / 2 + s * wide * (free < 700 ? [0.56, 0.72, 0.88] : [0.46, 0.63, 0.8])[k], y: floor + room * [0.03, 0, -0.03][k], high: tall * [0.5, 0.74, 1][k], wide: [0.2, 0.17, 0.13][k], strands: free < 700 ? 5 : 7, size: Math.max(2.5, tall * 0.014 - 1.5 * (free < 700)), L, seed: k * 2 + (s > 0) }, t, on, M.off);
     }
@@ -371,7 +372,7 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
     const mouth = { x: W / 2, y: floor - high };
     rays(W / 2, floor - high * 0.55, Math.hypot(W / 2, H) * 0.9, joy * ebb, t);
     glow(W / 2, floor - high * 0.55, room * 0.9, GOLD, 0.16 * span(t, Y.pours, Y.full) + 0.2 * joy * ebb - 0.16 * span(t, Y.off, Y.home));
-    pool(W / 2, floor, wide * joy * ebb, GOLD, t);
+    pool(W / 2, floor, wide * joy * (1 - ease(span(t, Y.off + DRY, Y.off + DRY + 0.7))), GOLD, t);
     for (const [k, on] of Y.jets.entries()) for (const s of [-1, 1]) { // one for every month, in its own liquid
       const m = s < 0 ? k : 11 - k;
       jet({ x: W / 2 + s * wide * mix(0.88, 0.36, k / 5), y: floor + room * mix(-0.03, 0.03, k / 5), high: room * mix(0.72, 0.3, k / 5), wide: 0.13, strands: 5, size: Math.max(2, Math.min(room, free * 0.6) * 0.011), L: LIQUIDS[VESSELS[m].liquid], seed: 20 + m }, t, on, Y.off);

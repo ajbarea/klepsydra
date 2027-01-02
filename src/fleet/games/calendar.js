@@ -298,7 +298,8 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
       if (away(m || PRIZE)) continue; // it is in the show
       if (m) drawVessel(g, (m % 100) - 1, { x: 3, y: 3, w: w - 6, h: h - 6 }, { up: m <= last() ? heightOf(days.count(m), daysIn(m)) : 0, light: light() });
       else {
-        const won = days.full(Number(b.dataset.year));
+        const y = Number(b.dataset.year);
+        const won = days.full(y) && days.due(y) !== y; // as long as its finish is to come, there is nothing in it yet
         drawVessel(g, PRIZE, { x: 3, y: 3, w: w - 6, h: h - 6 }, { up: Number(won), light: light(), gold: won, sign: b.dataset.year });
       }
     }

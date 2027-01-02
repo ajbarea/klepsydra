@@ -2190,7 +2190,7 @@ def calendar_finish(t):
     runs(page, 4)
     got = fest(page)
     t.check(not got["on"] and got["year"] == "2027" and got["focus"].startswith("February") and got["again"] == ["See it brim again: February"], "it ends on the shelf, at the month's own vessel", got)
-    t.check(page.evaluate(KEPT)["pour 202702"]["step"] >= 1 and len([k for k in page.evaluate(KEPT) if len(k) == len("pour 20270201")]) == 28, "it is written down beside the days, and no day is changed", page.evaluate(KEPT)["pour 202702"])
+    t.check(page.evaluate(KEPT)["pour 202702"]["step"] >= 1 and len([k for k in page.evaluate(KEPT) if k.startswith("pour 202702") and k != "pour 202702"]) == 28, "it is written down beside the days, and no day is changed", page.evaluate(KEPT)["pour 202702"])
     reopen(page)
     t.check(not fest(page)["on"], "the next time the calendar opens, it does not play again")
     page.get_by_role("button", name="The year").click()
@@ -2400,7 +2400,14 @@ def calendar_year(t):
     page.keyboard.press("Enter")
     wait_until(page, SHOWS, 5)
     t.check(fest(page)["name"] == "July 2026", "the last day of a year: its month comes first", fest(page)["name"])
-    runs(page, 10.5)
+    page.clock.pause_at("2027-02-02T13:00:00")
+    gold = "() => { const c = document.querySelector('.box-prize canvas'), [r, g, b] = c.getContext('2d').getImageData(c.width / 2, c.height * 0.8, 1, 1).data; return r + g > 2 * b + 120; }"
+    for _ in range(60):
+        if not fest(page)["on"]:
+            break
+        page.clock.run_for(200)
+    t.check(fest(page)["year"] == "2026" and not page.evaluate(gold), "on the shelf between the two, nothing is in the amphora yet", fest(page))
+    page.clock.run_for(600)
     t.check(wait_until(page, f"{SHOWS} && document.querySelector('.box-fest-name').textContent === '2026'", 5), "and then the year", fest(page))
     got = fest(page)
     t.check(got["said"].startswith("All twelve vessels of 2026 are full."), "which a screen reader is told, too", got["said"])
@@ -2409,6 +2416,7 @@ def calendar_year(t):
     runs(page, 8)
     got = fest(page)
     t.check(not got["on"] and got["year"] == "2026" and got["focus"] == "Prize amphora of 2026" and "See them pour again: 2026" in got["again"] and "See it brim: March" in got["again"], "it ends on the shelf, at the prize", got)
+    t.check(page.evaluate(gold), "which is full of gold now")
     reopen(page)
     page.wait_for_timeout(300)
     t.check(not fest(page)["on"], "and plays once")
