@@ -119,7 +119,7 @@ test("each game's own boards and records are kept apart, and what is wrong of on
   assert.deepEqual([old.game, ownOf(old, "pour").tab, ownOf(old, "escape").lessons, ownOf(old, "escape").tab], ["pour", "large", 0, null], "what the first version kept is Pour's");
   const both = read({ lessons: 3, game: "escape", escape: { lessons: 2, tab: "day", boards: { day: { number: 1 } }, left: [], other: 1 } });
   assert.deepEqual([both.game, both.lessons], ["escape", 3]);
-  assert.deepEqual(ownOf(both, "escape"), { lessons: 2, tab: "day", boards: { day: { number: 1 } }, left: {}, tally: {} });
+  assert.deepEqual(ownOf(both, "escape"), { lessons: 2, tab: "day", calendar: false, boards: { day: { number: 1 } }, left: {}, tally: {} });
   for (const bad of [null, 3, [], "x", { tab: "huge", lessons: "2", boards: [] }]) {
     const got = read({ tab: "small", game: "chess", escape: bad });
     assert.deepEqual([got.game, got.tab, got.escape], ["pour", "small", read({}).escape], JSON.stringify(bad));

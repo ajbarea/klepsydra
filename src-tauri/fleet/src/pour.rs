@@ -653,6 +653,7 @@ mod tests {
 #[cfg(test)]
 mod daily {
     use super::*;
+    use std::collections::HashMap;
 
     /// The numbers of the boards of year `y`, as the page has them: the date, 20270101.
     fn days(y: u32) -> impl Iterator<Item = u32> {
@@ -729,6 +730,50 @@ mod daily {
             many += 1;
         }
         assert_eq!(many, if y == 2028 { 366 } else { 365 });
+    }
+
+    /// One word for a board wherever its jars stand and whatever its liquids
+    /// are called: the least of all its orders, each liquid named as it comes.
+    fn plain(jars: &mut [Vec<u8>], at: usize) -> u128 {
+        if at == jars.len() {
+            let mut names = Vec::new();
+            return jars.iter().flatten().fold(0, |word, liquid| {
+                let name = names.iter().position(|n| n == liquid).unwrap_or_else(|| {
+                    names.push(*liquid);
+                    names.len() - 1
+                });
+                word << 4 | name as u128
+            });
+        }
+        (at..jars.len())
+            .map(|i| {
+                jars.swap(at, i);
+                let least = plain(jars, at + 1);
+                jars.swap(at, i);
+                least
+            })
+            .min()
+            .unwrap()
+    }
+
+    /// The calendar keeps a year of them (#1313), so no day may be another
+    /// one's board again.
+    #[test]
+    fn no_two_days_have_the_same_board() {
+        let mut full = vec![vec![2, 3], vec![3, 2], vec![2, 2]];
+        let mut same = vec![vec![1, 1], vec![7, 1], vec![1, 7]];
+        assert_eq!(plain(&mut full, 0), plain(&mut same, 0));
+        same[1][0] = 1;
+        assert_ne!(plain(&mut full, 0), plain(&mut same, 0));
+        let mut seen = HashMap::new();
+        for day in (2026..=2030).flat_map(days) {
+            let mut jars = board(Size::Middle, day).jars;
+            jars.retain(|jar| !jar.is_empty());
+            if let Some(other) = seen.insert(plain(&mut jars, 0), day) {
+                panic!("{day} has the board of {other}");
+            }
+        }
+        assert_eq!(seen.len(), 1826);
     }
 
     #[test]
