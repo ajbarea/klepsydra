@@ -2310,6 +2310,27 @@ def finish_cut(t):
     page.evaluate("() => { document.querySelector('.box-foot .box-go').click(); document.querySelector('.box-pick .box-go').click(); }")
     t.check(wait_until(page, SHOWS, 3), "a second press on the way to the calendar does not go past the finish", fest(page))
     t.done(page, "an eager hand")
+    page = at_calendar(t, rows=month_of(202702, 20270228), at="2027-02-28T12:00:00")
+    solve_day(page, play_day(page))
+    page.evaluate("() => { const b = [...document.querySelectorAll('.box-tab')].at(-1); b.click(); b.click(); }")
+    t.check(wait_until(page, SHOWS, 3), "nor does one on the tab that leads there", fest(page))
+    page.evaluate("[...document.querySelectorAll('.box-tab')].at(-1).click()")
+    t.check(fest(page)["on"], "nor one that comes as the finish begins", fest(page))
+    t.done(page, "an eager hand on the tab")
+
+    # A database that another window holds for a while, and a player who goes on meanwhile.
+    page = at_calendar(t, rows=month_of(202702, 20270228), at="2027-02-28T12:00:00")
+    solve_day(page, play_day(page))
+    page.evaluate("""() => new Promise((ok) => { const ask = indexedDB.open('klepsydra.box'); ask.onsuccess = () => { const db = ask.result, work = db.transaction('days', 'readwrite'), all = work.objectStore('days');
+      window.__free = false; work.oncomplete = () => db.close(); const go = () => window.__free || (all.get(['pour', 1]).onsuccess = go); go(); ok(); }; })""")
+    page.keyboard.press("Enter")
+    wait_until(page, "document.querySelector('.box-days')?.checkVisibility()", 5)
+    page.keyboard.press("ArrowLeft")
+    page.wait_for_timeout(300)
+    was = fest(page)["on"]
+    page.evaluate("window.__free = true")
+    t.check(not was and wait_until(page, SHOWS, 5), "a finish waits for the database, and begins whatever the player picked meanwhile", was)
+    t.done(page, "a slow database")
 
     # Killed in the middle, and back at once: nobody can tell yet whether it is still on elsewhere. The calendar looks again when it cannot be.
     page = at_calendar(t, rows=month_of(202702), at="2027-02-28T12:00:00")
@@ -2321,6 +2342,19 @@ def finish_cut(t):
     runs(page, 2)
     t.check(wait_until(page, SHOWS, 3) and page.evaluate(KEPT)["pour 202702"]["step"] == 3, "and when that window cannot be there any more, it begins, for the last time", fest(page))
     t.done(page, "killed in the middle")
+    page = at_calendar(t, rows=month_of(202702), at="2027-02-28T12:00:00")
+    page.clock.pause_at("2027-02-28T13:00:00")
+    page.evaluate(PUT, [{"day": 202702, "step": 1, "at": page.evaluate("Date.now()") - 3000}])
+    reopen(page)
+    page.evaluate(hide, True)
+    runs(page, 14)
+    t.check(not fest(page)["on"] and page.evaluate(KEPT)["pour 202702"]["step"] == 1, "a hidden window begins nothing", page.evaluate(KEPT)["pour 202702"])
+    page.evaluate(hide, False)
+    t.check(wait_until(page, SHOWS, 3), "and what is owed comes when it is looked at", fest(page))
+    runs(page, 4)
+    page.evaluate(hide, True)
+    t.check(fest(page)["on"], "once its name was there, a finish stays for when the player is back", fest(page))
+    t.done(page, "hidden")
 
     # Two windows: whichever is there first has it.
     page = at_calendar(t, rows=month_of(202702, 20270228), at="2027-02-28T12:00:00")
@@ -2467,7 +2501,7 @@ def calendar_year(t):
 
     # What comes between a month's finish and its year's: a scroll that a second press has opened, and someone who waits on the person.
     t.calm()
-    for between in ("scroll", "ask"):
+    for between in ("scroll", "tab", "ask"):
         page = at_calendar(t, rows=year_of(2026, 20261231), at="2027-02-02T12:00:00")
         for _ in range(2):
             page.keyboard.press("PageUp")
@@ -2478,15 +2512,23 @@ def calendar_year(t):
         page.clock.pause_at("2027-02-02T13:00:00")
         page.clock.run_for(600)
         page.keyboard.press("Escape")
-        if between == "scroll":
-            page.get_by_role("button", name="Prize amphora of 2026").click()
-        else:
-            page.evaluate("document.querySelector('.box-days').inert = true")  # as it is under the card of who waits
+        page.get_by_role("button", name="Prize amphora of 2026").click()
+        if between == "ask":
+            t.fleet(1)
+            for _ in range(60):  # the page asks for the fleet now and then, by a clock that stands still
+                page.clock.run_for(500)
+                if wait_until(page, "document.querySelector('.box-pause').checkVisibility()", 0.2):
+                    break
         runs(page, 2)
-        t.check(not fest(page)["on"] and page.evaluate(KEPT)["pour 2026"]["step"] == 0, f"{between}: the year does not begin behind it", fest(page))
+        t.check(not fest(page)["on"] and page.evaluate(KEPT)["pour 2026"]["step"] == 0, f"{between}: the year does not begin behind it, and is owed as before", [fest(page), page.evaluate(KEPT)["pour 2026"]])
         if between == "scroll":
             page.keyboard.press("Escape")
-            t.check(wait_until(page, SHOWS, 5) and fest(page)["name"] == "2026", f"{between}: and begins after it", fest(page))
+        elif between == "tab":
+            page.locator(".box-tab").last.click()
+        else:
+            page.get_by_text("Keep playing").click()
+            t.calm()
+        t.check(wait_until(page, SHOWS, 5) and fest(page)["name"] == "2026", f"{between}: and begins after it", fest(page))
         t.done(page, f"between a month and its year, {between}")
 
     # A year that was full before, and what is shut on it.

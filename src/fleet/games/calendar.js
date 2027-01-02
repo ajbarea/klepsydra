@@ -46,6 +46,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
   let on = 0; // the month whose vessel has the Tab key on the shelf
   let waking = null; // the timer of the next look for a finish that is on elsewhere
   let comes = 0; // until when a press still belongs to what opened the calendar: a finish is about to begin
+  let asking = false; // whether a finish waits for the database to say that it may begin
   let acts = 0; // counts what the player turns to
   let skipping = false; // the press that skipped a show is not over: its click opens nothing
   let raf = 0;
@@ -326,8 +327,8 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
     const { x, y, width, height } = c.getBoundingClientRect();
     return { x: x + edge, y: y + over, w: width - 2 * edge, h: height - over - edge };
   };
-  /** Whether there is nothing in front of a finish: no other one, no scroll, nobody who waits on the player. */
-  const clear = () => shown === null && !scroll.shown && !page.inert && page.checkVisibility();
+  /** Whether the player would see a finish: no other one is on, no scroll lies over it, nobody waits on them, and the window is not hidden. */
+  const clear = () => shown === null && !scroll.shown && !page.inert && page.checkVisibility() && !document.hidden;
   /** Begin the finish that is owed, if one is. */
   function more() {
     const owed = days.due();
@@ -342,14 +343,15 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
   }
   /** Begin the finish `of` a month or a year: one that is owed, which only one window may, or one that is seen `again`, or asked for the first time. */
   async function celebrate(of, again = false) {
-    if (!clear()) return;
+    if (!clear() || (asking && !again)) return;
     acts += 1;
-    const mine = acts;
     if (!again) {
       if (of >= 10_000) held = of;
-      const ours = await days.begin(of);
-      if (!ours || mine !== acts || !clear()) {
-        if (ours) days.giveBack(of);
+      asking = true;
+      const ours = await days.begin(of); // it may take seconds: whatever the player turned to meanwhile, it begins there
+      asking = false;
+      if (!ours || !clear()) {
+        if (ours) days.unbegin(of);
         held = null;
         if (!page.hidden && !one.hidden) paint();
         return;
@@ -384,7 +386,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
         shelf(y, true);
         const at = n ? twelve.querySelector(`[data-month='${of}']`) : twelve.querySelector("[data-year]");
         at.focus({ preventScroll: true });
-        if (n && !again) setTimeout(() => acts === now && days.due() === y && celebrate(y), 500); // and with its month, the year
+        setTimeout(() => acts === now && more(), 500); // and with its month, the year
       },
     });
     say(n ? `${monthName(of)} ${y} is full, all ${n} days. The ${name.toLowerCase()} brims over, and goes to its place on the shelf.` : `All twelve vessels of ${y} are full. They pour together into the prize amphora, and it runs over with gold.`);
@@ -406,9 +408,9 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
   function unroll() {
     const b = twelve.querySelector("[data-year]");
     all.inert = true;
-    scroll.open(spotOf(potOf(b)), () => {
+    scroll.open(spotOf(potOf(b)), (left) => {
       all.inert = false;
-      if (page.hidden) return;
+      if (left) return;
       b.focus({ preventScroll: true });
       more(); // a second press may have opened it before the year began
     });
@@ -501,7 +503,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
   function rest() {
     acts += 1;
     halt();
-    scroll.close();
+    scroll.close(true);
     cancelAnimationFrame(raf);
     clearTimeout(clock);
     clearTimeout(waking);
@@ -621,8 +623,10 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
     },
     /** Back to this month, from wherever it is. */
     now() {
-      festival.skip();
-      scroll.close();
+      if (performance.now() < comes) return;
+      festival.hurry();
+      if (festival.on) return; // the press belonged to what opened it
+      scroll.close(true);
       acts += 1;
       fall = null;
       one.hidden = false;
@@ -630,6 +634,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
       aim();
       refresh();
       say(`${title.textContent}, ${count.textContent}. ${nameOf(day)}. ${detail.textContent}`);
+      more();
     },
     hide() {
       page.hidden = true;

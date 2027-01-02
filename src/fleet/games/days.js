@@ -149,6 +149,7 @@ export function createDays(game, { changed = () => {}, wayTo = () => null, stora
   let known = false; // what is kept was asked for, whatever came
   let lost = false; // and the database gave nothing
   const steps = new Map(); // by month or year, how far its finish has come
+  const lent = new Map(); // and of those this page has on: { was: how far it had come before, by: the mark of its begin }
   const halves = new Map(); // by day, a board half played that gave its place to another; null while it is in the database
   const beside = `klepsydra.day.${game}.`;
   const waiting = `klepsydra.half.${game}.`;
@@ -404,12 +405,13 @@ export function createDays(game, { changed = () => {}, wayTo = () => null, stora
     /** Ask to begin the finish of `span`. False when it is not owed any more: of two windows only one is told that it may. */
     async begin(span) {
       const by = String(Math.random()); // one that the database was slow to confirm is asked for twice: it knows its own
+      let was = null;
       let now = null;
       let ours = false;
-      const take = (was) => {
-        now = higher(steps.get(span), was) ?? toStep(EARNED);
-        ours = isOwed(now);
-        if (ours) now = toStep(now.step === EARNED ? BEGUN : SEEN);
+      const take = (kept) => {
+        was = higher(steps.get(span), kept) ?? toStep(EARNED);
+        ours = isOwed(was);
+        now = ours ? toStep(was.step === EARNED ? BEGUN : SEEN) : was;
       };
       try {
         await use("days", "readwrite", (store) => {
@@ -432,10 +434,27 @@ export function createDays(game, { changed = () => {}, wayTo = () => null, stora
         raise(span, now);
         if (ours) keepStep(span);
       }
+      if (ours) lent.set(span, { was, by });
       return ours;
     },
-    /** Whether the finish of `span` could be given back. */
-    lent: (span) => steps.get(span)?.step === BEGUN,
+    /** Nothing of the finish of `span` came to the screen: it is as if it had not begun. */
+    async unbegin(span) {
+      const { was, by } = lent.get(span);
+      lent.delete(span);
+      steps.set(span, was);
+      try {
+        if (storage().getItem(beside + span) !== null) storage().setItem(beside + span, JSON.stringify(was));
+      } catch {
+        // Denied: there is none.
+      }
+      const put = (store) => {
+        const ask = store.get([game, span]);
+        ask.onsuccess = () => ask.result?.by === by && store.put({ ...ask.result, ...was, by: null });
+      };
+      await use("days", "readwrite", put).catch(() => {}); // with no database there is what is beside it
+    },
+    /** Whether the finish of `span` is on here, and could be given back. */
+    lent: (span) => lent.has(span) && steps.get(span).step === BEGUN,
     /** The finish of `span` was taken away. If its name had not been there, it is owed once more, but no third time. */
     async giveBack(span) {
       if (!this.lent(span)) return;

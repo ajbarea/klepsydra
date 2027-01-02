@@ -25,10 +25,11 @@ export function createScroll({ el, button, still, host }) {
   page.setAttribute("aria-describedby", sheet.id);
   let after = null;
 
-  function close() {
+  /** Roll it up. `left`: because the player has left for something else. */
+  function close(left = false) {
     if (!page.isConnected) return;
     page.remove();
-    after();
+    after(left);
   }
   page.addEventListener("click", (e) => e.target === page && close());
   page.addEventListener("keydown", (e) => { // it is all there is: the keys stay with it
