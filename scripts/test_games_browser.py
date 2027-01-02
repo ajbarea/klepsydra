@@ -2391,7 +2391,7 @@ def finish_cut(t):
       fire('pointerup', 300);
     }""")
     page.wait_for_timeout(200)
-    t.check(fest(page)["on"] and fest(page)["year"] == "2027" and "January 2027 is full" in fest(page)["said"], "a swipe as a finish begins turns nothing under it", fest(page))
+    t.check(fest(page)["on"] and page.evaluate("document.querySelector('.box-shelf h3').textContent") == "2027" and "January 2027 is full" in fest(page)["said"], "a swipe as a finish begins turns nothing under it", fest(page))
     t.done(page, "a swipe as it begins")
 
     # Full before there was a finish: nothing is thrown at the player, and the shelf has it.
