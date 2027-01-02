@@ -11,12 +11,14 @@ const FROM = "AJ and the agents";
 const COMES = 620;
 const OPENS = 760;
 
-/** Over the shelf, with the box's `el`, `button`, `say` and `still`. Returns `page`, `open(spot, done)` from the amphora at `spot` on the page, and `close()`. */
+/** Over the shelf, with the box's `el`, `button` and `still`. Returns `page`, `open(spot, done)` from the amphora at `spot` on the page, and `close()`. */
 export function createScroll({ el, button, still }) {
   const roll = button("box-act", "Roll it up", () => close());
-  const sheet = el("div", "box-sheet", ...NOTE.map((text) => el("p", "", text)), el("p", "box-from", FROM));
+  const sheet = el("div", "box-sheet"); // empty until it is opened: nothing on the page gives it away
   sheet.id = "box-note";
-  const paper = el("div", "box-paper", el("span", "box-rod"), el("div", "box-sheets", sheet), el("span", "box-rod"));
+  const sheets = el("div", "box-sheets", sheet);
+  const [upper, lower] = [el("span", "box-rod"), el("span", "box-rod")];
+  const paper = el("div", "box-paper", upper, sheets, lower);
   const page = el("div", "box-scroll", paper, el("div", "box-row", roll));
   page.setAttribute("role", "dialog");
   page.setAttribute("aria-label", "A scroll");
@@ -27,11 +29,13 @@ export function createScroll({ el, button, still }) {
   function close() {
     if (page.hidden) return;
     page.hidden = true;
+    sheet.replaceChildren();
     after();
   }
   page.addEventListener("click", (e) => e.target === page && close());
   page.addEventListener("keydown", (e) => { // it is all there is: the keys stay with it
     if (e.key === "Tab") e.preventDefault();
+    if (["ArrowUp", "ArrowDown"].includes(e.key)) sheets.scrollBy(0, e.key === "ArrowUp" ? -60 : 60); // where the letters are large
   });
 
   return {
@@ -42,6 +46,7 @@ export function createScroll({ el, button, still }) {
     },
     open({ x, y, w }, done) {
       after = done;
+      sheet.replaceChildren(...NOTE.map((text) => el("p", "", text)), el("p", "box-from", FROM));
       page.hidden = false;
       roll.focus({ preventScroll: true });
       if (still()) return;
@@ -58,8 +63,7 @@ export function createScroll({ el, button, still }) {
         { transform: "none", opacity: 1 },
       ], { duration: all });
       const open = { duration: OPENS, delay: COMES, fill: "backwards", easing: "cubic-bezier(.3, 0, .2, 1)" };
-      paper.querySelector(".box-sheets").animate([{ clipPath: shut }, { clipPath: "inset(0 -40px)" }], open);
-      const [upper, lower] = paper.querySelectorAll(".box-rod");
+      sheets.animate([{ clipPath: shut }, { clipPath: "inset(0 -40px)" }], open);
       upper.animate([{ translate: `0 ${rolled}` }, { translate: "0 0" }], open);
       lower.animate([{ translate: `0 -${rolled}` }, { translate: "0 0" }], open);
     },

@@ -39,6 +39,7 @@ const SHOWS = {
   month: { ...M, heart: M.brims + 0.3, sounds: [[M.falls, "krotala"], [M.lands - 0.35, "full"], [M.brims, "drum"], [M.brims, "line"], ...M.jets.map((t) => [t, "drum"]), [M.brims + 9 * EIGHTH, "organ"], [M.home, "down"]] },
   year: { ...Y, heart: Y.brims + 0.3, sounds: [[Y.up, "lift"], [Y.up + 0.5, "lift"], [Y.up + 1, "lift"], [Y.pours, "song"], ...Array.from({ length: 8 }, (_, i) => [Y.pours + i * 6 * EIGHTH, "drum"]), [Y.full, "krotala"], [Y.home - 0.3, "down"], [Y.home, "down"]] },
 };
+for (const { sounds } of Object.values(SHOWS)) sounds.sort(([a], [b]) => a - b); // `beats` takes them in turn
 /** What is heard of one that stands still. */
 const ONE = { month: ["drum", "line"], year: ["drum", "song"] };
 
@@ -86,7 +87,7 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
     if (much <= 0) return;
     const light = g.createRadialGradient(x, y, 0, x, y, r);
     light.addColorStop(0, L.color);
-    light.addColorStop(1, "transparent"); // raw-ok: nothing, where the light ends
+    light.addColorStop(1, `${L.color}00`); // to nothing of itself: to "transparent" it would go by way of grey
     g.globalAlpha = much;
     g.fillStyle = light;
     g.fillRect(x - r, y - r, r * 2, r * 2);
@@ -115,6 +116,39 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
     }
     g.globalAlpha = 1;
   }
+  /** What comes down the front of it, in tongues: `k` of the way is done, and `ebb` is what is left of it. */
+  function apron(m, { mouth, high }, k, ebb, t, L) {
+    if (k <= 0 || ebb <= 0) return;
+    const side = sideOf(m, 40);
+    const foot = mouth.y + side[0][0] * high;
+    const tall = side[0][0];
+    const halfAt = (down) => side[Math.min(40, Math.round((down / tall) * 40))][1];
+    const many = 120;
+    const low = (u) => { // how far down it has come at `u` of the way across
+      const tongue = 0.5 + 0.5 * Math.cos(u * Math.PI * 9 + m);
+      const own = chance(Math.floor((u * 9 + m / Math.PI + 1) / 2) + m * 7);
+      return tall * ebb * Math.min(0.74, (0.05 + (0.1 + 0.5 * own) * tongue ** 1.6 * Math.sin(Math.PI * u) ** 0.4) * k + 0.01 * Math.sin(t * 5 + u * 17));
+    };
+    const edge = Array.from({ length: many + 1 }, (_, i) => {
+      const u = i / many;
+      const d = Math.max(0, low(u));
+      return [mouth.x + (u * 2 - 1) * halfAt(d) * high, foot - (tall - d) * high];
+    });
+    g.beginPath();
+    g.moveTo(mouth.x - side[0][1] * high, mouth.y);
+    for (const p of edge) g.lineTo(...p);
+    g.lineTo(mouth.x + side[0][1] * high, mouth.y);
+    g.closePath();
+    const sheen = g.createLinearGradient(mouth.x - side[0][1] * high, 0, mouth.x + side[0][1] * high, 0);
+    for (const [at, ink] of [[0, L.deep], [0.22, L.color], [0.36, L.lit], [0.5, L.color], [1, L.deep]]) sheen.addColorStop(at, ink);
+    g.fillStyle = sheen;
+    g.fill();
+    g.beginPath();
+    for (const p of edge) g.lineTo(...p);
+    g.strokeStyle = L.lit;
+    g.lineWidth = Math.max(1, high * 0.007);
+    g.stroke();
+  }
   /** What runs over the lip of vessel `m`, whose mouth is at `mouth`, and down both its sides; `k` of the way is done, and `gone` of it has run dry again. */
   function sheets(m, { mouth, high }, k, gone, t, L) {
     const n = 44;
@@ -139,50 +173,75 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
       g.stroke();
     }
   }
-  const GROUPS = [["deep", 1.25], ["color", 1], ["color", 0.8], ["lit", 0.5]];
   /**
-   * A fountain at x,y from second `on` to `off`: `high` px at its top, leaning by `lean` (px to the side for one up), `wide` how far it spreads, `many` drops
-   * in the air, each `size` px. Every drop has a flight of its own, and the same one each time.
+   * A fountain at x,y from second `on` to `off`: `high` px at its top, and `wide` of that to each side. It opens like a palm: strands that rise and bend over,
+   * each `size` px thick, and drops that fall off them. They come down `deep` px under where they rose.
    */
-  function jet({ x, y, high, lean = 0, wide = 0.12, many = 90, size, L, seed }, t, on, off) {
-    if (t <= on) return;
-    const fall = 1900 * (high / 500) ** 0.35; // px a second, every second: a taller one takes longer, and not by much
-    const fast = Math.sqrt(2 * fall * high);
-    const life = (2 * fast) / fall;
-    const s = t - on;
-    for (const [i, [ink, share]] of GROUPS.entries()) {
+  function jet({ x, y, high, wide, strands = 7, size, L, seed, deep = 0 }, t, on, off) {
+    if (!deep) wide = Math.min(wide, (W * 0.05) / high); // on a narrow screen they stand closer
+    const life = 1.1 + 0.25 * (high / 500);
+    const head = out(span(t, on, on + life * 0.8));
+    const tail = span(t, off, off + life * 0.7) ** 2;
+    if (head <= 0 || tail >= 1) return;
+    const mid = (strands - 1) / 2;
+    const all = Array.from({ length: strands }, (_, i) => {
+      const k = (i - mid) / mid;
+      const tall = high * (1 - 0.42 * k * k) * (1 + 0.025 * Math.sin(t * 3.1 + seed + i * 1.7));
+      const far = high * wide * k * 1.5;
+      const last = (1 + Math.sqrt(1 + deep / tall)) / 2;
+      return { k, far: far * last, at: (q) => { const p = q * last; return [x + far * p, y - tall * 4 * p * (1 - p)]; } };
+    });
+    // The outer ones first, and the darker: the middle one stands before them.
+    for (const { k, at } of all.toSorted((p, q) => Math.abs(q.k) - Math.abs(p.k))) {
+      const until = Math.abs(k) < 0.01 ? Math.min(head, deep ? 0.3 : 0.5) : head; // the middle one goes straight up, and comes down in drops
+      if (until <= tail) continue;
+      const thick = size * (1.15 - 0.45 * Math.abs(k));
+      const way = () => {
+        g.beginPath();
+        for (let n = 0; n <= 18; n += 1) g.lineTo(...at(mix(tail, until, n / 18)));
+      };
+      way();
+      g.strokeStyle = Math.abs(k) > 0.8 ? L.deep : L.color;
+      g.lineWidth = thick;
+      g.stroke();
+      way();
+      g.strokeStyle = L.lit;
+      g.lineWidth = Math.max(1, thick * 0.26);
+      g.globalAlpha = 0.55;
+      g.setLineDash([high * 0.16, high * 0.05, high * 0.04, high * 0.09]);
+      g.lineDashOffset = -t * high * 0.9 + k * 40;
+      g.stroke();
+      g.setLineDash([]);
+      g.globalAlpha = 1;
+    }
+    for (const ink of ["color", "lit"]) { // the drops: round, and each on a way of its own
       g.beginPath();
-      for (let n = i; n < many; n += GROUPS.length) {
-        const turn = Math.floor(s / life - n / many);
-        if (turn < 0) continue;
-        const born = (turn + n / many) * life;
-        if (on + born > off) continue;
-        const age = s - born;
-        const own = chance(seed * 977 + n * 13.7 + turn * 5.3);
-        const up = fast * (0.9 + 0.1 * chance(n * 7.1 + seed)) * Math.min(1, 0.45 + born * 0.9);
-        const out = fast * (lean + wide * (own - 0.5) * 2);
-        const before = Math.max(0, age - 0.04);
-        const at = (a) => [x + out * a, y - up * a + (fall / 2) * a * a];
-        const [x1, y1] = at(age);
-        if (y1 > y) continue;
-        g.moveTo(...at(before));
-        g.lineTo(x1, y1 + 0.5);
+      for (let n = ink === "lit" ? 1 : 0; n < 34; n += 2) {
+        const born = Math.floor((t - on) / life - n / 34);
+        if (born < 0) continue;
+        const p = (((t - on) / life - n / 34) % 1 + 1) % 1;
+        if (on + (born + n / 34) * life > off) continue;
+        const own = chance(seed * 977 + n * 13.7 + born * 5.3) * 2 - 1;
+        const tall = high * (1.12 - 0.5 * own * own);
+        const r = size * (0.2 + 0.3 * chance(n * 3.1 + born)) * (1 - p * 0.35);
+        const [px, py] = [x + high * wide * own * 1.75 * p, y - tall * 4 * p * (1 - p)];
+        g.moveTo(px + r, py);
+        g.arc(px, py, r, 0, TAU);
       }
-      g.strokeStyle = L[ink];
-      g.lineWidth = Math.max(1, size * share);
+      g.fillStyle = L[ink];
+      g.fill();
+    }
+    // Where it leaves the water, and where it comes back.
+    g.strokeStyle = L.lit;
+    g.lineWidth = Math.max(1, size * 0.16);
+    for (const [px, much] of [...(deep ? [] : [[x, 1 - tail]]), ...[all[0], all.at(-1)].map(({ far }) => [x + far, span(head, 0.96, 1) * (1 - tail)])]) {
+      const k = (t * 1.7 + seed * 0.37) % 1;
+      g.globalAlpha = (1 - k) * much;
+      g.beginPath();
+      g.ellipse(px, y + deep, size * (1 + 3.4 * k), size * (0.3 + 0.9 * k), 0, 0, TAU);
       g.stroke();
     }
-    const strong = Math.min(1, s / 0.4) * (1 - span(t, off, off + 0.3));
-    if (strong <= 0) return; // and the thick of it, as it leaves the water
-    const core = g.createLinearGradient(0, y, 0, y - high * 0.55 * strong);
-    core.addColorStop(0, L.color);
-    core.addColorStop(1, "transparent"); // raw-ok: nothing, where the jet has come apart
-    g.beginPath();
-    g.moveTo(x - size * 1.7, y);
-    g.quadraticCurveTo(x - size * 0.5 + lean * high * 0.2, y - high * 0.2, x + lean * high * 0.5, y - high * 0.55 * strong);
-    g.quadraticCurveTo(x + size * 0.5 + lean * high * 0.2, y - high * 0.2, x + size * 1.7, y);
-    g.fillStyle = core;
-    g.fill();
+    g.globalAlpha = 1;
   }
   function drop(x, y, r, L) {
     g.beginPath();
@@ -202,18 +261,19 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
     const m = (act.of % 100) - 1;
     const L = LIQUIDS[VESSELS[m].liquid];
     const room = floor - top;
-    const middle = { x: W / 2 - Math.min(W * 0.42, room * 0.62), y: top + room * 0.2, w: Math.min(W * 0.84, room * 1.24), h: room * 0.8 };
+    const middle = { x: W / 2 - Math.min(W * 0.33, room * 0.62), y: top + room * 0.2, w: Math.min(W * 0.66, room * 1.24), h: room * 0.8 };
     act.places ??= { from: here(act.from()), to: here(act.to()) };
     const go = ease(span(t, 0, M.glide));
     const back = ease(span(t, M.leaves, M.home));
     const box = back ? between(middle, act.places.to, back) : between(act.places.from, middle, go);
-    const ebb = 1 - span(t, M.off, M.off + 1.1);
+    const ebb = 1 - ease(span(t, M.off, M.off + 0.8));
     const wet = out(span(t, M.brims, M.brims + 1)) * ebb;
     const wide = Math.min(W * 0.47, room * 1.5);
+    const tall = Math.min(room, W * 1.1);
     glow(W / 2, top + room * 0.55, room * 0.95, L, 0.34 * out(span(t, M.lands, M.brims + 0.6)) * ebb);
     pool(W / 2, floor, wide * wet, L, t);
     for (const [k, on] of M.jets.entries()) for (const s of [1, -1]) {
-      jet({ x: W / 2 + s * wide * [0.5, 0.7, 0.88][k], y: floor, high: room * [0.62, 0.84, 1.06][k], lean: -s * [0.02, 0.035, 0.05][k], many: 110, size: Math.max(2, room * 0.0085), L, seed: k * 2 + (s > 0) }, t, on, M.off);
+      jet({ x: W / 2 + s * wide * (W < 700 ? [0.56, 0.72, 0.88] : [0.46, 0.63, 0.8])[k], y: floor + room * [0.03, 0, -0.03][k], high: tall * [0.5, 0.74, 1][k], wide: [0.2, 0.17, 0.13][k], strands: W < 700 ? 5 : 7, size: Math.max(2.5, tall * 0.014 - 1.5 * (W < 700)), L, seed: k * 2 + (s > 0) }, t, on, M.off);
     }
     const short = heightOf(act.days - 1, act.days);
     const rises = span(t, M.lands, M.brims - 0.35);
@@ -222,17 +282,36 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
     const over = t < M.brims ? 0.05 * shakes : 0.05 * ebb * (0.75 + 0.25 * Math.sin(t * 8));
     const wave = t < M.lands ? 0 : 1.4 * (1 - span(t, M.lands, M.lands + 1.4)) + 0.5 * (t > M.brims) * ebb;
     const at = drawVessel(g, m, box, { up, days: box.h > 150 ? act.days : 0, light: light(), wave, t, over: back ? 0 : over });
-    if (t >= M.brims && ebb > 0) sheets(m, at, span(t, M.brims, M.brims + 0.5), span(t, M.off - 0.1, M.off + 0.7), t, L);
+    if (t >= M.brims && ebb > 0) {
+      sheets(m, at, span(t, M.brims, M.brims + 0.5), span(t, M.off - 0.1, M.off + 0.7), t, L);
+      apron(m, at, out(span(t, M.brims, M.brims + 1.3)), ebb, t, L);
+    }
     if (t > M.falls && t < M.lands) drop(at.mouth.x, mix(-20, at.surface.y, span(t, M.falls, M.lands) ** 2), Math.max(7, room * 0.022), L);
   }
 
   // ------------------------------------------------------------ a year
-  /** Where the twelve stand round the amphora, the first at the left and low, as the sun goes: { x, y, s: the side they pour to }. */
-  function arch(i, room, size, at, far) {
-    const s = i < 6 ? 1 : -1;
-    const k = i < 6 ? i : 11 - i;
-    const a = mix(1.34, 0.4, k / 5);
-    return { s, x: W / 2 - s * (Math.min(W * 0.5 - size * 0.62, room * 1.05) * far) * Math.sin(a), y: at.y - size * 0.35 - (at.y - top - size * 0.6) * Math.cos(a) };
+  /**
+   * Where the twelve stand round the amphora, whose mouth is at `at`: on a half ellipse over it, the first at the left and low, as the sun goes, all as far from
+   * each other. Returns the `size` of each, and { x, y, s: the side it pours to } of every one.
+   */
+  function arch(room, at) {
+    const most = Math.min(room * 0.2, W * 0.16);
+    const rx = Math.min(W / 2 - most * 0.55, room * 1.3);
+    const ry = at.y - top - most * 0.62;
+    const way = [[0, -ry, 0]];
+    for (let n = 1; n <= 200; n += 1) {
+      const a = (n / 200) * (Math.PI / 2);
+      const p = [rx * Math.sin(a), -ry * Math.cos(a)];
+      way.push([...p, way.at(-1)[2] + Math.hypot(p[0] - way.at(-1)[0], p[1] - way.at(-1)[1])]);
+    }
+    const step = way.at(-1)[2] / 6.5; // with room in the middle, for what rises there
+    const spots = Array.from({ length: 6 }, (_, k) => way.find((p) => p[2] >= step * (k + 1)));
+    const size = Math.min(most, step * 1.05);
+    return { size, spots: Array.from({ length: 12 }, (_, i) => {
+      const s = i < 6 ? 1 : -1;
+      const [x, y] = spots[i < 6 ? 5 - i : i - 6];
+      return { s, x: W / 2 - s * x, y: at.y + y - most * 0.05 };
+    }) };
   }
   /** What vessel `i` pours from `a` into the mouth at `b`: `head` and `tail` of it are on their way, of 1. */
   function stream(a, b, wide, L, head, tail, t) {
@@ -248,17 +327,19 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
     g.stroke();
     g.strokeStyle = L.lit;
     g.lineWidth = Math.max(1, wide * 0.2);
-    g.setLineDash([wide * 2.2, wide * 1.8]);
-    g.lineDashOffset = -t * wide * 26;
+    g.globalAlpha = 0.6;
+    g.setLineDash([wide * 4, wide * 2, wide, wide * 3]);
+    g.lineDashOffset = -t * wide * 30;
     g.stroke();
     g.setLineDash([]);
+    g.globalAlpha = 1;
   }
   /** The sun behind what is won. */
   function rays(x, y, r, much, t) {
     if (much <= 0) return;
     const light = g.createRadialGradient(x, y, r * 0.1, x, y, r);
     light.addColorStop(0, GOLD.lit);
-    light.addColorStop(1, "transparent"); // raw-ok: nothing, where a ray ends
+    light.addColorStop(1, `${GOLD.lit}00`);
     g.globalAlpha = 0.24 * much;
     g.fillStyle = light;
     g.beginPath();
@@ -274,9 +355,9 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
   }
   function drawYear(t) {
     const room = floor - top;
-    const size = Math.min(W * 0.145, room * 0.2);
-    act.places ??= { from: act.from().map(here), to: act.to().map(here) };
-    const high = room * 0.6;
+    const high = Math.min(room * 0.62, W * 0.75);
+    act.places ??= { from: act.from().map(here), to: act.to().map(here), ...arch(room, { y: floor - high }) };
+    const { size } = act.places;
     const middle = { x: W / 2 - high * 0.5, y: floor - high, w: high, h: high };
     const back = ease(span(t, Y.leaves, Y.home));
     const grows = ease(span(t, Y.up, Y.up + 1.6));
@@ -290,15 +371,15 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
     pool(W / 2, floor, wide * joy * ebb, GOLD, t);
     for (const [k, on] of Y.jets.entries()) for (const s of [-1, 1]) { // one for every month, in its own liquid
       const m = s < 0 ? k : 11 - k;
-      jet({ x: W / 2 + s * wide * mix(0.94, 0.42, k / 5), y: floor, high: room * mix(0.94, 0.42, k / 5), lean: -s * 0.03, many: 72, size: Math.max(2, room * 0.007), L: LIQUIDS[VESSELS[m].liquid], seed: 20 + m }, t, on, Y.off);
+      jet({ x: W / 2 + s * wide * mix(0.88, 0.36, k / 5), y: floor + room * mix(-0.03, 0.03, k / 5), high: room * mix(0.72, 0.3, k / 5), wide: 0.13, strands: 5, size: Math.max(2, Math.min(room, W * 0.6) * 0.011), L: LIQUIDS[VESSELS[m].liquid], seed: 20 + m }, t, on, Y.off);
     }
-    jet({ x: mouth.x, y: mouth.y, high: room * 0.34, wide: 0.42, many: 240, size: Math.max(2, room * 0.008), L: GOLD, seed: 3 }, t, Y.brims, Y.off);
+    jet({ x: mouth.x, y: mouth.y, high: room * 0.26, wide: 0.56, strands: 9, deep: high * 0.99, size: Math.max(3, room * 0.013), L: GOLD, seed: 3 }, t, Y.brims, Y.off);
 
     const lips = [];
     for (let i = 0; i < 12; i += 1) {
       const starts = Y.pours + i * EIGHTH;
       const go = ease(span(t, Y.up + i * Y.each, Y.up + i * Y.each + Y.glide));
-      const place = arch(i, room, size, mouth, 1 + 0.06 * joy);
+      const place = act.places.spots[i];
       const own = { x: place.x - size / 2, y: place.y - size / 2, w: size, h: size };
       const at = back ? between(own, act.places.to[i], back) : between(act.places.from[i], own, go);
       const k = span(t, starts + 0.2, Y.full - 0.35);
@@ -309,20 +390,20 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
       g.save();
       g.translate(at.x + at.w / 2, at.y + at.h / 2);
       g.rotate(lean + sways);
-      g.scale(mix(flip, 1, back || 1 - go) < 0 ? -1 : 1, 1);
+      g.scale(mix(flip, 1, back || 1 - go) || 0.01, 1); // it turns round on its way
       const fills = back ? out(back) : 0; // on the shelf they are full again: each has its month in it
-      const got = drawVessel(g, i, { x: -at.w / 2, y: -at.h / 2, w: at.w, h: at.h }, { up: fills || 1 - k, light: light(), wave: tip, t: t + i, lean: flip * lean, gold: t >= Y.brims });
+      const got = drawVessel(g, i, { x: -at.w / 2, y: -at.h / 2, w: at.w, h: at.h }, { up: fills || 1 - k, light: light(), wave: tip, t: t + i, lean: flip * lean, gold: t >= Y.brims && !back });
       g.restore();
       const [lx, ly] = [flip * got.mouth.x + place.s * got.mouth.half * 0.8, got.mouth.y];
       const [c, s] = [Math.cos(lean), Math.sin(lean)];
       lips.push({ a: { x: at.x + at.w / 2 + lx * c - ly * s, y: at.y + at.h / 2 + lx * s + ly * c }, head: span(t, starts, starts + 0.4), tail: span(t, Y.full - 0.45, Y.full - 0.05), L: LIQUIDS[VESSELS[i].liquid] });
     }
-    for (const [i, { a, head, tail, L }] of lips.entries()) stream(a, { x: mouth.x + (i - 5.5) * high * 0.011, y: mouth.y + high * 0.05 }, Math.max(3, size * 0.075), L, head, tail, t);
+    for (const [i, { a, head, tail, L }] of lips.entries()) stream(a, { x: mouth.x + (i - 5.5) * high * 0.011, y: mouth.y + high * 0.05 }, Math.max(3, size * 0.085), L, head, tail, t);
     const shakes = span(t, Y.full, Y.brims);
     const up = act.again && t < Y.pours ? 1 - grows : span(t, Y.pours + 0.35, Y.full);
     const over = t < Y.brims ? 0.03 * shakes : 0.03 * ebb;
     const prize = drawVessel(g, PRIZE, box, { up, light: light(), wave: 1.2 * span(t, Y.pours, Y.pours + 1) * ebb, t, gold: true, over: back ? 0 : over, sign: act.of });
-    if (t >= Y.brims && ebb > 0) sheets(PRIZE, prize, span(t, Y.brims, Y.brims + 0.6), span(t, Y.off - 0.1, Y.off + 0.7), t, GOLD);
+    if (t >= Y.brims && ebb > 0) sheets(PRIZE, prize, span(t, Y.brims, Y.brims + 0.6), span(t, Y.off - 0.1, Y.off + 0.7), t, GOLD); // none over its front: the year stands there
     if (t > Y.brims) laurel(t, room);
   }
   /** Leaves of laurel come down over all of it. */
@@ -421,13 +502,14 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
       page.hidden = false;
       const theme = cast();
       const all = regulars(theme);
-      const many = Math.min(all.length, kind === "year" ? 12 : 7, Math.floor((page.clientWidth - 32) / 52));
+      const many = Math.min(all.length, kind === "year" ? 12 : 7); // as many as have room are seen (games.css)
       const shift = (of % 97) * 5; // not the same ones each month
       guests.replaceChildren(...Array.from({ length: many }, (_, i) => {
         const li = guestOf(el, all[(i + shift) % all.length], theme, kind === "year" ? VESSELS[i].liquid : VESSELS[(of % 100) - 1].liquid);
-        li.dataset.at = Math.abs(i - (many - 1) / 2);
         return li;
       }));
+      const row = [...guests.children].filter((li, _, [first]) => li.offsetTop === first.offsetTop);
+      for (const [i, li] of row.entries()) li.dataset.at = Math.abs(i - (row.length - 1) / 2); // the middle ones come first
       sound.ready(kind === "year" ? "song" : "line");
       measure();
       onward.focus({ preventScroll: true });

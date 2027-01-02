@@ -94,7 +94,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
   const all = el("div", "box-shelf", el("div", "box-page", earlier, number, later), twelve);
   all.hidden = true;
   const festival = createFestival({ el, button, say, still, sound, beat, light, cast });
-  const scroll = createScroll({ el, button, say, still });
+  const scroll = createScroll({ el, button, still });
   const page = el("div", "box-days", one, all, festival.page, scroll.page);
   page.hidden = true;
 
@@ -614,6 +614,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
       if (!festival.on) return;
       festival.hurry();
       skipping = press && !festival.on;
+      if (skipping) for (const end of ["pointerup", "pointercancel"]) page.addEventListener(end, () => setTimeout(() => (skipping = false), 60), { once: true });
     },
     /** It is looked at again, after a pause: what was taken away begins anew. */
     wake() {

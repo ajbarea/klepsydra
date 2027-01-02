@@ -996,7 +996,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     parked = null;
     for (const m of [drop, choice]) if (!m.has(e.target)) m.close(false);
     hurry();
-    calendar.hurry(true);
+    if (calendar.page.contains(e.target)) calendar.hurry(true); // Close shuts it in the middle, and Menu lies over it
   }, true);
   dialog.addEventListener("cancel", (e) => {
     if (e.target === dialog) escape(e); // a phone's Back
