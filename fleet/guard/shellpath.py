@@ -574,8 +574,10 @@ class Lexer:
 
     def compound_at(self, seg):
         """compound_position of SEG's words so far; once a program stands there, none follows."""
-        seg.begun = seg.begun or not compound_position(seg.words)
-        return not seg.begun
+        if seg.begun or compound_position(seg.words):
+            return not seg.begun
+        seg.begun = seg.words[-1:] != ["function"]  # (the name that follows may be [[)
+        return False
 
     def numbers(self, i):
         """Where (( stands at I and bash reads arithmetic, up to the )) that closes it, remember its

@@ -130,8 +130,7 @@ What passes beside a protected name (#1277), each only as far as the program its
   on the terminal. `TMUX_TMPDIR=DIR` in front of tmux is read as tmux's folder, and the rest of the call is judged as before.
 - **git**: `git config KEY` prints, and `git push origin --delete BRANCH` changes no file here; neither `main` nor `master` passes.
   Both only where the call itself types the whole command: in a variable, an array, `sh -c` or other code, more words may follow.
-  `git merge-base A B | xargs -I{} git log --oneline {}..origin/main` reads too: one range with a branch of origin's at one end.
-- **`wslpath`**: it prints a path. It passes alone or with `>/dev/null`; where something takes the path, that may write there.
+- **`wslpath`**: it prints a path. It passes as the whole call, also with `>/dev/null`; beside anything else, something may take the path and write there.
 
 An array's words (`J=(--plan "$p")`), the words `set -- $x` fills, and a path a script only compares with stay refused: what becomes
 of them later is not in the words the guard reads. The same holds for a sandbox: `bwrap`'s folders count as written, also
