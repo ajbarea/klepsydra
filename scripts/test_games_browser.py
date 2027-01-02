@@ -1651,6 +1651,17 @@ def calendar_kept(t):
     two.wait_for_timeout(1500)
     got = one.evaluate(KEPT)["pour 20270201"]
     t.check(got["moves"] == len(go) and got["hints"] == 0, "both with one day: the better solve stays, whichever comes last", got)
+    calendar(one)
+    choose(one, 20270204)
+    play_day(one)
+    go = way(one, "middle", 20270204)
+    solve(one, go[:-1])
+    better = {"game": "pour", "day": 20270204, "moves": len(go) - 1, "fewest": len(go) - 1, "hints": 0, "way": None, "on": 20270204}
+    one.evaluate(PUT, [better])  # by another window, and this one has not heard of it
+    solve(one, go[-1:])
+    one.wait_for_timeout(1500)
+    got = one.evaluate(KEPT)["pour 20270204"]
+    t.check(got["moves"] == len(go) - 1, "a better solve that this window has not heard of is not written over", got)
     t.done(one, "two windows")
     one = t.play(box={"lessons": 2})  # a window where the third is not solved yet, and another where it is
     two = one.context.new_page()
