@@ -2256,7 +2256,7 @@ def calendar_finish(t):
 
 
 def finish_cut(t):
-    """What comes between a player and a month's finish: the box shut, the page reloaded or left, a second window, someone who waits, motion switched off (#1313)."""
+    """What comes between a player and a month's finish: the box shut, a finish from before, someone who waits, motion switched off (#1313)."""
     # Shut before much of it was seen, it is owed once more, and not a third time. Past its heart it has been seen.
     for late in (False, True):
         page = at_calendar(t, rows=month_of(202702, 20270228), at="2027-02-28T12:00:00")
@@ -2278,6 +2278,71 @@ def finish_cut(t):
             t.check(fest(page)["again"] == ["See it brim again: February"], "it waits on the shelf", fest(page)["again"])
         t.done(page, f"shut {'late' if late else 'early'}")
 
+    # Full before there was a finish: nothing is thrown at the player, and the shelf has it.
+    page = at_calendar(t, rows=month_of(202701), at="2027-02-10T12:00:00")
+    page.wait_for_timeout(300)
+    page.keyboard.press("PageUp")
+    page.wait_for_timeout(300)
+    t.check(not fest(page)["on"] and days(page)["count"] == "31 of 31", "a month that was full already does not play by itself", fest(page))
+    page.get_by_role("button", name="The year").click()
+    page.get_by_role("button", name="See it brim: January").click()
+    t.check(wait_until(page, SHOWS, 5) and fest(page)["name"] == "January 2027", "it is offered on the shelf", fest(page))
+    runs(page, 11)
+    t.check(fest(page)["again"] == ["See it brim again: January"], "and seen, it says so", fest(page)["again"])
+    t.done(page, "full before")
+
+    # Someone waits on the person in the middle of it.
+    t.calm()
+    page = at_calendar(t, rows=month_of(202702, 20270228), at="2027-02-28T12:00:00")
+    solve_day(page, play_day(page))
+    page.keyboard.press("Enter")
+    wait_until(page, SHOWS, 5)
+    page.clock.run_for(500)
+    t.fleet(1)
+    page.clock.run_for(4000)
+    asked = wait_until(page, "document.querySelector('.box-pause').checkVisibility()", 15)
+    t.check(asked and not fest(page)["on"], "an agent that asks takes the finish away", fest(page))
+    page.get_by_text("Keep playing").click()
+    t.check(wait_until(page, SHOWS, 5), "and after it, the finish begins anew")
+    t.calm()
+    t.done(page, "asked in the middle")
+
+    # Motion is switched off in the middle of it.
+    page = at_calendar(t, rows=month_of(202701), at="2027-02-10T12:00:00")
+    page.get_by_role("button", name="The year").click()
+    page.get_by_role("button", name="See it brim: January").click()
+    wait_until(page, SHOWS, 5)
+    runs(page, 1)
+    page.emulate_media(reduced_motion="reduce")
+    runs(page, 1)
+    was = page.evaluate("document.querySelector('.box-fest canvas').toDataURL()")
+    runs(page, 12)
+    got = fest(page)
+    t.check(got["on"] and got["word"] and got["button"] == "To the shelf" and page.evaluate("document.querySelector('.box-fest canvas').toDataURL()") == was, "motion switched off in the middle: it stands still, with its name", got)
+    page.keyboard.press("Enter")
+    t.check(fest(page)["again"] == ["See it brim again: January"], "and is put away like any other", fest(page)["again"])
+    t.done(page, "motion off in the middle")
+
+    # No motion: one picture, until it is put away.
+    for how, box, more in (("reduced motion", DAILY, {"reduced_motion": "reduce"}), ("Motion off", {**DAILY, "motion": False}, {})):
+        page = at_calendar(t, rows=month_of(202702, 20270228), at="2027-02-28T12:00:00", box=box, **more)
+        solve_day(page, play_day(page))
+        page.keyboard.press("Enter")
+        wait_until(page, SHOWS, 5)
+        moving = page.evaluate("document.querySelector('.box-fest').getAnimations({ subtree: true }).length")  # asked at once: an animation that has ended is not among them
+        look = "document.querySelector('.box-fest canvas').toDataURL()"
+        was = page.evaluate(look)
+        runs(page, 12)
+        got = fest(page)
+        t.check(got["on"] and got["word"] and got["button"] == "To the shelf" and page.evaluate(look) == was and len(was) > 20000, f"{how}: one still picture with all of it, for as long as the player looks", [got, len(was)])
+        t.check(page.evaluate("[...document.querySelectorAll('.box-fest .box-guest')].every((e) => Number(getComputedStyle(e).opacity) === 1)") and not moving, f"{how}: the guests are there, and do not move", moving)
+        page.keyboard.press("Enter")
+        t.check(not fest(page)["on"] and fest(page)["year"] == "2027", f"{how}: a key puts it away", fest(page))
+        t.done(page, f"the finish, {how}")
+
+
+def finish_lent(t):
+    """A month's finish is lent to one window until its name is there: reloaded, left, killed, hidden or held up, it is not lost, and no two windows have it (#1313)."""
     # Reloaded, or hidden and then killed, before its name was there: nobody told the box, and nothing is lost.
     page = at_calendar(t, rows=month_of(202702, 20270228), at="2027-02-28T12:00:00")
     solve_day(page, play_day(page))
@@ -2373,68 +2438,6 @@ def finish_cut(t):
     page.clock.run_for(100)
     t.check(calm and not page.evaluate("window.__seen") and days(page)["count"] == "28 of 28", "and the other, where it was solved, does not play it too", fest(page))
     t.done(page, "two windows, one finish")
-
-    # Full before there was a finish: nothing is thrown at the player, and the shelf has it.
-    page = at_calendar(t, rows=month_of(202701), at="2027-02-10T12:00:00")
-    page.wait_for_timeout(300)
-    page.keyboard.press("PageUp")
-    page.wait_for_timeout(300)
-    t.check(not fest(page)["on"] and days(page)["count"] == "31 of 31", "a month that was full already does not play by itself", fest(page))
-    page.get_by_role("button", name="The year").click()
-    page.get_by_role("button", name="See it brim: January").click()
-    t.check(wait_until(page, SHOWS, 5) and fest(page)["name"] == "January 2027", "it is offered on the shelf", fest(page))
-    runs(page, 11)
-    t.check(fest(page)["again"] == ["See it brim again: January"], "and seen, it says so", fest(page)["again"])
-    t.done(page, "full before")
-
-    # Someone waits on the person in the middle of it.
-    t.calm()
-    page = at_calendar(t, rows=month_of(202702, 20270228), at="2027-02-28T12:00:00")
-    solve_day(page, play_day(page))
-    page.keyboard.press("Enter")
-    wait_until(page, SHOWS, 5)
-    page.clock.run_for(500)
-    t.fleet(1)
-    page.clock.run_for(4000)
-    asked = wait_until(page, "document.querySelector('.box-pause').checkVisibility()", 15)
-    t.check(asked and not fest(page)["on"], "an agent that asks takes the finish away", fest(page))
-    page.get_by_text("Keep playing").click()
-    t.check(wait_until(page, SHOWS, 5), "and after it, the finish begins anew")
-    t.calm()
-    t.done(page, "asked in the middle")
-
-    # Motion is switched off in the middle of it.
-    page = at_calendar(t, rows=month_of(202701), at="2027-02-10T12:00:00")
-    page.get_by_role("button", name="The year").click()
-    page.get_by_role("button", name="See it brim: January").click()
-    wait_until(page, SHOWS, 5)
-    runs(page, 1)
-    page.emulate_media(reduced_motion="reduce")
-    runs(page, 1)
-    was = page.evaluate("document.querySelector('.box-fest canvas').toDataURL()")
-    runs(page, 12)
-    got = fest(page)
-    t.check(got["on"] and got["word"] and got["button"] == "To the shelf" and page.evaluate("document.querySelector('.box-fest canvas').toDataURL()") == was, "motion switched off in the middle: it stands still, with its name", got)
-    page.keyboard.press("Enter")
-    t.check(fest(page)["again"] == ["See it brim again: January"], "and is put away like any other", fest(page)["again"])
-    t.done(page, "motion off in the middle")
-
-    # No motion: one picture, until it is put away.
-    for how, box, more in (("reduced motion", DAILY, {"reduced_motion": "reduce"}), ("Motion off", {**DAILY, "motion": False}, {})):
-        page = at_calendar(t, rows=month_of(202702, 20270228), at="2027-02-28T12:00:00", box=box, **more)
-        solve_day(page, play_day(page))
-        page.keyboard.press("Enter")
-        wait_until(page, SHOWS, 5)
-        moving = page.evaluate("document.querySelector('.box-fest').getAnimations({ subtree: true }).length")  # asked at once: an animation that has ended is not among them
-        look = "document.querySelector('.box-fest canvas').toDataURL()"
-        was = page.evaluate(look)
-        runs(page, 12)
-        got = fest(page)
-        t.check(got["on"] and got["word"] and got["button"] == "To the shelf" and page.evaluate(look) == was and len(was) > 20000, f"{how}: one still picture with all of it, for as long as the player looks", [got, len(was)])
-        t.check(page.evaluate("[...document.querySelectorAll('.box-fest .box-guest')].every((e) => Number(getComputedStyle(e).opacity) === 1)") and not moving, f"{how}: the guests are there, and do not move", moving)
-        page.keyboard.press("Enter")
-        t.check(not fest(page)["on"] and fest(page)["year"] == "2027", f"{how}: a key puts it away", fest(page))
-        t.done(page, f"the finish, {how}")
 
 
 def calendar_year(t):
@@ -3912,7 +3915,7 @@ def in_the_app(t):
     server.shutdown()
 
 
-CASES = [first_time, first_three, close_alone, fast_hands, two_rows, both_pools, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_no_peek, escape_mouse, escape_keys, escape_touch, escape_first, escape_sizes, asked_sounds, loudness, medals, finishes, tight_ends, calendar_days, calendar_kept, calendar_before, calendar_clock, calendar_sizes, calendar_finish, finish_cut, calendar_year, finish_sizes, finish_light]
+CASES = [first_time, first_three, close_alone, fast_hands, two_rows, both_pools, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_no_peek, escape_mouse, escape_keys, escape_touch, escape_first, escape_sizes, asked_sounds, loudness, medals, finishes, tight_ends, calendar_days, calendar_kept, calendar_before, calendar_clock, calendar_sizes, calendar_finish, finish_cut, finish_lent, calendar_year, finish_sizes, finish_light]
 
 
 def main() -> int:
