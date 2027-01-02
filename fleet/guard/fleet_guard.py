@@ -6217,27 +6217,16 @@ def decide_detail(payload, ctx_home=None):
 # string), up to the quote that closes it: one escaped twice stands inside. No part is read
 # past 200 escapes, or a text full of them would be read to its end from each one.
 ESCAPED = r"""\\"[^"\\]*(?:(?:\\\\(?:\\.|[^"\\])|\\[^"\\])[^"\\]*){0,200}\\{0,2}"|\\'(?!')[^']*'"""
-VALUE = rf"""(?:\$'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|{ESCAPED}|'[^']*'|\\.|\S)+"""
-# The log filter's own forms of a token, letter for letter (fleet/flog.jq, and techne's log
-# schema). The installed guard stands beside no flog.jq: test_flog.py compares the two.
-LOG_TOKENS = (
-    r"sk-ant-[A-Za-z0-9_-]{16,}|(?:gh[pousr]|github_pat)_(?:[A-Za-z0-9]{16,}|[A-Za-z0-9]+_eyJ)[A-Za-z0-9_.-]*|"
-    r"x(?:ox[a-z]|app|wfp)[.-][A-Za-z0-9_.%-]{16,}|A[KS]IA[0-9A-Z]{16}"
-)
-# A name that holds a secret's word: every name the log filter masks, and more. Tried once per
-# name, from its start: free to start anywhere in it, the time grows with the cube of a long
-# name's length. A short word counts only as a word of its own (no hotpath), and a shell's PWD
-# and OLDPWD are folders, as is a pwd= that starts as a path or an expansion does.
-SECRET_WORDS = (
-    r"token|secret|passw(?:or)?d|passphrase|passcode|auth|credential|cookie|bearer|jwt|"
-    r"(?:api|private|access|signing|encryption|master|session|ssh|account|shared)[_-]?key|connection[_-]?string|database[_-]?url|"
-    r"(?:db|smtp|mail|user|admin|root|ftp|proxy|login)[_-]?pass(?![a-z])|"
-    r"(?-i:(?<![A-Za-z])(?:pwd|otp|dsn|creds?)(?![a-z])|(?:Pwd|Otp|Dsn|Creds?)(?![a-z])|(?<![A-Z])(?:PWD|OTP|DSN|CREDS?)(?![A-Z]))"
-)
-SECRET_NAME = rf"(?!(?-i:(?:OLD)?PWD)(?![\w-])|(?-i:(?:--)?pwd)[ =][\"']?(?:[~/]|\.\.?(?:/|(?!\S))|\$[\w({{]))(?=[\w-]*(?:{SECRET_WORDS}))[\w-]+"
+VALUE = rf"""(?:"(?:[^"\\]|\\.)*"|{ESCAPED}|'[^']*'|\\.|\S)+"""
+# A name that holds a secret's word. Tried once per name, from its start: free to start
+# anywhere in it, the time grows with the cube of a long name's length.
+SECRET_NAME = r"(?=[\w-]*(?:token|secret|passw(?:or)?d|(?:api|private|access)[_-]?key|auth|credential))[\w-]+"
+NAMED = r"[\"'\\]*[ \t]*[:=](?:\s*(?=[\"'])|[ \t]*)"  # what stands between a name and its value
+LOGIN = r"(\b(?:sshpass|mysql\w*)\b[^;|&\n]{0,200}?\s-p\s?)"
+USER_FLAG, USER = r"\s(?:-u|--user)[ =]?", r"(?!\+)[^\s:\"']+:"  # (date -u +%H:%M names no user)
 SECRETS = [  # patterns, compiled on the first refusal (an allowed call never needs them)
     (
-        LOG_TOKENS + r"|github_pat_[A-Za-z0-9_]{40,}|glpat-[A-Za-z0-9_-]{20,}|"
+        r"A[KS]IA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|glpat-[A-Za-z0-9_-]{20,}|"
         r"xox[abpr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{30,}|[rs]k_live_[A-Za-z0-9]{16,}|"
         r"GOCSPX-[A-Za-z0-9_-]{20,}|ya29\.[A-Za-z0-9_-]{20,}|(?<![\w-])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*|"
         r"sk-[A-Za-z0-9_-]{0,12}[0-9][A-Za-z0-9_-]{12,}|"
@@ -6246,37 +6235,64 @@ SECRETS = [  # patterns, compiled on the first refusal (an allowed call never ne
     ),
     # The word after a scheme goes before NAME: VALUE takes the scheme for the value.
     r"(?i)(\b(?:bearer|basic|token)\s+)[A-Za-z0-9._~+/=-]{12,}",
-    rf"(?i)(?<![\w-])({SECRET_NAME}[\"'\\]*[ \t]*[:=](?:\s*(?=[\"'])|[ \t]*))" + VALUE,
+    rf"(?i)(?<![\w-])({SECRET_NAME}{NAMED})" + VALUE,
     rf"(?i)(?<![\w-])(--{SECRET_NAME}\s+)" + VALUE,
     r"(://[^/\s:@]*:)[^/\s@]+(?=@)",
     r"(?i)(\bcookie:\s*)[^\"'\n]+",
-    r"(\b(?:sshpass|mysql\w*)\b[^;|&\n]{0,200}?\s-p\s?)" + VALUE,
-    r"""(\s(?:-u|--user)[ =]?(?:\$?(["']))?(?!\+)[^\s:"']+:)(?(2)(?:\\[\s\S]|(?!\2)[^\\])+|[^\s"']+)""",
+    LOGIN + VALUE,
+    rf"({USER_FLAG}[\"']?{USER})[^\s\"']+",
+]
+# The log filter's own forms of a token, letter for letter (fleet/flog.jq, and techne's log
+# schema). The installed guard stands beside no flog.jq: test_flog.py compares the two.
+LOG_TOKENS = (
+    r"sk-ant-[A-Za-z0-9_-]{16,}|(?:gh[pousr]|github_pat)_(?:[A-Za-z0-9]{16,}|[A-Za-z0-9]+_eyJ)[A-Za-z0-9_.-]*|"
+    r"x(?:ox[a-z]|app|wfp)[.-][A-Za-z0-9_.%-]{16,}|A[KS]IA[0-9A-Z]{16}"
+)
+# Every name the log filter masks, and more. A short word counts only as a word of its own (no
+# hotpath), and a shell's PWD and OLDPWD are folders, as is a pwd= that starts as a path or an
+# expansion does.
+SECRET_WORDS = (
+    r"token|secret|passw(?:or)?d|passphrase|passcode|auth|credential|cookie|bearer|jwt|"
+    r"(?:api|private|access|signing|encryption|master|session|ssh|account|shared)[_-]?key|connection[_-]?string|database[_-]?url|"
+    r"(?:db|smtp|mail|user|admin|root|ftp|proxy|login)[_-]?pass(?![a-z])|"
+    r"(?-i:(?<![A-Za-z])(?:pwd|otp|dsn|creds?)(?![a-z])|(?:Pwd|Otp|Dsn|Creds?)(?![a-z])|(?<![A-Z])(?:PWD|OTP|DSN|CREDS?)(?![A-Z]))"
+)
+LOG_NAME = rf"(?!(?-i:(?:OLD)?PWD)(?![\w-])|(?-i:(?:--)?pwd)[ =][\"']?(?:[~/]|\.\.?(?:/|(?!\S))|\$[\w({{]))(?=[\w-]*(?:{SECRET_WORDS}))[\w-]+"
+ANSI_VALUE = r"(?:\$'(?:[^'\\]|\\.)*'|" + VALUE[3:]  # (a $' inside quotes may close them instead: SECRETS reads it so)
+MORE_SECRETS = [  # beside SECRETS, which read the text on their own: redact masks what either finds
+    LOG_TOKENS,
+    LOGIN + ANSI_VALUE,
+    rf"(?i)(?<![\w-])({LOG_NAME}{NAMED})" + ANSI_VALUE,
+    rf"(?i)(?<![\w-])(--{LOG_NAME}\s+)(?!--\w)" + ANSI_VALUE,
+    rf"""({USER_FLAG}\$?(["']){USER})(?:\\[\s\S]|(?!\2)[^\\])+""",
 ]
 
 
+def secret_spans(text, rules):
+    """Where RULES find a secret in TEXT: each reads what the ones before it left."""
+    spans, at = [], list(range(len(text) + 1))  # (at: where each character stood)
+    for rx in rules:
+        out, kept, end = [], [], 0
+        for m in re.finditer(rx, text):  # re caches the compile
+            a, b = m.end(1) if m.re.groups else m.start(), m.end()
+            spans.append((at[a], at[b]))
+            out += [text[end:a], "<redacted>"]
+            kept += at[end:a] + [at[a]] * len("<redacted>")
+            end = b
+        text, at = "".join(out) + text[end:], kept + at[end:]
+    return spans
+
+
 def redact(text, hidden=None):
-    """TEXT with its secrets masked; what was masked goes to the list HIDDEN. Read twice: a value
-    masked the first time no longer ends the one around it (Cookie: a="x"; b=y)."""
-    for hide in (hidden, None):
-        spans = []
-        for rx in SECRETS:
-            rx, at = re.compile(rx), 0  # (re caches it)
-            spans += [(m.end(1) if rx.groups else m.start(), m.end()) for m in rx.finditer(text)]
-            while rx.groups and (m := rx.search(text, at)):
-                start = m.end(1)
-                spans.append((start, m.end()))
-                # the next name may stand in this value (--no-cookies --password x): its end is read again
-                at = max(start, m.end() - 256)
-        out, end = [], 0
-        for a, b in sorted(spans):
-            if hide is not None:
-                hide.append(text[a:b])
-            if a >= end:
-                out += [text[end:a], "<redacted>"]
-            end = max(end, b)
-        text = "".join(out) + text[end:]
-    return text
+    """TEXT with its secrets masked; what was masked goes to the list HIDDEN."""
+    out, end = [], 0
+    for a, b in sorted(secret_spans(text, SECRETS) + secret_spans(text, MORE_SECRETS)):
+        if hidden is not None:
+            hidden.append(text[a:b])
+        if a >= end:
+            out += [text[end:a], "<redacted>"]
+        end = max(end, b)
+    return "".join(out) + text[end:]
 
 
 def unquoted(text):
