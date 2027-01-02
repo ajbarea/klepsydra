@@ -4128,7 +4128,7 @@ def refusal_ids(run, home, shown, redact):
         if any(w in why + json.dumps(rows) for w in ("SSSS", "horse", "battery")) or "<redacted>" not in why:
             fails.append(f"a secret in the reason of {cmd[:80]!r}: {why[:600]}")
     for cmd, says in (("PASSWORD=" + "zork" + "; echo x > fleet/zork.sh", "fleet/zork.sh"), ("echo auth: fleet; echo x > fleet/cap.sh", "fleet/cap.sh"), ("cat > fleet/cap.sh --token abc", "`; cwd assumed: "),
-                      ("git log --author main; echo 'token: checkout'; rm fleet/cap.sh", "main checkout"), ("TOKEN=add; rm fleet/cap.sh", "worktree add")):  # fmt: skip
+                      ("git log --author main; echo 'token: checkout'; rm fleet/cap.sh", "main checkout"), ("TOKEN=add; rm fleet/cap.sh", "worktree add"), ("TOKEN=`git config x.y`; rm fleet/cap.sh", "`git -C ")):  # fmt: skip
         if says not in last(cmd)[1]:  # a masked word that the command shows elsewhere is no secret, and a masked value ends with its piece
             fails.append(f"the reason of {cmd!r} lost {says!r}")
     text = json.dumps(last({"file_path": str(home / "ajsoftworks/klepsydra/fleet" / ("ghp_" + "S" * 36)), "content": "x"}, "Write")[0])
@@ -5956,7 +5956,8 @@ MUTANTS = [
     ("a value shown without its name", 'fleet_guard.py', '        if x in text and not own_word(x):\n', '        if False:\n'),
     ("a word of the advice masked in it", 'fleet_guard.py', '        if x in text and not own_word(x):\n', '        if x in text:\n'),
     ("a value glued to a letter kept", 'fleet_guard.py', 'ends = "" if len(x) >= 8 else ', 'ends = '),
-    ("the first value of a list kept", 'fleet_guard.py', '.lstrip("$(")', '.lstrip("$")'),
+    ("the first value of a list kept", 'fleet_guard.py', '.lstrip("$(`")', '.lstrip("$`")'),
+    ("a command's ` masked with the advice's own words", 'fleet_guard.py', '.lstrip("$(`")', '.lstrip("$(")'),
     ("a word shown elsewhere masked in the reason", 'fleet_guard.py', ' and x not in seen)', ')'),
     ("an escaped quote read as an open one", 'fleet_guard.py', "|{ESCAPED}|", "|"),
     ("a quote inside an escaped part read as its end", 'fleet_guard.py', r"""(?:\\\\(?:\\.|[^"\\])|\\[^"\\])""", r"""(?:\\[^"\\])"""),

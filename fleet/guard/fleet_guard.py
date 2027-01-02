@@ -6248,7 +6248,7 @@ LOG_TOKENS = (
     r"sk-ant-[A-Za-z0-9_-]{16,}|(?:gh[pousr]|github_pat)_(?:[A-Za-z0-9]{16,}|[A-Za-z0-9]+_eyJ)[A-Za-z0-9_.-]*|"
     r"x(?:ox[a-z]|app|wfp)[.-][A-Za-z0-9_.%-]{16,}|A[KS]IA[0-9A-Z]{16}"
 )
-# Every name the log filter masks, and more. A short word counts only as a word of its own (no
+# The names test_flog.py reads the log filter with, and more. A short word counts only as a word of its own (no
 # hotpath), and a shell's PWD and OLDPWD are folders, as is a pwd= that starts as a path or an
 # expansion does.
 SECRET_WORDS = (
@@ -6304,7 +6304,7 @@ def masked_values(command):
     """What is masked in COMMAND wherever it stands there, without its quotes, the longest first."""
     hidden = []
     seen = unquoted(redact(command[:24000], hidden))  # (the time grows with the square of the length)
-    hidden = [unquoted(x).lstrip("$(") for x in hidden]
+    hidden = [unquoted(x).lstrip("$(`") for x in hidden]
     values = {y.strip() for x in hidden for y in (x, re.split(r"[;&|)]", x)[0])}  # (A=value; cmd: masked with its ;)
     return sorted((x for x in values if len(x) > 2 and x not in seen), key=len, reverse=True)
 
