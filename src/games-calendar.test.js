@@ -1,7 +1,7 @@
 // The calendar of the daily boards (#1313): its days, the solves that are kept, and the vessels they fill.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { FIRST, createDays, dayAfter, daysIn, isDay, isSpan, joined, monthAfter, newestOpen, readDay, weekdayOf } from "./fleet/games/days.js";
+import { FIRST, LEASE, createDays, dayAfter, daysIn, isDay, isSpan, joined, monthAfter, newestOpen, readDay, weekdayOf } from "./fleet/games/days.js";
 import { Round, played, wayOf } from "./fleet/games/rules.js";
 import { ALL, PRIZE, VESSELS, drawVessel, heightOf, lopsided, sideOf, sizeIn } from "./fleet/games/vessels.js";
 
@@ -517,6 +517,74 @@ test("shut before there was much to see, a finish is owed once more, and no thir
   assert.deepEqual([last.due(), stepIn(202701), last.begunWith(202701)], [null, 3, true]);
   await days.giveBack(202701); // a window that is behind takes nothing back
   assert.equal(stepIn(202701), 3);
+});
+
+test("a window that ended in the middle without a word loses nothing: after a while the finish is owed once more, and no third time", async (t) => {
+  base();
+  before(20270101, 20270130);
+  const kept = store();
+  const window = async () => {
+    const days = createDays("pour", { storage: () => kept, log: quiet });
+    await days.read();
+    return days;
+  };
+  const gone = await window();
+  await gone.keep(20270131, SOLVE);
+  assert.equal(await gone.begin(202701), true);
+  const then = Date.now();
+  let now = then + LEASE - 1000;
+  t.mock.method(Date, "now", () => now);
+  const other = await window();
+  assert.deepEqual([other.due(), await other.begin(202701)], [null, false], "it may still be on over there");
+  now = then + LEASE + 1000;
+  assert.equal(other.due(), 202701);
+  const next = await window();
+  assert.deepEqual((await Promise.all([other.begin(202701), next.begin(202701)])).sort(), [false, true], "and again one window has it");
+  now += 10 * LEASE;
+  const last = await window();
+  assert.deepEqual([last.due(), stepIn(202701)], [null, 3]);
+});
+
+test("a finish whose name was seen is not owed again, however long ago it began", async (t) => {
+  base();
+  before(20270101, 20270130);
+  const days = createDays("pour", { storage: () => store(), log: quiet });
+  await days.read();
+  await days.keep(20270131, SOLVE);
+  await days.begin(202701);
+  await days.seen(202701);
+  const now = Date.now() + 10 * LEASE;
+  t.mock.method(Date, "now", () => now);
+  assert.deepEqual([days.due(), stepIn(202701)], [null, 3]);
+});
+
+test("a database that is slow to confirm a finish has begun does not use it up", async () => {
+  base();
+  before(20270101, 20270130);
+  const days = createDays("pour", { storage: () => store(), log: quiet });
+  await days.read();
+  await days.keep(20270131, SOLVE);
+  let free;
+  all.held = new Promise((ok) => (free = ok));
+  setTimeout(free, 2300); // after the first try was given up, which is written all the same
+  const ours = await days.begin(202701);
+  all.held = null;
+  assert.deepEqual([ours, stepIn(202701)], [true, 1]);
+});
+
+test("with no database, too, one of two windows begins a finish", async () => {
+  base();
+  before(20260401, 20260429);
+  const kept = store();
+  const [one, two] = [0, 0].map(() => createDays("pour", { storage: () => kept, log: quiet }));
+  await Promise.all([one.read(), two.read()]);
+  all.lost = true;
+  await one.keep(20260430, SOLVE);
+  await two.read();
+  assert.deepEqual([one.due(), two.due()], [202604, 202604]);
+  const got = [await one.begin(202604), await two.begin(202604)];
+  all.lost = false;
+  assert.deepEqual(got, [true, false]);
 });
 
 test("the last day of a year earns its month and its year, the month first, and the year alone stays when the month is seen", async () => {

@@ -2193,6 +2193,8 @@ def calendar_finish(t):
     page.clock.run_for(100)
     page.mouse.click(640, 500)
     t.check(fest(page)["on"], "a second press of an eager hand is not one to skip it")
+    page.locator(".box-fest button").click()
+    t.check(fest(page)["on"], "nor is one that lands on Skip")
     page.clock.run_for(600)
     page.mouse.click(spot["x"] + spot["width"] / 2, spot["y"] + spot["height"] / 2)
     got = fest(page)
@@ -2209,6 +2211,22 @@ def calendar_finish(t):
         page.keyboard.press(press)
         got = fest(page)
         t.check(not got["on"] and got["open"] and got["year"] == "2027", f"{press!r} skips it, and the box stays at the shelf", got)
+    for press in ("Enter", "Space"):
+        page.get_by_role("button", name="See it again: February").click()
+        wait_until(page, SHOWS, 5)
+        page.clock.run_for(600)
+        for _ in range(4):
+            page.keyboard.down(press)
+        page.keyboard.up(press)
+        got = fest(page)
+        t.check(not got["on"] and got["year"] == "2027", f"{press} held down skips it, and opens nothing after it", got)
+    page.get_by_role("button", name="See it again: February").click()
+    wait_until(page, SHOWS, 5)
+    page.clock.run_for(600)
+    page.get_by_role("button", name="Close").focus()
+    page.keyboard.press("PageDown")
+    got = fest(page)
+    t.check(got["on"] and got["said"].startswith("February 2027 is full"), "a key on the bar turns nothing under it", got)
     t.done(page, "a month's finish")
 
     # By a finger, whose click comes after the show has gone: it opens nothing that lay under it.
@@ -2246,6 +2264,32 @@ def calendar_finish(t):
             page.get_by_role("button", name="The year").click()
             t.check(fest(page)["again"] == ["See it again: February"], "it waits on the shelf", fest(page)["again"])
         t.done(page, f"shut {'late' if late else 'early'}")
+
+    # Reloaded, or hidden and then killed, before its name was there: nobody told the box, and nothing is lost.
+    page = at_calendar(t, rows=month_of(202702, 20270228), at="2027-02-28T12:00:00")
+    solve_day(page, play_day(page))
+    page.keyboard.press("Enter")
+    wait_until(page, SHOWS, 5)
+    runs(page, 1)
+    for again in (True, False):
+        page.reload()
+        wait_until(page, "document.querySelectorAll('.card').length > 0", 15)
+        page.evaluate("document.querySelector('[data-view=\"day\"]').click()")
+        page.locator(POOL).click()
+        t.check(wait_until(page, "document.querySelector('.box-days')?.checkVisibility()", 10) and wait_until(page, SHOWS, 3) == again, "the page reloaded in the middle: it begins anew the next time" if again else "and not a third time", fest(page))
+    t.done(page, "reloaded in the middle")
+    page = at_calendar(t, rows=month_of(202702, 20270228), at="2027-02-28T12:00:00")
+    solve_day(page, play_day(page))
+    page.keyboard.press("Enter")
+    wait_until(page, SHOWS, 5)
+    runs(page, 1)
+    hide = "(no) => { Object.defineProperty(document, 'hidden', { value: no, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }"
+    page.evaluate(hide, True)
+    page.wait_for_timeout(200)
+    t.check(not fest(page)["on"] and page.evaluate(KEPT)["pour 202702"]["step"] == 2, "a window that is left before its name was there gives it back", page.evaluate(KEPT)["pour 202702"])
+    page.evaluate(hide, False)
+    t.check(wait_until(page, SHOWS, 3), "and has it when the player is back", fest(page))
+    t.done(page, "left in the middle")
 
     # Two windows: whichever is there first has it.
     page = at_calendar(t, rows=month_of(202702, 20270228), at="2027-02-28T12:00:00")
@@ -2294,6 +2338,22 @@ def calendar_finish(t):
     t.calm()
     t.done(page, "asked in the middle")
 
+    # Motion is switched off in the middle of it.
+    page = at_calendar(t, rows=month_of(202701), at="2027-02-10T12:00:00")
+    page.get_by_role("button", name="The year").click()
+    page.get_by_role("button", name="See it brim: January").click()
+    wait_until(page, SHOWS, 5)
+    runs(page, 1)
+    page.emulate_media(reduced_motion="reduce")
+    runs(page, 1)
+    was = page.evaluate("document.querySelector('.box-fest canvas').toDataURL()")
+    runs(page, 12)
+    got = fest(page)
+    t.check(got["on"] and got["word"] and got["button"] == "To the shelf" and page.evaluate("document.querySelector('.box-fest canvas').toDataURL()") == was, "motion switched off in the middle: it stands still, with its name", got)
+    page.keyboard.press("Enter")
+    t.check(fest(page)["again"] == ["See it again: January"], "and is put away like any other", fest(page)["again"])
+    t.done(page, "motion off in the middle")
+
     # No motion: one picture, until it is put away.
     page = at_calendar(t, rows=month_of(202702, 20270228), at="2027-02-28T12:00:00", reduced_motion="reduce")
     solve_day(page, play_day(page))
@@ -2314,7 +2374,7 @@ def calendar_finish(t):
 def calendar_year(t):
     """A full year: after its last month's finish the twelve pour together into the prize amphora; and what is in that one, for who opens it (#1313)."""
     page = at_calendar(t, rows=[*year_of(2026, 20260712), *month_of(202701)], at="2027-02-02T12:00:00")
-    page.evaluate(STEP, [[202601, 1]])
+    page.evaluate(STEP, [[202601, 3]])
     for _ in range(7):
         page.keyboard.press("PageUp")
     choose(page, 20260712)
@@ -2347,7 +2407,7 @@ def calendar_year(t):
 
     # What is in the amphora.
     whole = page.evaluate("document.getElementById('box').outerHTML.toLowerCase()")
-    t.check(page.evaluate(NOTE) == "" and "agents" not in whole and page.locator(".box-prize").inner_text().split("\n")[0] == "Prize amphora", "nothing on the page tells that there is something in the amphora")
+    t.check(page.evaluate(NOTE) == "" and "agents" not in whole and "scroll" not in whole and page.locator(".box-prize").inner_text().split("\n")[0] == "Prize amphora", "nothing on the page tells that there is something in the amphora")
     for way_in in ("key", "press"):
         prize = page.get_by_role("button", name="Prize amphora of 2026")
         prize.focus()
@@ -2364,6 +2424,30 @@ def calendar_year(t):
         got = fest(page)
         t.check(not scroll.is_visible() and got["open"] and got["year"] == "2026" and got["focus"] == "Prize amphora of 2026" and page.evaluate(NOTE) == "", f"{way_in}: put away, the amphora has the keys again", got)
     t.done(page, "a year's finish")
+
+    # What comes between a month's finish and its year's: a scroll that a second press has opened, and someone who waits on the person.
+    t.calm()
+    for between in ("scroll", "ask"):
+        page = at_calendar(t, rows=year_of(2026, 20261231), at="2027-02-02T12:00:00")
+        for _ in range(2):
+            page.keyboard.press("PageUp")
+        choose(page, 20261231)
+        solve_day(page, play_day(page))
+        page.keyboard.press("Enter")
+        wait_until(page, SHOWS, 5)
+        page.clock.pause_at("2027-02-02T13:00:00")
+        page.clock.run_for(600)
+        page.keyboard.press("Escape")
+        if between == "scroll":
+            page.get_by_role("button", name="Prize amphora of 2026").click()
+        else:
+            page.evaluate("document.querySelector('.box-days').inert = true")  # as it is under the card of who waits
+        runs(page, 2)
+        t.check(not fest(page)["on"] and page.evaluate(KEPT)["pour 2026"]["step"] == 0, f"{between}: the year does not begin behind it", fest(page))
+        if between == "scroll":
+            page.keyboard.press("Escape")
+            t.check(wait_until(page, SHOWS, 5) and fest(page)["name"] == "2026", f"{between}: and begins after it", fest(page))
+        t.done(page, f"between a month and its year, {between}")
 
     # A year that was full before, and what is shut on it.
     page = at_calendar(t, rows=year_of(2026), at="2027-02-02T12:00:00", reduced_motion="reduce")

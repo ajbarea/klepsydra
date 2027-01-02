@@ -11,10 +11,10 @@ const FROM = "AJ and the agents";
 const COMES = 620;
 const OPENS = 760;
 
-/** Over the shelf, with the box's `el`, `button` and `still`. Returns `page`, `open(spot, done)` from the amphora at `spot` on the page, and `close()`. */
-export function createScroll({ el, button, still }) {
+/** Over the shelf in `host`, with the box's `el`, `button` and `still`. Returns `open(spot, done)`, from the amphora at `spot` on the page, and `close()`. It is in the page only while it is open: nothing there gives it away. */
+export function createScroll({ el, button, still, host }) {
   const roll = button("box-act", "Roll it up", () => close());
-  const sheet = el("div", "box-sheet"); // empty until it is opened: nothing on the page gives it away
+  const sheet = el("div", "box-sheet");
   sheet.id = "box-note";
   const sheets = el("div", "box-sheets", sheet);
   const [upper, lower] = [el("span", "box-rod"), el("span", "box-rod")];
@@ -23,12 +23,11 @@ export function createScroll({ el, button, still }) {
   page.setAttribute("role", "dialog");
   page.setAttribute("aria-label", "A scroll");
   page.setAttribute("aria-describedby", sheet.id);
-  page.hidden = true;
   let after = null;
 
   function close() {
-    if (page.hidden) return;
-    page.hidden = true;
+    if (!page.isConnected) return;
+    page.remove();
     sheet.replaceChildren();
     after();
   }
@@ -39,15 +38,14 @@ export function createScroll({ el, button, still }) {
   });
 
   return {
-    page,
     home: roll,
     get shown() {
-      return !page.hidden;
+      return page.isConnected;
     },
     open({ x, y, w }, done) {
       after = done;
       sheet.replaceChildren(...NOTE.map((text) => el("p", "", text)), el("p", "box-from", FROM));
-      page.hidden = false;
+      host.append(page);
       roll.focus({ preventScroll: true });
       if (still()) return;
       const to = paper.getBoundingClientRect();

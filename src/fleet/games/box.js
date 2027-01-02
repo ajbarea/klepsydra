@@ -951,7 +951,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
         if (!e.repeat) calendar.hurry();
         return;
       }
-      if (heldEnter(e)) e.preventDefault(); // one press opens one thing
+      if (e.repeat && ["Enter", " "].includes(e.key)) e.preventDefault(); // one press opens one thing, and the one that skipped a finish none
       if (!tabs.contains(document.activeElement) && calendar.key(e)) {
         e.preventDefault();
         return;

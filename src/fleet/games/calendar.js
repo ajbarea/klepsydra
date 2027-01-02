@@ -94,9 +94,9 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
   const all = el("div", "box-shelf", el("div", "box-page", earlier, number, later), twelve);
   all.hidden = true;
   const festival = createFestival({ el, button, say, still, sound, beat, light, cast });
-  const scroll = createScroll({ el, button, still });
-  const page = el("div", "box-days", one, all, festival.page, scroll.page);
+  const page = el("div", "box-days", one, all, festival.page);
   page.hidden = true;
+  const scroll = createScroll({ el, button, still, host: page });
 
   // ------------------------------------------------------------ what there is
   const may = (d) => d <= today() || days.solved(d);
@@ -322,16 +322,23 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
     const { x, y, width, height } = c.getBoundingClientRect();
     return { x: x + edge, y: y + over, w: width - 2 * edge, h: height - over - edge };
   };
+  /** Whether there is nothing in front of a finish: no other one, no scroll, nobody who waits on the player. */
+  const clear = () => shown === null && !scroll.shown && !page.inert && page.checkVisibility();
+  /** Begin the finish that is owed, if one is. */
+  function more() {
+    const owed = days.due();
+    if (owed !== null && clear()) celebrate(owed);
+  }
   /** Begin the finish `of` a month or a year: one that is owed, which only one window may, or one that is seen `again`, or asked for the first time. */
   async function celebrate(of, again = false) {
-    if (shown !== null) return;
+    if (!clear()) return;
     acts += 1;
     const mine = acts;
     if (again) days.seen(of);
     else {
       if (of >= 10_000) held = of;
       const ours = await days.begin(of);
-      if (!ours || mine !== acts || !page.checkVisibility()) {
+      if (!ours || mine !== acts || !clear()) {
         if (ours) days.giveBack(of);
         held = null;
         if (!page.hidden && !one.hidden) paint();
@@ -357,13 +364,17 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
       line: n ? `${name}, full to the brim, all ${n} days.` : "Twelve vessels, one prize.",
       from: n ? (pot ? () => spotOf(picture, headroom(picture.getBoundingClientRect().height), 4) : own) : places,
       to: n ? own : places,
+      onTold: () => days.seen(of),
       onHome: () => page.classList.add("is-home"),
       done() {
+        days.seen(of);
+        acts += 1;
+        const now = acts;
         quiet();
         shelf(y, true);
         const at = n ? twelve.querySelector(`[data-month='${of}']`) : twelve.querySelector("[data-year]");
         at.focus({ preventScroll: true });
-        if (n && !again) setTimeout(() => shown === null && one.hidden && page.checkVisibility() && days.due() === y && celebrate(y), 500); // and with its month, the year
+        if (n && !again) setTimeout(() => acts === now && days.due() === y && celebrate(y), 500); // and with its month, the year
       },
     });
     say(n ? `${monthName(of)} ${y} is full, all ${n} days. The ${name.toLowerCase()} brims over, and goes to its place on the shelf.` : `All twelve vessels of ${y} are full. They pour together into the prize amphora, and it runs over with gold.`);
@@ -387,7 +398,9 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
     all.inert = true;
     scroll.open(spotOf(potOf(b)), () => {
       all.inert = false;
-      if (!page.hidden) b.focus({ preventScroll: true });
+      if (page.hidden) return;
+      b.focus({ preventScroll: true });
+      more(); // a second press may have opened it before the year began
     });
   }
   /** The day to begin with in `m`: the newest that is not solved, else the last there is. */
@@ -468,6 +481,11 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
     if (page.checkVisibility() && !document.hidden) days.read().then(refresh);
   }
   document.addEventListener("visibilitychange", look);
+  /** A window that is left, reloaded or closed gives back a finish that had not shown its name. */
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) more();
+    else if (festival.on && !festival.told && days.lent(shown)) halt();
+  });
   window.addEventListener("focus", look);
   /** Nothing of it runs on: it was put away, or the box was shut on it. */
   function rest() {
@@ -489,7 +507,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
   const STEPS = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
   /** The keys of a date grid (https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/examples/datepicker-dialog/), from the way on, too. Returns whether `e` is one. */
   function key(e) {
-    if (e.ctrlKey || e.altKey || e.metaKey || scroll.shown) return false;
+    if (e.ctrlKey || e.altKey || e.metaKey || festival.on || scroll.shown) return false;
     const months = { PageUp: -1, PageDown: 1 }[e.key];
     if (one.hidden) return months ? (shelf(yearOf(month) + months), true) : along(e.key);
     const at = weekdayOf(day);
@@ -558,7 +576,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
       one.hidden = false;
       all.hidden = true;
       const from = at !== null && may(at) ? at : fresh;
-      const owed = page.checkVisibility() ? days.due(from === null ? null : monthOf(from)) : null;
+      const owed = clear() ? days.due(from === null ? null : monthOf(from)) : null;
       if (owed >= 10_000) {
         month = owed;
         day = monthOf(from ?? 0) === owed ? nextTo(from) : dayFor(owed);
@@ -582,8 +600,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
       if (owed !== null) celebrate(owed);
       const was = acts;
       days.read().then(() => { // another window may have had the days that were missing
-        const late = days.due();
-        if (late !== null && shown === null && held === null && acts === was && page.checkVisibility()) celebrate(late);
+        if (held === null && acts === was) more();
       });
     },
     /** Back to this month, from wherever it is. */
@@ -619,8 +636,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
     /** It is looked at again, after a pause: what was taken away begins anew. */
     wake() {
       refresh();
-      const owed = days.due();
-      if (owed !== null) celebrate(owed);
+      more();
     },
     refresh,
     repaint,

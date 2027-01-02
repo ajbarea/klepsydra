@@ -56,7 +56,8 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
   const word = el("div", "box-fest-word", name, words);
   const guests = el("ul", "box-fest-guests");
   guests.setAttribute("aria-hidden", "true");
-  const onward = button("box-act", "", () => skip());
+  const onward = button("box-act", "");
+  onward.addEventListener("click", (e) => e.detail || skip()); // a screen reader's; a press has been heard as it went down
   const page = el("div", "box-fest", canvas, word, guests, el("div", "box-row", onward));
   page.hidden = true;
 
@@ -444,7 +445,28 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
       act.onHome();
     }
   }
+  /** It is seen: its name is there. */
+  function tell() {
+    if (act.seen) return;
+    act.seen = true;
+    act.onTold();
+  }
+  /** One picture of it, the best, until it is put away. */
+  function stand() {
+    cancelAnimationFrame(raf);
+    onward.textContent = "To the shelf";
+    act.t = act.show.still;
+    stages(act.t);
+    paint(act.t);
+    tell();
+  }
   function frame(now) {
+    if (still()) { // motion was switched off in the middle
+      sound.hush();
+      if (act.homing) finish();
+      else stand();
+      return;
+    }
     raf = requestAnimationFrame(frame);
     act.t += Math.min(0.1, Math.max(0, (now - (act.last ?? now)) / 1000)); // what was not seen is not passed over
     act.last = now;
@@ -455,6 +477,7 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
     act.pass(act.t);
     stages(act.t);
     paint(act.t);
+    if (act.t >= act.show.heart) tell();
   }
   /** One sound of the show: the clay, or a beat. */
   const play = (what) => (what === "full" ? sound.full(1, 1) : ["lift", "down"].includes(what) ? sound.clay(what) : beat(what));
@@ -488,20 +511,20 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
     home: onward,
     /** Whether the heart of it has been seen. */
     get told() {
-      return act !== null && (still() || act.t >= act.show.heart);
+      return Boolean(act?.seen);
     },
     /**
      * Begin the finish `of` a month (202701) or a year (2027). `from()` and `to()` say where its vessel stands before and after, on the page: one place, or for a
-     * year those of the twelve and of the amphora. `days` is how many the month has, `again` whether it is seen again. `onHome()` is called as it leaves for
+     * year those of the twelve and of the amphora. `days` is how many the month has, `again` whether it is seen again. `onTold()` is called once its name is there, `onHome()` as it leaves for
      * the shelf, and `done()` at the end, skipped or not.
      */
-    begin({ of, title, line, days, again, from, to, onHome, done }) {
+    begin({ of, title, line, days, again, from, to, onTold, onHome, done }) {
       const kind = of < 10_000 ? "year" : "month";
       const show = SHOWS[kind];
-      act = { of, kind, show, days, again, from, to, onHome, done, t: 0, began: performance.now(), pass: beats(show.sounds, play) };
+      act = { of, kind, show, days, again, from, to, onTold, onHome, done, seen: false, t: 0, began: performance.now(), pass: beats(show.sounds, play) };
       name.textContent = title;
       words.textContent = line;
-      onward.textContent = still() ? "To the shelf" : "Skip";
+      onward.textContent = "Skip";
       page.dataset.kind = kind;
       page.hidden = false;
       const theme = cast();
@@ -521,10 +544,8 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
         raf = requestAnimationFrame(frame);
         return;
       }
-      act.t = show.still;
       for (const what of ONE[kind]) play(what);
-      stages(act.t);
-      paint(act.t);
+      stand();
     },
     skip,
     /** A press or a key while it is on. */
