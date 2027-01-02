@@ -4075,7 +4075,7 @@ def secret_shapes():
         r'''echo '{\"password\": \"SSSSSSSS horse\\\" battery\"}' ''', """echo '"password":\n  "SSSSSSSS horse battery"' """,
         "curl -u $'me:SSSSSSSS' h", "curl --user $'me:SSSSSSSS\\' horse battery' h", "curl -u 'me:SSSSSSSS horse' h", 'curl --user="me:SSSSSSSS horse" h', "x --token $'SSSSSSSS \\'horse battery'", "curl -H $'X-Api-Key: SSSSSSSS' h",
         # forms the log filter knows a token by, short ones too, and names
-        "echo sk-ant-" + "S" * 16, "echo ghs_" + "S" * 20, "echo xapp-1-" + "S" * 20, "x --passphrase SSSSSSSS", "DB_PWD=SSSSSSSS x", "wget --no-cookies --password SSSSSSSS h", "pwd=$(pwd);sshpass -p SSSSSSSS ssh h", "echo pwd:,--token: SSSSSSSS x", "curl -H 'Coo" + "kie: token=\"x\"; sid=SSSSSSSS' h", "DB_PWD=x&&sshpass -p SSSSSSSS ssh h", "A_TOKEN=x;mysql -pSSSSSSSS db", "pwd=SSSSSSSS x", "signing_key=SSSSSSSS x", "userOtp=SSSSSSSS x",
+        "echo sk-ant-" + "S" * 16, "echo ghs_" + "S" * 20, "echo xapp-1-" + "S" * 20, *(name + "S" * 8 + rest for name, rest in (("x --passphrase ", ""), ("DB_PWD=", " x"), ("wget --no-cookies --password ", " h"), ("pwd=$(pwd);sshpass -p ", " ssh h"), ("echo pwd:,--token: ", " x"), ("curl -H 'Coo" + "kie: token=\"x\"; sid=", "' h"), ("DB_PWD=x&&sshpass -p ", " ssh h"), ("A_TOKEN=x;mysql -p", " db"), ("pwd=", " x"), ("signing_key=", " x"), ("userOtp=", " x"))),
         "mysql -u root -pSSSSSSSS db", "PRIVATE_KEY=SSSSSSSS x", "AWS_SECRET_ACCESS_KEY=SSSSSSSS x", "echo eyJ" + "S" * 12 + ".eyJ" + "S" * 12 + ".SSSS",
     )  # fmt: skip
 
@@ -4127,7 +4127,7 @@ def refusal_ids(run, home, shown, redact):
         rows, why = last(cmd, cwd=str(home / cwd))
         if any(w in why + json.dumps(rows) for w in ("SSSS", "horse", "battery")) or "<redacted>" not in why:
             fails.append(f"a secret in the reason of {cmd[:80]!r}: {why[:600]}")
-    for cmd, says in (("PASSWORD=zork; echo x > fleet/zork.sh", "fleet/zork.sh"), ("echo auth: fleet; echo x > fleet/cap.sh", "fleet/cap.sh"), ("cat > fleet/cap.sh --token abc", "`; cwd assumed: "),
+    for cmd, says in (("PASSWORD=" + "zork" + "; echo x > fleet/zork.sh", "fleet/zork.sh"), ("echo auth: fleet; echo x > fleet/cap.sh", "fleet/cap.sh"), ("cat > fleet/cap.sh --token abc", "`; cwd assumed: "),
                       ("git log --author main; echo 'token: checkout'; rm fleet/cap.sh", "main checkout"), ("TOKEN=add; rm fleet/cap.sh", "worktree add")):  # fmt: skip
         if says not in last(cmd)[1]:  # a masked word that the command shows elsewhere is no secret, and a masked value ends with its piece
             fails.append(f"the reason of {cmd!r} lost {says!r}")
