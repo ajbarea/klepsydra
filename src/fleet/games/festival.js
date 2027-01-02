@@ -28,7 +28,7 @@ const GRACE = 300;
 const GOLD = LIQUIDS.find((l) => l.name === "honey");
 
 /** The seconds of a month's finish. The first line of the song begins as the vessel brims over, and ends on the organ's own chord. */
-const M = { glide: 1.1, falls: 1.25, lands: 1.85, brims: 2.7, jets: [3.24, 3.78, 4.32], off: 6.3, leaves: 6.7, home: 7.9, end: 8.5, still: 5.2 };
+const M = { glide: 1.1, falls: 1.25, lands: 1.85, brims: 2.7, jets: [3.24, 3.78, 4.32], off: 7.8, leaves: 8.2, home: 9.4, end: 10, still: 5.2 };
 /** And of a year's. The song begins with the first vessel that pours, one more with each eighth; its third line with the gold that runs over. */
 const Y = { up: 0.1, each: 0.09, glide: 1.4, pours: 2.7, full: 8.7, leaves: 15.2, home: 16.6, end: 17.3, still: 12 };
 Y.brims = Y.pours + 2 * LINE_S;
@@ -63,7 +63,7 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
 
   let act = null; // the show that is on
   let raf = 0;
-  let [W, H, top, floor, dpr] = [0, 0, 0, 0, 1]; // the canvas, and between which heights there is room on it, in px
+  let [W, H, top, floor, free, dpr] = [0, 0, 0, 0, 0, 1]; // the canvas, and the room on it: between which heights, and how wide round its middle, in px
 
   function measure() {
     const all = canvas.getBoundingClientRect();
@@ -71,8 +71,9 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
     dpr = Math.min(devicePixelRatio || 1, 2);
     canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(H * dpr);
-    top = word.getBoundingClientRect().bottom - all.top;
-    floor = guests.getBoundingClientRect().top - all.top - clamp(H * 0.045, 12, 44);
+    const [said, seated] = [word, guests].map((e) => e.getBoundingClientRect());
+    const beside = said.right <= seated.left; // on a phone on its side they stand left and right of it, and it has all of the height
+    [top, floor, free] = beside ? [page.getBoundingClientRect().top - all.top, H - 24, seated.left - said.right] : [said.bottom - all.top, seated.top - all.top - clamp(H * 0.045, 12, 44), W];
     act.places = null;
   }
   /** Where `r`, a rectangle of the page, is on the canvas. */
@@ -179,7 +180,7 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
    * each `size` px thick, and drops that fall off them. They come down `deep` px under where they rose.
    */
   function jet({ x, y, high, wide, strands = 7, size, L, seed, deep = 0 }, t, on, off) {
-    if (!deep) wide = Math.min(wide, (W * 0.05) / high); // on a narrow screen they stand closer
+    if (!deep) wide = Math.min(wide, (free * 0.05) / high); // on a narrow screen they stand closer
     const life = 1.1 + 0.25 * (high / 500);
     const head = out(span(t, on, on + life * 0.8));
     const tail = span(t, off, off + life * 0.7) ** 2;
@@ -262,19 +263,19 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
     const m = (act.of % 100) - 1;
     const L = LIQUIDS[VESSELS[m].liquid];
     const room = floor - top;
-    const middle = { x: W / 2 - Math.min(W * 0.33, room * 0.62), y: top + room * 0.2, w: Math.min(W * 0.66, room * 1.24), h: room * 0.8 };
+    const middle = { x: W / 2 - Math.min(free * 0.33, room * 0.62), y: top + room * 0.2, w: Math.min(free * 0.66, room * 1.24), h: room * 0.8 };
     act.places ??= { from: here(act.from()), to: here(act.to()) };
     const go = ease(span(t, 0, M.glide));
     const back = ease(span(t, M.leaves, M.home));
     const box = back ? between(middle, act.places.to, back) : between(act.places.from, middle, go);
     const ebb = 1 - ease(span(t, M.off, M.off + 0.8));
     const wet = out(span(t, M.brims, M.brims + 1)) * ebb;
-    const wide = Math.min(W * 0.47, room * 1.5);
-    const tall = Math.min(room, W * 1.1);
+    const wide = Math.min(free * 0.47, room * 1.5);
+    const tall = Math.min(room, free * 1.1);
     glow(W / 2, top + room * 0.55, room * 0.95, L, 0.34 * out(span(t, M.lands, M.brims + 0.6)) * ebb);
     pool(W / 2, floor, wide * wet, L, t);
     for (const [k, on] of M.jets.entries()) for (const s of [1, -1]) {
-      jet({ x: W / 2 + s * wide * (W < 700 ? [0.56, 0.72, 0.88] : [0.46, 0.63, 0.8])[k], y: floor + room * [0.03, 0, -0.03][k], high: tall * [0.5, 0.74, 1][k], wide: [0.2, 0.17, 0.13][k], strands: W < 700 ? 5 : 7, size: Math.max(2.5, tall * 0.014 - 1.5 * (W < 700)), L, seed: k * 2 + (s > 0) }, t, on, M.off);
+      jet({ x: W / 2 + s * wide * (free < 700 ? [0.56, 0.72, 0.88] : [0.46, 0.63, 0.8])[k], y: floor + room * [0.03, 0, -0.03][k], high: tall * [0.5, 0.74, 1][k], wide: [0.2, 0.17, 0.13][k], strands: free < 700 ? 5 : 7, size: Math.max(2.5, tall * 0.014 - 1.5 * (free < 700)), L, seed: k * 2 + (s > 0) }, t, on, M.off);
     }
     const short = heightOf(act.days - 1, act.days);
     const rises = span(t, M.lands, M.brims - 0.35);
@@ -297,8 +298,8 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
    * each other. Returns the `size` of each, and { x, y, s: the side it pours to } of every one.
    */
   function arch(room, at) {
-    const most = Math.min(room * 0.27, W * 0.17);
-    const rx = Math.min(W / 2 - most * 0.55, room * 1.3);
+    const most = Math.min(room * 0.27, free * 0.17);
+    const rx = Math.min(free / 2 - most * 0.55, room * 1.3);
     const ry = at.y - top - most * 0.62;
     const way = [[0, -ry, 0]];
     for (let n = 1; n <= 200; n += 1) {
@@ -357,7 +358,7 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
   }
   function drawYear(t) {
     const room = floor - top;
-    const high = Math.min(room * 0.56, W * 0.72);
+    const high = Math.min(room * 0.56, free * 0.72);
     act.places ??= { from: act.from().map(here), to: act.to().map(here), ...arch(room, { y: floor - high }) };
     const { size } = act.places;
     const middle = { x: W / 2 - high * 0.5, y: floor - high, w: high, h: high };
@@ -366,14 +367,14 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
     const box = back ? between(middle, act.places.to[PRIZE], back) : between(act.places.from[PRIZE], middle, grows);
     const ebb = 1 - span(t, Y.off, Y.off + 1.1);
     const joy = out(span(t, Y.brims, Y.brims + 1));
-    const wide = Math.min(W * 0.48, room * 1.5);
+    const wide = Math.min(free * 0.48, room * 1.5);
     const mouth = { x: W / 2, y: floor - high };
     rays(W / 2, floor - high * 0.55, Math.hypot(W / 2, H) * 0.9, joy * ebb, t);
     glow(W / 2, floor - high * 0.55, room * 0.9, GOLD, 0.16 * span(t, Y.pours, Y.full) + 0.2 * joy * ebb - 0.16 * span(t, Y.off, Y.home));
     pool(W / 2, floor, wide * joy * ebb, GOLD, t);
     for (const [k, on] of Y.jets.entries()) for (const s of [-1, 1]) { // one for every month, in its own liquid
       const m = s < 0 ? k : 11 - k;
-      jet({ x: W / 2 + s * wide * mix(0.88, 0.36, k / 5), y: floor + room * mix(-0.03, 0.03, k / 5), high: room * mix(0.72, 0.3, k / 5), wide: 0.13, strands: 5, size: Math.max(2, Math.min(room, W * 0.6) * 0.011), L: LIQUIDS[VESSELS[m].liquid], seed: 20 + m }, t, on, Y.off);
+      jet({ x: W / 2 + s * wide * mix(0.88, 0.36, k / 5), y: floor + room * mix(-0.03, 0.03, k / 5), high: room * mix(0.72, 0.3, k / 5), wide: 0.13, strands: 5, size: Math.max(2, Math.min(room, free * 0.6) * 0.011), L: LIQUIDS[VESSELS[m].liquid], seed: 20 + m }, t, on, Y.off);
     }
     jet({ x: mouth.x, y: mouth.y, high: room * 0.26, wide: 0.56, strands: 9, deep: high * 0.99, size: Math.max(3, room * 0.013), L: GOLD, seed: 3 }, t, Y.brims, Y.off);
 
@@ -531,7 +532,7 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
         const li = guestOf(el, all[(i + shift) % all.length], theme, kind === "year" ? VESSELS[i].liquid : VESSELS[(of % 100) - 1].liquid);
         return li;
       }));
-      const row = [...guests.children].filter((li, _, [first]) => li.offsetTop === first.offsetTop);
+      const row = [...guests.children].filter((li) => li.offsetTop + li.offsetHeight <= guests.clientHeight); // the others are cut off
       for (const [i, li] of row.entries()) li.dataset.at = Math.abs(i - (row.length - 1) / 2); // the middle ones come first
       sound.ready(kind === "year" ? "song" : "line");
       measure();

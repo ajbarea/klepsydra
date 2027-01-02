@@ -2168,24 +2168,34 @@ def calendar_finish(t):
     page = at_calendar(t, rows=month_of(202702, 20270212), at="2027-03-02T12:00:00")
     page.keyboard.press("PageUp")
     t.check(not fest(page)["on"] and days(page)["count"] == "27 of 28", "a month with a day to go has no finish", days(page)["count"])
+    page.keyboard.press("PageDown")
+    solve_day(page, play_day(page))
+    t.check(page.evaluate("document.getElementById('box-line').textContent") == "", "a solve that fills no month says nothing of one")
+    page.keyboard.press("Enter")
+    wait_until(page, "document.querySelector('.box-days')?.checkVisibility()", 5)
+    page.keyboard.press("PageUp")
     choose(page, 20270212)
     solve_day(page, play_day(page))
-    t.check(not fest(page)["on"], "nor is there one over the board")
+    line = "document.getElementById('box-line').textContent"
+    t.check(not fest(page)["on"] and page.evaluate(line) == "February is full. See it brim over in the calendar.", "nor is there one over the board, which says where it is", page.evaluate(line))
     page.keyboard.press("Enter")
     t.check(wait_until(page, SHOWS, 5), "the last day, whichever it was: the month's finish begins with the calendar")
+    t.check(page.evaluate("getComputedStyle(document.querySelector('.box-shelf')).visibility") == "hidden", "and the shelf does not show for a moment behind it")
     got = fest(page)
     t.check(got["name"] == "February 2027" and got["button"] == "Skip" and got["said"] == "February 2027 is full, all 28 days. The oinochoe brims over, and goes to its place on the shelf.", "it has the month's name, a way past it, and words for a screen reader", got)
     runs(page, 4)
     t.check(fest(page)["word"], "the month is named as the vessel brims over")
-    runs(page, 6)
+    runs(page, 3.5)
+    t.check(fest(page)["word"], "and there is time to read it")
+    runs(page, 4)
     got = fest(page)
-    t.check(not got["on"] and got["year"] == "2027" and got["focus"].startswith("February") and got["again"] == ["See it again: February"], "it ends on the shelf, at the month's own vessel", got)
+    t.check(not got["on"] and got["year"] == "2027" and got["focus"].startswith("February") and got["again"] == ["See it brim again: February"], "it ends on the shelf, at the month's own vessel", got)
     t.check(page.evaluate(KEPT)["pour 202702"]["step"] >= 1 and len([k for k in page.evaluate(KEPT) if len(k) == len("pour 20270201")]) == 28, "it is written down beside the days, and no day is changed", page.evaluate(KEPT)["pour 202702"])
     reopen(page)
     t.check(not fest(page)["on"], "the next time the calendar opens, it does not play again")
     page.get_by_role("button", name="The year").click()
     page.clock.pause_at("2027-03-02T13:00:00")  # from here on no time passes but what is asked for, however busy the machine
-    page.get_by_role("button", name="See it again: February").click()
+    page.get_by_role("button", name="See it brim again: February").click()
     t.check(wait_until(page, SHOWS, 5), "from the shelf it is seen again")
 
     # Every way past it. The press that skips does nothing else.
@@ -2201,7 +2211,7 @@ def calendar_finish(t):
     t.check(not got["on"] and got["year"] == "2027", "a press skips it, and does not also open what comes up under it", got)
     page.clock.run_for(100)
     for press in ("a", "Escape", "Enter", " "):
-        page.get_by_role("button", name="See it again: February").click()
+        page.get_by_role("button", name="See it brim again: February").click()
         wait_until(page, SHOWS, 5)
         page.clock.run_for(600)
         for other in ("Shift", "Tab"):
@@ -2212,7 +2222,7 @@ def calendar_finish(t):
         got = fest(page)
         t.check(not got["on"] and got["open"] and got["year"] == "2027", f"{press!r} skips it, and the box stays at the shelf", got)
     for press in ("Enter", "Space"):
-        page.get_by_role("button", name="See it again: February").click()
+        page.get_by_role("button", name="See it brim again: February").click()
         wait_until(page, SHOWS, 5)
         page.clock.run_for(600)
         for _ in range(4):
@@ -2220,7 +2230,7 @@ def calendar_finish(t):
         page.keyboard.up(press)
         got = fest(page)
         t.check(not got["on"] and got["year"] == "2027", f"{press} held down skips it, and opens nothing after it", got)
-    page.get_by_role("button", name="See it again: February").click()
+    page.get_by_role("button", name="See it brim again: February").click()
     wait_until(page, SHOWS, 5)
     page.clock.run_for(600)
     page.get_by_role("button", name="Close").focus()
@@ -2265,7 +2275,7 @@ def finish_cut(t):
             page.wait_for_timeout(500)
             t.check(not fest(page)["on"] and days(page)["count"] == "28 of 28", "and not a third time", fest(page))
             page.get_by_role("button", name="The year").click()
-            t.check(fest(page)["again"] == ["See it again: February"], "it waits on the shelf", fest(page)["again"])
+            t.check(fest(page)["again"] == ["See it brim again: February"], "it waits on the shelf", fest(page)["again"])
         t.done(page, f"shut {'late' if late else 'early'}")
 
     # Reloaded, or hidden and then killed, before its name was there: nobody told the box, and nothing is lost.
@@ -2321,8 +2331,8 @@ def finish_cut(t):
     page.get_by_role("button", name="The year").click()
     page.get_by_role("button", name="See it brim: January").click()
     t.check(wait_until(page, SHOWS, 5) and fest(page)["name"] == "January 2027", "it is offered on the shelf", fest(page))
-    runs(page, 10)
-    t.check(fest(page)["again"] == ["See it again: January"], "and seen, it says so", fest(page)["again"])
+    runs(page, 11)
+    t.check(fest(page)["again"] == ["See it brim again: January"], "and seen, it says so", fest(page)["again"])
     t.done(page, "full before")
 
     # Someone waits on the person in the middle of it.
@@ -2354,7 +2364,7 @@ def finish_cut(t):
     got = fest(page)
     t.check(got["on"] and got["word"] and got["button"] == "To the shelf" and page.evaluate("document.querySelector('.box-fest canvas').toDataURL()") == was, "motion switched off in the middle: it stands still, with its name", got)
     page.keyboard.press("Enter")
-    t.check(fest(page)["again"] == ["See it again: January"], "and is put away like any other", fest(page)["again"])
+    t.check(fest(page)["again"] == ["See it brim again: January"], "and is put away like any other", fest(page)["again"])
     t.done(page, "motion off in the middle")
 
     # No motion: one picture, until it is put away.
@@ -2390,7 +2400,7 @@ def calendar_year(t):
     page.keyboard.press("Enter")
     wait_until(page, SHOWS, 5)
     t.check(fest(page)["name"] == "July 2026", "the last day of a year: its month comes first", fest(page)["name"])
-    runs(page, 9)
+    runs(page, 10.5)
     t.check(wait_until(page, f"{SHOWS} && document.querySelector('.box-fest-name').textContent === '2026'", 5), "and then the year", fest(page))
     got = fest(page)
     t.check(got["said"].startswith("All twelve vessels of 2026 are full."), "which a screen reader is told, too", got["said"])
@@ -2398,13 +2408,13 @@ def calendar_year(t):
     t.check(fest(page)["word"], "the year is named as the gold runs over")
     runs(page, 8)
     got = fest(page)
-    t.check(not got["on"] and got["year"] == "2026" and got["focus"] == "Prize amphora of 2026" and "See it again: 2026" in got["again"] and "See it brim: March" in got["again"], "it ends on the shelf, at the prize", got)
+    t.check(not got["on"] and got["year"] == "2026" and got["focus"] == "Prize amphora of 2026" and "See them pour again: 2026" in got["again"] and "See it brim: March" in got["again"], "it ends on the shelf, at the prize", got)
     reopen(page)
     page.wait_for_timeout(300)
     t.check(not fest(page)["on"], "and plays once")
     page.get_by_role("button", name="The year").click()
     page.keyboard.press("PageUp")
-    page.get_by_role("button", name="See it again: 2026").click()
+    page.get_by_role("button", name="See them pour again: 2026").click()
     t.check(wait_until(page, SHOWS, 5), "from the shelf it is seen again")
     page.clock.run_for(600)
     page.keyboard.press("Escape")
@@ -2483,9 +2493,9 @@ PAINTED = """async (m) => {
 def finish_sizes(t):
     """The shelf with its prize, both finishes and the scroll at every size (#1313)."""
     clear = {"out": [], "meet": [], "page": False, "marks": [], "small": []}
-    place = """() => { const r = (s) => document.querySelector(s).getBoundingClientRect(), word = r('.box-fest-word'), skip = r('.box-fest button'), all = [...document.querySelectorAll('.box-fest .box-guest')].map((e) => e.getBoundingClientRect()).filter((b, _, [a]) => b.top === a.top);
+    place = """() => { const r = (s) => document.querySelector(s).getBoundingClientRect(), word = r('.box-fest-word'), skip = r('.box-fest button'), q = document.querySelector('.box-fest-name'), all = [...document.querySelectorAll('.box-fest .box-guest')].map((e) => e.getBoundingClientRect()).filter((b, _, [a]) => b.top === a.top);
       const inside = (b) => b.left >= 0 && b.right <= innerWidth + 0.5 && b.top >= 0 && b.bottom <= innerHeight + 0.5;
-      return { word: inside(word) && word.top >= r('.box-head').bottom - 1 || [word.top, r('.box-head').bottom], skip: inside(skip) && skip.height >= 24, guests: all.length >= 3 && all.every(inside), room: all[0].top - word.bottom }; }"""
+      return { word: inside(word) && word.top >= r('.box-head').bottom - 1 || [word.top, r('.box-head').bottom], skip: inside(skip) && skip.height >= 24, guests: all.length >= 3 && all.every(inside), room: all[0].top - word.bottom, beside: all[0].left - word.right, tight: q.scrollWidth > q.clientWidth }; }"""
     for touch, sizes in ((False, ((1920, 1080), (1280, 720), (1021, 700), (960, 1000), (960, 600), (701, 900), (701, 481))), (True, ((430, 932), (390, 844), (360, 640), (320, 568), (844, 390), (667, 375), (568, 320)))):
         page = at_calendar(t, *sizes[0], rows=year_of(2026), at="2027-01-15T12:00:00", has_touch=touch, reduced_motion="reduce")
         page.get_by_role("button", name="The year").click()
@@ -2498,13 +2508,13 @@ def finish_sizes(t):
                 low = page.evaluate("Math.min(...[...document.querySelectorAll('.box-twelve canvas')].map((c) => c.getBoundingClientRect().height))")
                 t.check(low >= 30, f"the shelf of {year} at {w}x{h}: every vessel can be seen", low)
             page.keyboard.press("PageUp")
-        for name in ("See it brim: May", "See them pour: 2026"):
+        for name in ("See it brim: September", "See them pour: 2026"):
             page.get_by_role("button", name=name).click()
             for w, h in sizes:
                 page.set_viewport_size({"width": w, "height": h})
                 page.wait_for_timeout(60)
                 got = page.evaluate(place)
-                t.check(got["word"] is True and got["skip"] and got["guests"] and got["room"] > h * 0.28, f"{name} at {w}x{h}: the word, the guests and the way on are all there, with room for the picture", got)
+                t.check(got["word"] is True and got["skip"] and got["guests"] and not got["tight"] and (got["room"] > h * 0.28 if h > 480 else got["beside"] > w * 0.45), f"{name} at {w}x{h}: the word, the guests and the way on are all there, with room for the picture", got)
             page.keyboard.press("Enter")
         page.get_by_role("button", name="Prize amphora of 2026").click()
         for w, h in sizes:
@@ -2586,7 +2596,7 @@ def finish_light(t):
         wait_until(page, "document.querySelector('.box-days')?.checkVisibility()", 10)
         page.get_by_role("button", name="The year").click()
         page.keyboard.press("PageUp")
-        for name, secs, song, beats in (("See it brim: December", 8.5, "line", ["krotala", "drum", "line", "drum", "drum", "drum", "organ"]), ("See them pour: 2026", 17.3, "song", ["song", *["drum"] * 4, "krotala", *["drum"] * 4])):
+        for name, secs, song, beats in (("See it brim: December", 10, "line", ["krotala", "drum", "line", "drum", "drum", "drum", "organ"]), ("See them pour: 2026", 17.3, "song", ["song", *["drum"] * 4, "krotala", *["drum"] * 4])):
             page.evaluate("window.__heard.length = 0")
             page.clock.pause_at(f"2027-01-15T{'13' if song == 'line' else '14'}:00:00")  # a busy machine would else see it faster than it is
             page.get_by_role("button", name=name).click()
@@ -2600,7 +2610,7 @@ def finish_light(t):
             heard = page.evaluate("window.__heard")
             t.check([h[1] for h in heard if h[0] == "beat"] == beats and [h for h in heard if h[0] == "ready"] == [["ready", song]], f"{name}: its song, made ready before, and its beats", heard)
             t.check(not any(h[0] == "hush" for h in heard) and not fest(page)["on"], f"{name}: seen to its end, the song is not cut", heard[-2:])
-            page.get_by_role("button", name=name.replace("See it brim", "See it again").replace("See them pour", "See it again")).click()
+            page.get_by_role("button", name=name.replace(":", " again:")).click()
             page.clock.run_for(3000)
             page.keyboard.press("Escape")
             t.check(page.evaluate("window.__heard.at(-1)") == ["hush"], f"{name}: skipped, its song goes with it", page.evaluate("window.__heard.slice(-3)"))

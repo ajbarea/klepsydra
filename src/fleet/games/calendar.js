@@ -12,7 +12,7 @@ import { PRIZE, VESSELS, drawVessel, heightOf } from "./vessels.js";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const WEEK = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const monthName = (month) => MONTHS[(month % 100) - 1];
+export const monthName = (month) => MONTHS[(month % 100) - 1];
 const yearOf = (month) => Math.floor(month / 100);
 /** "January 5". */
 export const nameOf = (day) => `${monthName(monthOf(day))} ${day % 100}`;
@@ -261,11 +261,11 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
     if (focus && shown === null) twelve.querySelector("[data-month][tabindex='0']").focus({ preventScroll: true });
     if (!again) say(`The vessels of ${y}.`);
   }
-  /** The button that sees the finish of `of` again: a month's under its vessel, a year's under the amphora. `first` are its words as long as nobody has seen it. */
-  function replay(of, first) {
-    const b = button("box-again", days.begunWith(of) ? "See it again" : first, () => swiped || celebrate(of, true));
+  /** The button that sees the finish of `of` again: a month's under its vessel, a year's under the amphora. `words` say what there is to see; "See it again" is what a day of the calendar says. */
+  function replay(of, words) {
+    const b = button("box-again", words, () => swiped || celebrate(of, true));
     b.dataset.of = of;
-    b.setAttribute("aria-label", `${b.textContent}: ${of < 10_000 ? of : monthName(of)}`);
+    b.setAttribute("aria-label", `${words}${days.begunWith(of) ? " again" : ""}: ${of < 10_000 ? of : monthName(of)}`);
     return b;
   }
   /** The prize amphora of `y`, among the twelve: empty until all of them are full. */
