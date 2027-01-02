@@ -394,6 +394,11 @@ export function createDays(game, { changed = () => {}, wayTo = () => null, stora
       const some = [...steps].filter(([span, step]) => isOwed(step) && full(span)).map(([span]) => span);
       return some.includes(first) ? first : some.sort((a, b) => (a < 10_000) - (b < 10_000) || a - b)[0] ?? null;
     },
+    /** ms until one that began, and was not seen since, is owed again; null when there is none. */
+    back() {
+      const left = [...steps].filter(([span, { step }]) => step === BEGUN && full(span)).map(([, { at }]) => LEASE - Math.abs(Date.now() - at));
+      return left.length ? Math.max(0, Math.min(...left)) + 50 : null;
+    },
     /** Whether the finish of `span` was ever begun. */
     begunWith: (span) => steps.get(span)?.step > EARNED,
     /** Ask to begin the finish of `span`. False when it is not owed any more: of two windows only one is told that it may. */

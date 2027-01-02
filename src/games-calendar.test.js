@@ -536,13 +536,14 @@ test("a window that ended in the middle without a word loses nothing: after a wh
   t.mock.method(Date, "now", () => now);
   const other = await window();
   assert.deepEqual([other.due(), await other.begin(202701)], [null, false], "it may still be on over there");
+  assert.equal(other.back(), 1050, "and this is when to look again");
   now = then + LEASE + 1000;
   assert.equal(other.due(), 202701);
   const next = await window();
   assert.deepEqual((await Promise.all([other.begin(202701), next.begin(202701)])).sort(), [false, true], "and again one window has it");
   now += 10 * LEASE;
   const last = await window();
-  assert.deepEqual([last.due(), stepIn(202701)], [null, 3]);
+  assert.deepEqual([last.due(), last.back(), stepIn(202701)], [null, null, 3]);
 });
 
 test("a finish whose name was seen is not owed again, however long ago it began", async (t) => {

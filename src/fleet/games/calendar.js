@@ -43,6 +43,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
   let fall = null; // the one on screen: { day, t0 }
   let held = null; // the month whose last drop waits for its finish to begin
   let on = 0; // the month whose vessel has the Tab key on the shelf
+  let waking = null; // the timer of the next look for a finish that is on elsewhere
   let acts = 0; // counts what the player turns to
   let skipping = false; // the press that skipped a show is not over: its click opens nothing
   let raf = 0;
@@ -328,7 +329,14 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
   /** Begin the finish that is owed, if one is. */
   function more() {
     const owed = days.due();
-    if (owed !== null && clear()) celebrate(owed);
+    if (owed === null) wait();
+    else if (clear()) celebrate(owed);
+  }
+  /** One that is on in another window may have ended with it: look again when it would be owed. */
+  function wait() {
+    clearTimeout(waking);
+    const ms = days.back();
+    if (ms !== null) waking = setTimeout(more, ms);
   }
   /** Begin the finish `of` a month or a year: one that is owed, which only one window may, or one that is seen `again`, or asked for the first time. */
   async function celebrate(of, again = false) {
@@ -494,6 +502,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
     scroll.close();
     cancelAnimationFrame(raf);
     clearTimeout(clock);
+    clearTimeout(waking);
     fall = null;
   }
   /** Pick the day to begin with, in this month: a solved today is seen where it was won, and the other months are one tap away. */
@@ -597,7 +606,8 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
       held = owed >= 10_000 ? owed : null;
       refresh();
       say(`${title.textContent}, ${count.textContent}. ${nameOf(day)}. ${detail.textContent}`);
-      if (owed !== null) celebrate(owed);
+      if (owed === null) wait();
+      else celebrate(owed);
       const was = acts;
       days.read().then(() => { // another window may have had the days that were missing
         if (held === null && acts === was) more();

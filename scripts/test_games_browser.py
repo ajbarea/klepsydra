@@ -2304,6 +2304,17 @@ def finish_cut(t):
     t.check(wait_until(page, SHOWS, 3), "and has it when the player is back", fest(page))
     t.done(page, "left in the middle")
 
+    # Killed in the middle, and back at once: nobody can tell yet whether it is still on elsewhere. The calendar looks again when it cannot be.
+    page = at_calendar(t, rows=month_of(202702), at="2027-02-28T12:00:00")
+    page.clock.pause_at("2027-02-28T13:00:00")
+    page.evaluate(PUT, [{"day": 202702, "step": 1, "at": page.evaluate("Date.now()") - 3000}])
+    reopen(page)
+    runs(page, 11)
+    t.check(not fest(page)["on"], "a finish that may be on in another window is left to it", fest(page))
+    runs(page, 2)
+    t.check(wait_until(page, SHOWS, 3) and page.evaluate(KEPT)["pour 202702"]["step"] == 3, "and when that window cannot be there any more, it begins, for the last time", fest(page))
+    t.done(page, "killed in the middle")
+
     # Two windows: whichever is there first has it.
     page = at_calendar(t, rows=month_of(202702, 20270228), at="2027-02-28T12:00:00")
     solve_day(page, play_day(page))
