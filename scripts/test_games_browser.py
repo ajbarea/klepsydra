@@ -2401,7 +2401,7 @@ def calendar_year(t):
     wait_until(page, SHOWS, 5)
     t.check(fest(page)["name"] == "July 2026", "the last day of a year: its month comes first", fest(page)["name"])
     page.clock.pause_at("2027-02-02T13:00:00")
-    gold = "() => { const c = document.querySelector('.box-prize canvas'), [r, g, b] = c.getContext('2d').getImageData(c.width / 2, c.height * 0.8, 1, 1).data; return r + g > 2 * b + 120; }"
+    gold = "() => { const c = document.querySelector('.box-prize canvas'), [r, g, b] = c.getContext('2d').getImageData(c.width / 2, c.height * 0.85, 1, 1).data; return r + g > 2 * b + 120; }"
     for _ in range(60):
         if not fest(page)["on"]:
             break
