@@ -1,9 +1,8 @@
 // Pour, the first game of the hidden box (#1000): what it adds to the box's frame (box.js). The board is rules.js, its
 // picture scene.js, and the boards and hints come from the app's engine (engine.js).
 
-import { castAccent, castFiles } from "../cast.js";
-import { showFace } from "../face.js";
 import { pourAnswer, pourBoard } from "./engine.js";
+import { guestOf, regulars } from "./guests.js";
 import { LIQUIDS, symbolOf } from "./liquids.js";
 import { medalFor } from "./medals.js";
 import { Round, done, played, pours, solved, stuck, wayOf } from "./rules.js";
@@ -34,24 +33,18 @@ export function createPour(box) {
   /** One guest for each liquid, of the cast worn. A liquid has its own regulars, who take turns by the board. */
   function seat() {
     const theme = cast();
-    const all = Object.values(theme?.characters ?? {}).filter((c) => castFiles(c, theme));
+    const all = regulars(theme);
     const kinds = [...new Set(box.board.jars.flat())].sort((a, b) => a - b);
     const turns = Math.max(1, Math.floor(all.length / LIQUIDS.length));
     guests.replaceChildren(...kinds.map((c) => {
       const who = all[(c + LIQUIDS.length * (box.board.number % turns)) % all.length];
-      const base = who && castFiles(who, theme);
-      const img = el("img");
-      img.alt = "";
-      if (base) showFace(img, `${base}-96.webp`, `${base}-192.webp`, 96);
       const sign = el("span", "box-sign");
       sign.style.backgroundImage = `url(${symbolOf(c).toDataURL()})`;
       const name = el("span", "box-name", who?.name ?? "");
       name.setAttribute("aria-hidden", "true");
-      const li = el("li", "box-guest", img, sign, name, el("span", "visually-hidden"));
-      li.dataset.liquid = c;
+      const li = guestOf(el, who, theme, c);
+      li.append(sign, name, el("span", "visually-hidden"));
       li.dataset.name = who?.name ?? "A guest";
-      li.style.setProperty("--liquid", LIQUIDS[c].color);
-      li.style.setProperty("--accent", castAccent(who) ?? LIQUIDS[c].color);
       return li;
     }));
     serve(true);
@@ -269,6 +262,7 @@ export function createPour(box) {
     },
     busy: scene.busy,
     repaint: scene.repaint,
+    release: scene.release,
     /** Say what is owed (`owe`) and is not that the board is solved. */
     ending: atEnd,
     /** Put into the strip what stands of an unsolved board; false when there is nothing. */

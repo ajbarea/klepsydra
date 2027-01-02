@@ -8,8 +8,8 @@ import { keyRow, keysTo, wearKeys } from "../keys.js";
 import { createMenuButton, heldEnter } from "../menu.js";
 import { radioGroup } from "../radios.js";
 import { setTip } from "../tips.js";
-import { createCalendar, nameOf, shortName } from "./calendar.js";
-import { FIRST, createDays, isDay } from "./days.js";
+import { createCalendar, monthName, nameOf, shortName } from "./calendar.js";
+import { FIRST, createDays, isDay, monthOf } from "./days.js";
 import { createEscape } from "./escape.js";
 import { LANDS_S } from "./finish.js";
 import { NAME, TABS, boxText, counted, dayNumber, ownOf, readBox, writeBox } from "./keep.js";
@@ -160,7 +160,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   // ------------------------------------------------------------ the picture
   const loop = (t) => {
     raf = 0;
-    if (!round) return; // another game, whose board is on its way
+    if (!round || !dialog.open) return; // another game, whose board is on its way; or shut meanwhile, which let go of the pictures
     if (game.frame(t / 1000)) kick();
     if (!owed || game.busy()) return;
     const what = owed;
@@ -367,8 +367,9 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     tidy();
     const best = dated && medal ? days.get(board.number)?.moves : null;
     const safe = best && best < game.count.moves ? `Your ${many(best, game.count.one)} are still this day's best.` : "";
-    if (safe) put(p, safe);
-    say([name, far, safe].filter(Boolean).join(" "));
+    const whole = dated && days.due(monthOf(board.number)) === monthOf(board.number) ? `${monthName(monthOf(board.number))} is full. See it brim over in the calendar.` : "";
+    if (safe || whole) put(p, safe || whole);
+    say([name, far, safe || whole].filter(Boolean).join(" "));
     warn();
     if (stage.contains(document.activeElement) || adrift()) seat();
     if (!show) return;
@@ -712,7 +713,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     return deal("day", "middle", day, saved);
   }
   const calendar = createCalendar({
-    el, button, say, still, sound, days, today,
+    el, button, say, still, sound, beat, cast, days, today,
     begun: (day) => Boolean(halfOf(day)) || days.begun(day),
     graded: () => state.medals,
     light: () => document.documentElement.dataset.scheme === "light",
@@ -945,7 +946,13 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       return;
     }
     if (calendar.shown) {
-      if (heldEnter(e)) e.preventDefault(); // one press opens one thing
+      if (calendar.busy && !head.contains(document.activeElement)) {
+        if (["Shift", "Control", "Alt", "Meta", "Tab"].includes(e.key)) return;
+        e.preventDefault();
+        if (!e.repeat) calendar.hurry();
+        return;
+      }
+      if (e.repeat && ["Enter", " "].includes(e.key)) e.preventDefault(); // one press opens one thing, and the one that skipped a finish none
       if (!tabs.contains(document.activeElement) && calendar.key(e)) {
         e.preventDefault();
         return;
@@ -990,6 +997,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     parked = null;
     for (const m of [drop, choice]) if (!m.has(e.target)) m.close(false);
     hurry();
+    if (calendar.page.contains(e.target)) calendar.hurry(true); // Close shuts it in the middle, and Menu lies over it
   }, true);
   dialog.addEventListener("cancel", (e) => {
     if (e.target === dialog) escape(e); // a phone's Back
@@ -1021,6 +1029,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   function resume() {
     if (pause.hidden) return;
     lift();
+    if (calendar.shown) calendar.wake();
     if (adrift()) seat();
     kick();
   }
@@ -1029,6 +1038,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     choice.close(false);
     game.release?.();
     if (unwatch()) standing();
+    calendar.rest();
     stopped = who.id;
     const img = el("img");
     img.alt = "";

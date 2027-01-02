@@ -5,6 +5,7 @@
 import { outline } from "./amphora.js";
 import { clay } from "./clay.js";
 import { LIQUIDS } from "./liquids.js";
+import { leaf as laurel } from "./medals.js";
 
 const [WINE, OIL, HONEY, SEA, NECTAR, MILK, AMBROSIA, DEW] = LIQUIDS.keys();
 
@@ -102,6 +103,15 @@ export const VESSELS = [
     bands: [["rays", 0.07, 0.15], ["key", 0.31, 0.37], ["tongues", 0.45, 0.53], ["lines", 0.62, 0.7]],
   },
 ];
+/** What is won with all twelve: the amphora that victors at Athens took home full of oil (https://www.metmuseum.org/art/collection/search/254864). Its number is one past December's. */
+export const PRIZE = VESSELS.length;
+export const ALL = [...VESSELS, {
+  name: "Prize amphora", liquid: HONEY,
+  out: [[0, 0.085], [0.02, 0.092], [0.04, 0.066], [0.07, 0.07], [0.16, 0.125], [0.3, 0.205], [0.45, 0.262], [0.57, 0.28], [0.66, 0.265], [0.73, 0.205], [0.775, 0.125], [0.81, 0.088], [0.87, 0.08], [0.93, 0.094], [0.965, 0.128], [1, 0.135]],
+  in: [[0.07, 0.03], [0.1, 0.068], [0.16, 0.105], [0.3, 0.184], [0.45, 0.24], [0.57, 0.258], [0.66, 0.243], [0.73, 0.183], [0.775, 0.104], [0.81, 0.068], [0.87, 0.06], [0.93, 0.072], [1, 0.11]],
+  handles: [[[0.085, 0.9], [0.17, 0.94], [0.215, 0.88], [0.205, 0.8], [0.2, 0.755], [0.19, 0.735], [0.175, 0.72]]],
+  bands: [["rays", 0.05, 0.15], ["lines", 0.2, 0.215], ["tongues", 0.69, 0.765]],
+}];
 /** Points along the curves of a handle. */
 function along(pts) {
   const all = [];
@@ -113,7 +123,7 @@ function along(pts) {
 }
 const THICK = 0.036; // a handle, as a share of how far the vessel reaches
 /** What is worked out of each once: its outlines, and how far it reaches to a side. */
-const made = VESSELS.map((v) => {
+const made = ALL.map((v) => {
   const side = [...v.handles, v.back ?? []].flatMap(along);
   const body = Math.max(...v.out.map((p) => p[1]), ...(v.stand ?? []).map((p) => p[1]), ...(v.lip ?? []).map((p) => p[0]));
   const arm = Math.max(body, ...side.map((p) => p[0] * (1 + THICK)));
@@ -239,20 +249,25 @@ function widthAt(pts, y) {
   return w0 + (w1 - w0) * Math.min(1, Math.max(0, (y - y0) / (y1 - y0 || 1)));
 }
 
-/** How high month `m`'s vessel may stand in `w` by `h` px. */
+/** Whether vessel `m` has a handle on one side alone, and looks another way round when it turns. */
+export const lopsided = (m) => Boolean(ALL[m].one || ALL[m].back);
+/** How high vessel `m`, a month's or the prize, may stand in `w` by `h` px. */
 export const sizeIn = (m, w, h) => Math.min(h / made[m].top, w / (made[m].left + made[m].right));
 
 /**
  * Draw month `m`'s vessel, its foot in the middle of `box` ({ x, y, w, h }) at the bottom. `up`: how high the liquid stands (heightOf).
  * `days` marks the room's side as a water clock's, one line a day; `wave` the height of its surface's swell, `t` its time, in seconds.
- * Returns where things are, in the same px: `mouth` and `surface`, each { x, y }, and `high`.
+ * `lean`: how far the whole picture is turned, clockwise, so that the liquid stays level. `gold`: the clay is. `over`: the liquid stands this much
+ * of the vessel's height over the brim. `sign`: what stands in a wreath on its side.
+ * `strong`: what is painted on it is as plain at any size as on a large one. Returns where things are, in the same px: `mouth` (with `half` its width) and `surface`, each { x, y }, and `high`.
  */
-export function drawVessel(g, m, box, { up = 0, days = 0, light = false, wave = 0, t = 0 } = {}) {
-  const v = VESSELS[m];
+export function drawVessel(g, m, box, { up = 0, days = 0, light = false, wave = 0, t = 0, lean = 0, gold = false, over = 0, sign = null, strong = false } = {}) {
+  const v = ALL[m];
   const { shape, room, stand, left, right, low, brim } = made[m];
   const high = sizeIn(m, box.w, box.h);
   const [x, y] = [box.x + box.w / 2 + ((left - right) / 2) * high, box.y + box.h];
-  const { line, glaze, inside } = clay(light);
+  const { glaze, inside, ...ink } = clay(light);
+  const line = gold ? ink.metal : ink.line;
   const L = LIQUIDS[v.liquid];
   const px = 1 / high; // one px, in the vessel's own lengths
   const trace = (pts) => {
@@ -297,7 +312,19 @@ export function drawVessel(g, m, box, { up = 0, days = 0, light = false, wave = 
   solid(shape);
   if (v.lip) solid(rounded(v.lip));
 
-  const at = low + (brim - low) * up;
+  const half = widthAt(v.in, brim);
+  const slope = Math.tan(lean);
+  const at = Math.min(low + (brim - low) * up, brim - half * Math.abs(slope)); // it runs out over the lower lip
+  if (over > 0) { // more than it can hold, for a moment
+    g.beginPath();
+    g.moveTo(-half, brim);
+    g.bezierCurveTo(-half * 0.7, brim + over * 1.33, half * 0.7, brim + over * 1.33, half, brim);
+    g.fillStyle = L.color;
+    g.fill();
+    g.strokeStyle = L.lit;
+    g.lineWidth = Math.max(0.011, 1.5 * px);
+    g.stroke();
+  }
   g.save();
   trace(room);
   g.fillStyle = inside;
@@ -305,7 +332,7 @@ export function drawVessel(g, m, box, { up = 0, days = 0, light = false, wave = 
   g.clip();
   const reach = Math.max(left, right);
   if (up > 0) {
-    const swell = (u) => at + wave * 0.014 * Math.sin(u * 16 + t * 9) + wave * 0.008 * Math.sin(u * 29 - t * 13);
+    const swell = (u) => at + u * slope + wave * 0.014 * Math.sin(u * 16 + t * 9) + wave * 0.008 * Math.sin(u * 29 - t * 13);
     g.beginPath();
     g.moveTo(-reach, low - 0.1);
     for (let i = 0; i <= 24; i += 1) g.lineTo(-reach + (i / 12) * reach, swell(-reach + (i / 12) * reach));
@@ -345,14 +372,65 @@ export function drawVessel(g, m, box, { up = 0, days = 0, light = false, wave = 
   g.save(); // what is painted on the clay goes over the liquid, fainter, as if it shone through
   trace(shape);
   g.clip();
-  paint(g, v.bands, v.out, line, edge, high > 120 ? 0.8 : 0.6);
+  paint(g, v.bands, v.out, line, edge, strong ? 1 : high > 120 ? 0.8 : 0.6);
   g.restore();
   trace(shape);
   g.strokeStyle = line;
   g.lineWidth = edge;
   g.stroke();
   g.restore();
-  return { mouth: { x, y: y - brim * high }, surface: { x, y: y - at * high }, high };
+  if (sign) wreath(g, String(sign), x, y - high * 0.47, high * 0.15, line, glaze);
+  return { mouth: mouthOf(m, box), surface: { x, y: y - at * high }, high };
+}
+/** What is painted on vessel `m` once more, in full strength, where its liquid is seen: in that one's own ink, `much` of it (0 to 1). Its `box` is the one it was drawn in. */
+export function drawPattern(g, m, box, much = 1) {
+  const v = ALL[m];
+  const { room, left, right } = made[m];
+  const high = sizeIn(m, box.w, box.h);
+  g.save();
+  g.translate(box.x + box.w / 2 + ((left - right) / 2) * high, box.y + box.h);
+  g.scale(high, -high);
+  g.lineCap = g.lineJoin = "round";
+  g.beginPath();
+  for (const [a, b] of room) g.lineTo(a, b);
+  g.closePath();
+  g.clip();
+  paint(g, v.bands, v.out, LIQUIDS[v.liquid].ink, Math.max(1.6, Math.min(box.w, box.h) * 0.009) / high, 0.9 * much);
+  g.restore();
+}
+/** The side of vessel `m`'s clay from its lip down to the ground, in `n` steps: each its height and half its width. What runs over follows it. */
+export function sideOf(m, n) {
+  const { out, stand = [] } = ALL[m];
+  const top = out.at(-1)[0];
+  const wide = (pts, y) => (pts.length && y >= pts[0][0] && y <= pts.at(-1)[0] ? widthAt(pts, y) : 0);
+  return Array.from({ length: n + 1 }, (_, i) => top * (1 - i / n)).map((y) => [y, Math.max(wide(out, y), wide(stand, y))]);
+}
+/** Where the mouth of vessel `m` is when it is drawn in `box`, and half its width. */
+export function mouthOf(m, box) {
+  const { left, right, brim } = made[m];
+  const high = sizeIn(m, box.w, box.h);
+  return { x: box.x + box.w / 2 + ((left - right) / 2) * high, y: box.y + box.h - brim * high, half: widthAt(ALL[m].in, brim) * high };
+}
+/** A round field on the clay at x,y, `r` px wide: `text` in a wreath of laurel. */
+function wreath(g, text, x, y, r, ink, field) {
+  g.save();
+  g.translate(x, y);
+  g.fillStyle = field;
+  g.beginPath();
+  g.arc(0, 0, r * 1.14, 0, TAU);
+  g.fill();
+  g.strokeStyle = g.fillStyle = ink;
+  g.lineWidth = Math.max(0.75, r * 0.03);
+  g.stroke();
+  for (const side of [1, -1]) for (let i = 0; i < 8; i += 1) { // as on the medal: two branches that meet at the foot and leave the top open
+    const a = Math.PI / 2 - side * (0.14 + i * 0.33);
+    for (const lean of [0.42, -0.34]) laurel(g, Math.cos(a) * r * 0.88, Math.sin(a) * r * 0.88, a - side * (Math.PI / 2 - lean), r * 0.3);
+  }
+  g.font = `600 ${r * 0.56}px Cinzel, Georgia, serif`;
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText(text, 0, r * 0.04);
+  g.restore();
 }
 function paint(g, bands, pts, ink, edge, alpha) {
   g.globalAlpha = alpha;

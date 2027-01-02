@@ -138,6 +138,8 @@
 /* Motion off in the box's own menu; the system's setting is the wall's own rule. */
 .box[data-still] :is(.box-guest, .box-date-of.is-new > :last-child) { animation: none; }
 .box[data-still] .box-guest img { transition: none; }
+.box[data-still] .box-fest.is-told :is(.box-fest-word, .box-guest.is-served) { animation: none; transition: none; }
+.box[data-still] .box-days > * { transition: none !important; }
 
 /* The calendar of the daily boards (#1313): the month's vessel, and beside it a tablet of clay with a hole for each day. */
 .box-days { --clay: #8a5534; /* raw-ok: painted clay, a picture and not a surface of the app */ --pit: #0b0908; --shade: #000; /* raw-ok: the dark in a hole of the tablet */ flex: 1; min-height: 0; touch-action: pinch-zoom; /* all of it is in sight, and the page behind stays where it is */ }
@@ -188,15 +190,54 @@ td[aria-selected="true"] .box-date-of { box-shadow: inset 0 0 0 2px var(--text);
 /* The year: its twelve vessels on shelves. */
 .box-shelf { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; padding: 0 var(--space-7) var(--space-6); }
 .box-shelf .box-page { justify-content: center; }
-.box-twelve { display: grid; grid: repeat(2, minmax(0, 1fr)) / repeat(6, minmax(0, 1fr)); gap: var(--space-5) var(--space-3); width: 100%; max-width: 1560px; max-height: 860px; margin: auto !important; height: 100%; padding: 0; list-style: none; }
-.box-vessel { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; justify-items: center; gap: 3px; width: 100%; height: 100%; padding: var(--space-3) var(--space-2); border: 0; border-radius: 14px; background: none; color: var(--text); font: inherit; cursor: pointer; }
-.box .box-vessel:hover { background: var(--card-quiet); }
-.box-vessel canvas { width: 100%; height: 100%; min-height: 0; }
-.box-vessel strong { font: 600 18px/1.2 var(--title); }
-.box-vessel span { color: var(--text-dim); font-size: 13px; font-variant-numeric: tabular-nums; }
+/* The prize amphora stands among the twelve: between them where the shelf is wide, under them on a phone. */
+.box-twelve { --again: 26px; display: grid; grid: repeat(2, minmax(0, 1fr)) / repeat(3, minmax(0, 1fr)) minmax(0, 1.25fr) repeat(3, minmax(0, 1fr)); gap: var(--space-5) var(--space-3); width: 100%; max-width: 1872px; max-height: 860px; margin: auto !important; height: 100%; padding: 0; list-style: none; }
+.box-twelve li { position: relative; min-height: 0; }
+.box-prize { grid-area: 1 / 4 / -1 / 5; }
+.box-vessel, .box-prize > :first-child { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; justify-items: center; gap: 3px; width: 100%; height: 100%; padding: var(--space-3) var(--space-2); border: 0; border-radius: 14px; background: none; color: var(--text); font: inherit; text-align: center; }
+.box-twelve button { cursor: pointer; }
+.box :is(.box-vessel, .box-prize > button:first-child):hover { background: var(--card-quiet); }
+.box-twelve canvas { width: 100%; height: 100%; min-height: 0; }
+.box-twelve strong { font: 600 18px/1.2 var(--title); }
+.box-twelve span { min-height: var(--again); color: var(--text-dim); font-size: 13px; line-height: var(--again); font-variant-numeric: tabular-nums; }
+/* A full one's finish can be seen from here: the button stands in the count's place. */
+.box-again { position: absolute; inset: auto 0 var(--space-3); width: fit-content; max-width: 100%; height: var(--again); margin: 0 auto !important; padding: 0 var(--space-4); border: 1px solid var(--box-edge); border-radius: 999px; background: none; color: var(--text); font: 600 12.5px/1 var(--font); white-space: nowrap; }
+.box .box-again:hover { background: var(--button-hover); border-color: var(--text); }
 .box .box-vessel[aria-disabled="true"] { background: none; cursor: default; }
 .box-vessel[aria-disabled="true"] canvas { opacity: .35; }
+.box-prize:not(.is-won) canvas { opacity: .6; }
+.box-prize:not(.is-won) strong { color: var(--text-dim); }
 .box-vessel[aria-disabled="true"] strong { color: var(--text-dim); }
+
+/* The finish of a month or a year takes all of the calendar. Both of its pages keep their places under it, so that a vessel can go from the one to the other. */
+.box-days { position: relative; }
+.box-head { z-index: 2; }
+.box-days:is(.is-feast) > :is(.box-one, .box-shelf) { position: absolute; inset: 0; visibility: hidden; opacity: 0; transition: opacity 500ms ease-out, visibility 500ms; }
+.box-days.is-feast:not(.is-home) > .box-one:not([hidden]) ~ .box-shelf { transition: none; } /* from the month, the shelf is not seen before its time */
+.box-days.is-home > .box-shelf { visibility: visible; opacity: 1; transition: opacity 900ms ease-in 300ms; }
+.box-fest { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.box-fest > canvas { position: absolute; inset: -60px 0 0; width: 100%; height: calc(100% + 60px); pointer-events: none; }
+.box-fest-word { position: relative; padding-top: clamp(0px, 1.5vh, 20px); opacity: 0; transition: opacity 500ms; }
+.box-fest-name { font: 600 clamp(34px, min(9vw, 9vh), 92px)/1.05 var(--title); letter-spacing: .02em; }
+.box-fest[data-kind="year"] .box-fest-name { font-size: clamp(44px, min(17vw, 13vh), 148px); line-height: .95; }
+.box-fest-word p { text-wrap: balance; font-size: clamp(14px, 2vh, 20px); color: var(--text-dim); }
+.box-fest.is-told .box-fest-word { opacity: 1; animation: box-word 560ms cubic-bezier(.2, 1.3, .4, 1); }
+@keyframes box-word { from { opacity: 0; transform: scale(1.3); } }
+/* One row: those who have no room in it are in the next, which is cut off. */
+.box-fest-guests { --face: clamp(36px, min(9vh, 13vw), 92px); position: relative; align-self: stretch; display: flex; flex-wrap: wrap; justify-content: center; gap: 60px clamp(8px, 1.6vw, 30px); height: calc(var(--face) + 48px); margin: auto 0 -24px !important; padding: 24px var(--space-3); overflow: hidden; list-style: none; }
+.box-fest-guests .box-guest { width: var(--face); margin: 0; opacity: 0; transform: translateY(40%); transition: opacity 400ms ease-out, transform 400ms ease-out; }
+.box-fest.is-told .box-guest.is-served { opacity: 1; transform: none; animation: box-cheer 620ms cubic-bezier(.3, 1.6, .5, 1) 3; }
+.box-days.is-home .box-fest .box-row { opacity: 0; }
+.box-fest .box-row { position: relative; transition: opacity 200ms; padding: var(--space-5) 0 max(var(--space-5), env(safe-area-inset-bottom)); }
+
+/* What is in the prize. Its paper and ink are the same in every palette. */
+.box-scroll { --paper: #ead9b0; --ink: #33220f; /* raw-ok: papyrus and ink, a picture and not a surface of the app */ --rod: #6b4226; /* raw-ok: the wood it is rolled on */ position: absolute; inset: 0; z-index: 1; display: grid; align-content: center; justify-items: center; gap: var(--space-5); padding: var(--space-3); background: color-mix(in oklab, var(--wall-bg) 72%, transparent); }
+.box-paper { width: min(560px, 100% - 44px); min-height: 0; }
+.box-sheets { min-height: 0; max-height: calc(100dvh - var(--cap-top, 0px) - 190px); overflow-y: auto; background: linear-gradient(90deg, color-mix(in oklab, var(--paper) 84%, var(--rod)), var(--paper) 9% 91%, color-mix(in oklab, var(--paper) 84%, var(--rod))); color: var(--ink); }
+.box-sheet { display: grid; gap: .9em; padding: clamp(18px, 4.5vh, 44px) clamp(20px, 7%, 48px); font: 500 clamp(16px, 2.3vh, 20px)/1.5 Georgia, "Iowan Old Style", serif; text-wrap: pretty; }
+.box-sheet p:first-child { font: 600 1.25em/1.3 var(--title); text-wrap: balance; }
+.box-from { justify-self: end; font: 600 1.05em/1.3 var(--title); }
+.box-rod { position: relative; z-index: 1; display: block; height: 16px; margin-inline: -18px; border-radius: 8px; background: linear-gradient(color-mix(in oklab, var(--rod) 70%, var(--paper)), var(--rod) 45%, color-mix(in oklab, var(--rod) 60%, var(--ink))); }
 
 /* Someone waits on the person: the board stays, in the dark behind the card. */
 .box-pause { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; background: color-mix(in oklab, var(--wall-bg) 78%, transparent); }
@@ -398,7 +439,8 @@ td[aria-selected="true"] .box-date-of { box-shadow: inset 0 0 0 2px var(--text);
   .box-pick .box-go { flex: 1; }
 }
 @media (max-width: 1020px) and (min-height: 481px) {
-  .box-twelve { grid: repeat(3, minmax(0, 1fr)) / repeat(4, minmax(0, 1fr)); }
+  .box-twelve { grid: repeat(3, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr)) minmax(0, 1.35fr) repeat(2, minmax(0, 1fr)); }
+  .box-prize { grid-area: 1 / 3 / -1 / 4; }
 }
 @media (max-width: 700px) and (min-height: 481px) {
   .box[data-page] .box-tabs { flex-basis: 100%; } /* in their own row, where they are over a board */
@@ -417,9 +459,16 @@ td[aria-selected="true"] .box-date-of { box-shadow: inset 0 0 0 2px var(--text);
   .box-date strong::after { content: ". "; }
   .box-pick .box-act { padding: 0 var(--space-4); font-size: 13.5px; }
   .box-shelf { padding: 0 var(--space-2) max(var(--space-2), env(safe-area-inset-bottom)); }
-  .box-twelve { grid: repeat(4, minmax(0, 1fr)) / repeat(3, minmax(0, 1fr)); gap: 0; }
-  .box-vessel { padding: 4px 2px; }
-  .box-vessel strong { font-size: 14px; }
+  .box-twelve { grid: repeat(4, minmax(0, 1fr)) minmax(0, .78fr) / repeat(3, minmax(0, 1fr)); gap: 0; }
+  .box-vessel, .box-prize > :first-child { padding: 4px 2px; }
+  .box-twelve strong { font-size: 14px; }
+  .box-again { bottom: 4px; }
+  .box-prize { grid-area: 5 / 1 / 6 / -1; width: min(100%, 300px); margin-inline: auto !important; }
+  .box-prize > :first-child { grid: "pot name" 1fr "pot line" 1fr / 1fr 1.25fr; align-items: end; justify-items: start; column-gap: var(--space-5); text-align: left; }
+  .box-prize canvas { grid-area: pot; }
+  .box-prize strong { font-size: 16px; }
+  .box-prize span { align-self: start; }
+  .box-prize .box-again { inset: calc(50% + 3px) auto auto calc((100% - var(--space-5)) / 2.25 + var(--space-5)); margin: 0 !important; }
 }
 /* A short phone: the vessel beside the day's words, over the tablet. */
 @media (max-width: 700px) and (min-height: 481px) and (max-height: 720px) {
@@ -431,6 +480,10 @@ td[aria-selected="true"] .box-date-of { box-shadow: inset 0 0 0 2px var(--text);
   .box-vase { gap: 0; }
   .box-pot-name { font-size: 15px; }
   .box-use { display: none; }
+  .box-twelve { --again: 24px; grid-template-rows: repeat(4, minmax(0, 1fr)) minmax(0, .66fr); }
+  .box-vessel { padding-block: 1px; gap: 0; }
+  .box-again { bottom: 1px; }
+  .box-twelve strong { font-size: 13px; }
 }
 @media (max-width: 340px) {
   .box-month { font-size: 17px; }
@@ -461,10 +514,20 @@ td[aria-selected="true"] .box-date-of { box-shadow: inset 0 0 0 2px var(--text);
   .box-pick .box-row { flex-direction: column; align-items: stretch; }
   .box-pick :is(.box-act, .box-go) { min-width: 0; min-height: 44px; }
   .box-shelf { padding: 0 var(--space-4) 2px; }
-  .box-twelve { grid: repeat(2, minmax(0, 1fr)) / repeat(6, minmax(0, 1fr)); gap: 0; }
-  .box-vessel { padding: 2px; gap: 0; }
-  .box-vessel strong { font-size: 14px; }
-  .box-vessel span { font-size: 12px; }
+  .box-twelve { --again: 24px; gap: 0; }
+  .box-vessel, .box-prize > :first-child { padding: 2px; gap: 0; }
+  .box-twelve strong { font-size: 14px; }
+  .box-twelve span { font-size: 12px; }
+  .box-again { bottom: 2px; padding: 0 var(--space-3); font-size: 12px; }
+  .box-fest { display: grid; grid: "word . guests" minmax(0, 1fr) "word . row" auto / 26% minmax(0, 1fr) 26%; }
+  .box-fest-word { grid-area: word; align-self: center; padding: 0 0 0 var(--space-3); }
+  .box-fest-name { font-size: min(3.4vw, 34px); letter-spacing: 0; }
+  .box-fest-guests { --face: clamp(34px, 12vh, 48px); grid-area: guests; align-content: center; gap: var(--space-2); height: auto; margin: 0 !important; padding: 0 var(--space-2) 0 0; }
+  .box-fest .box-row { grid-area: row; padding: 4px 0; }
+  .box-scroll { gap: var(--space-3); }
+  .box-paper { width: min(700px, 100% - 44px); }
+  .box-sheets { max-height: calc(100dvh - var(--cap-top, 0px) - 136px); }
+  .box-rod { height: 12px; }
 }
 @media (max-height: 480px) and (max-width: 700px) {
   .box-one { --day: 40px; --rim: 4px; gap: var(--space-2); padding-inline: var(--space-2); }
@@ -476,8 +539,14 @@ td[aria-selected="true"] .box-date-of { box-shadow: inset 0 0 0 2px var(--text);
   .box-pot-name { font-size: 12.5px; letter-spacing: 0; }
   .box-date { font-size: 12.5px; line-height: 1.3; }
   .box-use { display: none; }
+  .box-twelve strong { font-size: 11.5px; }
+  .box-twelve span { font-size: 11px; }
+  .box-vessel { padding-inline: 0; }
+  .box-again { padding: 0 var(--space-2); font-size: 11.5px; }
+  .box-sheet { gap: .35em; padding-block: 6px; font-size: 14px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .box-date-of.is-new > :last-child, .box-guest.is-served, .box-lead.is-new :is(.box-word, .box-far) { animation: none; }
   .box-guest img { transition: none; }
+  .box-fest.is-told .box-fest-word, .box-fest.is-told .box-guest.is-served { animation: none; }
 }

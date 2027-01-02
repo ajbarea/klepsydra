@@ -91,6 +91,7 @@ export function grid(n, w, h) {
  *   jar and the rings go past it), and returns each jar's box in that room. The shelves go from side to side, or, with `ends`,
  *   stop past the last jar; `block` is then where jars and shelves stand, in px of the canvas;
  * - `show(round)` draws the board as it is; `event(e)` takes what the round tells; `ring(i)` marks jar `i`, or none;
+ * - `release()` lets go of what is kept between two frames, as the box is shut or something comes over it;
  * - `frame(t)` draws at `t` seconds and says whether to ask for another; `busy()` whether a pour is still to be seen.
  */
 export function createScene(canvas, { still, marks, light, beat }) {
@@ -849,6 +850,10 @@ export function createScene(canvas, { still, marks, light, beat }) {
   }
 
   function draw(t, dt) {
+    if (!back.width) { // let go
+      backdrop();
+      polish();
+    }
     step(dt);
     if (feast >= 0) feast += still() ? FEAST_S : dt;
     pass?.(feast);
@@ -1025,8 +1030,15 @@ export function createScene(canvas, { still, marks, light, beat }) {
       if (!more) last = 0;
       return more;
     },
+    /** Let go of the kept pictures, which are large: each is made again when it is next drawn. An empty canvas gives its memory back at once. */
+    release() {
+      const kept = [back, glass, ...pictures.flatMap((p) => p?.canvas ?? []), ...shells.flatMap((s) => (s ? [s.back, s.front] : []))];
+      for (const c of kept) c.width = c.height = 0;
+      pictures = [];
+      shells = [];
+    },
     repaint() {
-      backdrop();
+      if (back.width) backdrop(); // let go, it is made when it is next drawn
       pictures = [];
       shells = [];
     },
