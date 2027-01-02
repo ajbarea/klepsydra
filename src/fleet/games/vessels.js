@@ -249,6 +249,8 @@ function widthAt(pts, y) {
   return w0 + (w1 - w0) * Math.min(1, Math.max(0, (y - y0) / (y1 - y0 || 1)));
 }
 
+/** Whether vessel `m` has a handle on one side alone, and looks another way round when it turns. */
+export const lopsided = (m) => Boolean(ALL[m].one || ALL[m].back);
 /** How high vessel `m`, a month's or the prize, may stand in `w` by `h` px. */
 export const sizeIn = (m, w, h) => Math.min(h / made[m].top, w / (made[m].left + made[m].right));
 

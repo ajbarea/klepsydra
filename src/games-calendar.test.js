@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FIRST, createDays, dayAfter, daysIn, isDay, isSpan, joined, monthAfter, newestOpen, readDay, weekdayOf } from "./fleet/games/days.js";
 import { Round, played, wayOf } from "./fleet/games/rules.js";
-import { ALL, PRIZE, VESSELS, drawVessel, heightOf, sideOf, sizeIn } from "./fleet/games/vessels.js";
+import { ALL, PRIZE, VESSELS, drawVessel, heightOf, lopsided, sideOf, sizeIn } from "./fleet/games/vessels.js";
 
 const quiet = { warn() {}, warnRepeat() {} };
 /** A browser's store that takes `room` characters. */
@@ -240,6 +240,10 @@ test("what runs over a vessel follows its clay from the lip to the ground", () =
     assert.ok(side.every(([y, w], i) => w > 0 && (i === 0 || y < side[i - 1][0])), `${v.name}: always down, and always beside clay`);
     assert.equal(side.at(-1)[0], 0);
   }
+});
+
+test("only what has a handle on one side turns round on its way: the others keep the shape they are known by", () => {
+  assert.deepEqual(ALL.filter((_, m) => lopsided(m)).map((v) => v.name), ["Oinochoe", "Hydria", "Lekythos", "Aryballos"]);
 });
 
 test("a tilted vessel keeps its liquid level", () => {

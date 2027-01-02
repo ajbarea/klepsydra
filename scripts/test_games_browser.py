@@ -2299,12 +2299,13 @@ def calendar_finish(t):
     solve_day(page, play_day(page))
     page.keyboard.press("Enter")
     wait_until(page, SHOWS, 5)
+    moving = page.evaluate("document.querySelector('.box-fest').getAnimations({ subtree: true }).length")  # asked at once: an animation that has ended is not among them
     look = "document.querySelector('.box-fest canvas').toDataURL()"
     was = page.evaluate(look)
     runs(page, 12)
     got = fest(page)
     t.check(got["on"] and got["word"] and got["button"] == "To the shelf" and page.evaluate(look) == was and len(was) > 20000, "no motion: one still picture with all of it, for as long as the player looks", [got, len(was)])
-    t.check(page.evaluate("[...document.querySelectorAll('.box-fest .box-guest')].every((e) => Number(getComputedStyle(e).opacity) === 1)") and not page.evaluate("document.querySelector('.box-fest').getAnimations({ subtree: true }).length"), "the guests are there, and do not move")
+    t.check(page.evaluate("[...document.querySelectorAll('.box-fest .box-guest')].every((e) => Number(getComputedStyle(e).opacity) === 1)") and not moving, "the guests are there, and do not move", moving)
     page.keyboard.press("Enter")
     t.check(not fest(page)["on"] and fest(page)["year"] == "2027", "a key puts it away", fest(page))
     t.done(page, "the finish, no motion")

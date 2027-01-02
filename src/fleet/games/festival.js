@@ -7,7 +7,7 @@ import { guestOf, regulars } from "./guests.js";
 import { LIQUIDS } from "./liquids.js";
 import { leaf } from "./medals.js";
 import { EIGHTH, LINE_S } from "./samples.js";
-import { PRIZE, VESSELS, drawPattern, drawVessel, heightOf, mouthOf, sideOf } from "./vessels.js";
+import { PRIZE, VESSELS, drawPattern, drawVessel, heightOf, lopsided, mouthOf, sideOf } from "./vessels.js";
 
 const TAU = Math.PI * 2;
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -385,7 +385,7 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
       const tip = ease(span(t, starts - 0.45, starts + 0.15)) * (1 - ease(span(t, Y.full - 0.2, Y.brims)));
       const lean = s * tip * mix(0.6, 1.05, k); // no further than it can still be known by its shape
       const box = { x: -at.w / 2, y: -at.h / 2, w: at.w, h: at.h };
-      return { i, s, starts, go, at, k, tip, lean, box, flip: s > 0 ? -1 : 1 }; // a jug's handle is on the side away from the middle
+      return { i, s, starts, go, at, k, tip, lean, box, flip: s > 0 && lopsided(i) ? -1 : 1 }; // a jug's one handle is on the side away from the middle; the others stay as they are known
     });
     for (const { i, s, starts, at, lean, box, flip } of jugs) { // all the streams go behind the jugs: each of those is seen whole
       const lip = mouthOf(i, box);
