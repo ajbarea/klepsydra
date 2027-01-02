@@ -2656,7 +2656,7 @@ def matches(p, ctx):
     """glob.glob(P), with a folder's names read once for the whole call: each [[ is a pattern
     too, and /tmp may hold tens of thousands of names."""
     folder, name = os.path.split(p)
-    if not glob.has_magic(name) or glob.has_magic(folder):
+    if not folder or not glob.has_magic(name) or glob.has_magic(folder):
         return glob.glob(p)
     if folder not in ctx.listed:
         try:
@@ -4172,11 +4172,13 @@ def typed_unknown(ctx, bases, ours):
 
 
 def prints_nowhere(s, ctx):
-    """Whether nothing takes what part S prints: it goes to /dev/null, or S is the whole call. What
+    """Whether nothing takes what part S prints: it goes to /dev/null, or S is the whole call (its
+    text holds no quote, comment or escape that could make the > a word). What
     takes a path (F=$(wslpath x), a pipe, a coproc) may write there."""
     text = (s.source or "")[s.start : s.stop]
     text = text[shellpath.PART_LEAD.match(text).end() :]
-    return bool(re.fullmatch(r"[^|&;<>(`]*[^|&;<>(`\d}]>\s*/dev/null\s*", text)) or not re.search(r"[|&;<>(`\n]", ctx.command)
+    nulled = s.redirs == [(">", "/dev/null")] and re.fullmatch(r"[^|&;<>(`#\\]*[^|&;<>(`#\\\d}]>\s*/dev/null\s*", text)
+    return bool(nulled) or not re.search(r"[|&;<>(`\n]", ctx.command)
 
 
 def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None, operand=False, whole=False):
@@ -4313,7 +4315,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None, opera
         )
     if no_write(p, rest, sed_read(ctx, s, pi, env, bases) if p == "sed" else None) or (p == "xargs" and xargs_reads(words, pi)) or (p == "curl" and curl_prints(rest, ctx)) or (p in ("awk", "gawk", "mawk") and awk_reads(s, pi)):
         return None
-    if p == "wslpath" and prints_nowhere(s, ctx):
+    if words[:1] == ["wslpath"] and prints_nowhere(s, ctx):
         return None
     if p in ("git", "gh"):
         # Their checkout rule is above; their words are refs and folders, and the
@@ -6280,18 +6282,31 @@ def masked_values(command):
     """What is masked in COMMAND wherever it stands there, without its quotes, the longest first."""
     hidden = []
     seen = unquoted(redact(command[:24000], hidden))  # (the time grows with the square of the length)
-    hidden = [unquoted(x).lstrip("$") for x in hidden]
+    hidden = [unquoted(x).lstrip("$(") for x in hidden]
     values = {y.strip() for x in hidden for y in (x, re.split(r"[;&|)]", x)[0])}  # (A=value; cmd: masked with its ;)
     return sorted((x for x in values if len(x) > 2 and x not in seen), key=len, reverse=True)
+
+
+def own_word(x):
+    """Whether X is a word in letters that stands in this file's own text."""
+    if not x.isalpha():
+        return False
+    try:
+        with open(__file__, encoding="utf-8") as f:
+            return re.search(rf"\b{x}\b", f.read()) is not None
+    except OSError:
+        return False
 
 
 def told(text, values):
     """TEXT as the session and the log are shown it: its secrets masked, and each of VALUES
     (masked_values of the call). A refusal may quote a part again in quotes of its own, or name a
-    folder a variable holds, with no name beside it that tells what it is."""
+    folder a variable holds, with no name beside it that tells what it is. A plain word of the
+    guard's own (git commit -m "token: the checkout") stays: the advice would lose it too."""
     for x in values:
-        if x in text:
-            text = re.sub(rf"(?:(?<!\w)|(?!\w)){re.escape(x)}(?:(?<!\w)|(?!\w))", "<redacted>", text)
+        if x in text and not own_word(x):
+            ends = "" if len(x) >= 8 else r"(?:(?<!\w)|(?!\w))"  # (fleet/a$TOKEN; a shorter value may be part of a word)
+            text = re.sub(f"{ends}{re.escape(x)}{ends}", "<redacted>", text)
     return "`".join(redact(x) for x in text.split("`"))  # (a value ends where the refusal's own quote does)
 
 

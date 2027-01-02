@@ -108,7 +108,7 @@ guarded calls. Marking changes no verdict: the call stays refused.
 For text that Antigravity or Copilot sends to a running shell, the line holds the rule, the check and the ids: the
 text may be a password for a prompt, so its command, folder, path, piece and reason stay out. The session still reads the whole reason.
 The list of secrets is the fleet log's own (`fleet/flog.jq`) and more; `test_flog.py` fails when the guard
-lacks one. The reason the session is shown is masked the same way.
+lacks one. The reason the session is shown is masked the same way, but for a value that is a plain word of the guard's own advice.
 
 What passes beside a protected name (#1277), each only as far as the program itself settles it:
 
@@ -116,7 +116,7 @@ What passes beside a protected name (#1277), each only as far as the program its
   `-v` and `-F`, each with its value, stand before it, and it holds no `|`, `system`, `getline` or `@`. The words in it count as text when what the
   command prints stays on the terminal, as in the next point.
 - **The close of a compound command**: as in bash, a new command starts right behind `]]`, `))`, `)`, `}`, `fi`, `done` and `esac`, and
-  a `<<` between `((` and `))` is a shift. `test_readings.py` runs random ones in bash and compares.
+  a `<<` between `((` and `))`, or in an array's `[ ]`, is a shift; what still stands open at that `))` leaves the command unread. `test_readings.py` runs random ones in bash and compares.
 - **`[[ ]]`**: what stands behind its `&&` and `||` is an operand. bash alone has `[[`, and only where a command could start.
 - **A path only looked at**: `B=$(readlink -f ~/.local/bin/claude); ls -la "$B" | cut -c1-80`. Each place the name stands must be an
   argument of a program that reads or prints, and what the whole command prints may reach only the terminal, `/dev/null` and programs

@@ -144,9 +144,9 @@ def python_part(g, r, n, fails):
 
 
 # What bash reads as a number, a pattern or a word, though it looks like an operator or a close.
-TESTS = ["a", "-n a", "a == ']]'", "a =~ (a|b)", "a =~ (]]) || b", "a =~ ( ]] ) || b", "! b", "( a && b )", "a &&\n b", "a < b", "-n $(m)", "-n ${x:-b}", "a == @(a|b)", "a # c\n", '-n "]]" && a', "a =~ [a]]", "a == [[]"]
+TESTS = ["a", "-n a", "a == ']]'", "a =~ (a|b)", "a =~ (]]) || b", "a =~ ( ]] ) || b", "! b", "( a && b )", "a &&\n b", "a < b", "-n $(m)", "-n ${x:-b}", "a == @(a|b)", "a # c\n", '-n "]]" && a', "a =~ [a]]", "a =~ b|a", "a == [[]"]
 NUMBERS = ["1", "1 << 2", "'1' << 2", '"1" << 2', "`echo 1`<<2", "x = 1 << '2'", "a[1]", "1, 2", "x ? 1 : 2", "$(m) 1", "(1) << 2", "(1 << '2')", "')' << 2"]
-WORDS = ["a[1<<2]=3", "a[1 << 2]=3", "a[1<<2]+=3", 'x=$(( "1" << 2 ))', 'x="$(( \'1\' << 2 ))"', "x=$((1<<2))", "x=$[1<<2]", "x=${y:1<<2}", "a=([1]=3)", "echo ]] m", "echo [[ m", "echo esac m", "echo a[1", "m <<E\nm\nE", "m <<'E' # c\nm\nE", "cat <<-E\nm\n\tE"]
+WORDS = ["a[1<<2]=3", "a[1 << 2]=3", "a[1<<2]+=3", 'x=$(( "1" << 2 ))', 'x="$(( \'1\' << 2 ))"', "x=$((1<<2))", "x=$[1<<2]", "x=${y:1<<2}", "a=([1]=3)", "a=([1<<2]=3)", "a=(x [1 << 2]=3)", "a[1 + 2]=3", "X=1 a[1 << 2]=3", ">/dev/null a[1<<2]=3", "a[1<<2]", "a[\']\' <<2]=3", "echo a[1 <<E ]=3\nm\nit's\nE", "declare a[1 <<E ]=3\nm\nit's\nE", "x=$(( $(cat <<E | wc -l\nm it's\nE\n) + 1 ))", "echo ]] m", "echo [[ m", "echo esac m", "echo a[1", "m <<E\nm\nE", "m <<'E' # c\nm\nE", "cat <<-E\nm\n\tE"]
 
 
 def compound(r, depth=0):
@@ -201,19 +201,21 @@ def parts_part(g, r, n, fails):
 
     def ran(cmd):
         with tempfile.TemporaryDirectory() as d:
-            subprocess.run(["bash", "-c", head + cmd], cwd=d, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+            # (bash 5.2 never ends one in tens of thousands, a heredoc in a $(..) of a function: timeout ends it)
+            p = subprocess.run(["timeout", "5", "bash", "-c", head + cmd], cwd=d, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, stdin=subprocess.DEVNULL, capture_output=True, text=True)
             left = Path(d, "ran")
-            return set(left.read_text().split()) if left.exists() else set()
+            names = set(left.read_text().split()) if left.exists() else set()
+            return {w for w in names if re.fullmatch(r"m\d+", w)}, p.returncode == 124 or "syntax error" in p.stderr
 
     count = 0
     with ThreadPoolExecutor(2) as pool:
-        for cmd, names in zip(tried, pool.map(ran, tried)):
+        for cmd, (names, broken) in zip(tried, pool.map(ran, tried)):
             segs, ok = shellpath.lex(cmd)
             found = {w for s in segs for w in s.words[shellpath.program_index(s.words) :][:1]}
             count += bool(names)
             if ok and names - found:
                 fails.append(f"parts: {cmd!r} runs {sorted(names - found)}, which the splitter did not find")
-            elif not ok:
+            elif not ok and not broken:  # (bash cannot read it either)
                 fails.append(f"parts: {cmd!r} was not read")
     return count, n // 2
 
