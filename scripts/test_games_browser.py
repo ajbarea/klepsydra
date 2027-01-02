@@ -2244,6 +2244,9 @@ def calendar_finish(t):
         t.check(not got["on"] and got["year"] == "2027", f"a tap skips it, and does not also open {under} under it", got)
     t.done(page, "a month's finish, by touch")
 
+
+def finish_cut(t):
+    """What comes between a player and a month's finish: the box shut, the page reloaded or left, a second window, someone who waits, motion switched off (#1313)."""
     # Shut before much of it was seen, it is owed once more, and not a third time. Past its heart it has been seen.
     for late in (False, True):
         page = at_calendar(t, rows=month_of(202702, 20270228), at="2027-02-28T12:00:00")
@@ -3831,7 +3834,7 @@ def in_the_app(t):
     server.shutdown()
 
 
-CASES = [first_time, first_three, close_alone, fast_hands, two_rows, both_pools, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_no_peek, escape_mouse, escape_keys, escape_touch, escape_first, escape_sizes, asked_sounds, loudness, medals, finishes, tight_ends, calendar_days, calendar_kept, calendar_before, calendar_clock, calendar_sizes, calendar_finish, calendar_year, finish_sizes, finish_light]
+CASES = [first_time, first_three, close_alone, fast_hands, two_rows, both_pools, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_no_peek, escape_mouse, escape_keys, escape_touch, escape_first, escape_sizes, asked_sounds, loudness, medals, finishes, tight_ends, calendar_days, calendar_kept, calendar_before, calendar_clock, calendar_sizes, calendar_finish, finish_cut, calendar_year, finish_sizes, finish_light]
 
 
 def main() -> int:
