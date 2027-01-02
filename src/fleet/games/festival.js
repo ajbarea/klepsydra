@@ -45,7 +45,7 @@ const ONE = { month: ["drum", "line"], year: ["drum", "song"] };
 
 /**
  * The shows for the calendar, with the box's own `el`, `button`, `say`, `still`, `sound`, `beat`, `light` and `cast`. Returns `page`, which lies over the
- * calendar while one is `on`, `play(show)`, `skip()`, `stop()` and `repaint()`.
+ * calendar while one is `on`, `begin(show)`, `skip()`, `stop()` and `repaint()`.
  */
 export function createFestival({ el, button, say, still, sound, beat, light, cast }) {
   const canvas = el("canvas");
@@ -491,7 +491,7 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
      * year those of the twelve and of the amphora. `days` is how many the month has, `again` whether it is seen again. `onHome()` is called as it leaves for
      * the shelf, and `done()` at the end, skipped or not.
      */
-    play({ of, title, line, days, again, from, to, onHome, done }) {
+    begin({ of, title, line, days, again, from, to, onHome, done }) {
       const kind = of < 10_000 ? "year" : "month";
       const show = SHOWS[kind];
       act = { of, kind, show, days, again, from, to, onHome, done, t: 0, began: performance.now(), pass: beats(show.sounds, play) };

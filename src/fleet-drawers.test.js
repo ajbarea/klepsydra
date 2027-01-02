@@ -19,8 +19,8 @@ const PAGE = "src/wall.html";
 const DRAWERS = ["ledger", "needs", "whatsnew", "work"];
 /** What else opens over the wall, and is no drawer: the menus under the bar's buttons, a face's picture, the list of keys, a question, the still pool's box over the whole window. */
 const OTHERS = ["box", "ci", "end-dialog", "health", "keys-sheet", "portrait"];
-/** Files that build a dialog of their own in script: the phone's bottom sheets, and the questions Settings asks. */
-const BUILDERS = ["src/fleet/phonetop.js", "src/fleet/settings.js", SHELL];
+/** Files that build a dialog of their own in script: the phone's bottom sheets, the questions Settings asks, and the page in the still pool's box that lies over its shelf. */
+const BUILDERS = ["src/fleet/games/scroll.js", "src/fleet/phonetop.js", "src/fleet/settings.js", SHELL];
 
 const sources = () => new Map(readdirSync(join(ROOT, "src"), { recursive: true })
   .map((f) => relative(ROOT, join(ROOT, "src", f)).split(sep).join("/"))

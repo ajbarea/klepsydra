@@ -1,7 +1,7 @@
 // The box's water, clay and chimes (#1316): what can be measured of them. How they sound is for a person to say.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import { clay, drum, krotala, organ, pour, runs } from "./fleet/games/samples.js";
+import { EIGHTH, LINE_S, clay, drum, krotala, organ, pour, runs, song } from "./fleet/games/samples.js";
 import { createSound } from "./fleet/games/sound.js";
 
 const RATE = 24000;
@@ -41,6 +41,27 @@ test("every sample is sound: no gap, its highest point at 1, and it starts and e
     assert.ok(Math.abs(Math.max(...x.map(Math.abs)) - 1) < 1e-6);
     assert.ok(Math.abs(x[0]) < 0.05 && Math.abs(x.at(-1)) < 1e-6);
   }
+});
+
+test("the song: a month has its first line and a year all four, each note where it belongs, with no gap between them and no click at its ends (#1313)", () => {
+  const [line, whole] = [song({ lines: 1, rate: RATE, random: dice(1) }), song({ rate: RATE, random: dice(1) })];
+  for (const [x, lines] of [[line, 1], [whole, 4]]) {
+    assert.ok(x.every(Number.isFinite) && Math.abs(x.reduce((m, v) => Math.max(m, Math.abs(v)), 0) - 1) < 1e-6);
+    assert.ok(Math.abs(x[0]) < 0.01 && Math.abs(x.at(-1)) < 1e-4, "silent at both ends");
+    assert.ok(Math.abs(x.length / RATE - lines * LINE_S - 1.1) < 0.01, "as long as its lines, and its last breath");
+    const step = Math.round(0.05 * RATE);
+    for (let i = step; i < lines * LINE_S * RATE - step; i += step) assert.ok(Math.max(...x.subarray(i, i + step).map(Math.abs)) > 0.05, `it sounds at ${i / RATE} s`);
+  }
+  const scale = [329.63, 369.99, 392, 440, 493.88, 554.37, 587.33, 659.25];
+  const tune = [[440, 1], [659.25, 2], [659.25, 3], [554.37, 1], [587.33, 1], [659.25, 1], [587.33, 3]]; // "While you live, shine"
+  let eighths = 0;
+  for (const [f, holds] of tune) {
+    const [a, b] = [eighths + 0.3, eighths + holds - 0.15].map((n) => Math.round(n * EIGHTH * RATE));
+    const loudest = scale.map((s) => [at(line, s, a, b), s]).sort(([p], [q]) => q - p)[0][1];
+    assert.equal(loudest, f, `the note at ${eighths} eighths`);
+    eighths += holds;
+  }
+  assert.equal(eighths, 12);
 });
 
 test("two pours are never the same, nor two taps", () => {

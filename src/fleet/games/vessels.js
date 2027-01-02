@@ -105,7 +105,7 @@ export const VESSELS = [
 ];
 /** What is won with all twelve: the amphora that victors at Athens took home full of oil (https://www.metmuseum.org/art/collection/search/254864). Its number is one past December's. */
 export const PRIZE = VESSELS.length;
-const ALL = [...VESSELS, {
+export const ALL = [...VESSELS, {
   name: "Prize amphora", liquid: HONEY,
   out: [[0, 0.085], [0.02, 0.092], [0.04, 0.066], [0.07, 0.07], [0.16, 0.125], [0.3, 0.205], [0.45, 0.262], [0.57, 0.28], [0.66, 0.265], [0.73, 0.205], [0.775, 0.125], [0.81, 0.088], [0.87, 0.08], [0.93, 0.094], [0.965, 0.128], [1, 0.135]],
   in: [[0.07, 0.03], [0.1, 0.068], [0.16, 0.105], [0.3, 0.184], [0.45, 0.24], [0.57, 0.258], [0.66, 0.243], [0.73, 0.183], [0.775, 0.104], [0.81, 0.068], [0.87, 0.06], [0.93, 0.072], [1, 0.11]],

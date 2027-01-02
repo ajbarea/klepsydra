@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FIRST, createDays, dayAfter, daysIn, isDay, isSpan, joined, monthAfter, newestOpen, readDay, weekdayOf } from "./fleet/games/days.js";
 import { Round, played, wayOf } from "./fleet/games/rules.js";
-import { VESSELS, drawVessel, heightOf, sizeIn } from "./fleet/games/vessels.js";
+import { ALL, PRIZE, VESSELS, drawVessel, heightOf, sideOf, sizeIn } from "./fleet/games/vessels.js";
 
 const quiet = { warn() {}, warnRepeat() {} };
 /** A browser's store that takes `room` characters. */
@@ -224,10 +224,37 @@ test("a month of 28, 29, 30 or 31 days fills its vessel to the brim, and never l
 });
 
 test("a vessel's room lies inside its clay", () => {
-  for (const v of VESSELS) for (const [y, w] of v.in) {
+  assert.equal(ALL[PRIZE].name, "Prize amphora");
+  for (const v of ALL) for (const [y, w] of v.in) {
     const i = Math.max(1, v.out.findIndex((p) => p[0] >= y));
     const [[y0, w0], [y1, w1]] = [v.out[i - 1], v.out[i]];
     assert.ok(w < w0 + ((w1 - w0) * (y - y0)) / (y1 - y0), `${v.name} at ${y}`);
+  }
+});
+
+test("what runs over a vessel follows its clay from the lip to the ground", () => {
+  for (const [m, v] of ALL.entries()) {
+    const side = sideOf(m, 40);
+    assert.equal(side.length, 41);
+    assert.deepEqual(side[0], v.out.at(-1), `${v.name}: from the lip`);
+    assert.ok(side.every(([y, w], i) => w > 0 && (i === 0 || y < side[i - 1][0])), `${v.name}: always down, and always beside clay`);
+    assert.equal(side.at(-1)[0], 0);
+  }
+});
+
+test("a tilted vessel keeps its liquid level", () => {
+  const drawn = (lean) => {
+    const path = [];
+    const g = new Proxy({}, { get: (_, k) => (k === "createLinearGradient" ? () => ({ addColorStop() {} }) : k === "lineTo" ? (...p) => path.push(p) : () => {}), set: () => true });
+    const at = drawVessel(g, 0, { x: 0, y: 0, w: 400, h: 400 }, { up: 0.5, lean });
+    return { ...at, path };
+  };
+  const turned = ([x, y], a) => x * Math.sin(a) + y * Math.cos(a); // how low a point of the picture is once it is turned by `a`
+  for (const lean of [0.4, -0.4]) {
+    const { surface, high, path } = drawn(lean);
+    const mid = (400 - surface.y) / high; // the vessel is drawn in its own lengths, upwards
+    const top = path.filter(([x, y]) => Math.abs(turned([x, mid - y], lean)) < 1e-9 && Math.abs(x) > 0.1);
+    assert.ok(top.length >= 10, `leaning by ${lean}, its surface is level: ${top.length} points of it`);
   }
 });
 

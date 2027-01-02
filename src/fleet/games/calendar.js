@@ -351,7 +351,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
     const own = () => spotOf(potOf(twelve.querySelector(`[data-month='${of}']`)));
     const n = of < 10_000 ? 0 : daysIn(of);
     const { name } = VESSELS[(of % 100) - 1] ?? {};
-    festival.play({
+    festival.begin({
       of, again, days: n,
       title: n ? `${monthName(of)} ${y}` : String(of),
       line: n ? `Full to the brim, all ${n} days.` : "Twelve vessels, one prize.",

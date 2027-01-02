@@ -297,7 +297,10 @@ export function createSound({ listed = false, changed = () => {}, log = createLo
     /** A beat of the show at the end: "krotala", "drum", or "organ", which is for an Olympian and a month; and the song of a month ("line") or a year ("song"). */
     beat: (name) => play(() => sampled(name, 0)),
     /** Have `name` made before it is asked for: a song takes longer than what is made in between. */
-    ready: (name) => on && !takes.has(name) && takes.set(name, MADE[name].take()),
+    ready(name) {
+      const mine = turn;
+      if (on) idle(() => mine === turn && !takes.has(name) && takes.set(name, MADE[name].take()));
+    },
     /** The song ends here. */
     hush() {
       if (!tune || !audio) return;
