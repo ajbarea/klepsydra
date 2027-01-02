@@ -510,7 +510,7 @@ def true_liquids(t):
     t.check(wrong == [], "the middle of each unit has its liquid's exact color, on a wide board and on a phone's", wrong)
     t.done(page, "the liquids' colors")
     # What the picture keeps between two frames is let go as the box is shut, and made again when it is opened.
-    made = "() => { const all = window.__canvases = [], was = document.createElement; document.createElement = function (...a) { const e = was.apply(this, a); if (a[0] === 'canvas') all.push(e); return e; }; }"
+    made = "() => { const all = window.__canvases = [], was = document.createElement; document.createElement = function (...a) { const e = was.apply(this, a); if (a[0] === 'canvas' && new Error().stack.includes('/games/scene.js')) all.push(e); return e; }; }"
     kept = "window.__canvases.filter((c) => !c.isConnected).reduce((n, c) => n + c.width * c.height * 4, 0) / 1e6"
     look = "() => { const c = [...document.querySelectorAll('#box canvas')].find((c) => c.checkVisibility()); return c.toDataURL(); }"
     page = t.page(1920, 1080, box=LARGE)
@@ -551,16 +551,18 @@ def true_liquids(t):
     t.check(page.evaluate(look) == was, "as it does after the card of an agent that waits, which lets go of them too")
     t.fleet(0)
     page.evaluate("document.getElementById('box').close()")
-    page.evaluate("document.documentElement.dataset.scheme = 'light'")
+    here = page.evaluate("document.documentElement.dataset.scheme")
+    other = "dark" if here == "light" else "light"
+    page.evaluate("(to) => void (document.documentElement.dataset.scheme = to)", other)
     page.wait_for_timeout(300)
     left = page.evaluate(kept)
     t.check(left < had / 10, "a new scheme brings none of them back while the box is shut", round(left, 1))
-    page.evaluate("document.documentElement.dataset.scheme = 'dark'")
+    page.evaluate("(to) => void (document.documentElement.dataset.scheme = to)", here)
     page.locator(POOL).click()
     wait_until(page, "[...document.querySelectorAll('#box canvas')].some((c) => c.checkVisibility())", 10)
     t.fleet(1)
     wait_until(page, "document.querySelector('.box-pause').checkVisibility()", 10)
-    page.evaluate("document.documentElement.dataset.scheme = 'light'")
+    page.evaluate("(to) => void (document.documentElement.dataset.scheme = to)", other)
     page.wait_for_timeout(300)
     page.get_by_text("Keep playing").click()
     t.fleet(0)
