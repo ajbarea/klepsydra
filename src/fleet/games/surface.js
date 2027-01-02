@@ -13,7 +13,7 @@ export const LIFT = 6.5;
 export const DOWN = 5;
 /** How far the walls are from the middle, for the two ways a surface moves. */
 const WALL = 0.22;
-/** The fastest a surface rocks, whatever pushes it, and the most it leans or dips. */
+/** The fastest a surface rocks from lifts and put-downs, however quick they come (the jar's own way adds to it), and the most it leans or dips, whatever pushes it. */
 const FASTEST = 9;
 const FURTHEST = 1.1;
 /** A lift or a put-down dents the surface too: this much for each part of its push. */

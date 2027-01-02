@@ -413,6 +413,20 @@ test("no push is too much for a surface: however often and hard, it keeps to its
   }
 });
 
+test("the last move of a surface, to level, is too small to see", () => {
+  for (const c of ALL) for (const push of [LIFT, -DOWN]) {
+    const layers = [{ c, n: 1 }, { c: (c + 3) % 8, n: 1 }];
+    nudge(layers, push);
+    let last = 0;
+    for (;;) {
+      const ends = layers.flatMap((l) => [-0.22, 0, 0.22].map((u) => Math.abs(offset(l, u))));
+      if (!flow(layers, 0, 0, 1 / 60)) break;
+      last = Math.max(...ends);
+    }
+    assert.ok(last < 0.002, `${LIQUIDS[c].name}: ${last} of the jar's height`);
+  }
+});
+
 test("the top of a liquid is seen as an oval of its own color with a glint on it, and only the top", () => {
   for (const c of ALL) {
     const d = (c + 1) % 8;
@@ -469,22 +483,32 @@ function off([x, y], poly) {
     return Math.hypot(ax + k * (bx - ax) - x, ay + k * (by - ay) - y);
   }));
 }
+/** How high the surface with this `oval` is at `x`, past its ends too: it is a parabola, and halfway between the oval's near and far edge. */
+function onward(oval, x) {
+  const at = [0, 10, 20].map((i) => [oval[i][0], (oval[i][1] + oval[41 - i][1]) / 2]);
+  return at.reduce((y, [xi, yi], i) => y + yi * at.reduce((k, [xj], j) => (i === j ? k : k * (x - xj) / (xi - xj)), 1), 0);
+}
 test("every surface ends at the wall, in a jar that stands, rocks, or is tipped as far as it goes", () => {
   const boards = [[[5, 0, 2], [2, 2], [3, 3, 3, 1]], [[3, 3], [], []], [[0], [], [1]], [[7, 7, 7], [], [2]], [[1, 4, 6, 6], [6], []], [[2, 7, 2, 7], [7, 7], [0]], [[3, 5, 5, 5], [], [1]]];
   let tipped = 0;
   let rise = 0; // the most one end stands over the other in a tipped jar
+  let bent = 0; // the most the line turns off on its way on behind the wall
   for (const jars of boards) for (const [gap, ...order] of [[1, 0, 1], [25, 0, 1], [9, 1, 1, 0, 1], [1, 0, 2, 0, 1], [9, 0, 2, 0, 1]]) {
     const at = table(jars);
     const { drawn } = at.settle();
     const high = high0(drawn);
     play(at, order, (frame, n) => {
       let room = null;
+      let oval = null; // the top of the liquid in it
       for (const d of frame.drawn) {
-        if (d.kind === "fill" && d.pts.length === ROOM) room = d.pts;
+        if (d.kind === "fill" && d.pts.length === ROOM) [room, oval] = [d.pts, null];
+        if (d.kind === "fill" && d.pts.length === 42) oval = d.pts;
         if (d.kind !== "stroke" || d.pts.length !== 23 || !room) continue;
         if (Math.abs(room[0][1] - room.at(-1)[1]) > 0.05 * high) {
           tipped += 1;
           rise = Math.max(rise, Math.abs(d.pts[1][1] - d.pts.at(-2)[1]) / high);
+          if (oval) for (const end of [d.pts[0], d.pts.at(-1)]) bent = Math.max(bent, Math.abs(onward(oval, end[0]) + 0.004 * high - end[1]) / high); // the line is drawn that much under its surface
+          oval = null; // the line under it belongs to the next liquid
         }
         for (const [x, y] of [d.pts[1], d.pts.at(-2)]) { // the line is drawn a little under its surface, and in the open mouth its oval is not quite closed
           const far = off([x, y - 0.004 * high], room) / high;
@@ -494,5 +518,6 @@ test("every surface ends at the wall, in a jar that stands, rocks, or is tipped 
     }, gap);
   }
   assert.ok(tipped > 1000, `${tipped}`);
+  assert.ok(bent < 1e-6, `the liquid goes on behind the wall as it runs in front of it: ${bent}`);
   assert.ok(rise > 0.02 && rise < 0.06, `it rocks there, and no further than in a jar that stands: ${rise}`);
 });
