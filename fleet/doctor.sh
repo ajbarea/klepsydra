@@ -24,7 +24,8 @@
 # the line, and the last 24 hours of waits, warning on a wait past an hour, or
 # when a worker and the orchestrator count different numbers of slots.
 # Open Playwright MCP browsers (pid, owning session, idle time), with a warning
-# past FLEET_BROWSER_IDLE_MIN or for one whose MCP server is gone.
+# past FLEET_BROWSER_IDLE_MIN, unless it is marked as waiting for the user, or for
+# one whose MCP server is gone.
 # agy's and Copilot's model lists, kept in models-<engine>.txt: a change is a
 # warning to review routing in docs/engines.md for 3 days.
 # The lock folder the hooks and launcher share (FAIL with the reason when they
@@ -1295,13 +1296,14 @@ take_answers
 
 # Open Playwright MCP browsers: pid, owning session (its fleet file's
 # session id by the claude pid, else that pid) and idle time (since its profile
-# last changed). One idle past FLEET_BROWSER_IDLE_MIN minutes (30) warns, as
-# does one whose MCP server is gone (the resume service closes it).
+# last changed). One idle past FLEET_BROWSER_IDLE_MIN minutes (30) warns, unless
+# its session marked it as waiting for the user (--list's last column, a mark
+# under a day old, #1343); one whose MCP server is gone warns (the resume service closes it).
 browser_check() {
-  local min=${FLEET_BROWSER_IDLE_MIN:-30} idle_max pid server claude idle dir who f list="" warned=0 idle_ones="" cpid pane name sock ended
+  local min=${FLEET_BROWSER_IDLE_MIN:-30} idle_max pid server claude idle dir wait who f list="" warned=0 idle_ones="" cpid pane name sock ended
   [[ $min =~ ^[0-9]+$ ]] || min=30
   idle_max=$((min * 60))
-  while IFS=$'\t' read -r pid server claude idle dir; do
+  while IFS=$'\t' read -r pid server claude idle dir wait _; do
     [[ -n $pid ]] || continue
     who="claude $claude"
     if [[ $claude == - ]]; then who="no session"
@@ -1321,6 +1323,7 @@ browser_check() {
     fi
     list+="pid $pid ($who, idle $( [[ $idle == - ]] && echo '?' || echo "$((idle / 60)) min")"
     if [[ $server == - ]]; then list+=", its MCP server is gone"; warned=1
+    elif [[ $wait == waiting ]]; then list+=", waiting for the user"
     elif [[ $idle != - ]] && (( idle >= idle_max )); then list+=", past $min min"; warned=1 idle_ones+="$pid$SEP"; fi
     list+="); "
   done < <(bash "${FLEET_BROWSER_SCRIPT:-${here%/fleet}/hooks/klepsydra-browser.sh}" --list 2>/dev/null </dev/null)

@@ -3136,6 +3136,16 @@ check "#533: the same pane id on another tmux server is not the agent's" "$(doct
 jq -c 'del(.tmux.socket)' "$wfile" >"$wfile.t" && mv "$wfile.t" "$wfile"
 check "#379: idle past FLEET_BROWSER_IDLE_MIN warns" \
   "$(FLEET_BROWSER_IDLE_MIN=5 doctor | grep -c '^warn MCP browsers: pid 4301 (session dddddddd, idle 5 min, past 5 min)')" "1"
+# #1343: --list's last column says a window waits for the user (its session's mark).
+cat >"$work/bwait.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '4301\t4300\t4242\t2400\t/x/mcp-chrome-aa\t%s\n' "$BWAIT"
+EOF
+bwait() { BWAIT=$1 FLEET_BROWSER_SCRIPT="$work/bwait.sh" doctor | grep 'MCP browsers'; }
+check "#1343: marked and idle: no warning, and the line says so" "$(bwait waiting)" \
+  "ok   MCP browsers: pid 4301 (session dddddddd, idle 40 min, waiting for the user)"
+check "#1343: not marked: idle still warns" "$(bwait - | grep -o '^warn .*past 30 min)')" \
+  "warn MCP browsers: pid 4301 (session dddddddd, idle 40 min, past 30 min)"
 bproc 4310 1 chrome /opt/google/chrome/chrome "--user-data-dir=$bc/mcp-chrome-bb" --remote-debugging-pipe
 check "#379: one whose MCP server is gone warns" \
   "$(doctor | grep -c '^warn MCP browsers: pid 4301 (session dddddddd, idle 5 min); pid 4310 (no session, idle ?, its MCP server is gone)')" "1"
