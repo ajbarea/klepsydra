@@ -2522,6 +2522,7 @@ def calendar_year(t):
                 page.clock.run_for(500)
                 if wait_until(page, "document.querySelector('.box-pause').checkVisibility()", 0.2):
                     break
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")  # the player comes back to the window while the card is there
         runs(page, 2)
         t.check(not fest(page)["on"] and page.evaluate(KEPT)["pour 2026"]["step"] == 0, f"{between}: the year does not begin behind it, and is owed as before", [fest(page), page.evaluate(KEPT)["pour 2026"]])
         if between == "scroll":
