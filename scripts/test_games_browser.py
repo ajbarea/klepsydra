@@ -479,6 +479,37 @@ def two_rows(t):
     t.done(page, "taps into the lower row")
 
 
+# Each unit whose very middle is not its liquid's color, in a picture drawn with no symbols.
+LIQUID_COLORS = """async () => {
+  const [{ createScene }, { LIQUIDS }, { standing }] = await Promise.all(['scene', 'liquids', 'amphora'].map((m) => import(`/fleet/games/${m}.js`)));
+  const jars = LIQUIDS.map((_, c) => [0, 3, 1, 6].map((d) => (c + d) % LIQUIDS.length));
+  const out = [];
+  for (const [w, h, dpr] of [[1500, 800, 1], [342, 520, 2]]) {
+    const canvas = Object.assign(document.createElement('canvas'), { width: w * dpr, height: h * dpr });
+    const scene = createScene(canvas, { still: () => false, marks: () => false, light: () => false, beat() {} });
+    const boxes = scene.place(jars.length, { x: 0, y: 0, w, h }, dpr);
+    scene.show({ jars, picked: -1, solved: false });
+    for (let t = 1; scene.frame(t); t += 1 / 60) if (t > 9) throw new Error('it never rests');
+    const g = canvas.getContext('2d', { willReadFrequently: true });
+    jars.forEach((jar, i) => jar.forEach((c, u) => {
+      const b = boxes[i], high = b.h / 1.08;
+      const [x, y] = [(b.x + b.w / 2) * dpr, (b.y + high * (1.04 - (standing(u) + standing(u + 1)) / 2)) * dpr];
+      const got = [...g.getImageData(x, y, 1, 1).data].slice(0, 3).map((v) => v.toString(16).padStart(2, '0')).join('');
+      if (`#${got}` !== LIQUIDS[c].color) out.push(`${w}x${h}, ${LIQUIDS[c].name} as unit ${u + 1}: #${got}`);
+    }));
+  }
+  return out;
+}"""
+
+
+def true_liquids(t):
+    """Light and shadow leave the middle of every unit in its liquid's own color, whatever lies above and under it (#1369)."""
+    page = t.play(box=LARGE)
+    wrong = page.evaluate(LIQUID_COLORS)
+    t.check(wrong == [], "the middle of each unit has its liquid's exact color, on a wide board and on a phone's", wrong)
+    t.done(page, "the liquids' colors")
+
+
 def both_pools(t):
     """One box behind a pool in each view: the board goes on, and the focus returns to the pool that was pressed (#1318)."""
     shown = "[...document.querySelectorAll('.still-pool')].filter((p) => p.checkVisibility()).map((p) => p.dataset.in)"
@@ -3339,7 +3370,7 @@ def in_the_app(t):
     server.shutdown()
 
 
-CASES = [first_time, first_three, close_alone, fast_hands, two_rows, both_pools, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_no_peek, escape_mouse, escape_keys, escape_touch, escape_first, escape_sizes, asked_sounds, loudness, medals, finishes, tight_ends, calendar_days, calendar_kept, calendar_before, calendar_clock, calendar_sizes]
+CASES = [first_time, first_three, close_alone, fast_hands, two_rows, true_liquids, both_pools, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_no_peek, escape_mouse, escape_keys, escape_touch, escape_first, escape_sizes, asked_sounds, loudness, medals, finishes, tight_ends, calendar_days, calendar_kept, calendar_before, calendar_clock, calendar_sizes]
 
 
 def main() -> int:
