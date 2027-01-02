@@ -542,4 +542,5 @@ td[aria-selected="true"] .box-date-of { box-shadow: inset 0 0 0 2px var(--text);
 @media (prefers-reduced-motion: reduce) {
   .box-date-of.is-new > :last-child, .box-guest.is-served, .box-lead.is-new :is(.box-word, .box-far) { animation: none; }
   .box-guest img { transition: none; }
+  .box-fest.is-told .box-fest-word, .box-fest.is-told .box-guest.is-served { animation: none; }
 }
