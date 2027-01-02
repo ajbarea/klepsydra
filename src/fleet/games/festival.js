@@ -509,10 +509,6 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
     },
     /** What has the keys while it is on. */
     home: onward,
-    /** Whether the heart of it has been seen. */
-    get told() {
-      return Boolean(act?.seen);
-    },
     /**
      * Begin the finish `of` a month (202701) or a year (2027). `from()` and `to()` say where its vessel stands before and after, on the page: one place, or for a
      * year those of the twelve and of the amphora. `days` is how many the month has, `again` whether it is seen again. `onTold()` is called once its name is there, `onHome()` as it leaves for

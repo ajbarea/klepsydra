@@ -28,7 +28,6 @@ export function createScroll({ el, button, still, host }) {
   function close() {
     if (!page.isConnected) return;
     page.remove();
-    sheet.replaceChildren();
     after();
   }
   page.addEventListener("click", (e) => e.target === page && close());

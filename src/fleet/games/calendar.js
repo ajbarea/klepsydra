@@ -334,8 +334,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
     if (!clear()) return;
     acts += 1;
     const mine = acts;
-    if (again) days.seen(of);
-    else {
+    if (!again) {
       if (of >= 10_000) held = of;
       const ours = await days.begin(of);
       if (!ours || mine !== acts || !clear()) {
@@ -389,7 +388,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
   /** Take the show away, if one is on. One that had shown little is owed once more. */
   function halt() {
     if (!festival.on) return;
-    if (!festival.told) days.giveBack(shown);
+    days.giveBack(shown);
     festival.stop();
     quiet();
   }
@@ -484,7 +483,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
   /** A window that is left, reloaded or closed gives back a finish that had not shown its name. */
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) more();
-    else if (festival.on && !festival.told && days.lent(shown)) halt();
+    else if (festival.on && days.lent(shown)) halt();
   });
   window.addEventListener("focus", look);
   /** Nothing of it runs on: it was put away, or the box was shut on it. */

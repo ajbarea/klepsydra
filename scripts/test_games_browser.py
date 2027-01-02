@@ -2224,7 +2224,7 @@ def calendar_finish(t):
     wait_until(page, SHOWS, 5)
     page.clock.run_for(600)
     page.get_by_role("button", name="Close").focus()
-    page.keyboard.press("PageDown")
+    page.keyboard.press("PageUp")
     got = fest(page)
     t.check(got["on"] and got["said"].startswith("February 2027 is full"), "a key on the bar turns nothing under it", got)
     t.done(page, "a month's finish")
@@ -2355,20 +2355,21 @@ def calendar_finish(t):
     t.done(page, "motion off in the middle")
 
     # No motion: one picture, until it is put away.
-    page = at_calendar(t, rows=month_of(202702, 20270228), at="2027-02-28T12:00:00", reduced_motion="reduce")
-    solve_day(page, play_day(page))
-    page.keyboard.press("Enter")
-    wait_until(page, SHOWS, 5)
-    moving = page.evaluate("document.querySelector('.box-fest').getAnimations({ subtree: true }).length")  # asked at once: an animation that has ended is not among them
-    look = "document.querySelector('.box-fest canvas').toDataURL()"
-    was = page.evaluate(look)
-    runs(page, 12)
-    got = fest(page)
-    t.check(got["on"] and got["word"] and got["button"] == "To the shelf" and page.evaluate(look) == was and len(was) > 20000, "no motion: one still picture with all of it, for as long as the player looks", [got, len(was)])
-    t.check(page.evaluate("[...document.querySelectorAll('.box-fest .box-guest')].every((e) => Number(getComputedStyle(e).opacity) === 1)") and not moving, "the guests are there, and do not move", moving)
-    page.keyboard.press("Enter")
-    t.check(not fest(page)["on"] and fest(page)["year"] == "2027", "a key puts it away", fest(page))
-    t.done(page, "the finish, no motion")
+    for how, box, more in (("reduced motion", DAILY, {"reduced_motion": "reduce"}), ("Motion off", {**DAILY, "motion": False}, {})):
+        page = at_calendar(t, rows=month_of(202702, 20270228), at="2027-02-28T12:00:00", box=box, **more)
+        solve_day(page, play_day(page))
+        page.keyboard.press("Enter")
+        wait_until(page, SHOWS, 5)
+        moving = page.evaluate("document.querySelector('.box-fest').getAnimations({ subtree: true }).length")  # asked at once: an animation that has ended is not among them
+        look = "document.querySelector('.box-fest canvas').toDataURL()"
+        was = page.evaluate(look)
+        runs(page, 12)
+        got = fest(page)
+        t.check(got["on"] and got["word"] and got["button"] == "To the shelf" and page.evaluate(look) == was and len(was) > 20000, f"{how}: one still picture with all of it, for as long as the player looks", [got, len(was)])
+        t.check(page.evaluate("[...document.querySelectorAll('.box-fest .box-guest')].every((e) => Number(getComputedStyle(e).opacity) === 1)") and not moving, f"{how}: the guests are there, and do not move", moving)
+        page.keyboard.press("Enter")
+        t.check(not fest(page)["on"] and fest(page)["year"] == "2027", f"{how}: a key puts it away", fest(page))
+        t.done(page, f"the finish, {how}")
 
 
 def calendar_year(t):

@@ -431,7 +431,7 @@ export function createDays(game, { changed = () => {}, wayTo = () => null, stora
     },
     /** Whether the finish of `span` could be given back. */
     lent: (span) => steps.get(span)?.step === BEGUN,
-    /** The finish of `span` was taken away before there was much to see: it is owed once more, but no third time. */
+    /** The finish of `span` was taken away. If its name had not been there, it is owed once more, but no third time. */
     async giveBack(span) {
       if (!this.lent(span)) return;
       raise(span, toStep(AGAIN));
