@@ -2527,6 +2527,9 @@ ALLOWED += [
     ("rsync -av -P ~/ajsoftworks/klepsydra tigris:~/", ""),
     ("find ~/ajsoftworks/other -name '*.md' | xargs -r cat | tail -3", "ajsoftworks/klepsydra"),
     ("ls -d ~/ajsoftworks/*/ | xargs -I{} git -C {} rev-parse HEAD", "ajsoftworks/klepsydra"),
+    *((c, "ajsoftworks/klepsydra") for c in ("seq 3 | xargs -I{} git status", "git branch | xargs -I{} git rev-parse --verify {} {}^", "ls -d ~/x/* | xargs -I% git -C % log -1")),
+    ("wslpath -u \"$D\" >/dev/null", "ajsoftworks/klepsydra"),
+    ("wslpath -w '/tmp/a b'", "ajsoftworks/klepsydra"),
     ("docker ps --format '{{.ID}} {{.Status}}'", "ajsoftworks/klepsydra"),
     ("python3 -c \"import json; d=json.load(open('a/b.json')); print(d['x y'])\"", "ajsoftworks/klepsydra"),
     ('V="$HOME/a dir/c d.txt"; ls "$V"', "ajsoftworks/klepsydra"),
@@ -4061,7 +4064,7 @@ def secret_shapes():
     key = "-----BEGIN RSA " + "PRIVATE KEY-----\nSSSSSSSS\n-----END RSA " + "PRIVATE KEY-----"
     q = "SSSSSSSS horse battery"
     return (
-        f"echo '{key}'", f"echo '{key[:41]}'", f"DB_PASSWORD='{q}' x", f'x --password "{q}"', 'TOKEN="abc"SSSSSSSS x', "git clone https://me:SSSSSSSS@h/x",
+        f"echo '{key}'", f"echo '{key[:41]}'", f"DB_PASSWORD='{q}' x", f'x --password "{q}"', 'TOKEN="abc"SSSSSSSS x', f'DB_PASSWORD=ab"{q}" x', rf"ssh h 'x --token=$'\''{q}'\'' y'", rf"bash -c 'sshpass -p $'\''{q}'\'' ssh h'", rf"ssh h 'x --password $'\''{q}'\'''", "git clone https://me:SSSSSSSS@h/x",
         "redis-cli -u redis://:SSSSSSSS@h", "curl -u me:SSSSSSSS h", "curl --user 'me:SSSSSSSS' h", "curl -H 'X-Api-Key: SSSSSSSS' h",
         "curl -H 'Author" + "ization: SSSSSSSS' h", "curl -H 'Author" + "ization: Bearer SSSSSSSSSSSSSSSS' h", """echo '{"password": "SSSSSSSS"}'""",
         r'''echo "{\"password\": \"SSSSSSSS\"}" ''', r'''echo {\"password\":\"SSSSSSSS horse battery\"} ''', "echo 'password: SSSSSSSS'", 'echo password = "SSSSSSSS"', "x --client-secret SSSSSSSS", "echo sk_live_" + "SSSSSSSS" * 3,
@@ -4070,6 +4073,9 @@ def secret_shapes():
         # quotes inside quotes: an escaped one opens a part that holds its spaces too
         r"bash -c $'x --password \'SSSSSSSS horse battery\' y'", r"echo DB_PASSWORD=\'SSSSSSSS horse battery\'",
         r'''echo '{\"password\": \"SSSSSSSS horse\\\" battery\"}' ''', """echo '"password":\n  "SSSSSSSS horse battery"' """,
+        "curl -u $'me:SSSSSSSS' h", "curl --user $'me:SSSSSSSS\\' horse battery' h", "curl -u 'me:SSSSSSSS horse' h", 'curl --user="me:SSSSSSSS horse" h', "x --token $'SSSSSSSS \\'horse battery'", "curl -H $'X-Api-Key: SSSSSSSS' h",
+        # forms the log filter knows a token by, short ones too, and names
+        "echo sk-ant-" + "S" * 16, "echo ghs_" + "S" * 20, "echo xapp-1-" + "S" * 20, "x --passphrase SSSSSSSS", "DB_PWD=SSSSSSSS x", "wget --no-cookies --password SSSSSSSS h", "wget --no-cookies --passphrase SSSSSSSS h", "pwd=$(pwd);sshpass -p SSSSSSSS ssh h", "echo pwd:,--token: SSSSSSSS x", "curl -H 'Coo" + "kie: token=\"x\"; sid=SSSSSSSS' h", "DB_PWD=" + "x&&sshpass -p SSSSSSSS ssh h", "A_TOKEN=x;mysql -pSSSSSSSS db", "pwd=SSSSSSSS x", "pwd=.SSSSSSSS x", "pwd=$'SSSSSSSS' x", "auth=\"--password=x\"; y TOKEN='" + "a" * 264 + "\" SSSSSSSS'", "signing_key=SSSSSSSS x", "userOtp=SSSSSSSS x",
         "mysql -u root -pSSSSSSSS db", "PRIVATE_KEY=SSSSSSSS x", "AWS_SECRET_ACCESS_KEY=SSSSSSSS x", "echo eyJ" + "S" * 12 + ".eyJ" + "S" * 12 + ".SSSS",
     )  # fmt: skip
 
@@ -4114,12 +4120,26 @@ def refusal_ids(run, home, shown, redact):
         text = json.dumps(last(f"{cmd}; echo x > fleet/cap.sh")[0])
         if "SSSS" in text or "horse" in text or "battery" in text or "<redacted>" not in text:
             fails.append(f"refusal log: a secret is not redacted: {cmd[:80]!r}: {text[:600]}")
+    # The session is shown no more than the log: a reason that names a part again, in quotes of its own, or a value alone.
+    for cmd, cwd in (*((f"{x} > fleet/cap.sh", KM) for x in secret_shapes()), ("cd DB_PASSWORD='SSSSSSSS horse battery' x && pytest", SUITES),
+                     ("echo " + "x " * 12500 + "; cd DB_PASSWORD=SSSSSSSS && pytest", SUITES), ("DB_PASSWORD=SSSSSSSS; cd ~/ajsoftworks/suites/$DB_PASSWORD && pytest", ""), ("A_TOKEN=$'SSSSSSSS horse battery'; echo x > \"fleet/$A_TOKEN\"", KM),
+                     ("A_TOKEN=SSSSSSSS; rm fleet/a$A_TOKEN", KM), ("A_TOKEN=(SSSSSSSS b); rm fleet/${A_TOKEN[0]}", KM)):  # fmt: skip
+        rows, why = last(cmd, cwd=str(home / cwd))
+        if any(w in why + json.dumps(rows) for w in ("SSSS", "horse", "battery")) or "<redacted>" not in why:
+            fails.append(f"a secret in the reason of {cmd[:80]!r}: {why[:600]}")
+    for cmd, says in (("PASSWORD=" + "zork" + "; echo x > fleet/zork.sh", "fleet/zork.sh"), ("echo auth: fleet; echo x > fleet/cap.sh", "fleet/cap.sh"), ("cat > fleet/cap.sh --token abc", "`; cwd assumed: "),
+                      ("git log --author main; echo 'token: checkout'; rm fleet/cap.sh", "main checkout"), ("TOKEN=add; rm fleet/cap.sh", "worktree add"), ("TOKEN=`git config x.y`; rm fleet/cap.sh", "`git -C ")):  # fmt: skip
+        if says not in last(cmd)[1]:  # a masked word that the command shows elsewhere is no secret, and a masked value ends with its piece
+            fails.append(f"the reason of {cmd!r} lost {says!r}")
     text = json.dumps(last({"file_path": str(home / "ajsoftworks/klepsydra/fleet" / ("ghp_" + "S" * 36)), "content": "x"}, "Write")[0])
     if "SSSS" in text:
         fails.append(f"refusal log: a secret in a path is not redacted: {text[:400]}")
     if "past" in shown("A_TOKEN=" + "x" * 5000 + " past", 1000):  # the bound that holds whatever a pattern costs
         fails.append("refusal log: more than four times the text shown is read")
-    for harmless in ("if not auth:\n    open('fleet/cap.sh', 'w')", "for token in tokens:\n    print(token)", "T=$(date -u +%H:%M); echo $T"):
+    if "SSSS" in shown("A_TOKEN=" + "x" * 3977 + " ghp_" + "S" * 36, 1000):
+        fails.append("refusal log: the start of a token the cut falls in is shown")
+    for harmless in ("if not auth:\n    open('fleet/cap.sh', 'w')", "for token in tokens:\n    print(token)", "T=$(date -u +%H:%M); echo $T", "PWD=/tmp/x OLDPWD=/tmp/y z", "pwd=~/x; cd $pwd", "apptainer exec --pwd /work x", "x --pwd=/a/b", "pwd=$(pwd); cd \"$pwd\"",
+                     "hotpath=abc wordsn=abc sacred=abc compass=abc monkey=abc"):  # fmt: skip
         if redact(harmless) != harmless:  # a kept case is judged again: it must still read the same
             fails.append(f"a harmless text is redacted: {redact(harmless)!r}")
     # Text that makes a careless pattern crawl: a refusal past the hook's 15 s loses its reason.
@@ -4287,6 +4307,9 @@ REFUSED += [
     ('ssh host claude', "", "launch"),
     ('ls -d ~/ajsoftworks/*/ | xargs -I{} git -C {} reset --hard', "", "protected"),
     ('ls | xargs git log --output', "ajsoftworks/klepsydra", "protected"),
+    *((c, "ajsoftworks/klepsydra", "protected") for c in ("wslpath -w / > fleet/cap.sh", "wslpath fleet/x | while read f; do echo x > $f; done", "{ ls; wslpath fleet/x; } | while read f; do echo x > $f; done",
+                                                          "coproc wslpath fleet/x; read f <&${COPROC[0]}; echo x > $f", "wslpath fleet/x 2>/dev/null | (read f; echo x > $f)",
+                                                          "f=$(wslpath fleet/x # >/dev/null\n); echo x > \"$f\"", "{ wslpath fleet/x #>/dev/null\n} | while read f; do echo x > $f; done", "wslpath fleet/x \\>/dev/null | xargs rm", "./wslpath fleet/x", "PATH=. wslpath fleet/x >/dev/null", "PATH=/tmp/b:$PATH; wslpath fleet/x >/dev/null", "printf -v PATH /tmp/b; wslpath fleet/x >/dev/null", ". ./x; wslpath fleet/x >/dev/null", "wslpath fleet/x >/dev/null; rm fleet/x", "wslpath ${x@P}")),
     ('ls | xargs git checkout --', "ajsoftworks/klepsydra", "protected"),
     ('ls | xargs sort -o', "ajsoftworks/klepsydra", "protected"),
     ('git hash-object -w fleet/lib.sh', "ajsoftworks/klepsydra", "protected"),
@@ -4616,6 +4639,57 @@ REFUSED += [(x.replace("@CO@", CO), KM, "protected") for x in [
 ]]
 REFUSED += [(x, "ajsoftworks/other", "launch") for x in ['J=(-c "$code"); python3 "${J[@]}"', 'J=(--git-dir "$P/.git" "$y"); git "${J[@]}" reset --hard', 'args+=(--run "$P/x-$r.json"); python3 x.py "${args[@]}"']]
 
+# What follows the close of a compound command is a command of its own, and a << in arithmetic is a
+# shift; beside them, text that only looks like a close.
+CLOSES = ["[[ -n $a ]]", "[[ a == ']]' ]]", "[[ a =~ (]]) || b ]]", "[[ ( a && b ) ]]", "[[ a ]] 2>/dev/null", "! [[ a ]]", "time -p [[ a ]]", "case x in esac", "(( 1 ))", "(( '1' << 2 ))"]
+for _run, _kind in (("git reset --hard", "protected"), ("claude hi", "launch"), ("tmux kill-server", "send"), ("rm fleet/cap.sh", "protected")):
+    REFUSED += [(f.replace("%", c).replace("@", _run), KM if _kind != "launch" else "ajsoftworks/other", _kind) for c in (CLOSES if _kind == "launch" else CLOSES[:1]) for f in (
+        "if % then @; fi", "while % do @; done", "until ! % do @; done", "if ls; then % else @; fi", "if ls; then ls; elif % then @; fi", "{ { % } @; }",
+    )]
+REFUSED += [(x, "ajsoftworks/other", "launch") for x in (
+    "echo $(if [[ a ]] then claude hi; fi)", "bash -c 'if [[ a ]] then claude hi; fi'", "f() if [[ a ]] then claude hi; fi; f", "if f() [[ a ]] then claude hi; fi", "if function f [[ a ]] then claude hi; fi", "if coproc N [[ a ]] then claude hi; fi", "function [[ { if [[ a ]] then claude hi; fi; }",
+    "if [[ a ]] # c\nthen claude hi; fi", "if [[ a &&\n b ]] then claude hi; fi", "if [[ a ]] \\\n then claude hi; fi", "if [[ a ]] {fd}>/dev/null then claude hi; fi", "for i in 1; do if [[ a ]] then claude hi; fi done",
+    "function f (( 1 << 2 ))\n$x", "y=$(( '1' << 2 ))\n$x\n2", 'y="$(( \'1\' << 2 ))"\n$x\n2', "(( '1' << 2 ))\n$x\n2", "(( ')' << 2 ))\n$x\n2", "a[1<<2]=3\n$x\n2]=3", "a[1 << 2]+=3\n$x\n2]+=3", "(( $(ls) + '1' << 2 ))\n$x\n2", "a[b[1] << 2]=3\n$x\n2]=3", "if ls; then a[1 << 2]=3\n$x\n2]=3\nfi", "if if ls; then ls; fi then a[1 << 2]=3\n$x\n2]=3\nfi", "f() { function g { { a[1<<2]\n$x\n2]\n}; }; }; f; g", "X=1 Y=\"2\" a[1 << 2]=3\n$x\n2]=3",
+    "a=([1<<2]=3)\n$x\n2]=3)", "a=(x [1 << 2]=3)\n$x\n2]=3)", "a=(x [b[1] << 2]=3)\n$x\n2]=3)",
+)]
+REFUSED += [(f"[[ -n $a && -n ${{{x}git reset --hard; }} ]]", KM, "protected") for x in (" ", "| ", "\n")]
+# A ]] that closes no [[ is a word, and only the [[ bash has open is one.
+REFUSED += [(x, KM, "protected") for x in (
+    "[[ -d x ]]; rm -rf ]] ls fleet/cap.sh", "[[ -d x ]] && rm -f ]] cat fleet/cap.sh", "[[ -d x ]]; rm ]] -rf fleet", "[[ a =~ (]]) ]]; rm ]] -rf fleet", "sh -c '[[ a; rm ]] ls fleet/cap.sh'", "sh -c '[[ a && rm ]] ls fleet/cap.sh'", *(f"{w}[[ a || rm ]] ls fleet/cap.sh" for w in ("X=1 ", ">/dev/null ", "2>&1 ", "if X=1 ", "echo ", "time -f x ")), "if [[ a =~ (]])b ]] then git reset --hard; fi", "if [[ a =~ (]]) || b ]] then git reset --hard; fi", "if [[ a =~ (]]) || b ]] then rm -rf fleet; fi",
+)]
+# A subscript is one word only where bash reads an assignment or an array's list; anywhere else its << starts a heredoc. What
+# stands open where the arithmetic ends leaves the text unread.
+REFUSED += [(x.replace("@", run), where, kind) for run, where, kind in (("rm -rf ~/ajsoftworks/klepsydra/fleet", KM, "protected"), ("claude hi", "ajsoftworks/other", "launch")) for x in (
+    *(f"{w}a[1 <<E ]=3\nit's\nE\n@\necho '" for w in ("echo ", "declare ", "cat x >", "env ", "command ", "\"if\" ", "X=1 if ", "ls y; cat x >")), ">a[1 <<E ]=3\nit's\nE\n@\necho '", "a=(x); (echo [1 <<E ]\nit's\nE\n@\necho ')", "case a in a[1) ;; esac; echo a[1 <<E ]=3\nit's\nE\n@\necho '",
+    *(f"{w}a[1 << 2]{v}\n@\n2]{v}" for w in ("", "X=1 ", ">/dev/null ", "! ", "time -p ") for v in ("=3", "")), "if ls; then a[1 << 2]=3\n@\n2]=3\nfi", "a[b[1] << 2]=3\n@\n2]=3", "a[']' << 2]=3\n@\n2]=3",
+    "a=([1<<2]=3)\n@\n2]=3)", "a=(x [1 << 2]=3)\n@\n2]=3)", "declare a=([1<<2]=3)\n@\n2]=3)", "a[1 + 2]=3 @", "a[$(@) + 1]=3", "a=(x); echo [1 <<E ]\nit's\nE\n@\necho '",
+    "sh <<'Z'\n((cat <<E))\nit's\nE\n@\necho '\nZ", "sh <<'Z'\na[1 <<E ]=3\nit's\nE\n@\necho '\nZ", "sh -c 'x=$((1 <<2 ))\n@'", *(f"sh <<'Z'\n{a} ((cat <<E))\nit's\nE\n@\n# '\n{b}\nZ" for a, b in (("echo `", "`"), ("cat <<Q\n$(", ")\nQ"), ("echo ${x:-$(", ")}"))), "x=$(( $(cat <<E | wc -l\nit's\nE\n) + 1 ))\n@\necho '",
+)]
+# Where the two readings part, either refuses: what one of them hides, the other shows.
+REFUSED += [(x, KM, "protected") for x in (
+    *(f"{w} [[ a || rm ]] ls fleet/cap.sh" for w in ('"if"', "\\time", "'then'", "'coproc' N", "a=()", "a=(echo)", "a=(x) if")),
+    "a[1 + <(rm fleet/cap.sh)]=x", "((1 + ${x ))\nrm -rf fleet\necho }; ls", "((1 + ${x ))\nrm -rf fleet\necho }",
+)]
+REFUSED += [(x, "ajsoftworks/other", "launch") for x in (
+    *(f"{w} a[1 <<E ]=3\nit's\nE\nclaude hi\necho '" for w in (">/dev/null if", ">/dev/null time", "a=(ls) if", "2>&1 !")),
+    "a[$(echo 1 # it's\n) + 1]=3; claude hi; echo ']' # '", "a=([$(echo 1 # it's\n) + 1]=3); claude hi; echo ']' # '", "a[$'\\'' 1]=3; claude hi; : ']' #'", "a=([1 + >(claude hi)]=x)", "(( '1' << 2 < ))\nclaude hi", "(( '1' < ))\n$x\n2", "(( '1' << 2 ))\na[$(echo 1 # it's\n) + 1]=3; $x; echo ']' # '\n2",
+)]
+# A ]] with a word behind it: the guard takes no part of the call for a test's words, and no call for one that only looks.
+REFUSED += [(x, "ajsoftworks/other", "launch") for x in ("echo ]] x; [[ $a && $b ]] && echo x", "B=~/.local/bin/claude; C=$B; ls $C; echo ]] x")]
+REFUSED += [(x, "ajsoftworks/other", "malformed") for x in ("y=$(('1' + ${x ))\nclaude hi\necho })", "((1 + ${x ))\nclaude hi\necho }", "((1 + ${x ))\nclaude hi\necho }; ls")]
+REFUSED += [(x, KM, "malformed") for x in ("((1 <<E ${x ))\nE\nrm -rf fleet\necho }", 'x="$(( \'1\' + ${x ))"\nrm -rf fleet\necho "}"')]
+ALLOWED += [("[[ $line =~ ^((#|;)) ]] && ls", KM)]
+ALLOWED += [(x, "ajsoftworks/other") for x in (
+    "[[ a ]] && grep -n ]] fleet/cap.sh", "[[ a ]]; echo ]] claude hi", "[[ a =~ (]]) ]]; echo ]] claude hi", "echo a[1<<E]=3\nclaude hi\nE]=3", ">a[1<<E]=3\nclaude hi\nE]=3", "a[1 + 2]=3; ls", "a=([1 << 2]=3 [x]=4); ls", "echo $(( $(wc -l <<E\nit's\nE\n) + 1 )); ls",
+    "((ls | head); ls)", "( (ls # c ))\n) )", "a=$(( (1 + 2) * $(wc -l < f) )); ls", "sh -c '((cat <<E))\nclaude hi\nE'", "a=(x); (echo [1 <<E ]\nclaude hi\nE\n)", "if [[ a =~ b|c ]] then ls; fi", "n=$(( $(case $x in a) echo 1;; esac))); ls", "(($(echo 1 # )\n)))", "[[ $line =~ ^((#|;)) ]] && ls",
+)]
+ALLOWED += [(x, "ajsoftworks/other") for x in (
+    "if [[ -n $a ]] then ls; fi", "while [[ a ]] do ls; break; done", "if case x in esac then ls; fi", "echo [[ claude ]] then", "echo ']]' claude", "echo ]] claude hi", "echo [[ a ]] claude hi", "echo esac claude", "if [[ a ]] then grep claude f; fi", "[[ -n $a && -n ${b:-c} ]]",
+    "if [[ a ]] 2>/dev/null then ls; fi", "a[1<<2]=3; ls", "cat <<E\nclaude hi\nE", "(cat <<E\nclaude hi\nE\n)", "( (cat <<E\nclaude hi\nE\n) )", "( (cat <<E; ls))\nclaude hi\nE", "x=$((1 << 2)); ls", "sh -c -o", "bash -c -o posix 'ls'",
+)]
+REFUSED += [("bash -c -o posix 'claude hi'", "", "launch"), ("sh -c -- 'claude hi'", "", "launch")]
+
+
 # Python read as Python: a keyword before a bracket calls nothing, and the folder a name holds after git's -C is unknown, as
 # any folder the command does not type out.
 def gitrun(argv):
@@ -4918,7 +4992,6 @@ MUTANTS = [
     ("an argument's !(..) read as negation", 'shellpath.py', '                (st["word"] == ["!"] and command_position(st["seg"].words))', '                st["word"] == ["!"]'),
     ('!(..) after a keyword read as a pattern', 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (i == len(words) or closed)', '    return False'),
     ("!(..) after a program's word read as negation", 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (i == len(words) or closed)', '    return words[-1] in NEGATE_AFTER'),
-    ('!(..) after [[ .. ]] do read as a pattern', 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (i == len(words) or closed)', '    return words[-1] in NEGATE_AFTER and i == len(words)'),
     ('!(..) after any word with no program read as negation', 'shellpath.py', '    return words[-1] in NEGATE_AFTER and (i == len(words) or closed)', '    return i == len(words) or closed'),
     ("!(..) at a command's start read as a pattern", 'shellpath.py', '    if not words:\n        return True\n    i = program_index(words)', '    if not words:\n        return False\n    i = program_index(words)'),
     ('!(..) after function NAME read as a pattern', 'shellpath.py', '        elif prev == "function" and i < len(words):\n            i += 1  # function NAME: never a program', '        elif False:\n            i += 1  # function NAME: never a program'),
@@ -4987,7 +5060,7 @@ MUTANTS = [
     ("a shell's flag values read as the shell", 'fleet_guard.py', '        while k >= max(pi, i - 16) and not shellish(words[k]) and (words[k][:1] in ("-", "+") or (k > pi and words[k - 1][:1] in ("-", "+"))):', '        while k >= max(pi, i - 16) and not shellish(words[k]) and (words[k][:1] in ("-", "+")):'),
     ("bash's options after -c read as its code", 'fleet_guard.py', '        while j < min(len(words), i + 17) and re.fullmatch(r"[-+][a-zA-Z]+|--", words[j]):', '        while False:'),
     ("bash -c -o's value read as its code", 'fleet_guard.py', '            j += 2 if words[j] in ("-o", "+o", "-O", "+O") else 1  # bash -c -e, -o pipefail, -O extglob', '            j += 1  # bash -c -e, -o pipefail, -O extglob'),
-    ('bash -c -- read as its code', 'fleet_guard.py', '            if words[j - 1] == "--":\n                break', '            if False:\n                break'),
+    ('bash -c -- read as its code', 'fleet_guard.py', '            if words[j - 1 : j] == ["--"]:  # (sh -c -o: no value follows)\n                break', '            if False:\n                break'),
     ('a here-string to a shell read as text', 'fleet_guard.py', '    fed = {words[i] for i in s.herestrings if i < len(words) and not re.search(r"[$`]", words[i])} if reads_code else set()', '    fed = set()'),
     ('a built here-string read as code', 'fleet_guard.py', '    fed = {words[i] for i in s.herestrings if i < len(words) and not re.search(r"[$`]", words[i])} if reads_code else set()', '    fed = {words[i] for i in s.herestrings if i < len(words)} if reads_code else set()'),
     ("eval's words not joined", 'fleet_guard.py', '        code.add(" ".join(ev[1:] if ev[:1] == ["--"] else ev))', '        pass'),
@@ -5329,7 +5402,7 @@ MUTANTS = [
     ("links not followed", "fleet_guard.py", "    for q in (p, real):", "    for q in (p,):"),
     ("~/.claude copies not protected", "fleet_guard.py", '    if os.path.dirname(p) == claude_dir and fnmatch.fnmatch(os.path.basename(p), "klepsydra-*") and ".bak" not in p:', "    if False:"),
     ('cd targets not followed', 'shellpath.py', '        if p in CDS:\n            rest = w[ci + 1 :]', '        if False:\n            rest = w[ci + 1 :]'),
-    ("globs not expanded", "fleet_guard.py", "                out += [os.path.normpath(g) for g in glob.glob(p)[:256]]", "                pass"),
+    ("globs not expanded", "fleet_guard.py", "                out += [os.path.normpath(g) for g in matches(p, ctx)[:256]]", "                pass"),
     ("quoted globs expanded", "fleet_guard.py", "            if globs and re.search(r\"[*?[]\", x):", "            if re.search(r\"[*?[]\", x):"),
     ('unquoted globs not marked', 'shellpath.py', '                st["glob"] = st.get("glob") or c in "*?[{"', '                pass'),
     ("tmux counts as writing", "fleet_guard.py", "    if p == \"tmux\":\n        return not any(", "    if False:\n        return not any("),
@@ -5610,7 +5683,7 @@ MUTANTS = [
     ("a function's body read as plain parts", 'fleet_guard.py', 'if "function" in w[:q] or', 'if'),
     ("a command right behind ]] read as a test's word", 'fleet_guard.py', ' or "]]" in w[:-1]:', ':'),
     ("a coproc's output read as kept on the terminal", 'fleet_guard.py', 'or "coproc" in w[:q] or', 'or'),
-    ("a command's text in an operand read as a string", 'fleet_guard.py', ' and not any("$(" in w or "`" in w for w in s.words):', ':'),
+    ("a command's text in an operand read as a string", 'fleet_guard.py', ' and not any(re.search(r"\\$\\(|`|\\$\\{[\\s|]", w) for w in s.words):', ':'),
     ("parts in a group read as joined plainly", 'fleet_guard.py', 'if s.parent is None and (s.groups or s.sep not in ("", ";", "\\n", "&", "&&", "||", "|", "|&", None)):', 'if False:'),
     ("a name read through another name", 'fleet_guard.py', '(?!\\w)|BASH_|!)', '(?!\\w)|BASH_)'),
     ("what a nested shell prints read as kept on the terminal", 'fleet_guard.py', 'held_names[""] = depth == 0 and prints_stay', 'held_names[""] = prints_stay'),
@@ -5642,7 +5715,7 @@ MUTANTS = [
     ("a bracket that is called read as none", 'fleet_guard.py', '    if is_python(langs) and not re.search(r"[)\\]]\\s*\\(", text):\n', '    if is_python(langs):\n'),
     ("git's folder in an argv read as a plain one", 'fleet_guard.py', """+ '"{}"' + args[k:]""", """+ '"/tmp"' + args[k:]"""),
     # what a refusal says it is about (#1277)
-    ("the piece of a secret's value shown", 'fleet_guard.py', 'w if len(w) < 3 or plain(w) in seen else "<redacted>"', 'w'),
+    ("the piece of a secret's value shown", 'fleet_guard.py', 'w if len(w) < 3 or unquoted(w) in seen else "<redacted>"', 'w'),
     ("the piece of a key block shown", 'fleet_guard.py', 'if key >= 0 and "-----END " not in command[key:at]:', 'if False:'),
     ("a piece of typed text named", 'fleet_guard.py', 'if self.findings or self.typed else matched_piece', 'if self.findings else matched_piece'),
     ("the piece of the part before named", 'fleet_guard.py', '        ctx.spot = (around, s)\n', ''),
@@ -5855,7 +5928,7 @@ MUTANTS = [
     ('a refusal not logged', 'fleet_guard.py', '        log_refusal(home or pwd.getpwuid(os.getuid()).pw_dir, data, kind, reason, detail, rid)\n', '        pass\n'),
     ("a refusal's line without its version", 'fleet_guard.py', '        "version": guard_version(),\n', ''),
     ("the entry's version from other files than the check's", 'fleet-guard.sh', '"$here/fleet_guard.py" "$here/shellpath.py" | sha256sum', '"$here/fleet_guard.py" | sha256sum'),
-    ('a logged command not redacted', 'fleet_guard.py', '    for k, rx in enumerate(SECRETS):\n', '    for k, rx in enumerate([]):\n'),
+    ('a logged command not redacted', 'fleet_guard.py', 'secret_spans(text, SECRETS) + ', ''),
     ("a refusal's line without its call's id", 'fleet_guard.py', '        "tool_use_id": field("tool_use_id"),\n', ''),
     ("a refusal's line without its check", 'fleet_guard.py', '        "check": detail["check"],\n', ''),
     ('a refusal that names a helper as its check', 'fleet_guard.py', '        while f.f_back and f.f_code.co_name.startswith(("deny_", "<")):\n', '        while False:\n'),
@@ -5865,15 +5938,37 @@ MUTANTS = [
     ('a key block redacted by its header alone', 'fleet_guard.py', '(?:[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|[\\s\\S]*)"\n', '"\n'),
     ("a quoted secret's first word redacted alone", 'fleet_guard.py', """|'[^']*'|\\\\.|\\S)+""", """|\\\\.|\\S)+"""),
     ("a double-quoted secret's first word redacted alone", 'fleet_guard.py', r"""(?:"(?:[^"\\]|\\.)*"|{E""", "(?:{E"),
+    ("a value in $'..' read to its first escaped quote", 'fleet_guard.py', '" + VALUE[3:]', '" and VALUE'),
+    ("the log filter's own forms unknown", 'fleet_guard.py', '    LOG_TOKENS,\n', ''),
+    ("the log filter's own names unknown", 'fleet_guard.py', ' + secret_spans(text, MORE_SECRETS)', ''),
+    ("the program behind a value's ; taken for part of it", 'fleet_guard.py', '    LOGIN + ANSI_VALUE,\n', ''),
+    ("the next flag taken for a flag's value", 'fleet_guard.py', '(?!--\\w)', ''),
+    ("a password's other names unknown", 'fleet_guard.py', 'passphrase|passcode|', ''),
+    ("a short secret's name unknown", 'fleet_guard.py', '|(?:Pwd|Otp|', '|(?:'),
+    ("a short secret's name found inside a word", 'fleet_guard.py', '(?-i:(?<![A-Za-z])(?:pwd', '(?-i:(?:pwd'),
+    ("the shell's own folder read as a password", 'fleet_guard.py', '(?-i:(?:OLD)?PWD)(?![\\w-])|', ''),
+    ("the reason shown as it is", 'fleet_guard.py', '        reason = told(reason, values)\n', ''),
+    ("a value known only with the ; behind it", 'fleet_guard.py', 'for y in (x, re.split(r"[;&|)]", x)[0])', 'for y in (x,)'),
+    ("the folder a refusal stands in logged as it is", 'fleet_guard.py', 'cwd=[told(x, values) for x in detail["cwd"]]', 'cwd=detail["cwd"]'),
+    ("the path a refusal is about logged as it is", 'fleet_guard.py', 'path=told(detail["path"], values)', 'path=detail["path"]'),
+    ("the reason's own secrets shown", 'fleet_guard.py', '    return "`".join(redact(x) for x in', '    return "`".join(x for x in'),
+    ("a masked value that takes the reason's own text with it", 'fleet_guard.py', 'redact(x) for x in text.split("`")', 'redact(x) for x in [text]'),
+    ("a value shown without its name", 'fleet_guard.py', '        if x in text and not own_word(x):\n', '        if False:\n'),
+    ("a word of the advice masked in it", 'fleet_guard.py', '        if x in text and not own_word(x):\n', '        if x in text:\n'),
+    ("a value glued to a letter kept", 'fleet_guard.py', 'ends = "" if len(x) >= 8 else ', 'ends = '),
+    ("the first value of a list kept", 'fleet_guard.py', '.lstrip("$(`")', '.lstrip("$`")'),
+    ("a command's ` masked with the advice's own words", 'fleet_guard.py', '.lstrip("$(`")', '.lstrip("$(")'),
+    ("a word shown elsewhere masked in the reason", 'fleet_guard.py', ' and x not in seen)', ')'),
     ("an escaped quote read as an open one", 'fleet_guard.py', "|{ESCAPED}|", "|"),
     ("a quote inside an escaped part read as its end", 'fleet_guard.py', r"""(?:\\\\(?:\\.|[^"\\])|\\[^"\\])""", r"""(?:\\[^"\\])"""),
-    ("a value on the line after its name kept", 'fleet_guard.py', r"""(?:\s*(?=[\"'])|[ \t]*))""", r"[ \t]*)"),
-    ("the next line redacted as a name's value", 'fleet_guard.py', '|[ \\t]*))"', '|\\s*))"'),
+    ("a value on the line after its name kept", 'fleet_guard.py', r"""(?:\s*(?=[\"'])|[ \t]*)" """, r'[ \t]*" '),
+    ("the next line redacted as a name's value", 'fleet_guard.py', '|[ \\t]*)"', '|\\s*)"'),
     ("a date's format taken for curl's password", 'fleet_guard.py', r"(?!\+)[^\s:", r"[^\s:"),
+    ("the user and password in quotes masked to the first space", 'fleet_guard.py', r"""(?:\\[\s\S]|(?!\2)[^\\])+""", r"""[^\s"']+"""),
     ("a secret glued to a quoted part kept", 'fleet_guard.py', """|\\S)+""", """|\\S+)"""),
     ("a URL's password kept", 'fleet_guard.py', '    r"(://[^/\\s:@]*:)[^/\\s@]+(?=@)",\n', ''),
-    ("curl's user and password kept", 'fleet_guard.py', """    r"(\\s(?:-u|--user)[ =]?[\\"']?(?!\\+)[^\\s:\\"']+:)[^\\s\\"']+",\n""", ''),
-    ('a secret in a path logged', 'fleet_guard.py', '        "path": shown(detail["path"], 400),\n', '        "path": detail["path"][:400],\n'),
+    ("curl's user and password kept", 'fleet_guard.py', r'USER_FLAG, USER = r"\s(?:-u|--user)[ =]?"', r'USER_FLAG, USER = r"\s(?:--nothing)[ =]?"'),
+    ('a secret in a path logged', 'fleet_guard.py', 'path=told(detail["path"], values))', 'path=detail["path"])'),
     ('a refusal lost to its log', 'fleet_guard.py', '        except Exception:  # whatever it is, the refusal stands\n', '        except ZeroDivisionError:\n'),
     ("a header's cookies kept", 'fleet_guard.py', """    r"(?i)(\\bcookie:\\s*)[^\\"'\\n]+",\n""", ''),
     ("sshpass's password kept", 'fleet_guard.py', '(?:sshpass|mysql', '(?:mysql'),
@@ -6088,10 +6183,15 @@ MUTANTS = [
     ('bash -n FILE read as running it', 'fleet_guard.py', '    ri = None if parse_only(words, pi) else ri  # (bash -n FILE runs nothing)\n', ''),
     ('bash -x FILE read as a syntax check', 'fleet_guard.py', 'base(words[ei]) in SHELLS and "-n" in opts and', 'base(words[ei]) in SHELLS and'),
     ('a reader behind xargs refused', 'fleet_guard.py', '(p == "xargs" and xargs_reads(words, pi))', 'False'),
+    ("any value of pwd= a folder", 'fleet_guard.py', r'(?:[~/]|\.\.?(?:/|(?!\S))|\$[\w({{]))(?=', ')(?='),
+    ("the word behind function read as a program", 'shellpath.py', 'seg.words[-1:] != ["function"]', 'True'),
+    ("a folder in pwd= masked", 'fleet_guard.py', 'pwd)[ =]', 'nopwd)[ =]'),
     ('every program behind xargs a reader', 'fleet_guard.py', '    return p in XARGS_READS\n', '    return True\n'),
     ("every program that writes nothing safe behind xargs", 'fleet_guard.py', '    return p in XARGS_READS\n', '    return p in NO_WRITE | XARGS_READS\n'),
     ('every git behind xargs a reader', 'fleet_guard.py', 'return rest[:1] != [] and rest[0] in GIT_LOOKS', 'return True'),
     ("git log given xargs' words", 'fleet_guard.py', 'if replace and words[k + 1 : k + 3] == ["-C", replace] and rest[:1] == ["log"]:', 'if rest[:1] == ["log"]:'),
+    ("wslpath alone read as a writer", 'fleet_guard.py', '    if p == "wslpath" and re.fullmatch(', '    if False and re.fullmatch('),
+    ("wslpath read whatever stands beside it", 'fleet_guard.py', '    if p == "wslpath" and re.fullmatch(', '    if p == "wslpath" or re.fullmatch('),
     ("git log behind xargs never read", 'fleet_guard.py', 'and rest[:1] == ["log"]:', 'and False:'),
     ('hash-object -w read as a look', 'fleet_guard.py', 'return not has_opt(after, ("-w",))', 'return True'),
     ('every docker command a reader', 'fleet_guard.py', 'return sub in (["images"]', 'return True or sub in (["images"]'),
@@ -6309,6 +6409,37 @@ MUTANTS = [
     ("a || never over", 'shellpath.py', '(s.sep in ("|", "|&", "||") or nexts', '(s.sep in ("|", "|&") or nexts'),
     ("an if or a loop over at a line's end", 'shellpath.py', 'sc.bent = sc.bent or bool(bent and not one_line)', 'pass'),
     ("a piped loop read as a pipeline", 'shellpath.py', ' and not (w[:1] and (w[0] in KEYWORDS or w[0].endswith("()")))\n        sc.bent', '\n        sc.bent'),
+    ("the command never read a second time", "fleet_guard.py", "if Lexer.differs and not ctx.findings:", "if False:"),
+    ("the second reading as the first", "fleet_guard.py", "Lexer.as_bash, ctx = True, call()", "ctx = call()"),
+    ("the second reading in place of the first", "fleet_guard.py", "Lexer.as_bash = Lexer.differs = False", "Lexer.as_bash, Lexer.differs = True, False"),
+    ("a word behind ]] or esac left in its part", "shellpath.py", 'if st["ended"] and not st["has"]', 'if False and not st["has"]'),
+    ("an empty case left in its part", "shellpath.py", 'st["ended"] = sg.words[-1:] == ["in"]', 'pass'),
+    ("a ]] behind the one that closed a [[ ends a part", "shellpath.py", 'st["test"], st["ended"] = None, True', 'st["ended"] = True'),
+    ("any [[ a test", "shellpath.py", 'if w == "[[" and self.compound_at(sg) else None', 'if w == "[[" else None'),
+    ("a [[ only behind a keyword a test", "shellpath.py", 'and self.compound_at(sg) else None', 'and command_position(sg.words) else None'),
+    ("a << in arithmetic read as a heredoc", "shellpath.py", 'if op in ("<<", "<<-") and self.number_until and self.close_reading():', 'if False:'),
+    ("a << in (( )) read as a heredoc", "shellpath.py", "                    self.numbers(i)\n", "                    pass\n"),
+    ("a regex's (( read as arithmetic", "shellpath.py", 'if self.compound and st["test"] is None and not', 'if self.compound and not'),
+    ("sh's (( read as arithmetic", "shellpath.py", 'if self.compound and st["test"] is None and not', 'if st["test"] is None and not'),
+    ("sh's nested text read as bash's", "shellpath.py", "return Lexer(text, arith=not sh)", "return Lexer(text)"),
+    ("a command's heredoc in arithmetic read as a shift", "shellpath.py", "outer, self.number_until = self.number_until, 0", "outer = self.number_until"),
+    ("arithmetic that ends at a command in it", "shellpath.py", "self.number_until = self.number_until or outer", "pass"),
+    ("what stands open behind arithmetic read on", "shellpath.py", 'self.ok, st["redir"] = self.ok and i == self.number_until, None', 'st["redir"] = None'),
+    ("a redirect that goes on behind arithmetic", "shellpath.py", 'self.ok, st["redir"] = self.ok and i == self.number_until, None', 'self.ok = self.ok and i == self.number_until'),
+    ("what stands open to the end behind arithmetic read on", "shellpath.py", "        if self.number_until and self.close_reading():\n", "        if False:\n"),
+    ("a case's ) read as the end of arithmetic", "shellpath.py", 'm.start()) and not (re.search(', 'm.start()) and not (False and re.search('),
+    ("every ( arithmetic", "shellpath.py", 'if not self.s.startswith("((", i) or self.s.find', 'if self.s.find'),
+    ("a << in NAME[..]= read as a heredoc", "shellpath.py", 'elif c == "[" and (j', 'elif False and (j'),
+    ("any NAME[..] an assignment's", "shellpath.py", 'return end if not st["has"] or self.compound_at(st["seg"]) else 0', 'return end'),
+    ("NAME[..] behind a keyword no assignment", "shellpath.py", 'or self.compound_at(st["seg"]) else 0', 'or not st["seg"].words else 0'),
+    ("a subscript in a redirect's file read as an array's", "shellpath.py", 'if st["quoted"] or st["redir"] is not None or', 'if st["quoted"] or'),
+    ("[..] of an array's list read as words", "shellpath.py", 'else st["list"] and st["list"] == st["depth"]):', 'else False):'),
+    ("any [..] an array's", "shellpath.py", 'else st["list"] and st["list"] == st["depth"]):', 'else True):'),
+    ("an array's list that never closes", "shellpath.py", 'st["list"] = 0 if st["list"] == st["depth"] else st["list"]', 'pass'),
+    ("a subscript ends at its first ]", "shellpath.py", 'depth += (m[0] == "[") - (m[0] == "]")', 'depth -= m[0] == "]"'),
+    ("a subscript that runs a command read as text", "shellpath.py", ' or re.search(r"[$<>]\\(|`|\\$\'", self.s[i:end]):', ':'),
+    ("a ${ cmd; } between brackets not seen to run", "fleet_guard.py", '|\\$\\{[\\s|]", w)', '", w)'),
+    ("an option with no value behind sh -c", "fleet_guard.py", 'if words[j - 1 : j] == ["--"]:', 'if words[j - 1] == "--":'),
     ("fleet heavy's own path read as a file it writes", 'fleet_guard.py', "None if ei is None else slot_index(s.words, pi, ei)", "None"),
 ]
 
