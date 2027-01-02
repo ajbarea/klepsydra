@@ -6,6 +6,7 @@ Run: python3 -I fleet/test_flog.py"""
 
 import datetime as dt
 import http.server
+import importlib.util
 import json
 import os
 import random
@@ -181,6 +182,27 @@ class Flog(unittest.TestCase):
         got = dict(zip(names, json.loads(out), strict=True))
         self.assertEqual({k: v for k, v in got.items() if v != kind(k)}, {})
         self.assertEqual({"one", "many", ""}, set(got.values()))
+        # The fleet guard's refusals go to the same log: it masks the value of each such name too.
+        redact = self.guard().redact
+        shown = [
+            n
+            for n in names
+            if got[n] == "one" and "hunter2" in redact(f"{n.replace('.', '_')}=hunter2")
+        ]
+        self.assertEqual(shown, [])
+
+    def guard(self):
+        """fleet_guard.py, which is installed alone and so holds these lists itself."""
+        spec = importlib.util.spec_from_file_location(
+            "fleet_guard", HERE / "guard/fleet_guard.py"
+        )
+        sys.path.insert(0, str(HERE / "guard"))
+        try:
+            guard = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(guard)
+        finally:
+            sys.path.pop(0)
+        return guard
 
     def test_a_colon_gives_a_number_or_a_truth_value_and_anything_else_stays_text(
         self,
@@ -244,6 +266,8 @@ class Flog(unittest.TestCase):
         jq = (HERE / "flog.jq").read_text()
         for pattern in ("|".join(x["forms"]), x["start"], f"[^{x['characters']}]"):
             self.assertIn(json.dumps(pattern), jq)
+        guard = self.guard()
+        self.assertEqual(guard.LOG_TOKENS, "|".join(x["forms"]))
         for start, rest in {
             "sk-ant-": "api03-" + "EXAMPLE_" * 11 + "EXAMPLEAA",
             "ghs_": "12345_eyJEXAMPLE1" + ".eyJEXAMPLE2EXAMPLE3.EXAMPLE_4-EXAMPLE5",
@@ -255,6 +279,9 @@ class Flog(unittest.TestCase):
         }.items():
             with self.subTest(start):
                 token = start + rest
+                self.assertEqual(
+                    guard.redact(f"curl {token}, stop"), "curl <redacted>, stop"
+                )
                 room = 4096 - 12  # characters before a token that the cut goes through
                 [got] = self.flog(
                     "WARN",

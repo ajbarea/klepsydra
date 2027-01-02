@@ -491,16 +491,13 @@ def matched_piece(command, spot, word):
 def masked_piece(command, piece, at):
     """PIECE, which stands at AT in COMMAND, on one line, with each word of it masked that the log
     would not show there: what makes a word a secret (--token, a name=) may stand before the piece."""
-    def plain(text):
-        return re.sub(r"[\"'\\]", "", text)
-
     key = command.rfind("-----BEGIN ", 0, at)
     if key >= 0 and "-----END " not in command[key:at]:
         return "<redacted>"  # (inside a key block)
     # (a piece that is not in the command as written may stand anywhere after AT)
     around = command[max(0, at - 3000) : at + len(piece) + (1000 if command.startswith(piece, at) else 9000)]
-    seen = plain(redact(around[re.match(r"\S*", around).end() if at > 3000 else 0 :]))
-    return " ".join(w if len(w) < 3 or plain(w) in seen else "<redacted>" for w in redact(piece).split())
+    seen = unquoted(redact(around[re.match(r"\S*", around).end() if at > 3000 else 0 :]))
+    return " ".join(w if len(w) < 3 or unquoted(w) in seen else "<redacted>" for w in redact(piece).split())
 
 
 def folder_name(p):
@@ -6206,13 +6203,27 @@ def decide_detail(payload, ctx_home=None):
 # string), up to the quote that closes it: one escaped twice stands inside. No part is read
 # past 200 escapes, or a text full of them would be read to its end from each one.
 ESCAPED = r"""\\"[^"\\]*(?:(?:\\\\(?:\\.|[^"\\])|\\[^"\\])[^"\\]*){0,200}\\{0,2}"|\\'(?!')[^']*'"""
-VALUE = rf"""(?:"(?:[^"\\]|\\.)*"|{ESCAPED}|'[^']*'|\\.|\S)+"""
-# A name that holds a secret's word. Tried once per name, from its start: free to start
-# anywhere in it, the time grows with the cube of a long name's length.
-SECRET_NAME = r"(?=[\w-]*(?:token|secret|passw(?:or)?d|(?:api|private|access)[_-]?key|auth|credential))[\w-]+"
+VALUE = rf"""(?:\$'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|{ESCAPED}|'[^']*'|\\.|\S)+"""
+# The log filter's own forms of a token, letter for letter (fleet/flog.jq, and techne's log
+# schema). The installed guard stands beside no flog.jq: test_flog.py compares the two.
+LOG_TOKENS = (
+    r"sk-ant-[A-Za-z0-9_-]{16,}|(?:gh[pousr]|github_pat)_(?:[A-Za-z0-9]{16,}|[A-Za-z0-9]+_eyJ)[A-Za-z0-9_.-]*|"
+    r"x(?:ox[a-z]|app|wfp)[.-][A-Za-z0-9_.%-]{16,}|A[KS]IA[0-9A-Z]{16}"
+)
+# A name that holds a secret's word: every name the log filter masks, and more. Tried once per
+# name, from its start: free to start anywhere in it, the time grows with the cube of a long
+# name's length. A short word counts only as a word of its own (no hotpath), and a shell's PWD
+# and OLDPWD are folders.
+SECRET_WORDS = (
+    r"token|secret|passw(?:or)?d|passphrase|passcode|auth|credential|cookie|bearer|jwt|"
+    r"(?:api|private|access|signing|encryption|master|session|ssh|account|shared)[_-]?key|connection[_-]?string|database[_-]?url|"
+    r"(?:db|smtp|mail|user|admin|root|ftp|proxy|login)[_-]?pass(?![a-z])|"
+    r"(?-i:(?<![A-Za-z])(?:pwd|otp|dsn|creds?)(?![a-z])|(?:Pwd|Otp|Dsn|Creds?)(?![a-z])|(?<![A-Z])(?:PWD|OTP|DSN|CREDS?)(?![A-Z]))"
+)
+SECRET_NAME = rf"(?!(?-i:(?:OLD)?PWD)(?![\w-]))(?=[\w-]*(?:{SECRET_WORDS}))[\w-]+"
 SECRETS = [  # patterns, compiled on the first refusal (an allowed call never needs them)
     (
-        r"A[KS]IA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|glpat-[A-Za-z0-9_-]{20,}|"
+        LOG_TOKENS + r"|github_pat_[A-Za-z0-9_]{40,}|glpat-[A-Za-z0-9_-]{20,}|"
         r"xox[abpr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{30,}|[rs]k_live_[A-Za-z0-9]{16,}|"
         r"GOCSPX-[A-Za-z0-9_-]{20,}|ya29\.[A-Za-z0-9_-]{20,}|(?<![\w-])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*|"
         r"sk-[A-Za-z0-9_-]{0,12}[0-9][A-Za-z0-9_-]{12,}|"
@@ -6226,14 +6237,46 @@ SECRETS = [  # patterns, compiled on the first refusal (an allowed call never ne
     r"(://[^/\s:@]*:)[^/\s@]+(?=@)",
     r"(?i)(\bcookie:\s*)[^\"'\n]+",
     r"(\b(?:sshpass|mysql\w*)\b[^;|&\n]{0,200}?\s-p\s?)" + VALUE,
-    r"(\s(?:-u|--user)[ =]?[\"']?(?!\+)[^\s:\"']+:)[^\s\"']+",
+    r"""(\s(?:-u|--user)[ =]?(?:\$?(["']))?(?!\+)[^\s:"']+:)(?(2)(?:\\[\s\S]|(?!\2)[^\\])+|[^\s"']+)""",
 ]
 
 
-def redact(text):
-    for k, rx in enumerate(SECRETS):
-        text = re.sub(rx, "<redacted>" if k == 0 else lambda m: m.group(1) + "<redacted>", text)  # re caches the compile
+def redact(text, hidden=None):
+    """TEXT with its secrets masked; what was masked goes to the list HIDDEN."""
+
+    def mask(m):
+        kept = m.group(1) if m.re.groups else ""
+        if hidden is not None:
+            hidden.append(m.group()[len(kept) :])
+        return kept + "<redacted>"
+
+    for rx in SECRETS:
+        text = re.sub(rx, mask, text)  # re caches the compile
     return text
+
+
+def unquoted(text):
+    """TEXT without its quotes and backslashes: the same words, however they are quoted."""
+    return re.sub(r"[\"'\\]", "", text)
+
+
+def masked_values(command):
+    """What is masked in COMMAND wherever it stands there, without its quotes, the longest first."""
+    hidden = []
+    seen = unquoted(redact(command[:24000], hidden))  # (the time grows with the square of the length)
+    hidden = [unquoted(x).lstrip("$") for x in hidden]
+    values = {y.strip() for x in hidden for y in (x, re.split(r"[;&|)]", x)[0])}  # (A=value; cmd: masked with its ;)
+    return sorted((x for x in values if len(x) > 2 and x not in seen), key=len, reverse=True)
+
+
+def told(text, values):
+    """TEXT as the session and the log are shown it: its secrets masked, and each of VALUES
+    (masked_values of the call). A refusal may quote a part again in quotes of its own, or name a
+    folder a variable holds, with no name beside it that tells what it is."""
+    for x in values:
+        if x in text:
+            text = re.sub(rf"(?:(?<!\w)|(?!\w)){re.escape(x)}(?:(?<!\w)|(?!\w))", "<redacted>", text)
+    return "`".join(redact(x) for x in text.split("`"))  # (a value ends where the refusal's own quote does)
 
 
 def shown(text, n):
@@ -6268,6 +6311,13 @@ SELF_TEST = ("fleet-doctor", "claude 'fleet doctor stand-in'; pkill -f fleet-doc
 TYPED = "[text sent to a running shell]"  # what a line holds in its place; fleet-guard.sh writes the same
 
 
+def called(data):
+    """What a call is about: its command, or the file it writes."""
+    ti = data.get("tool_input")
+    ti = ti if isinstance(ti, dict) else {}
+    return str(ti.get("command") if isinstance(ti.get("command"), str) else ti.get("file_path") or ti.get("notebook_path") or "")
+
+
 def log_refusal(home, data, kind, reason, detail, rid):
     """One fleet.guard.refused line in the fleet log, with lib.sh flog's fields
     (ts, level, target, event, message, service, version, run_id), the rule, the check that refused, the
@@ -6278,9 +6328,7 @@ def log_refusal(home, data, kind, reason, detail, rid):
     Text sent to a running shell (phylax's adapter marks the call `typed`) may be a password
     for a prompt, which looks like any other word: no field that can quote it is logged."""
     data = data if isinstance(data, dict) else {}
-    ti = data.get("tool_input")
-    ti = ti if isinstance(ti, dict) else {}
-    cmd = ti.get("command") if isinstance(ti.get("command"), str) else ti.get("file_path") or ti.get("notebook_path") or ""
+    cmd = called(data)
 
     def field(k):
         return data[k][:80] if isinstance(data.get(k), str) else ""
@@ -6299,7 +6347,7 @@ def log_refusal(home, data, kind, reason, detail, rid):
         "rule": kind,
         "check": detail["check"],
         "tool": field("tool_name")[:40],
-        "command": shown(str(cmd), 1000),
+        "command": shown(cmd, 1000),
         "cwd": shown(" ".join(detail["cwd"]), 600),
         "path": shown(detail["path"], 400),
         "matched": detail["matched"],
@@ -6339,6 +6387,9 @@ def main(argv):
             data = json.loads(payload)
         except ValueError:
             data = {}
+        values = masked_values(called(data if isinstance(data, dict) else {}))
+        reason = told(reason, values)
+        detail.update(cwd=[told(x, values) for x in detail["cwd"]], path=told(detail["path"], values))
         rid = os.urandom(6).hex()
         try:
             log_refusal(home or pwd.getpwuid(os.getuid()).pw_dir, data, kind, reason, detail, rid)

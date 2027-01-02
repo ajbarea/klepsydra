@@ -4070,6 +4070,9 @@ def secret_shapes():
         # quotes inside quotes: an escaped one opens a part that holds its spaces too
         r"bash -c $'x --password \'SSSSSSSS horse battery\' y'", r"echo DB_PASSWORD=\'SSSSSSSS horse battery\'",
         r'''echo '{\"password\": \"SSSSSSSS horse\\\" battery\"}' ''', """echo '"password":\n  "SSSSSSSS horse battery"' """,
+        "curl -u $'me:SSSSSSSS' h", "curl --user $'me:SSSSSSSS\\' horse battery' h", "curl -u 'me:SSSSSSSS horse' h", 'curl --user="me:SSSSSSSS horse" h', "x --token $'SSSSSSSS \\'horse battery'", "curl -H $'X-Api-Key: SSSSSSSS' h",
+        # forms the log filter knows a token by, short ones too, and names
+        "echo sk-ant-" + "S" * 16, "echo ghs_" + "S" * 20, "echo xapp-1-" + "S" * 20, "x --passphrase SSSSSSSS", "DB_PWD=SSSSSSSS x", "signing_key=SSSSSSSS x", "userOtp=SSSSSSSS x",
         "mysql -u root -pSSSSSSSS db", "PRIVATE_KEY=SSSSSSSS x", "AWS_SECRET_ACCESS_KEY=SSSSSSSS x", "echo eyJ" + "S" * 12 + ".eyJ" + "S" * 12 + ".SSSS",
     )  # fmt: skip
 
@@ -4114,12 +4117,22 @@ def refusal_ids(run, home, shown, redact):
         text = json.dumps(last(f"{cmd}; echo x > fleet/cap.sh")[0])
         if "SSSS" in text or "horse" in text or "battery" in text or "<redacted>" not in text:
             fails.append(f"refusal log: a secret is not redacted: {cmd[:80]!r}: {text[:600]}")
+    # The session is shown no more than the log: a reason that names a part again, in quotes of its own, or a value alone.
+    for cmd, cwd in (*((f"{x} > fleet/cap.sh", KM) for x in secret_shapes()), ("cd DB_PASSWORD='SSSSSSSS horse battery' x && pytest", SUITES),
+                     ("echo " + "x " * 12500 + "; cd DB_PASSWORD=SSSSSSSS && pytest", SUITES), ("DB_PASSWORD=SSSSSSSS; cd ~/ajsoftworks/suites/$DB_PASSWORD && pytest", ""), ("A_TOKEN=$'SSSSSSSS horse battery'; echo x > \"fleet/$A_TOKEN\"", KM)):  # fmt: skip
+        rows, why = last(cmd, cwd=str(home / cwd))
+        if any(w in why + json.dumps(rows) for w in ("SSSS", "horse", "battery")) or "<redacted>" not in why:
+            fails.append(f"a secret in the reason of {cmd[:80]!r}: {why[:600]}")
+    for cmd, says in (("PASSWORD=cap; echo x > fleet/cap.sh", "fleet/cap.sh"), ("echo auth: fleet; echo x > fleet/cap.sh", "fleet/cap.sh"), ("cat > fleet/cap.sh --token abc", "`; cwd assumed: ")):
+        if says not in last(cmd)[1]:  # a masked word that the command shows elsewhere is no secret, and a masked value ends with its piece
+            fails.append(f"the reason of {cmd!r} lost {says!r}")
     text = json.dumps(last({"file_path": str(home / "ajsoftworks/klepsydra/fleet" / ("ghp_" + "S" * 36)), "content": "x"}, "Write")[0])
     if "SSSS" in text:
         fails.append(f"refusal log: a secret in a path is not redacted: {text[:400]}")
     if "past" in shown("A_TOKEN=" + "x" * 5000 + " past", 1000):  # the bound that holds whatever a pattern costs
         fails.append("refusal log: more than four times the text shown is read")
-    for harmless in ("if not auth:\n    open('fleet/cap.sh', 'w')", "for token in tokens:\n    print(token)", "T=$(date -u +%H:%M); echo $T"):
+    for harmless in ("if not auth:\n    open('fleet/cap.sh', 'w')", "for token in tokens:\n    print(token)", "T=$(date -u +%H:%M); echo $T", "PWD=/tmp/x OLDPWD=/tmp/y z",
+                     "hotpath=abc wordsn=abc sacred=abc compass=abc monkey=abc"):  # fmt: skip
         if redact(harmless) != harmless:  # a kept case is judged again: it must still read the same
             fails.append(f"a harmless text is redacted: {redact(harmless)!r}")
     # Text that makes a careless pattern crawl: a refusal past the hook's 15 s loses its reason.
@@ -5662,7 +5675,7 @@ MUTANTS = [
     ("a bracket that is called read as none", 'fleet_guard.py', '    if is_python(langs) and not re.search(r"[)\\]]\\s*\\(", text):\n', '    if is_python(langs):\n'),
     ("git's folder in an argv read as a plain one", 'fleet_guard.py', """+ '"{}"' + args[k:]""", """+ '"/tmp"' + args[k:]"""),
     # what a refusal says it is about (#1277)
-    ("the piece of a secret's value shown", 'fleet_guard.py', 'w if len(w) < 3 or plain(w) in seen else "<redacted>"', 'w'),
+    ("the piece of a secret's value shown", 'fleet_guard.py', 'w if len(w) < 3 or unquoted(w) in seen else "<redacted>"', 'w'),
     ("the piece of a key block shown", 'fleet_guard.py', 'if key >= 0 and "-----END " not in command[key:at]:', 'if False:'),
     ("a piece of typed text named", 'fleet_guard.py', 'if self.findings or self.typed else matched_piece', 'if self.findings else matched_piece'),
     ("the piece of the part before named", 'fleet_guard.py', '        ctx.spot = (around, s)\n', ''),
@@ -5875,7 +5888,7 @@ MUTANTS = [
     ('a refusal not logged', 'fleet_guard.py', '        log_refusal(home or pwd.getpwuid(os.getuid()).pw_dir, data, kind, reason, detail, rid)\n', '        pass\n'),
     ("a refusal's line without its version", 'fleet_guard.py', '        "version": guard_version(),\n', ''),
     ("the entry's version from other files than the check's", 'fleet-guard.sh', '"$here/fleet_guard.py" "$here/shellpath.py" | sha256sum', '"$here/fleet_guard.py" | sha256sum'),
-    ('a logged command not redacted', 'fleet_guard.py', '    for k, rx in enumerate(SECRETS):\n', '    for k, rx in enumerate([]):\n'),
+    ('a logged command not redacted', 'fleet_guard.py', '    for rx in SECRETS:\n', '    for rx in []:\n'),
     ("a refusal's line without its call's id", 'fleet_guard.py', '        "tool_use_id": field("tool_use_id"),\n', ''),
     ("a refusal's line without its check", 'fleet_guard.py', '        "check": detail["check"],\n', ''),
     ('a refusal that names a helper as its check', 'fleet_guard.py', '        while f.f_back and f.f_code.co_name.startswith(("deny_", "<")):\n', '        while False:\n'),
@@ -5884,15 +5897,30 @@ MUTANTS = [
     ("a secret cut in two where the text is cut", 'fleet_guard.py', '        text = " ".join(text[: 4 * n].rsplit(None, 1)[:1])\n', '        text = text[: 4 * n]\n'),
     ('a key block redacted by its header alone', 'fleet_guard.py', '(?:[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|[\\s\\S]*)"\n', '"\n'),
     ("a quoted secret's first word redacted alone", 'fleet_guard.py', """|'[^']*'|\\\\.|\\S)+""", """|\\\\.|\\S)+"""),
-    ("a double-quoted secret's first word redacted alone", 'fleet_guard.py', r"""(?:"(?:[^"\\]|\\.)*"|{E""", "(?:{E"),
+    ("a double-quoted secret's first word redacted alone", 'fleet_guard.py', r"""|"(?:[^"\\]|\\.)*"|{E""", "|{E"),
+    ("a value in $'..' read to its first escaped quote", 'fleet_guard.py', r"""(?:\$'(?:[^'\\]|\\.)*'|""", "(?:"),
+    ("the log filter's own forms unknown", 'fleet_guard.py', '        LOG_TOKENS + r"|', '        r"'),
+    ("a password's other names unknown", 'fleet_guard.py', 'passphrase|passcode|', ''),
+    ("a short secret's name unknown", 'fleet_guard.py', '|(?:Pwd|Otp|', '|(?:'),
+    ("a short secret's name found inside a word", 'fleet_guard.py', '(?-i:(?<![A-Za-z])(?:pwd', '(?-i:(?:pwd'),
+    ("the shell's own folder read as a password", 'fleet_guard.py', '(?!(?-i:(?:OLD)?PWD)(?![\\w-]))', ''),
+    ("the reason shown as it is", 'fleet_guard.py', '        reason = told(reason, values)\n', ''),
+    ("a value known only with the ; behind it", 'fleet_guard.py', 'for y in (x, re.split(r"[;&|)]", x)[0])', 'for y in (x,)'),
+    ("the folder a refusal stands in logged as it is", 'fleet_guard.py', 'cwd=[told(x, values) for x in detail["cwd"]]', 'cwd=detail["cwd"]'),
+    ("the path a refusal is about logged as it is", 'fleet_guard.py', 'path=told(detail["path"], values)', 'path=detail["path"]'),
+    ("the reason's own secrets shown", 'fleet_guard.py', '    return "`".join(redact(x) for x in', '    return "`".join(x for x in'),
+    ("a masked value that takes the reason's own text with it", 'fleet_guard.py', 'redact(x) for x in text.split("`")', 'redact(x) for x in [text]'),
+    ("a value shown without its name", 'fleet_guard.py', '        if x in text:\n', '        if False:\n'),
+    ("a word shown elsewhere masked in the reason", 'fleet_guard.py', ' and x not in seen)', ')'),
     ("an escaped quote read as an open one", 'fleet_guard.py', "|{ESCAPED}|", "|"),
     ("a quote inside an escaped part read as its end", 'fleet_guard.py', r"""(?:\\\\(?:\\.|[^"\\])|\\[^"\\])""", r"""(?:\\[^"\\])"""),
     ("a value on the line after its name kept", 'fleet_guard.py', r"""(?:\s*(?=[\"'])|[ \t]*))""", r"[ \t]*)"),
     ("the next line redacted as a name's value", 'fleet_guard.py', '|[ \\t]*))"', '|\\s*))"'),
     ("a date's format taken for curl's password", 'fleet_guard.py', r"(?!\+)[^\s:", r"[^\s:"),
+    ("the user and password in quotes masked to the first space", 'fleet_guard.py', r"""(?(2)(?:\\[\s\S]|(?!\2)[^\\])+|[^\s"']+)""", r"""[^\s"']+"""),
     ("a secret glued to a quoted part kept", 'fleet_guard.py', """|\\S)+""", """|\\S+)"""),
     ("a URL's password kept", 'fleet_guard.py', '    r"(://[^/\\s:@]*:)[^/\\s@]+(?=@)",\n', ''),
-    ("curl's user and password kept", 'fleet_guard.py', """    r"(\\s(?:-u|--user)[ =]?[\\"']?(?!\\+)[^\\s:\\"']+:)[^\\s\\"']+",\n""", ''),
+    ("curl's user and password kept", 'fleet_guard.py', r"(\s(?:-u|--user)[ =]?", r"(\s(?:--nothing)[ =]?"),
     ('a secret in a path logged', 'fleet_guard.py', '        "path": shown(detail["path"], 400),\n', '        "path": detail["path"][:400],\n'),
     ('a refusal lost to its log', 'fleet_guard.py', '        except Exception:  # whatever it is, the refusal stands\n', '        except ZeroDivisionError:\n'),
     ("a header's cookies kept", 'fleet_guard.py', """    r"(?i)(\\bcookie:\\s*)[^\\"'\\n]+",\n""", ''),

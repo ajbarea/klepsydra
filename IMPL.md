@@ -351,7 +351,8 @@
 ## Branch fix/guard-reading-mask (after #1277): the guard's splitter follows bash past a close, and one list of secrets
 - **Step 1, done**: the splitter (`shellpath.Lexer`) starts a new part at the word behind a closing `]]` or an empty `case x in esac`, as it did behind `)`, `))`, `}`, `fi` and `done`; a `<<` inside `(( ))`, `$(( ))` or `NAME[..]=` is a shift, not a heredoc; a `${ cmd; }` between `[[` and `]]` is no plain operand; `sh -c -o` no longer crashes the reader; a folder is listed once a call (many `[[` in `/tmp` took 15 to 40 s).
 - **Time limit**: a hook that runs past its 15 s refuses the call everywhere: Claude Code by `onFailure: "block"` ([hooks](https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails)), agy and Copilot because phylax's adapter stops the guard at the entry's own limit and refuses, before the engines' 90 s.
-- **Step 2, next**: one source for the secrets that the guard's log, the session's reason and `fleet/flog.jq` mask. Then step 3 (nine reports of wrong refusals) and step 4 (two nits of #1168).
+- **Step 2, done**: the guard holds the log filter's token forms letter for letter (`LOG_TOKENS`) and every name `fleet/flog.jq` masks (`SECRET_WORDS`); `fleet/test_flog.py` fails when they differ. The guard is installed alone as root, so it cannot read `flog.jq` itself. `told` masks the reason the session is shown, and the log's `cwd` and `path`: also a value that stands there without its name.
+- **Next**: step 3 (nine reports of wrong refusals, each judged by today's code) and step 4 (two nits of #1168). Then review rounds.
 - **Verify**: `python3 -I fleet/guard/test_readings.py 300 SEED` (its part `parts` runs random compound commands in bash and asks the splitter for every command that ran); `fleet heavy bash fleet/guard/test_all.sh checks`.
 
 ## Branch fix/guard-quiet-1277 (#1277): fewer wrong refusals, and each one says what it matched
