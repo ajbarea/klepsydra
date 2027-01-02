@@ -2432,7 +2432,7 @@ def finish_sizes(t):
             page.wait_for_timeout(400)  # the first moments of it take no press
             plain.append(round(page.evaluate(PAINTED, m), 4))
             page.keyboard.press("Enter")
-        t.check(min(plain) > 0.001, f"every month's finish shows what is painted on its vessel, over all that runs down it, at {sizes[0]}", plain)
+        t.check(min(plain) > 0.007, f"every month's finish shows what is painted on its vessel, over all that runs down it, at {sizes[0]}", plain)
         t.done(page, f"the finishes' sizes, {'touch' if touch else 'mouse'}")
 
 
