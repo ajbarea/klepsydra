@@ -437,6 +437,11 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
     g.lineCap = g.lineJoin = "round";
     if (act.kind === "year") drawYear(t);
     else drawMonth(t);
+  }
+  /** Picture `t` of the show itself, which a new size does not count as. */
+  function show(t) {
+    stages(t);
+    paint(t);
     if (act.up) return;
     act.up = true;
     act.onShown();
@@ -461,8 +466,7 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
     cancelAnimationFrame(raf);
     onward.textContent = "To the shelf";
     act.t = act.show.still;
-    stages(act.t);
-    paint(act.t);
+    show(act.t);
     tell();
   }
   function frame(now) {
@@ -480,8 +484,7 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
       return;
     }
     act.pass(act.t);
-    stages(act.t);
-    paint(act.t);
+    show(act.t);
     if (act.t >= act.show.heart) tell();
   }
   /** One sound of the show: the clay, or a beat. */
