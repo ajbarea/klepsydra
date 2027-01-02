@@ -522,6 +522,7 @@ const JAN = 202701;
 test("cut before its name was there, a finish is owed once more, and no third time", async () => {
   const { window, windows: [days] } = await january();
   assert.equal(await days.begin(JAN), true);
+  assert.equal(days.lent(JAN), true);
   await days.shown(JAN);
   assert.deepEqual([stepIn(JAN), days.lent(JAN)], [1, true]);
   days.release(JAN);

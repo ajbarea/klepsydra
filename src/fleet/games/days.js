@@ -414,7 +414,7 @@ export function createDays(game, { changed = () => {}, wayTo = () => null, stora
     begunWith: (span) => steps.get(span) > EARNED,
     /**
      * Ask to have the finish of `span` for this window, and say whether it has it: not when nobody is owed it any more, nor while another window has it on.
-     * `again` is called once that one lets it go. It costs nothing: only what was `shown` counts.
+     * `again` is called once that one lets it go; who asks from there asks once at a time, or windows that wait keep each other waiting. It costs nothing: only what was `shown` counts.
      */
     async begin(span, again = () => {}) {
       if (!(await hold(span, again))) return false;
@@ -442,7 +442,7 @@ export function createDays(game, { changed = () => {}, wayTo = () => null, stora
       await keepStep(span);
     },
     /** Whether the finish of `span` is on here, and is owed once more if it is taken away now. */
-    lent: (span) => mine.has(span) && steps.get(span) === CUT,
+    lent: (span) => mine.has(span) && steps.get(span) !== SEEN,
     /** This window does not have the finish of `span` any more. */
     release(span) {
       mine.get(span)?.();

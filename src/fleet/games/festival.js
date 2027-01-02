@@ -437,6 +437,9 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
     g.lineCap = g.lineJoin = "round";
     if (act.kind === "year") drawYear(t);
     else drawMonth(t);
+    if (act.up) return;
+    act.up = true;
+    act.onShown();
   }
   /** The words and the guests come as the vessel brims over, and go before it does. */
   function stages(t) {
@@ -513,13 +516,13 @@ export function createFestival({ el, button, say, still, sound, beat, light, cas
     home: onward,
     /**
      * Begin the finish `of` a month (202701) or a year (2027). `from()` and `to()` say where its vessel stands before and after, on the page: one place, or for a
-     * year those of the twelve and of the amphora. `days` is how many the month has, `again` whether it is seen again. `onTold()` is called once its name is there, `onHome()` as it leaves for
+     * year those of the twelve and of the amphora. `days` is how many the month has, `again` whether it is seen again. `onShown()` is called with the first picture, `onTold()` once its name is there, `onHome()` as it leaves for
      * the shelf, and `done()` at the end, skipped or not.
      */
-    begin({ of, title, line, days, again, from, to, onTold, onHome, done }) {
+    begin({ of, title, line, days, again, from, to, onShown, onTold, onHome, done }) {
       const kind = of < 10_000 ? "year" : "month";
       const show = SHOWS[kind];
-      act = { of, kind, show, days, again, from, to, onTold, onHome, done, seen: false, t: 0, began: performance.now(), pass: beats(show.sounds, play) };
+      act = { of, kind, show, days, again, from, to, onShown, onTold, onHome, done, up: false, seen: false, t: 0, began: performance.now(), pass: beats(show.sounds, play) };
       name.textContent = title;
       words.textContent = line;
       onward.textContent = "Skip";

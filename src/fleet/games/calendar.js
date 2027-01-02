@@ -345,7 +345,8 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
       if (!ours || !clear()) {
         if (ours) days.release(of);
         held = null;
-        if (!page.hidden && !one.hidden) paint();
+        repaint();
+        if (days.due() !== of) setTimeout(more, 1000); // seen elsewhere: if its year is owed, the window that showed the month goes on to it first
         return;
       }
     }
@@ -368,6 +369,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
       line: n ? `${name}, full to the brim, all ${n} days.` : "Twelve vessels, one prize.",
       from: n ? (pot ? () => spotOf(picture, headroom(picture.getBoundingClientRect().height), 4) : own) : places,
       to: n ? own : places,
+      onShown: () => again || days.shown(of),
       onTold: () => days.seen(of),
       onHome: () => page.classList.add("is-home"),
       done() {
@@ -382,7 +384,6 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
         setTimeout(() => acts === now && more(), 500); // and with its month, the year
       },
     });
-    if (!again) days.shown(of);
     say(n ? `${monthName(of)} ${y} is full, all ${n} days. The ${name.toLowerCase()} brims over, and goes to its place on the shelf.` : `All twelve vessels of ${y} are full. They pour together into the prize amphora, and it runs over with gold.`);
   }
   /** The show is over, or is taken away: the shelf is what is there. */
@@ -484,7 +485,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
     else shelf(yearOf(month), true);
   }
   function look() {
-    if (page.checkVisibility() && !document.hidden) days.read().then(refresh);
+    if (page.checkVisibility() && !document.hidden) days.read().then(refresh).then(more);
   }
   document.addEventListener("visibilitychange", look);
   /** A window that is left, reloaded or closed gives back a finish that had not shown its name. */

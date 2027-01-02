@@ -2349,6 +2349,8 @@ def lends(page, span):
     return other
 
 
+# Whether there is gold in the amphora on the shelf.
+GOLD = "() => { const c = document.querySelector('.box-prize canvas'), [r, g, b] = c.getContext('2d').getImageData(c.width / 2, c.height * 0.85, 1, 1).data; return r + g > 2 * b + 120; }"
 # The days' store is another window's, until `__free`.
 HOLD = """() => new Promise((ok) => { const ask = indexedDB.open('klepsydra.box'); ask.onsuccess = () => { const db = ask.result, work = db.transaction('days', 'readwrite'), all = work.objectStore('days');
       window.__free = false; work.oncomplete = () => db.close(); const go = () => window.__free || (all.get(['pour', 1]).onsuccess = go); go(); ok(); }; })"""
@@ -2448,6 +2450,22 @@ def finish_lent(t):
     t.check(fest(page)["on"], "once its name was there, a finish stays for when the player is back", fest(page))
     t.done(page, "hidden")
 
+
+def beside(page):
+    """Another window on the same store, with its calendar open."""
+    other = page.context.new_page()
+    other.clock.install(time=page.evaluate("Date.now()") / 1000)
+    other.goto(page.url)
+    wait_until(other, "document.querySelectorAll('.card').length > 0", 15)
+    other.evaluate("document.querySelector('[data-view=\"day\"]').click()")
+    other.locator(POOL).click()
+    wait_until(other, "document.querySelector('.box-days')?.checkVisibility()", 10)
+    other.wait_for_timeout(300)
+    return other
+
+
+def finish_two(t):
+    """Two windows never play one finish, and none of them misses what comes after it or what it changed; one that never had a picture costs nothing (#1313)."""
     # Two windows: whichever is there first has it.
     page = at_calendar(t, rows=month_of(202702, 20270228), at="2027-02-28T12:00:00")
     solve_day(page, play_day(page))
@@ -2466,6 +2484,46 @@ def finish_lent(t):
     t.check(calm and not page.evaluate("window.__seen") and days(page)["count"] == "28 of 28", "and the other, where it was solved, does not play it too", fest(page))
     t.done(page, "two windows, one finish")
 
+    # A month and its year: the window that waited for the month has the year, if the one that showed the month is gone.
+    page = at_calendar(t, rows=[*year_of(2026)], at="2027-01-02T12:00:00")
+    other = beside(page)
+    page.evaluate(STEP, [[202612, 0], [2026, 0]])
+    for q in (page, other):
+        q.evaluate("window.dispatchEvent(new Event('focus'))")
+        wait_until(page, SHOWS, 5)
+    other.wait_for_timeout(500)
+    t.check(fest(page)["name"] == "December 2026" and not fest(other)["on"], "a month is on in one window, and the other waits", [fest(page), fest(other)])
+    runs(page, 4)
+    page.keyboard.press("Enter")
+    t.check(wait_until(page, SHOWS.replace("?.checkVisibility()", "?.checkVisibility() === false"), 3) and wait_until(page, SHOWS, 3) and fest(page)["name"] == "2026", "who showed the month goes on to its year", fest(page))
+    other.wait_for_timeout(1200)
+    t.check(not fest(other)["on"], "which the other leaves to it", fest(other))
+    page.close()
+    t.check(wait_until(other, SHOWS, 5) and fest(other)["name"] == "2026", "and has when that window is gone in the middle", fest(other))
+    last = beside(other)
+    last.get_by_role("button", name="The year").click()
+    last.keyboard.press("PageUp")
+    last.wait_for_timeout(300)
+    was = last.evaluate(GOLD)
+    runs(other, 13)
+    other.keyboard.press("Enter")
+    t.check(not was and wait_until(last, f"({GOLD})()", 4) and not fest(last)["on"], "the amphora fills on the shelf of a window that only waited, too", [was, fest(last)])
+    other.close()
+
+    # No picture, no chance used: shut before the first one is drawn.
+    page = at_calendar(t, rows=month_of(202702, 20270228), at="2027-02-28T12:00:00")
+    solve_day(page, play_day(page))
+    for _ in range(2):
+        page.evaluate("window.__raf ??= window.requestAnimationFrame; window.requestAnimationFrame = () => 0")
+        page.keyboard.press("Enter") if _ == 0 else page.locator(POOL).click()
+        wait_until(page, SHOWS, 5)
+        page.evaluate("document.getElementById('box').close(); window.requestAnimationFrame = window.__raf")
+        page.wait_for_timeout(200)
+        t.check(page.evaluate(KEPT)["pour 202702"]["step"] == 0, "shut before its first picture, a finish has not been shown", page.evaluate(KEPT)["pour 202702"])
+    page.locator(POOL).click()
+    t.check(wait_until(page, SHOWS, 5), "and begins the next time", fest(page))
+    t.done(page, "no picture yet")
+
 
 def calendar_year(t):
     """A full year: after its last month's finish the twelve pour together into the prize amphora; and what is in that one, for who opens it (#1313)."""
@@ -2483,12 +2541,11 @@ def calendar_year(t):
     wait_until(page, SHOWS, 5)
     t.check(fest(page)["name"] == "July 2026", "the last day of a year: its month comes first", fest(page)["name"])
     page.clock.pause_at("2027-02-02T13:00:00")
-    gold = "() => { const c = document.querySelector('.box-prize canvas'), [r, g, b] = c.getContext('2d').getImageData(c.width / 2, c.height * 0.85, 1, 1).data; return r + g > 2 * b + 120; }"
     for _ in range(60):
         if not fest(page)["on"]:
             break
         page.clock.run_for(200)
-    t.check(fest(page)["year"] == "2026" and not page.evaluate(gold), "on the shelf between the two, nothing is in the amphora yet", fest(page))
+    t.check(fest(page)["year"] == "2026" and not page.evaluate(GOLD), "on the shelf between the two, nothing is in the amphora yet", fest(page))
     page.clock.run_for(600)
     t.check(wait_until(page, f"{SHOWS} && document.querySelector('.box-fest-name').textContent === '2026'", 5), "and then the year", fest(page))
     got = fest(page)
@@ -2498,7 +2555,7 @@ def calendar_year(t):
     runs(page, 8)
     got = fest(page)
     t.check(not got["on"] and got["year"] == "2026" and got["focus"] == "Prize amphora of 2026" and "See them pour again: 2026" in got["again"] and "See it brim: March" in got["again"], "it ends on the shelf, at the prize", got)
-    t.check(page.evaluate(gold), "which is full of gold now")
+    t.check(page.evaluate(GOLD), "which is full of gold now")
     t.check(page.evaluate("async () => (await navigator.locks.query()).held.length") == 0, "and no finish is kept from another window any more")
     reopen(page)
     page.wait_for_timeout(300)
@@ -3944,7 +4001,7 @@ def in_the_app(t):
     server.shutdown()
 
 
-CASES = [first_time, first_three, close_alone, fast_hands, two_rows, both_pools, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_no_peek, escape_mouse, escape_keys, escape_touch, escape_first, escape_sizes, asked_sounds, loudness, medals, finishes, tight_ends, calendar_days, calendar_kept, calendar_before, calendar_clock, calendar_sizes, calendar_finish, finish_cut, finish_lent, calendar_year, finish_sizes, finish_light]
+CASES = [first_time, first_three, close_alone, fast_hands, two_rows, both_pools, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_no_peek, escape_mouse, escape_keys, escape_touch, escape_first, escape_sizes, asked_sounds, loudness, medals, finishes, tight_ends, calendar_days, calendar_kept, calendar_before, calendar_clock, calendar_sizes, calendar_finish, finish_cut, finish_lent, finish_two, calendar_year, finish_sizes, finish_light]
 
 
 def main() -> int:
