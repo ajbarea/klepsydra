@@ -2,18 +2,20 @@
 
 <!-- budget: 900 words -->
 
-Pour has a board for every day, and a calendar that keeps the ones you solve. Each
-month of it is a Greek vessel, and every solved day fills that vessel a little, up to
-the brim on the last one. A year is a shelf of twelve. All twelve are real shapes that
-Greek potters made, and this page tells what each one was for.
+Pour is a small puzzle in klepsydra: you pour liquids from jar to jar until each jar
+holds only one ([how to open it](../../README.md#the-still-pool)). It has a board for
+every day, and a calendar that keeps the ones you solve. Each month is a Greek vessel,
+and every solved day fills that vessel a little, up to the brim on the last one. A year
+is a shelf of twelve. All twelve are real shapes that Greek potters made, and this page
+tells what each one was for.
 
-![A full oinochoe beside the days of February, and the shelf of the year, partly filled. Demo data.](https://github.com/ajbarea/klepsydra/blob/pr-assets/1313/wide.webp?raw=true)
+![A full oinochoe beside the days of February, and the shelf of the year, partly filled. Demo data.](../../assets/games-calendar.webp)
 
 ## The shelf
 
-The line beside each vessel is the one the calendar shows. What fills it is the
-game's own choice: wine, oil and milk sit beside nectar and ambrosia, the food and
-drink of the gods.
+Each line on a vessel's use is the one the calendar shows once you solve a day of its
+month. What fills it is the game's own choice: wine, oil and milk sit beside nectar and
+ambrosia, which the myths give to the gods.
 
 | Month | Vessel | What it was for | Filled with |
 |---|---|---|---|
@@ -37,18 +39,18 @@ they were used. The Metropolitan Museum's handbook describes these scenes, and e
 has a shape from the shelf in it.
 
 **A party of gods and satyrs.** On one amphora Dionysos, the god of wine, holds up his
-large kantharos. The wine stands in a dinos, which the handbook also calls a lebes. A
-satyr dips it out with an oinochoe, "without taking the trouble to use a ladle".
+large kantharos. The wine stands in a dinos, which the handbook calls a lebes. A satyr,
+one of the wild companions of Dionysos, dips it out with an oinochoe, "without taking the trouble to use a ladle".
 
 **A rest for Herakles.** On a kylix he sits on a rock, tired from his labors.
 Athena pours him wine from an oinochoe into a kantharos, and the clover-leaf lip of
 the jug can be seen plainly.
 
-**At the fountain.** Two girls fill their hydriai. One lifts hers onto her head. The
+**At the fountain.** Two girls fill their hydriai (more than one hydria). One lifts hers onto her head. The
 other lays a small cushion on her own head first, and holds her dress away from the
 water.
 
-**Before the gymnasium.** A young man pours oil into his hand from an aryballos tied
+**Before exercise.** A young man pours oil into his hand from an aryballos tied
 to his wrist with a cord, to rub it over his body.
 
 **Filling the cups.** Three women fill cups from a stamnos on a table. In it
@@ -63,11 +65,12 @@ standing on its steps.
 
 ## Why the days are holes in a tablet
 
-Beside the vessel, each day is a small hole in a clay tablet. That is an old idea too.
+Beside the vessel, each day is a small hole in a clay tablet, and a solved day has its
+medal set into the hole. That is an old idea too.
 A parapegma was a Greek way to keep track of the star year and the weather that came
-with it. The best example on stone comes from Miletos, from about 130 and 109 BC. It
-survives in pieces, and the drilled holes can still be seen: a peg set into them marked
-the days.
+with it. The best example on stone comes from Miletos. It survives in pieces, most
+likely from two inscriptions, one from about 130 BC and one from about 109 BC. The
+drilled holes can still be seen: a peg set into them marked the days.
 
 ## Sources
 
@@ -79,5 +82,6 @@ the days.
 - Attalus, [SEG 55.1264bis](https://www.attalus.org/docs/seg/s55_1264bis.html): the
   parapegma.
 
-The shapes, their names and these lines live in `src/fleet/games/vessels.js`. A test
-keeps this page and the app saying the same thing.
+The shapes, their names and the lines on their use live in `src/fleet/games/vessels.js`,
+and the liquids in `liquids.js` beside it. A test keeps the table above and the app
+saying the same thing.
