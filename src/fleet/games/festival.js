@@ -32,7 +32,7 @@ const GOLD = LIQUIDS.find((l) => l.name === "honey");
 /** The seconds of a month's finish. The first line of the song begins as the vessel brims over, and ends on the organ's own chord. */
 const M = { glide: 1.1, falls: 1.25, lands: 1.85, brims: 2.7, jets: [3.24, 3.78, 4.32], off: 7.8, leaves: 8.2, home: 9.4, end: 10, still: 5.2 };
 /** And of a year's. The song begins with the first vessel that pours, one more with each eighth; its third line with the gold that runs over. */
-const Y = { up: 0.1, each: 0.09, glide: 1.4, pours: 2.7, full: 8.7, leaves: 15.2, home: 16.6, end: 17.3, still: 12 };
+const Y = { up: 0.1, each: 0.09, glide: 1.9, pours: 2.7, full: 8.7, leaves: 15.2, home: 17.1, end: 17.8, still: 12 };
 Y.brims = Y.pours + 2 * LINE_S;
 Y.jets = Array.from({ length: 6 }, (_, i) => Y.brims + (i + 1) * 2 * EIGHTH);
 Y.off = Y.pours + 4 * LINE_S - 1.2;

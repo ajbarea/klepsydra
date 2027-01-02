@@ -2604,7 +2604,7 @@ def finish_light(t):
         wait_until(page, "document.querySelector('.box-days')?.checkVisibility()", 10)
         page.get_by_role("button", name="The year").click()
         page.keyboard.press("PageUp")
-        for name, secs, song, beats in (("See it brim: December", 10, "line", ["krotala", "drum", "line", "drum", "drum", "drum", "organ"]), ("See them pour: 2026", 17.3, "song", ["song", *["drum"] * 4, "krotala", *["drum"] * 4])):
+        for name, secs, song, beats in (("See it brim: December", 10, "line", ["krotala", "drum", "line", "drum", "drum", "drum", "organ"]), ("See them pour: 2026", 17.8, "song", ["song", *["drum"] * 4, "krotala", *["drum"] * 4])):
             page.evaluate("window.__heard.length = 0")
             page.clock.pause_at(f"2027-01-15T{'13' if song == 'line' else '14'}:00:00")  # a busy machine would else see it faster than it is
             page.get_by_role("button", name=name).click()
