@@ -1947,7 +1947,7 @@ def read(path):
 
 def calendar_clock(t):
     """The days are the player's own: midnight, a new year, another time zone and the change of the clock lose nothing and open no later day (#1313)."""
-    page = at_calendar(t, at="2026-12-31T23:58:00", timezone_id="America/New_York")
+    page = at_calendar(t, at="2026-12-31T23:58:00-05:00", timezone_id="America/New_York")
     t.check(days(page)["picked"] == "December 31", "the last day of a year", days(page)["picked"])
     page.clock.fast_forward("03:00")
     t.check(wait_until(page, "document.querySelector('.box-tablet .box-month').textContent === 'January 2027'", 5) and days(page)["picked"] == "January 1", "midnight passes: the new year is there, and nothing was pressed", days(page)["month"])
