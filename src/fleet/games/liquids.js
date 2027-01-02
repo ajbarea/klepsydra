@@ -92,16 +92,16 @@ function drop(c) {
   c.fill();
 }
 
-/** By the engine's number: `color` the liquid, `deep` its lower edge, `lit` its surface, `ink` its symbol. */
+/** By the engine's number: `color` the liquid, `deep` its lower edge, `lit` its surface, `ink` its symbol; `quick`, 0 to 1, how fast it moves, and `gloss` how much it shines. */
 export const LIQUIDS = [
-  { name: "wine", color: "#a62a52", deep: "#5d1230", lit: "#d9587f", ink: "#ffe7ee", draw: grapes }, // raw-ok: a liquid's own colors, in every palette
-  { name: "oil", color: "#94ad38", deep: "#4d5c14", lit: "#c3d96a", ink: "#1b2205", draw: oliveLeaf }, // raw-ok: a liquid's own colors, in every palette
-  { name: "honey", color: "#f2c758", deep: "#a87a1c", lit: "#ffe7a1", ink: "#3a2500", draw: comb }, // raw-ok: a liquid's own colors, in every palette
-  { name: "seawater", color: "#4b8fe0", deep: "#1d4a86", lit: "#8fc0ff", ink: "#031226", draw: waves }, // raw-ok: a liquid's own colors, in every palette
-  { name: "nectar", color: "#f08ba2", deep: "#a1415a", lit: "#ffc0cd", ink: "#3b0715", draw: blossom }, // raw-ok: a liquid's own colors, in every palette
-  { name: "milk", color: "#f1ebde", deep: "#a59d8b", lit: "#ffffff", ink: "#2b2822", draw: star }, // raw-ok: a liquid's own colors, in every palette
-  { name: "ambrosia", color: "#7f5ad8", deep: "#41278a", lit: "#b59bff", ink: "#f7f1ff", draw: cup }, // raw-ok: a liquid's own colors, in every palette
-  { name: "dew", color: "#45c1ad", deep: "#17695d", lit: "#93efdf", ink: "#03211c", draw: drop }, // raw-ok: a liquid's own colors, in every palette
+  { name: "wine", color: "#a62a52", deep: "#5d1230", lit: "#d9587f", ink: "#ffe7ee", quick: 1, gloss: 0.9, draw: grapes }, // raw-ok: a liquid's own colors, in every palette
+  { name: "oil", color: "#94ad38", deep: "#4d5c14", lit: "#c3d96a", ink: "#1b2205", quick: 0.5, gloss: 1, draw: oliveLeaf }, // raw-ok: a liquid's own colors, in every palette
+  { name: "honey", color: "#f2c758", deep: "#a87a1c", lit: "#ffe7a1", ink: "#3a2500", quick: 0, gloss: 1, draw: comb }, // raw-ok: a liquid's own colors, in every palette
+  { name: "seawater", color: "#4b8fe0", deep: "#1d4a86", lit: "#8fc0ff", ink: "#031226", quick: 0.9, gloss: 0.8, draw: waves }, // raw-ok: a liquid's own colors, in every palette
+  { name: "nectar", color: "#f08ba2", deep: "#a1415a", lit: "#ffc0cd", ink: "#3b0715", quick: 0.45, gloss: 0.8, draw: blossom }, // raw-ok: a liquid's own colors, in every palette
+  { name: "milk", color: "#f1ebde", deep: "#a59d8b", lit: "#ffffff", ink: "#2b2822", quick: 0.6, gloss: 0.12, draw: star }, // raw-ok: a liquid's own colors, in every palette
+  { name: "ambrosia", color: "#7f5ad8", deep: "#41278a", lit: "#b59bff", ink: "#f7f1ff", quick: 0.7, gloss: 0.9, draw: cup }, // raw-ok: a liquid's own colors, in every palette
+  { name: "dew", color: "#45c1ad", deep: "#17695d", lit: "#93efdf", ink: "#03211c", quick: 1, gloss: 1, draw: drop }, // raw-ok: a liquid's own colors, in every palette
 ];
 
 /** The sizes, in px of the screen, a symbol is drawn at: one much larger than it is shown would come out jagged. */
