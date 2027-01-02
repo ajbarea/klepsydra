@@ -441,7 +441,7 @@ const stepIn = (span) => all.days.get(`pour,${span}`)?.step;
 
 test("what a finish is kept under is no day: an older klepsydra passes it over", () => {
   for (const yes of [202601, 202612, 202701, 2026, 2027]) assert.deepEqual([isSpan(yes), isDay(yes)], [true, false], String(yes));
-  for (const no of [202600, 202613, 2025, 202512, 20260101, 10_000, null, "202601", 2026.5]) assert.equal(isSpan(no), false, String(no));
+  for (const no of [202600, 202700, 202613, 2025, 202512, 20260101, 10_000, null, "202601", 2026.5]) assert.equal(isSpan(no), false, String(no));
 });
 
 test("a finish is earned by the last day, whichever that is, and begins once in all windows", async () => {
@@ -508,6 +508,7 @@ test("shut before there was much to see, a finish is owed once more, and no thir
   const next = await window();
   assert.deepEqual([next.due(), await next.begin(202701)], [202701, true]);
   await next.giveBack(202701);
+  assert.equal(next.due(), null);
   const last = await window();
   assert.deepEqual([last.due(), stepIn(202701), last.begunWith(202701)], [null, 3, true]);
   await days.giveBack(202701); // a window that is behind takes nothing back

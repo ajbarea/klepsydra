@@ -62,6 +62,8 @@ test("the song: a month has its first line and a year all four, each note where 
     eighths += holds;
   }
   assert.equal(eighths, 12);
+  const next = Math.round((LINE_S + 0.1) * RATE);
+  assert.ok(Math.max(...line.subarray(next).map(Math.abs)) < 0.25, "a month's ends there: only its lowest pipe dies away");
 });
 
 test("two pours are never the same, nor two taps", () => {

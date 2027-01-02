@@ -2363,6 +2363,18 @@ def calendar_year(t):
     t.done(page, "a full year")
 
 
+# In the still picture of month `m`'s finish: the part of the middle that has the color of its pattern over its liquid.
+PAINTED = """async (m) => {
+  const [{ VESSELS }, { LIQUIDS }] = await Promise.all([import('/fleet/games/vessels.js'), import('/fleet/games/liquids.js')]);
+  const c = document.querySelector('.box-fest canvas'), L = LIQUIDS[VESSELS[m].liquid], rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const [ink, wet] = [rgb(L.ink), rgb(L.color)], want = ink.map((v, i) => v * 0.9 + wet[i] * 0.1), w = Math.round(c.width * 0.4), h = Math.round(c.height * 0.5);
+  const d = c.getContext('2d').getImageData(Math.round((c.width - w) / 2), Math.round(c.height * 0.3), w, h).data;
+  let n = 0;
+  for (let i = 0; i < d.length; i += 4) n += Math.hypot(d[i] - want[0], d[i + 1] - want[1], d[i + 2] - want[2]) < 24;
+  return n / (w * h);
+}"""
+
+
 def finish_sizes(t):
     """The shelf with its prize, both finishes and the scroll at every size (#1313)."""
     clear = {"out": [], "meet": [], "page": False, "marks": [], "small": []}
@@ -2395,6 +2407,16 @@ def finish_sizes(t):
             page.wait_for_timeout(60)
             got = page.evaluate("() => { const s = document.querySelector('.box-sheets'), b = document.querySelector('.box-paper').getBoundingClientRect(), k = document.querySelector('.box-scroll button').getBoundingClientRect(); return [s.scrollHeight - s.clientHeight, b.left >= 0 && b.right <= innerWidth && b.top >= 0, k.bottom <= innerHeight && k.top >= b.bottom]; }")
             t.check(got[0] <= 1 and got[1] and got[2], f"the scroll at {w}x{h}: all of it can be read at once", got)
+        page.keyboard.press("Escape")
+        page.set_viewport_size({"width": sizes[0][0], "height": sizes[0][1]})
+        page.wait_for_timeout(100)
+        plain = []
+        for m in range(12):  # each month is known by its own vessel, and by what is painted on it
+            page.locator(f"[data-of='{202601 + m}']").click()
+            page.wait_for_timeout(50)
+            plain.append(round(page.evaluate(PAINTED, m), 4))
+            page.keyboard.press("Enter")
+        t.check(min(plain) > 0.001, f"every month's finish shows what is painted on its vessel, over all that runs down it, at {sizes[0]}", plain)
         t.done(page, f"the finishes' sizes, {'touch' if touch else 'mouse'}")
 
 
