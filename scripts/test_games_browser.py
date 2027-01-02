@@ -512,7 +512,7 @@ def true_liquids(t):
     # What the picture keeps between two frames is let go as the box is shut, and made again when it is opened.
     made = "() => { const all = window.__canvases = [], was = document.createElement; document.createElement = function (...a) { const e = was.apply(this, a); if (a[0] === 'canvas' && new Error().stack.includes('/games/scene.js')) all.push(e); return e; }; }"
     kept = "window.__canvases.filter((c) => !c.isConnected).reduce((n, c) => n + c.width * c.height * 4, 0) / 1e6"
-    look = "() => { const c = [...document.querySelectorAll('#box canvas')].find((c) => c.checkVisibility()); return c.toDataURL(); }"
+    look = "document.querySelector('.box-play > canvas').toDataURL()"
     page = t.page(1920, 1080, box=LARGE)
     page.evaluate(made)
     page.locator(POOL).click()
@@ -538,7 +538,7 @@ def true_liquids(t):
     left = page.evaluate(kept)
     t.check(had > 10 and left < had / 10, "shut, the box lets go of the pictures Pour keeps", [round(had, 1), round(left, 1)])
     page.locator(POOL).click()
-    wait_until(page, "[...document.querySelectorAll('#box canvas')].some((c) => c.checkVisibility())", 10)
+    wait_until(page, "document.querySelector('.box-play > canvas').checkVisibility()", 10)
     page.wait_for_timeout(600)
     t.check(page.evaluate(look) == was, "and opened again the board looks as it did")
     t.fleet(1)
@@ -551,26 +551,34 @@ def true_liquids(t):
     t.check(page.evaluate(look) == was, "as it does after the card of an agent that waits, which lets go of them too")
     t.fleet(0)
     page.evaluate("document.getElementById('box').close()")
-    here = page.evaluate("document.documentElement.dataset.scheme")
+    page.wait_for_timeout(300)
+    here = page.evaluate("document.documentElement.dataset.scheme ?? 'dark'")
     other = "dark" if here == "light" else "light"
+    left = page.evaluate(kept)  # with what an earlier opening dropped, which this list alone still holds
     page.evaluate("(to) => void (document.documentElement.dataset.scheme = to)", other)
     page.wait_for_timeout(300)
-    left = page.evaluate(kept)
-    t.check(left < had / 10, "a new scheme brings none of them back while the box is shut", round(left, 1))
+    t.check(page.evaluate(kept) == left, "a new scheme brings none of them back while the box is shut", [round(left, 1), round(page.evaluate(kept), 1)])
     page.evaluate("(to) => void (document.documentElement.dataset.scheme = to)", here)
     page.locator(POOL).click()
-    wait_until(page, "[...document.querySelectorAll('#box canvas')].some((c) => c.checkVisibility())", 10)
+    wait_until(page, "document.querySelector('.box-play > canvas').checkVisibility()", 10)
+    page.wait_for_timeout(600)
+    t.check(page.evaluate(look) == was, "back in its own scheme, the board looks as it did")
+    page.evaluate("(to) => void (document.documentElement.dataset.scheme = to)", other)
+    page.wait_for_timeout(600)
+    new = page.evaluate(look)
+    page.evaluate("(to) => void (document.documentElement.dataset.scheme = to)", here)
+    page.wait_for_timeout(300)
     t.fleet(1)
     wait_until(page, "document.querySelector('.box-pause').checkVisibility()", 10)
     page.evaluate("(to) => void (document.documentElement.dataset.scheme = to)", other)
     page.wait_for_timeout(300)
     page.get_by_text("Keep playing").click()
-    t.fleet(0)
     page.keyboard.press("1")
     page.wait_for_timeout(300)
     page.keyboard.press("1")
     page.wait_for_timeout(300)
-    t.check(page.evaluate(look) != was, "and one that comes under the card is there after it")
+    t.check(new != was and page.evaluate(look) == new, "and one that comes under the card is there after it, whole", [new != was, page.evaluate(look) == was])
+    t.fleet(0)  # last: with each new picture of the fleet the wall sets its own scheme again
     t.done(page, "the kept pictures")
 
 
