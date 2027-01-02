@@ -354,7 +354,10 @@
 - **Step 2, done**: the guard holds the log filter's token forms letter for letter (`LOG_TOKENS`) and every name `fleet/flog.jq` masks (`SECRET_WORDS`); `fleet/test_flog.py` fails when they differ. The guard is installed alone as root, so it cannot read `flog.jq` itself. `told` masks the reason the session is shown, and the log's `cwd` and `path`: also a value that stands there without its name.
 - **Step 3, done**: of nine reported refusals one passed already; `wslpath` whose output nothing takes, and `xargs -I{} git log {}..origin/BRANCH`, pass now. Six stay refused: what becomes of the word is not certain from the text (a program's file in a variable beside a `( )`, a list of files in a variable, a list of git arguments in Python, a program named by a loop, a Python script's joined names).
 - **Step 4, done**: `check_log_events.py` sees a call behind `X=$(..)` and `2>&1`; one test of `test_flog.py` says what it tests.
-- **Next**: review rounds by fresh Opus readers until one is clean, then one read of the whole.
+- **Checked at c988f942**: the case table, random compound commands against bash, the log suites, the new mutants, and a replay of 6,720 calls (2 verdicts differ, both explained). Not finished: `make pre-push`, `test_all.sh checks`, the latency bench, the adapters' tests.
+- **Review**: none finished. Round 1 was stopped before it reported, when the session moved.
+- **Next, in order**: `make pre-push` (the hook refuses a push without its stamp; nothing is pushed yet); `fleet heavy bash fleet/guard/test_all.sh checks`; `python3 -I fleet/test_engine_guards.py`; round 1 by a fresh Opus reader on the whole; fixes; push with `git push origin HEAD:fix/guard-reading-mask`; the PR for #1358 (labels `bug`, `engine:opus`, assignee ajbarea); rounds until clean, then one read of the whole. Never merge.
+- **Tools, the PR's text and the reader's brief**: `~/.local/state/fleet-orchestrator/guard-mask-kit/` on this PC.
 - **Verify**: `python3 -I fleet/guard/test_readings.py 300 SEED` (its part `parts` runs random compound commands in bash and asks the splitter for every command that ran); `fleet heavy bash fleet/guard/test_all.sh checks`.
 
 ## Branch fix/guard-quiet-1277 (#1277): fewer wrong refusals, and each one says what it matched
