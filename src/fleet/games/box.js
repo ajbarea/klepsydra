@@ -712,7 +712,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     return deal("day", "middle", day, saved);
   }
   const calendar = createCalendar({
-    el, button, say, still, sound, days, today,
+    el, button, say, still, sound, beat, cast, days, today,
     begun: (day) => Boolean(halfOf(day)) || days.begun(day),
     graded: () => state.medals,
     light: () => document.documentElement.dataset.scheme === "light",
@@ -945,6 +945,12 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
       return;
     }
     if (calendar.shown) {
+      if (calendar.busy && !head.contains(document.activeElement)) {
+        if (["Shift", "Control", "Alt", "Meta", "Tab"].includes(e.key)) return;
+        e.preventDefault();
+        if (!e.repeat) calendar.hurry();
+        return;
+      }
       if (heldEnter(e)) e.preventDefault(); // one press opens one thing
       if (!tabs.contains(document.activeElement) && calendar.key(e)) {
         e.preventDefault();
@@ -990,6 +996,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     parked = null;
     for (const m of [drop, choice]) if (!m.has(e.target)) m.close(false);
     hurry();
+    calendar.hurry(true);
   }, true);
   dialog.addEventListener("cancel", (e) => {
     if (e.target === dialog) escape(e); // a phone's Back
@@ -1021,6 +1028,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   function resume() {
     if (pause.hidden) return;
     lift();
+    if (calendar.shown) calendar.wake();
     if (adrift()) seat();
     kick();
   }
@@ -1029,6 +1037,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
     choice.close(false);
     game.release?.();
     if (unwatch()) standing();
+    calendar.rest();
     stopped = who.id;
     const img = el("img");
     img.alt = "";

@@ -1,7 +1,7 @@
 // The calendar of the daily boards (#1313): its days, the solves that are kept, and the vessels they fill.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { FIRST, createDays, dayAfter, daysIn, isDay, joined, monthAfter, newestOpen, readDay, weekdayOf } from "./fleet/games/days.js";
+import { FIRST, createDays, dayAfter, daysIn, isDay, isSpan, joined, monthAfter, newestOpen, readDay, weekdayOf } from "./fleet/games/days.js";
 import { Round, played, wayOf } from "./fleet/games/rules.js";
 import { VESSELS, drawVessel, heightOf, sizeIn } from "./fleet/games/vessels.js";
 
@@ -250,8 +250,8 @@ function base() {
           get: (k) => ask(() => structuredClone(at.get(key(k)))),
           put: (v) => ask(() => void at.set(key([v.game, v.day]), structuredClone(v))),
           delete: (k) => ask(() => void at.delete(key(k))),
-          getAll: () => ask(() => structuredClone([...at.values()])),
-          getAllKeys: () => ask(() => [...at.values()].map((v) => [v.game, v.day])),
+          getAll: (range) => ask(() => structuredClone([...at.values()].filter(range))),
+          getAllKeys: (range) => ask(() => [...at.values()].filter(range).map((v) => [v.game, v.day])),
         }),
       };
       queue = queue.then(async () => {
@@ -269,7 +269,7 @@ function base() {
   };
   globalThis.indexedDB = { open: () => (queueMicrotask(() => ask.onsuccess()), ask) };
   const ask = { result: db };
-  globalThis.IDBKeyRange = { bound: () => null };
+  globalThis.IDBKeyRange = { bound: ([game, from = 0], [, to]) => (v) => v.game === game && v.day >= from && (Array.isArray(to) || v.day <= to) };
 }
 const settled = () => new Promise((ok) => setTimeout(ok, 30));
 
@@ -402,4 +402,131 @@ test("two windows that write one day at once lose nothing", async () => {
   assert.equal(all.days.size, 2);
   await two.read();
   assert.equal(two.count(202701), 2);
+});
+
+// ------------------------------------------------------------ the finish of a month and of a year
+const SOLVE = { moves: 14, fewest: 13, hints: 0, way: "01".repeat(14), on: 20270102 };
+/** The days from `from` to `to`, straight into the database, as they were before finishes were kept. */
+const before = (from, to, game = "pour") => {
+  for (let d = from; d <= to; d = dayAfter(d, 1)) all.days.set(`${game},${d}`, { ...SOLVE, game, day: d });
+};
+const stepIn = (span) => all.days.get(`pour,${span}`)?.step;
+
+test("what a finish is kept under is no day: an older klepsydra passes it over", () => {
+  for (const yes of [202601, 202612, 202701, 2026, 2027]) assert.deepEqual([isSpan(yes), isDay(yes)], [true, false], String(yes));
+  for (const no of [202600, 202613, 2025, 202512, 20260101, 10_000, null, "202601", 2026.5]) assert.equal(isSpan(no), false, String(no));
+});
+
+test("a finish is earned by the last day, whichever that is, and begins once in all windows", async () => {
+  for (const last of [20270201, 20270213, 20270228]) {
+    base();
+    before(20270201, 20270228);
+    all.days.delete(`pour,${last}`);
+    before(20270201, 20270228, "escape"); // another game's year is its own
+    const kept = store();
+    const window = () => createDays("pour", { storage: () => kept, log: quiet });
+    const [one, two] = [window(), window()];
+    await Promise.all([one.read(), two.read()]);
+    assert.deepEqual([one.full(202702), one.due()], [false, null]);
+    await one.keep(last, SOLVE);
+    await two.read();
+    assert.deepEqual([one.due(), two.due(), stepIn(202702), one.begunWith(202702)], [202702, 202702, 0, false]);
+    assert.deepEqual((await Promise.all([one.begin(202702), two.begin(202702)])).sort(), [false, true], "one of two windows");
+    await two.read();
+    assert.deepEqual([one.due(), two.due(), one.begunWith(202702)], [null, null, true]);
+    await one.keep(last, { ...SOLVE, moves: 13, way: "02".repeat(13) });
+    const later = window();
+    await later.read();
+    assert.deepEqual([later.due(), await later.begin(202702)], [null, false], "nor is it earned again by a better solve");
+  }
+});
+
+test("two windows that each bring one of the last two days earn it, though neither had the other's", async () => {
+  base();
+  before(20260301, 20260329);
+  const kept = store();
+  const [one, two] = [0, 0].map(() => createDays("pour", { storage: () => kept, log: quiet }));
+  await Promise.all([one.read(), two.read()]);
+  await one.keep(20260330, SOLVE);
+  await two.keep(20260331, SOLVE);
+  assert.deepEqual([stepIn(202603), two.due()], [0, null]);
+  await two.read();
+  assert.equal(two.due(), 202603);
+});
+
+test("a month that was full before is not owed: its finish waits to be asked for", async () => {
+  base();
+  before(20260101, 20261231);
+  const days = createDays("pour", { storage: () => store(), log: quiet });
+  await days.read();
+  await days.keep(20260105, { ...SOLVE, moves: 13, way: "02".repeat(13) });
+  assert.deepEqual([days.full(202601), days.full(2026), days.due(), days.begunWith(202601), stepIn(202601)], [true, true, null, false, undefined]);
+  await days.seen(202601);
+  assert.deepEqual([days.begunWith(202601), stepIn(202601), days.due()], [true, 3, null]);
+});
+
+test("shut before there was much to see, a finish is owed once more, and no third time", async () => {
+  base();
+  before(20270101, 20270130);
+  const kept = store();
+  const window = async () => {
+    const days = createDays("pour", { storage: () => kept, log: quiet });
+    await days.read();
+    return days;
+  };
+  const days = await window();
+  await days.keep(20270131, SOLVE);
+  assert.equal(await days.begin(202701), true);
+  await days.giveBack(202701);
+  const next = await window();
+  assert.deepEqual([next.due(), await next.begin(202701)], [202701, true]);
+  await next.giveBack(202701);
+  const last = await window();
+  assert.deepEqual([last.due(), stepIn(202701), last.begunWith(202701)], [null, 3, true]);
+  await days.giveBack(202701); // a window that is behind takes nothing back
+  assert.equal(stepIn(202701), 3);
+});
+
+test("the last day of a year earns its month and its year, the month first, and the year alone stays when the month is seen", async () => {
+  base();
+  before(20280101, 20281231);
+  all.days.delete("pour,20280229");
+  const days = createDays("pour", { storage: () => store(), log: quiet });
+  await days.read();
+  await days.keep(20280229, SOLVE);
+  assert.deepEqual([days.due(), stepIn(202802), stepIn(2028)], [202802, 0, 0]);
+  await days.begin(202802);
+  assert.equal(days.due(), 2028);
+  assert.deepEqual([days.full(2028), await days.begin(2028), days.due()], [true, true, null]);
+});
+
+test("with no database a finish is earned, begun once and remembered beside it, and goes into it later", async () => {
+  base();
+  const kept = store();
+  const window = async () => {
+    const days = createDays("pour", { storage: () => kept, log: quiet });
+    await days.read();
+    return days;
+  };
+  for (const how of ["refuses", "lost"]) {
+    base();
+    for (const k of Object.keys(kept)) kept.removeItem(k);
+    before(20260401, 20260429);
+    const days = await window();
+    all[how] = true;
+    await days.keep(20260430, SOLVE);
+    assert.equal(days.due(), 202604);
+    assert.equal(await days.begin(202604), true, how);
+    await settled();
+    assert.equal(JSON.parse(kept.getItem("klepsydra.day.pour.202604")).step, 1);
+    assert.equal(await days.begin(202604), false);
+    all[how] = false;
+    const next = await window();
+    await settled();
+    assert.deepEqual([next.due(), stepIn(202604), all.days.has("pour,20260430"), Object.keys(kept)], [null, 1, true, []], how);
+  }
+  kept.setItem("klepsydra.day.pour.202604", "{\"ste");
+  const days = await window();
+  await settled();
+  assert.deepEqual([days.due(), stepIn(202604)], [null, 3], "one that is broken is thrown at nobody");
 });

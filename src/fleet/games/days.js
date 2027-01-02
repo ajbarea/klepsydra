@@ -36,6 +36,21 @@ export const monthAfter = (month, by) => {
   return Math.floor(all / 12) * 100 + (all % 12) + 1;
 };
 
+// ------------------------------------------------------------ a finish
+/** What the finish of a month or a year is kept under: 202701 is January 2027, 2027 the year. No day is that small, so an older klepsydra passes it over. */
+export const isSpan = (v) => Number.isInteger(v) && ((v >= monthOf(FIRST) && v < 1_000_000 && v % 100 >= 1 && v % 100 <= 12) || (v >= Math.floor(FIRST / 10_000) && v < 10_000));
+/** The first and the last day of a month or a year. */
+const endsOf = (span) => (span < 10_000 ? [span * 10_000 + 101, span * 10_000 + 1231] : [span * 100 + 1, span * 100 + daysIn(span)]);
+const daysOf = (span) => (span < 10_000 ? Array.from({ length: 12 }, (_, i) => daysIn(span * 100 + i + 1)).reduce((a, b) => a + b) : daysIn(span));
+const spansOf = (day) => [monthOf(day), Math.floor(day / 10_000)];
+/**
+ * How far a finish has come. It only ever goes up, so of two records the higher one holds, in whatever order they are joined: `EARNED` by the last day;
+ * `BEGUN`; `AGAIN`, when it was shut before there was much to see, and is owed once more; `SEEN`. Without a record it was full before finishes were kept.
+ */
+const [EARNED, BEGUN, AGAIN, SEEN] = [0, 1, 2, 3];
+const isOwed = (step) => step === EARNED || step === AGAIN;
+const stepOf = (v) => (Number.isInteger(v?.step) && v.step >= EARNED ? Math.min(v.step, SEEN) : SEEN); // a broken one is not thrown at anybody
+
 // ------------------------------------------------------------ a record
 /**
  * What is kept of a solved day, read with care: `moves` (the hints among them), `fewest` there can be, `hints`, `way` (the player's own
@@ -128,6 +143,7 @@ export function createDays(game, { changed = () => {}, wayTo = () => null, stora
   let trying = null; // the timer of the next try for them, and for the boards half played that are, too
   let known = false; // what is kept was asked for, whatever came
   let lost = false; // and the database gave nothing
+  const steps = new Map(); // by month or year, how far its finish has come
   const halves = new Map(); // by day, a board half played that gave its place to another; null while it is in the database
   const beside = `klepsydra.day.${game}.`;
   const waiting = `klepsydra.half.${game}.`;
@@ -141,8 +157,38 @@ export function createDays(game, { changed = () => {}, wayTo = () => null, stora
   };
   const write = (day) => use("days", "readwrite", (store) => {
     const ask = store.get([game, day]);
-    ask.onsuccess = () => store.put({ ...ask.result, ...joined(ask.result && readDay(ask.result), all.get(day)), game, day });
+    ask.onsuccess = () => {
+      store.put({ ...ask.result, ...joined(ask.result && readDay(ask.result), all.get(day)), game, day });
+      if (!ask.result) spansOf(day).forEach((span) => fills(store, span));
+    };
   });
+  /** A day is new in `store`: if it was the last one of `span`, whichever window had the others, its finish is earned. */
+  function fills(store, span) {
+    const [first, last] = endsOf(span);
+    const ask = store.getAllKeys(IDBKeyRange.bound([game, first], [game, last]));
+    ask.onsuccess = () => ask.result.filter(([, d]) => isDay(d)).length === daysOf(span) && putStep(store, span, EARNED);
+  }
+  const raise = (span, step) => steps.set(span, Math.max(step, steps.get(span) ?? EARNED));
+  /** In `store`, and here, the higher of the two steps. */
+  function putStep(store, span, step) {
+    const ask = store.get([game, span]);
+    ask.onsuccess = () => {
+      raise(span, Math.max(step, ask.result ? stepOf(ask.result) : EARNED));
+      if (!ask.result || stepOf(ask.result) < step) store.put({ ...ask.result, game, day: span, step });
+    };
+  }
+  /** Keep how far the finish of `span` has come, as a day is kept: beside the database where that refuses. */
+  const keepStep = (span) => both("days", beside + span, (was) => {
+    if (was !== null) raise(span, spanIn(was));
+    return { step: steps.get(span) };
+  }, () => use("days", "readwrite", (store) => putStep(store, span, steps.get(span))));
+  function spanIn(text) {
+    try {
+      return stepOf(JSON.parse(text));
+    } catch {
+      return SEEN;
+    }
+  }
   function parsed(text) {
     try {
       return readDay(JSON.parse(text));
@@ -253,16 +299,18 @@ export function createDays(game, { changed = () => {}, wayTo = () => null, stora
     }, retry);
     trying.unref?.(); // node's: a test does not wait for it
   }
-  /** The days that localStorage has under `start`. */
-  const namesOf = (start) => Object.keys(storage()).filter((k) => k.startsWith(start) && isDay(Number(k.slice(start.length)))).map((name) => [name, Number(name.slice(start.length))]);
+  /** The days that localStorage has under `start`, or what else `is` one. */
+  const namesOf = (start, is = isDay) => Object.keys(storage()).filter((k) => k.startsWith(start) && is(Number(k.slice(start.length)))).map((name) => [name, Number(name.slice(start.length))]);
   /** What localStorage has beside the database: [its name, its day, how it goes into the database]. What it says counts from here on. */
   function gather() {
     try {
       const solves = namesOf(beside).map(([name, day]) => [name, day, (text) => (add(day, parsed(text)), write(day))]);
       const boards = namesOf(waiting).map(([name, day]) => [name, day, async (text) => halfIn(text) && putHalf(day, halfIn(text))]);
+      const ends = namesOf(beside, isSpan).map(([name, span]) => [name, span, (text) => use("days", "readwrite", (store) => putStep(store, span, spanIn(text)))]);
       for (const [name, day] of solves) add(day, parsed(storage().getItem(name)));
+      for (const [name, span] of ends) raise(span, spanIn(storage().getItem(name)));
       for (const [name, day] of boards) if (halfIn(storage().getItem(name)) && !halves.has(day)) halves.set(day, null);
-      return [...solves, ...boards];
+      return [...ends, ...solves, ...boards]; // the finishes first: a day that goes in would earn one anew
     } catch {
       return []; // denied: there is nothing in it
     }
@@ -287,7 +335,10 @@ export function createDays(game, { changed = () => {}, wayTo = () => null, stora
     const was = lost;
     let more = false;
     try {
-      for (const v of await use("days", "readonly", (store) => store.getAll(range()))) if (isDay(v.day)) more = add(v.day, readDay(v)) || more;
+      for (const v of await use("days", "readonly", (store) => store.getAll(range()))) {
+        if (isDay(v.day)) more = add(v.day, readDay(v)) || more;
+        else if (isSpan(v.day)) raise(v.day, stepOf(v));
+      }
       for (const [, day] of await use("half", "readonly", (store) => store.getAllKeys(range()))) if (!halves.has(day)) halves.set(day, null);
       lost = false;
     } catch (err) {
@@ -299,6 +350,14 @@ export function createDays(game, { changed = () => {}, wayTo = () => null, stora
     if (more || all.size !== before || lost !== was) changed();
     tidy(entries); // it may take a while, and nobody waits for it
   }
+
+  /** How many of `month`'s days are solved. */
+  function count(month) {
+    let n = 0;
+    for (let d = daysIn(month); d > 0; d -= 1) n += all.has(month * 100 + d);
+    return n;
+  }
+  const full = (span) => (span < 10_000 ? Array.from({ length: 12 }, (_, i) => span * 100 + i + 1).every(full) : count(span) === daysIn(span));
 
   return {
     read,
@@ -321,16 +380,60 @@ export function createDays(game, { changed = () => {}, wayTo = () => null, stora
     get unmeasured() {
       return [...all].filter(([, r]) => r.moves !== null && r.fewest === null).map(([day]) => day);
     },
-    /** How many of `month`'s days are solved. */
-    count(month) {
-      let n = 0;
-      for (let d = daysIn(month); d > 0; d -= 1) n += all.has(month * 100 + d);
-      return n;
+    count,
+    /** Whether every day of `span`, a month or a year, is solved. */
+    full,
+    /** The finish that is earned and not seen yet: of `first` if it is that one's, else the oldest month's, else a year's. Null when there is none. */
+    due(first = null) {
+      const some = [...steps].filter(([span, step]) => isOwed(step) && full(span)).map(([span]) => span);
+      return some.includes(first) ? first : some.sort((a, b) => (a < 10_000) - (b < 10_000) || a - b)[0] ?? null;
+    },
+    /** Whether the finish of `span` was ever begun. */
+    begunWith: (span) => (steps.get(span) ?? EARNED) > EARNED,
+    /** Ask to begin the finish of `span`. False when it is not owed any more: of two windows only one is told that it may. */
+    async begin(span) {
+      let step = steps.get(span) ?? EARNED;
+      try {
+        await use("days", "readwrite", (store) => {
+          const ask = store.get([game, span]);
+          ask.onsuccess = () => {
+            if (ask.result) step = Math.max(step, stepOf(ask.result));
+            if (isOwed(step)) store.put({ ...ask.result, game, day: span, step: step + 1 });
+          };
+        });
+        raise(span, step + isOwed(step));
+      } catch { // no database: what is beside it is asked, and what is here
+        try {
+          const text = storage().getItem(beside + span);
+          if (text !== null) step = Math.max(step, spanIn(text));
+        } catch {
+          // Denied: there is none.
+        }
+        raise(span, step + isOwed(step));
+        if (isOwed(step)) keepStep(span);
+      }
+      return isOwed(step);
+    },
+    /** The finish of `span` was shut before there was much to see: it is owed once more, but no third time. */
+    async giveBack(span) {
+      if (steps.get(span) !== BEGUN) return;
+      raise(span, AGAIN);
+      await keepStep(span);
+    },
+    /** The finish of `span` was seen, or skipped, or asked for from the shelf: it does not begin by itself again. */
+    async seen(span) {
+      if (steps.get(span) === SEEN) return;
+      raise(span, SEEN);
+      await keepStep(span);
     },
     /** Keep `record` of `day`. It counts at once; the promise says whether it is safe. What is known already is not written again. */
     async keep(day, record) {
+      const fresh = !all.has(day);
       if (!add(day, readDay(record)) && !owed.has(day)) return true;
+      const ended = fresh ? spansOf(day).filter((span) => !steps.has(span) && full(span)) : [];
+      for (const span of ended) raise(span, EARNED);
       const kept = await safe(day);
+      for (const span of ended) await keepStep(span);
       if (kept) for (const other of [...owed]) await safe(other);
       return kept;
     },

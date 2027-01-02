@@ -5,8 +5,10 @@ import { setOff } from "../dom.js";
 import { setTip } from "../tips.js";
 import { FIRST, dayAfter, daysIn, monthAfter, monthOf, newestOpen, partsOf, weekdayOf } from "./days.js";
 import { LIQUIDS } from "./liquids.js";
+import { createFestival } from "./festival.js";
 import { NAMES, many, medalFor, medalIcon } from "./medals.js";
-import { VESSELS, drawVessel, heightOf } from "./vessels.js";
+import { createScroll } from "./scroll.js";
+import { PRIZE, VESSELS, drawVessel, heightOf } from "./vessels.js";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const WEEK = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -26,10 +28,10 @@ const RISE = 0.7;
 const REST = 1.9;
 
 /**
- * The calendar for the frame `box` (its `el`, `button`, `say`, `still`, `sound`): `days` has the solves, `today()` is the day now, `begun(day)` whether
+ * The calendar for the frame `box` (its `el`, `button`, `say`, `still`, `sound`, `beat`, `cast`): `days` has the solves, `today()` is the day now, `begun(day)` whether
  * a board of it is half played, `graded()` whether medals are shown, `light()` the scheme, `open(day, how)` opens a board: "play", "see" or "anew".
  */
-export function createCalendar({ el, button, say, still, sound, days, today, begun, graded, light, open }) {
+export function createCalendar({ el, button, say, still, sound, beat, cast, days, today, begun, graded, light, open }) {
   let month = monthOf(FIRST);
   let day = FIRST; // the one picked
   let moved = false; // the player has picked it
@@ -39,6 +41,10 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
   let shelved = "";
   let fresh = null; // a day just solved, whose drop is still to fall
   let fall = null; // the one on screen: { day, t0 }
+  let held = null; // the month whose last drop waits for its finish to begin
+  let on = 0; // the month whose vessel has the Tab key on the shelf
+  let acts = 0; // counts what the player turns to
+  let skipping = false; // the press that skipped a show is not over: its click opens nothing
   let raf = 0;
   let clock = 0;
   let pressed = null;
@@ -87,7 +93,9 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
   const twelve = el("ol", "box-twelve");
   const all = el("div", "box-shelf", el("div", "box-page", earlier, number, later), twelve);
   all.hidden = true;
-  const page = el("div", "box-days", one, all);
+  const festival = createFestival({ el, button, say, still, sound, beat, light, cast });
+  const scroll = createScroll({ el, button, say, still });
+  const page = el("div", "box-days", one, all, festival.page, scroll.page);
   page.hidden = true;
 
   // ------------------------------------------------------------ what there is
@@ -95,7 +103,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
   /** The last month to turn to: the present one, or a later one that has a solve, for who has flown west. */
   const last = () => monthOf(Math.max(today(), days.last));
   /** The months from the first one to the last are all there is. */
-  const held = (m) => Math.min(Math.max(m, monthOf(FIRST)), last());
+  const within = (m) => Math.min(Math.max(m, monthOf(FIRST)), last());
   function medalOf(d) {
     const { moves, fewest } = days.get(d) ?? {};
     return graded() && moves && fewest ? medalFor(moves, fewest) : null;
@@ -184,6 +192,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     setOff(go, !may(day));
   }
   function choose(d) {
+    acts += 1;
     moved = true;
     told = null;
     day = d;
@@ -195,7 +204,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
   }
   /** Turn `by` months, to the same day of that one, or to its last. */
   function turn(by) {
-    const to = held(monthAfter(month, by));
+    const to = within(monthAfter(month, by));
     if (to === month) return;
     const same = to * 100 + Math.min(day % 100, daysIn(to));
     choose(may(same) ? same : dayFor(to));
@@ -203,7 +212,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
   }
   /** Turn `by` months with a finger or the pointer, to the day to play there. */
   function leaf(by) {
-    const to = held(monthAfter(month, by));
+    const to = within(monthAfter(month, by));
     if (to === month) return;
     choose(dayFor(to));
     say(`${title.textContent}, ${count.textContent}. ${nameOf(day)}.`);
@@ -220,10 +229,11 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
   // ------------------------------------------------------------ the year
   /** Put the shelf up, at `y`, and say so; or draw it `again`. */
   function shelf(y = yearOf(month), again = false) {
-    const at = y === yearOf(month) ? month : held(y * 100 + (month % 100));
+    const at = y === yearOf(month) ? month : within(y * 100 + (month % 100));
     if (yearOf(at) !== y) return;
     month = at;
     moved = true;
+    acts += !again;
     if (monthOf(day) !== month) day = month * 100 + Math.min(day % 100, daysIn(month));
     fall = null;
     const focus = all.hidden || twelve.contains(document.activeElement);
@@ -232,29 +242,65 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     number.textContent = String(y);
     setOff(earlier, y <= yearOf(monthOf(FIRST)));
     setOff(later, y >= yearOf(last()));
-    const from = [y, last(), ...VESSELS.map((_, i) => days.count(y * 100 + i + 1))].join();
-    if (from !== shelved) twelve.replaceChildren(...VESSELS.map((v, i) => {
+    const from = [y, last(), ...VESSELS.map((_, i) => [days.count(y * 100 + i + 1), days.begunWith(y * 100 + i + 1)]), days.begunWith(y)].join();
+    if (from !== shelved) twelve.replaceChildren(...[...VESSELS.map((v, i) => {
       const m = y * 100 + i + 1;
       const n = m <= last() ? days.count(m) : 0;
       const b = button("box-vessel", "", () => swiped || fromShelf(m));
-      b.append(el("canvas"), el("strong", "", MONTHS[i]), el("span", "", n ? solvedIn(m) : v.name));
+      const whole = n > 0 && days.full(m);
+      b.append(el("canvas"), el("strong", "", MONTHS[i]), el("span", "", whole ? "" : n ? solvedIn(m) : v.name));
       b.dataset.month = m;
       b.setAttribute("aria-label", `${MONTHS[i]}, ${v.name}${n ? `, ${solvedIn(m)}` : ""}`);
       setOff(b, m > last());
-      return el("li", "", b);
-    }));
+      return el("li", "", b, ...(whole ? [replay(m, "See it brim")] : []));
+    }), prizeOf(y)]);
     shelved = from; // as the days of a month, they stay while nothing of them has changed
-    for (const b of twelve.querySelectorAll("button")) b.tabIndex = Number(b.dataset.month) === month ? 0 : -1;
+    on = month;
+    rove();
     paintShelf();
-    if (focus) twelve.querySelector("[tabindex='0']").focus({ preventScroll: true });
+    if (focus && shown === null) twelve.querySelector("[data-month][tabindex='0']").focus({ preventScroll: true });
     if (!again) say(`The vessels of ${y}.`);
   }
+  /** The button that sees the finish of `of` again: a month's under its vessel, a year's under the amphora. `first` are its words as long as nobody has seen it. */
+  function replay(of, first) {
+    const b = button("box-again", days.begunWith(of) ? "See it again" : first, () => swiped || celebrate(of, true));
+    b.dataset.of = of;
+    b.setAttribute("aria-label", `${b.textContent}: ${of < 10_000 ? of : monthName(of)}`);
+    return b;
+  }
+  /** The prize amphora of `y`, among the twelve: empty until all of them are full. */
+  function prizeOf(y) {
+    const won = days.full(y);
+    const inside = [el("canvas"), el("strong", "", "Prize amphora"), el("span", "", won ? "" : "For all twelve")];
+    if (!won) {
+      const li = el("li", "box-prize", el("div", "", ...inside));
+      li.firstChild.dataset.year = y;
+      return li;
+    }
+    const b = button("", "", () => swiped || unroll());
+    b.append(...inside);
+    b.dataset.year = y;
+    b.setAttribute("aria-label", `Prize amphora of ${y}`);
+    return el("li", "box-prize is-won", b, replay(y, "See them pour"));
+  }
+  /** One vessel has the Tab key, and the button under it. */
+  function rove() {
+    for (const b of twelve.querySelectorAll("[data-month], [data-of]")) b.tabIndex = Number(b.dataset.month ?? b.dataset.of) === on || b.dataset.of < 10_000 ? 0 : -1;
+  }
+  const potOf = (b) => b.querySelector("canvas");
   function paintShelf() {
-    for (const b of twelve.querySelectorAll("button")) {
+    for (const b of twelve.querySelectorAll("[data-month], [data-year]")) {
       const m = Number(b.dataset.month);
-      const c = b.querySelector("canvas");
+      const c = potOf(b);
       const { width: w, height: h } = c.getBoundingClientRect();
-      if (w) drawVessel(ready(c, w, h), (m % 100) - 1, { x: 3, y: 3, w: w - 6, h: h - 6 }, { up: m <= last() ? heightOf(days.count(m), daysIn(m)) : 0, light: light() });
+      if (!w) continue;
+      const g = ready(c, w, h);
+      if (away(m || PRIZE)) continue; // it is in the show
+      if (m) drawVessel(g, (m % 100) - 1, { x: 3, y: 3, w: w - 6, h: h - 6 }, { up: m <= last() ? heightOf(days.count(m), daysIn(m)) : 0, light: light() });
+      else {
+        const won = days.full(Number(b.dataset.year));
+        drawVessel(g, PRIZE, { x: 3, y: 3, w: w - 6, h: h - 6 }, { up: Number(won), light: light(), gold: won, sign: b.dataset.year });
+      }
     }
   }
   function fromShelf(m) {
@@ -265,6 +311,84 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     draw();
     go.focus({ preventScroll: true });
     say(`${title.textContent}, ${count.textContent}.`);
+  }
+
+  // ------------------------------------------------------------ the finishes
+  let shown = null; // the month or the year whose finish is on
+  /** Whether vessel `m` of the shelf (202701, or `PRIZE`) is in the show, and not on it. */
+  const away = (m) => shown !== null && (shown < 10_000 || shown === m);
+  /** Where the picture in `c` has its vessel, on the page. */
+  const spotOf = (c, over = 3, edge = 3) => {
+    const { x, y, width, height } = c.getBoundingClientRect();
+    return { x: x + edge, y: y + over, w: width - 2 * edge, h: height - over - edge };
+  };
+  /** Begin the finish `of` a month or a year: one that is owed, which only one window may, or one that is seen `again`, or asked for the first time. */
+  async function celebrate(of, again = false) {
+    if (shown !== null) return;
+    acts += 1;
+    const mine = acts;
+    if (again) days.seen(of);
+    else {
+      if (of >= 10_000) held = of;
+      const ours = await days.begin(of);
+      if (!ours || mine !== acts || !page.checkVisibility()) {
+        if (ours) days.giveBack(of);
+        held = null;
+        if (!page.hidden && !one.hidden) paint();
+        return;
+      }
+    }
+    const y = of < 10_000 ? of : yearOf(of);
+    const pot = !again && of >= 10_000 && !one.hidden; // it begins where the calendar has it
+    if (of >= 10_000) [month, day] = [of, monthOf(day) === of ? day : dayFor(of)];
+    fall = null;
+    shown = of;
+    shelf(y, true);
+    one.hidden = !pot;
+    page.classList.add("is-feast");
+    page.classList.remove("is-home");
+    const places = () => [...twelve.querySelectorAll("[data-month], [data-year]")].map((b) => spotOf(potOf(b)));
+    const own = () => spotOf(potOf(twelve.querySelector(`[data-month='${of}']`)));
+    const n = of < 10_000 ? 0 : daysIn(of);
+    const { name } = VESSELS[(of % 100) - 1] ?? {};
+    festival.play({
+      of, again, days: n,
+      title: n ? `${monthName(of)} ${y}` : String(of),
+      line: n ? `Full to the brim, all ${n} days.` : "Twelve vessels, one prize.",
+      from: n ? (pot ? () => spotOf(picture, headroom(picture.getBoundingClientRect().height), 4) : own) : places,
+      to: n ? own : places,
+      onHome: () => page.classList.add("is-home"),
+      done() {
+        quiet();
+        shelf(y, true);
+        const at = n ? twelve.querySelector(`[data-month='${of}']`) : twelve.querySelector("[data-year]");
+        at.focus({ preventScroll: true });
+        if (n && !again) setTimeout(() => shown === null && one.hidden && page.checkVisibility() && days.due() === y && celebrate(y), 500); // and with its month, the year
+      },
+    });
+    say(n ? `${monthName(of)} ${y} is full, all ${n} days. The ${name.toLowerCase()} brims over, and goes to its place on the shelf.` : `All twelve vessels of ${y} are full. They pour together into the prize amphora, and it runs over with gold.`);
+  }
+  /** The show is over, or is taken away: the shelf is what is there. */
+  function quiet() {
+    shown = held = null;
+    page.classList.remove("is-feast", "is-home");
+    one.hidden = true;
+    all.hidden = false;
+  }
+  /** Take the show away, if one is on. One that had shown little is owed once more. */
+  function halt() {
+    if (!festival.on) return;
+    if (!festival.told) days.giveBack(shown);
+    festival.stop();
+    quiet();
+  }
+  function unroll() {
+    const b = twelve.querySelector("[data-year]");
+    all.inert = true;
+    scroll.open(spotOf(potOf(b)), () => {
+      all.inert = false;
+      if (!page.hidden) b.focus({ preventScroll: true });
+    });
   }
   /** The day to begin with in `m`: the newest that is not solved, else the last there is. */
   const dayFor = (m) => newestOpen(days, Math.min(today(), m * 100 + daysIn(m)), m * 100 + 1) ?? Math.min(Math.max(today(), days.last), m * 100 + daysIn(m));
@@ -286,6 +410,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     g.scale(dpr, dpr);
     return g;
   }
+  const headroom = (h) => Math.min(46, h * 0.14); // for the drop over the mouth
   function paint() {
     cancelAnimationFrame(raf);
     const { width: w, height: h } = holder.getBoundingClientRect();
@@ -294,9 +419,9 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     const n = daysIn(month);
     const s = fall ? (performance.now() - fall.t0) / 1000 : REST;
     const rise = Math.min(1, Math.max(0, (s - FALL) / RISE));
-    const at = days.count(month) - (fall ? 1 - rise * (2 - rise) : 0);
+    const at = days.count(month) - (held === month ? 1 : fall ? 1 - rise * (2 - rise) : 0);
     const wave = s < FALL ? 0 : Math.max(0, 1 - (s - FALL) / (REST - FALL)) ** 2;
-    const top = Math.min(46, h * 0.14); // room for the drop over the mouth
+    const top = headroom(h);
     const { surface } = drawVessel(g, (month % 100) - 1, { x: 4, y: top, w: w - 8, h: h - top - 4 }, { up: heightOf(at, n), days: n, light: light(), wave, t: s });
     if (s < FALL) drop(g, surface.x, 8 + (surface.y - 8) * (s / FALL) ** 2, Math.max(5, h * 0.016));
     if (s < REST) raf = requestAnimationFrame(paint);
@@ -318,8 +443,9 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
   /** Draw again what is on screen. */
   function repaint() {
     if (page.hidden) return;
-    if (one.hidden) paintShelf();
-    else paint();
+    festival.repaint();
+    if (!all.hidden) paintShelf();
+    if (!one.hidden) paint();
   }
   new ResizeObserver(repaint).observe(holder);
   new ResizeObserver(repaint).observe(twelve);
@@ -331,8 +457,9 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     if (!page.checkVisibility()) return; // the box may be shut over it
     const now = new Date();
     clock = setTimeout(refresh, Math.max(1000, new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1) - now + 200));
+    if (shown !== null) return; // it looks when the show is over
     if (!moved) aim();
-    month = held(month);
+    month = within(month);
     if (monthOf(day) !== month) day = dayFor(month);
     if (!one.hidden) draw();
     else shelf(yearOf(month), true);
@@ -344,6 +471,9 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
   window.addEventListener("focus", look);
   /** Nothing of it runs on: it was put away, or the box was shut on it. */
   function rest() {
+    acts += 1;
+    halt();
+    scroll.close();
     cancelAnimationFrame(raf);
     clearTimeout(clock);
     fall = null;
@@ -359,7 +489,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
   const STEPS = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
   /** The keys of a date grid (https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/examples/datepicker-dialog/), from the way on, too. Returns whether `e` is one. */
   function key(e) {
-    if (e.ctrlKey || e.altKey || e.metaKey) return false;
+    if (e.ctrlKey || e.altKey || e.metaKey || scroll.shown) return false;
     const months = { PageUp: -1, PageDown: 1 }[e.key];
     if (one.hidden) return months ? (shelf(yearOf(month) + months), true) : along(e.key);
     const at = weekdayOf(day);
@@ -375,26 +505,29 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
   }
   /** An arrow key on the shelf goes to the next vessel, or the one under it. */
   function along(to) {
-    const list = [...twelve.querySelectorAll("button")];
-    const at = list.findIndex((b) => b.tabIndex === 0);
+    const list = [...twelve.querySelectorAll("[data-month]")];
+    const at = list.findIndex((b) => Number(b.dataset.month) === on);
     const top = (b) => b.getBoundingClientRect().top;
     const wide = list.filter((b) => top(b) === top(list[0])).length;
     const by = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -wide, ArrowDown: wide }[to];
     if (!by) return false;
     const next = list[at + by];
-    if (next) {
-      list[at].tabIndex = -1;
-      next.tabIndex = 0;
-    }
+    if (next) on = Number(next.dataset.month);
+    rove();
     (next ?? list[at]).focus();
     return true;
   }
+  page.addEventListener("click", (e) => {
+    if (!skipping || !e.detail) return; // a key's has no count
+    skipping = false;
+    e.stopPropagation();
+  }, true);
   page.addEventListener("pointerdown", (e) => {
     swiped = false;
     if (e.isPrimary) pressed = { x: e.clientX, y: e.clientY };
   });
   page.addEventListener("pointerup", (e) => {
-    if (!pressed || !e.isPrimary) return;
+    if (!pressed || !e.isPrimary || skipping || scroll.shown) return;
     const [x, y] = [e.clientX - pressed.x, e.clientY - pressed.y];
     pressed = null;
     if (e.pointerType === "mouse" || Math.abs(x) < SWIPE || Math.abs(x) < 1.5 * Math.abs(y)) return;
@@ -413,7 +546,7 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
     },
     /** Where the keys begin: the way on. */
     get home() {
-      return one.hidden ? twelve.querySelector("[tabindex='0']") : go;
+      return festival.on ? festival.home : scroll.shown ? scroll.home : one.hidden ? twelve.querySelector("[data-month][tabindex='0']") : go;
     },
     /** `d` was just solved for the first time: its drop falls when the calendar is next seen. */
     filled(d) {
@@ -425,25 +558,39 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
       one.hidden = false;
       all.hidden = true;
       const from = at !== null && may(at) ? at : fresh;
-      if (from !== null) {
+      const owed = page.checkVisibility() ? days.due(from === null ? null : monthOf(from)) : null;
+      if (owed >= 10_000) {
+        month = owed;
+        day = monthOf(from ?? 0) === owed ? nextTo(from) : dayFor(owed);
+        moved = true;
+      } else if (from !== null) {
         month = monthOf(from);
         day = fresh === from ? nextTo(from) : from;
         moved = true;
       } else if (!moved || looked !== today()) aim();
       looked = today();
       if (page.checkVisibility()) { // else the box was shut meanwhile, and the drop waits for it to open
-        if (fresh !== null && monthOf(fresh) === month && !still()) {
+        if (fresh !== null && monthOf(fresh) === month && !still() && owed !== month) {
           fall = { day: fresh, t0: performance.now() };
           sound.full(Math.ceil((days.count(month) / daysIn(month)) * 5), 5);
         }
         fresh = null;
       }
+      held = owed >= 10_000 ? owed : null;
       refresh();
       say(`${title.textContent}, ${count.textContent}. ${nameOf(day)}. ${detail.textContent}`);
-      days.read();
+      if (owed !== null) celebrate(owed);
+      const was = acts;
+      days.read().then(() => { // another window may have had the days that were missing
+        const late = days.due();
+        if (late !== null && shown === null && held === null && acts === was && page.checkVisibility()) celebrate(late);
+      });
     },
     /** Back to this month, from wherever it is. */
     now() {
+      festival.skip();
+      scroll.close();
+      acts += 1;
       fall = null;
       one.hidden = false;
       all.hidden = true;
@@ -457,12 +604,31 @@ export function createCalendar({ el, button, say, still, sound, days, today, beg
       rest();
     },
     rest,
+    /** A finish is on: every key and every press skips it. */
+    get busy() {
+      return festival.on;
+    },
+    /** A press or a key. One that is a press has its click swallowed, if it skipped something. */
+    hurry(press = false) {
+      skipping = false;
+      if (!festival.on) return;
+      festival.hurry();
+      skipping = press && !festival.on;
+    },
+    /** It is looked at again, after a pause: what was taken away begins anew. */
+    wake() {
+      refresh();
+      const owed = days.due();
+      if (owed !== null) celebrate(owed);
+    },
     refresh,
     repaint,
     key,
     /** From the shelf back to the month; false when the month is what is shown. */
     back() {
-      if (one.hidden) fromShelf(month);
+      if (festival.on) festival.skip();
+      else if (scroll.shown) scroll.close();
+      else if (one.hidden) fromShelf(month);
       else return false;
       return true;
     },

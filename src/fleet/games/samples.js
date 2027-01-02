@@ -171,3 +171,46 @@ export function organ({ rate = 24000, random = Math.random } = {}) {
   for (let i = 0; i < out.length; i += 1) out[i] *= Math.min(1, (out.length - i) / fall) ** 2;
   return finished(out, rate);
 }
+
+/** Seconds of an eighth in the song. */
+export const EIGHTH = 0.27;
+/**
+ * The song of Seikilos, from a tombstone of the first or second century, the oldest one that is known whole: "While you live, shine". Each note's pitch and
+ * its eighths, twelve a line (https://en.wikipedia.org/wiki/Seikilos_epitaph). It happens to lie in the chimes' own key, D major.
+ */
+const [E4, F4, G4, A4, B4, C5, D5, E5] = [329.63, 369.99, 392, 440, 493.88, 554.37, 587.33, 659.25]; // F and C are sharp
+const SONG = [
+  [[A4, 1], [E5, 2], [E5, 3], [C5, 1], [D5, 1], [E5, 1], [D5, 3]],
+  [[C5, 2], [D5, 1], [E5, 1], [D5, 1], [C5, 1], [B4, 1], [A4, 2], [B4, 1], [G4, 2]],
+  [[A4, 1], [C5, 1], [E5, 1], [D5, 1], [C5, 1], [D5, 1], [C5, 1], [A4, 2], [B4, 1], [G4, 2]],
+  [[A4, 1], [C5, 1], [B4, 1], [D5, 1], [E5, 1], [C5, 1], [A4, 1], [A4, 2], [A4, 1], [F4, 1], [E4, 1]],
+];
+export const LINE_S = 12 * EIGHTH;
+/** The first `lines` of it on the water organ: a pipe for the tune, and low ones that are held under it. */
+export function song({ lines = SONG.length, rate = 24000, random = Math.random } = {}) {
+  const long = lines * LINE_S;
+  const out = new Float32Array(Math.ceil((long + 1.1) * rate));
+  const pipe = (at, holds, f, loud, [soft, off], harmonics) => {
+    const own = f * (1 + 0.0012 * (2 * random() - 1)); // no two pipes are quite in tune
+    const [from, until] = [Math.floor(at * rate), Math.min(out.length, Math.ceil((at + holds + off) * rate))];
+    for (let h = 1; h <= harmonics; h += 1) {
+      const [c, s] = [Math.cos((TAU * own * h) / rate), Math.sin((TAU * own * h) / rate)];
+      let [x, y] = [loud / h ** 1.6, 0];
+      for (let i = from; i < until; i += 1) {
+        const t = (i - from) / rate;
+        out[i] += y * Math.min(1, t / (soft / h ** 0.3), Math.max(0, holds + off - t) / off);
+        const was = x;
+        x = was * c - y * s;
+        y = was * s + y * c;
+      }
+    }
+  };
+  let at = 0;
+  for (const line of SONG.slice(0, lines)) for (const [f, eighths] of line) {
+    pipe(at, eighths * EIGHTH - 0.03, f, 1, [0.035, 0.12], 5);
+    at += eighths * EIGHTH;
+  }
+  pipe(0, long, 220, 0.34, [0.5, 1], 4);
+  if (lines > 1) pipe(0, long, E4, 0.16, [0.5, 1], 3);
+  return finished(out, rate);
+}

@@ -4,7 +4,7 @@
 // next sound plays on what is there then, and one that had nowhere to go is not played later.
 import { createLog } from "../../log.js";
 import { CAP } from "./rules.js";
-import { clay, drum, krotala, organ, pour } from "./samples.js";
+import { clay, drum, krotala, organ, pour, song } from "./samples.js";
 
 /** The chimes, D major from deep to the top: a board with n jars to fill takes the last n, so its last jar always lands on the top note (#1316). */
 const CLIMB = [110, 146.83, 185, 220, 293.66, 369.99, 440, 587.33];
@@ -19,8 +19,12 @@ const MADE = Object.fromEntries([
   ["krotala", { peak: 0.07, rate: 48000, take: () => krotala() }],
   ["drum", { peak: 0.16, rate: 24000, take: () => drum() }],
   ["organ", { peak: 0.06, rate: 24000, take: () => organ() }],
+  // The finish of a month has the first line of the song, that of a year all of it (#1313).
+  ["line", { peak: 0.1, rate: 24000, rare: true, take: () => song({ lines: 1 }) }],
+  ["song", { peak: 0.1, rate: 24000, rare: true, take: () => song() }],
 ]);
-const KINDS = Object.keys(MADE);
+/** What is made ahead, whoever plays: not what is heard once a month. */
+const KINDS = Object.keys(MADE).filter((k) => !MADE[k].rare);
 /** Once the page has nothing to do; WebKit cannot say when that is. */
 const idle = (f) => (globalThis.requestIdleCallback ?? ((g) => setTimeout(g, 200)))(f);
 /** Once what has just changed is on the screen: a timer alone may come before the frame. */
@@ -63,6 +67,7 @@ export function createSound({ listed = false, changed = () => {}, log = createLo
   let checking = null; // the context whose start is being watched
   let asking = null; // the question to the browser that has no answer yet
   let slow = false; // someone stopped waiting for it
+  let tune = null; // what the song goes through
   let turn = 0; // counts the times the box let go of its audio: a look from before plays nothing
 
   const ready = () => {
@@ -135,7 +140,7 @@ export function createSound({ listed = false, changed = () => {}, log = createLo
     clearTimeout(settling);
     navigator.mediaDevices?.removeEventListener?.("devicechange", settle);
     audio?.close().catch(() => {});
-    audio = null;
+    audio = tune = null;
     there = !listed;
     why = reason;
     again();
@@ -250,11 +255,12 @@ export function createSound({ listed = false, changed = () => {}, log = createLo
     gain.gain.value = MADE[name].peak;
     src.connect(gain).connect(audio.destination);
     src.start(at);
+    if (MADE[name].rare) tune = gain;
     fill();
   }
   /** Have one take of each ready, made one at a time. Begun by the first sound that is heard. */
   function fill() {
-    if (filling || takes.size === KINDS.length) return;
+    if (filling || KINDS.every((k) => takes.has(k))) return;
     filling = true;
     const ctx = audio;
     idle(() => {
@@ -288,8 +294,17 @@ export function createSound({ listed = false, changed = () => {}, log = createLo
     full: (full, all) => play(() => note(CLIMB[Math.max(0, CLIMB.length - all + full - 1)], audio.currentTime + 0.35, 0.02, 0.9)),
     /** The end of a board: every note of its climb, and never fewer than `FINISH`. */
     solved: (all) => play(() => CLIMB.slice(-Math.max(FINISH, all)).forEach((f, i) => note(f, audio.currentTime + 0.5 + i * 0.09, 0.04, 2.4))),
-    /** A beat of the show at the end: "krotala", "drum", or "organ", which is for an Olympian alone. */
+    /** A beat of the show at the end: "krotala", "drum", or "organ", which is for an Olympian and a month; and the song of a month ("line") or a year ("song"). */
     beat: (name) => play(() => sampled(name, 0)),
+    /** Have `name` made before it is asked for: a song takes longer than what is made in between. */
+    ready: (name) => on && !takes.has(name) && takes.set(name, MADE[name].take()),
+    /** The song ends here. */
+    hush() {
+      if (!tune || !audio) return;
+      tune.gain.setValueAtTime(tune.gain.value, audio.currentTime);
+      tune.gain.linearRampToValueAtTime(0, audio.currentTime + 0.35);
+      tune = null;
+    },
     /** The box is open. */
     wake() {
       awake = true;
