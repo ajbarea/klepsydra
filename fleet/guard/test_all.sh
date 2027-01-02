@@ -6,7 +6,8 @@
 #                differential seeds against bash, the path differential (where each write
 #                lands, against bash), the sed differential
 #                (sed's reading against the sed installed), the poll differential (which
-#                loops read one PR again, against bash) and the superset sweep
+#                loops read one PR again, against bash), the readings differential (what it reads as
+#                harmless awk, bash and Python, against the programs) and the superset sweep
 #   mutants K/N  every Nth mutant from the Kth: the N parts together are every mutant
 # Four processes at once either way.
 set -euo pipefail
@@ -19,6 +20,7 @@ checks() {
   cmds+=("test_paths.py")
   for seed in 808 1 2; do cmds+=("test_sed.py 2500 $seed"); done
   for seed in 919 1 2; do cmds+=("test_polls.py 600 $seed"); done
+  for seed in 1277 1 2; do cmds+=("test_readings.py 300 $seed"); done
   out=$(mktemp -d)
   # Each check leaves its output and, last, its exit status: one with no status never finished.
   # shellcheck disable=SC2016 # the inner shell expands them

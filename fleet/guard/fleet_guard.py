@@ -52,6 +52,7 @@ import functools
 import glob
 import itertools
 import json
+import keyword
 import os
 import pwd
 import re
@@ -177,6 +178,7 @@ NO_WRITE = {
     "pgrep", "lsof", "ss", "ip", "getent", "locale", "tty", "groups", "md5sum", "cksum", "b2sum",
 }  # fmt: skip
 NO_WRITE |= {"tasklist.exe", "where.exe", "umask"}
+NO_WRITE |= {"paste", "join", "expand", "unexpand", "rev", "tsort", "factor", "pdfinfo"}  # (they print; none has an option that names a file to write)
 # Git subcommands that only read, whatever words xargs adds to them.
 GIT_LOOKS = {"ls-files", "rev-parse", "status", "describe", "ls-tree"}
 # Programs with no option that writes a file or runs a program: whatever words xargs adds.
@@ -497,7 +499,7 @@ def masked_piece(command, piece, at):
     # (a piece that is not in the command as written may stand anywhere after AT)
     around = command[max(0, at - 3000) : at + len(piece) + (1000 if command.startswith(piece, at) else 9000)]
     seen = plain(redact(around[re.match(r"\S*", around).end() if at > 3000 else 0 :]))
-    return " ".join(w if plain(w) in seen else "<redacted>" for w in redact(piece).split())
+    return " ".join(w if len(w) < 3 or plain(w) in seen else "<redacted>" for w in redact(piece).split())
 
 
 def folder_name(p):
@@ -580,6 +582,10 @@ def kind_of(seg, prog_i, ctx, here, env):
         # script built from an expansion is unreadable (bad), so read as code.
         r = sed_read(ctx, seg, prog_i, env, here)
         return "exec" if r.bad or r.built or r.e or r.stdin else "no-exec"
+    if p in ("awk", "gawk", "mawk"):
+        return "no-exec" if awk_reads(seg, prog_i) else "exec"
+    if p == "timeout" and len(rest) > 1 and re.fullmatch(r"\d+(?:\.\d+)?[smhd]?", rest[0]) and rest[1] in SEARCHES:
+        return kind_of(seg, prog_i + 2, ctx, here, env)  # (timeout 50 grep: grep)
     return "no-exec" if p in NO_EXEC else "exec"
 
 
@@ -802,11 +808,12 @@ def follows_main(ctx):
     return ["origin", "main"] if keys == [("merge", "refs/heads/main"), ("remote", "origin")] else None
 
 
-def main_git_ok(sub, after):
+def main_git_ok(sub, after, whole=False):
     """Whether git SUB with arguments AFTER leaves the main checkout following
     main: reads, a fetch that moves no local branch, branches without a new
     upstream, worktrees without a forced removal, and read-only forms of
-    remote, config, tag, notes, symbolic-ref."""
+    remote, config, tag, notes, symbolic-ref. WHOLE: the call itself types this command, so no
+    word follows AFTER; in a value, an array, sh -c or other code it may be the first part of one."""
     ops = [x for x in after if not x.startswith("-")]
     if sub == "hash-object":
         return not has_opt(after, ("-w",))
@@ -821,7 +828,11 @@ def main_git_ok(sub, after):
     if sub == "worktree":
         return not (ops[:1] == ["remove"] and has_opt(after, ("-f", "--force")))
     if sub == "config":
-        return has_flag(after, ("--get", "--get-all", "--get-regexp", "--list", "-l", "--show-origin"))
+        # (config KEY alone prints it: a key has a dot, config's subcommands have none)
+        return has_flag(after, ("--get", "--get-all", "--get-regexp", "--list", "-l", "--show-origin")) or (whole and len(after) == 1 and re.fullmatch(r"[A-Za-z][\w-]*\.[\w./-]*\w", after[0]) is not None)
+    if sub == "push":  # a branch of GitHub's removed, none of main's names: no file here changes
+        gone = [x for x in after if x not in ("-q", "--quiet", "-d", "--delete")]
+        return whole and has_flag(after, ("-d", "--delete")) and gone[:1] == ["origin"] and len(gone) > 1 and all(re.fullmatch(r"[A-Za-z0-9][\w./-]*", x) and x.rsplit("/", 1)[-1].lower() not in ("main", "master", "head") for x in gone[1:])
     if sub == "tag":
         return not ops or has_flag(after, ("-l", "--list", "--contains", "--points-at"))
     if sub == "notes":
@@ -944,6 +955,78 @@ def spotted(read):
     return run
 
 
+SEARCHES = {"grep", "egrep", "fgrep", "strings"}  # what they are given they look for or read, and never print as a line of its own
+GIT_SETTING = re.compile(r"(?<![\w$])(GIT_\w+|HOME|XDG_CONFIG_HOME)=")
+LOOK_UPS = {"readlink", "realpath", "which", "ls", "dirname"}  # what prints the path it is given, or finds
+PATH_VALUE = re.compile(r"[\w./~:@%+,{}$-]+")  # a value of one plain word
+PRINTERS = {"cat", "cut", "head", "nl", "rev", "tail", "tr", "wc"}  # no option of theirs writes a file or runs a program
+# Programs beside which a word may be left out of what counts (prints_stay): each runs on its own,
+# so it sees no name this shell sets, or is a builtin that runs none of its words.
+LOOKS = (NO_EXEC | NO_WRITE | PRINTERS | {"awk", "git", "gh", "find", "sed", "python3", "timeout", "fleet", ":"}) - {"declare", "local", "readonly", "export", "read"}
+ARITHMETIC = re.compile(r"\(\(|\$\[|\[\[|\blet\b")
+
+
+def prints_stay(cmd, segs):
+    """Whether the whole command only looks: each of its programs is one LOOKS names, so none runs
+    text in this shell or hands a name on; its parts are joined plainly, in no ( ), array or
+    function; each pipe ends in a program that only reads; no output goes to a file but
+    /dev/null; and $_ (the last word of the command before) and its like stand nowhere."""
+    if re.search(r"\$\{?(?:_(?!\w)|BASH_|!)|@\w\}|[<>]\(|\bset\s+[-+]\w*[ax]|\bset\s+[-+]o|allexport", cmd):
+        return False
+    for s in segs:
+        w, q = s.words, program_index(s.words)
+        if q < len(w) and w[q] not in LOOKS and w[q : q + 2] != ["command", "-v"] and w[q:] != ["env"]:
+            return False
+        if "function" in w[:q] or "coproc" in w[:q] or "]]" in w[:-1]:
+            return False
+        if any(">" in op and t != "/dev/null" and not re.fullmatch(r"&?(?:\d+|-)", t) for op, t in s.redirs):
+            return False
+        if s.parent is None and (s.groups or s.sep not in ("", ";", "\n", "&", "&&", "||", "|", "|&", None)):
+            return False
+        k = min((w.index(x) for x in ("set", "shopt") if x in w), default=len(w))
+        end, run_time = w.index("--", k) if "--" in w[k:] else len(w), s.var_words | s.subst_words | s.glob_words
+        if any(i in run_time or re.match(r"[-+]\w*[akx]", w[i]) for i in range(k + 1, end)):
+            return False  # every name may be exported, or each command printed
+        if s.sep in ("|", "|&"):
+            p = w[0] if w else ""
+            sorts = p == "sort" and no_write(p, w[1:]) and not any(x in y for y in w for x in ("$", "`", "{", "*", "?", "[", "--"))  # (a long option may be cut short)
+            if not (p in XARGS_READS or p in PRINTERS or sorts or (p == "awk" and awk_reads(s, 0))):
+                return False
+    return True
+
+
+def variable_uses(cmd, segs, name, only_text, follow):
+    """Whether each place NAME stands in CMD is a plain assignment (FOLLOW judges the name it
+    fills), or an argument of a program that only reads or prints it and whose own output nothing
+    gets (ONLY_TEXT): a name of one letter or all in lower case, as a program may read others
+    itself (EDITOR, PAGER)."""
+    if not re.fullmatch(r"[A-Za-z]|[a-z][a-z0-9_]*", name) or re.search(r"\$[\"'\\]+" + name + r"\b", cmd):
+        return False
+    use, sets = re.compile(r"\$\{?" + name + r"(?!\w)"), re.compile(r"(?<![\w$-])" + name + r"\+?=")
+    uses, assigned = len(use.findall(cmd)), len(sets.findall(cmd))
+    if not uses:
+        return False  # set for something this command does not show
+    bare = re.findall(r"(?<!\w)(?:(?<!\S)(-))?" + name + r"(?!\w)", sets.sub(" ", use.sub(" ", cmd)))
+    if "" in bare or (bare and ARITHMETIC.search(cmd)):
+        return False  # ((B)), read B, for B in, a[B]; (grep -B is an option)
+    for s in segs:
+        w, pi = s.words, program_index(s.words)
+        here = sum(len(use.findall(x)) for x in w)
+        assigned -= sum(1 for x in w if sets.match(x)) if pi >= len(w) else 0
+        if not here:
+            continue
+        if pi >= len(w):  # F=$D/x: F holds it now
+            if all(not use.search(x) or (ASSIGN.match(x) and PATH_VALUE.fullmatch(x.split("=", 1)[1]) and s.parent is None and follow(re.match(r"\w+", x)[0])) for x in w):
+                uses -= here
+            continue
+        ei = pi + 2 if w[pi] == "timeout" else pi
+        rest = w[ei + 1 :]
+        reads = w[ei : ei + 1] and (w[ei] in XARGS_READS or w[ei] == "strings" or (w[ei] == "[" and len(rest) == 3 and re.fullmatch(r"-[defhLnrsxz]", rest[0]) and rest[2] == "]"))
+        if reads and only_text(s) and not any(use.search(x) for x in w[: ei + 1]):
+            uses -= here
+    return uses == 0 and assigned == 0
+
+
 @spotted
 def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
     """Every finding for Bash command CMD, into ctx.findings. START: the folders
@@ -1036,6 +1119,8 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         pi = program_index(seg.words)
         here_s, env_s = where.get(id(seg), start), walked.env_at.get(id(seg), env)  # (check_sed's own key)
         ok = not runner and kind_of(seg, pi, ctx, here_s, env_s) == "no-exec"  # a confused lexer set runner
+        if ok and seg.words[pi:] and base(seg.words[pi]) in ("awk", "gawk", "mawk"):  # it may print any word it is given
+            ok = printed_stays(seg)
         if ok and seg.parent is not None:
             psg, idx = seg.parent
             if idx == -1:  # in a redirect target or a heredoc body: text if its owner's are
@@ -1044,10 +1129,41 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
                 # An argument's output is text; an assignment's value is not
                 # (X=$(echo claude); $X). A program's name is no text: its
                 # segment runs it, so text_ok(psg) is already False.
+                # (F=$(readlink -f X) prints a path, which only what reads $F may get)
                 word = psg.words[idx] if idx < len(psg.words) else ""
-                ok = text_ok(psg) and not ASSIGN.match(word)
+                name = ASSIGN.match(word) and re.match(r"\w+", word)[0]
+                ok = text_ok(psg) and (not name or (seg.words[pi:] and (base(seg.words[pi]) in LOOK_UPS or seg.words[pi : pi + 2] == ["command", "-v"]) and only_read(name)))
         texty[id(seg)] = ok
         return ok
+
+    held_names = {}
+
+    def whole_stays():
+        """Whether the call itself types this command, and the whole of it only looks (prints_stay):
+        asked before any word of it is left out of what counts."""
+        if "" not in held_names:
+            held_names[""] = depth == 0 and prints_stay(cmd, segs)
+        return held_names[""]
+
+    def printed_stays(seg):
+        """Whether what SEG prints stays on the terminal: it stands at the top of the command, not
+        in a $( ) whose output another word takes."""
+        return seg.parent is None and whole_stays()
+
+    def only_text(seg):
+        """Whether nothing runs SEG's words, neither its program nor whatever gets its output nor
+        bash itself (${x:-$(git push)}): the one test for a rule that leaves a word of SEG out of
+        what counts."""
+        return printed_stays(seg) and text_ok(seg) and not any(re.search(r"[(`]", seg.words[i]) for i in seg.var_words if i < len(seg.words))
+
+    def only_read(name):
+        """Whether NAME, set by this command, is only an argument of programs that read or print
+        (variable_uses), so nothing runs its value."""
+        if name not in held_names:
+            # (False while it is worked out: a name set from itself. Each name reads the whole command, so few are)
+            held_names[name] = False
+            held_names[name] = len(held_names) < 20 and variable_uses(cmd, segs, name, only_text, only_read)
+        return held_names[name]
 
     # The folders each command may stand in (shellpath.walk: cd, pushd and popd
     # in order, a ( ) subshell or $(...) apart); git -C moves git's own.
@@ -1088,12 +1204,19 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         ctx.touched = touched(cmd)
     ctx.env_names |= env_names(segs)  # a nested shell's settings count for the git it runs
     if depth == 0:  # NAME=VALUE anywhere in the text: an outer prefix reaches the git it runs
-        ctx.env_names |= set(re.findall(r"(?<![\w$])(GIT_\w+|HOME|XDG_CONFIG_HOME)=", cmd))
+        found = collections.Counter(GIT_SETTING.findall(cmd))
+        for s in segs if found else ():  # (grep 'HOME=' f: text it only looks for, as it stands in the command)
+            pi = program_index(s.words)
+            if pi < len(s.words) and s.words[pi] in SEARCHES and only_text(s):
+                # (as the command itself writes them: GIT_DIR\= is not found there, and a $( ) beside them has its own)
+                names, typed = [x for w in s.words[pi + 1 :] for x in GIT_SETTING.findall(w)], (s.source or "")[s.start : s.stop]
+                found -= collections.Counter(names if names == GIT_SETTING.findall(typed) and not re.search(r"\$\(|`", typed) else ())
+        ctx.env_names |= set(found)
     names = protected_names(segs, ctx, where, env, shell, walked.env_at)
     if depth == 0 or real:  # at every level a shell runs (bash -c, a heredoc bash reads)
         check_bash_needs_you(cmd, ctx, segs, where, env, lx.ok, shell)
 
-    around = ctx.spot
+    around, tests = ctx.spot, operands(segs, ctx) if lx.ok else ()
     for s in segs:
         ctx.spot = (around, s)
         pi = program_index(s.words)
@@ -1112,6 +1235,8 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
             if (ASSIGN.match(w) and not (free and k > pi and base(words[pi]) == "fleet")) or (not free and "=" in w):
                 val = w.split("=", 1)[1]
                 val = val[1:] if val.startswith("!") else val  # git -c alias.x='!cmd' runs cmd
+                if ASSIGN.match(w) and PATH_VALUE.fullmatch(val) and only_read(re.match(r"\w+", w)[0]):
+                    continue
                 if val.strip() and not is_data(val, ctx.home):
                     value, ctx.value = ctx.value, True
                     analyze(val, ctx, depth + 1, here, env_s, real=False)
@@ -1129,7 +1254,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
             check_claude([w[k:] for w in words[pi + 1 :] if re.fullmatch(r"-[A-Za-z].+", w) for k in range(2, len(w))], ctx, env_s)
             check_tmux(s, pi, ctx, real)
             if real:
-                check_named_program(words, pi, ctx, env_s)
+                check_named_program(words, pi, ctx, env_s, id(s) in tests)
                 check_pattern_program(s, pi, ctx)
             texts = [w for w in words[pi + 1 :] + [t for _, t in s.redirs] if re.search(r"[\s;&|()<>$`'\"\\]", w)]
             texts = [t for t in dict.fromkeys(texts + s.bodies) if t.strip() and t.strip() != cmd.strip() and not is_data(t, ctx.home)]
@@ -1165,7 +1290,7 @@ def analyze(cmd, ctx, depth=0, start=None, env=None, real=True, rdepth=0):
         # Every position that names git or a program that writes is checked, as
         # check_claude scans every word: a wrapper the guard does not list
         # (xargs, flock, sudo) cannot hide the program it runs.
-        check_protected(s, pi, ctx, names, here, env_s, real, shell.get(id(s), here))
+        check_protected(s, pi, ctx, names, here, env_s, real, shell.get(id(s), here), id(s) in tests, depth == 0 and not s.groups)
         if real:  # a command that runs, not a word read as one to over-approximate
             check_stdin_shell(s, pi, ctx, segs, env_s)
             if lx.ok:
@@ -1492,6 +1617,7 @@ iter chain product groupby Decimal sqrt floor ceil mean median stdev chomp die w
 lc uc reverse opendir readdir closedir close fromisoformat isoformat total_seconds most_common setdefault
 safe_load getsize getmtime getctime isfile isdir islink samefile fspath as_posix relative_to with_suffix with_name
 """.split())
+PYTHON_WORDS = frozenset(keyword.kwlist)
 # A file opened to write: a mode with w, a, x or + where open takes its mode
 # (open(p, "at+"), open(p, mode="w"), Path.open("a")), or perl's open(F, ">..").
 WRITE_MODE = re.compile(
@@ -1501,10 +1627,12 @@ WRITE_MODE = re.compile(
 )
 
 
-def code_reads_only(text):
+def code_reads_only(text, langs=()):
     """Whether code TEXT calls nothing but READ_CALLS, and opens no file for
     writing."""
     calls = {c.rsplit(".", 1)[-1] for c in re.findall(r"([A-Za-z_][\w.]*)\s*\(", text)}
+    if is_python(langs) and not re.search(r"[)\]]\s*\(", text):
+        calls -= PYTHON_WORDS  # (x in (1, 2): a keyword before a bracket calls nothing, unless the bracket is called)
     # str.replace(old, new) reads; Path.replace(target) renames: one argument.
     if len(re.findall(r"\.replace\(", text)) == len(re.findall(r"""\.replace\(\s*(["'])(?:(?!\1).)*\1\s*,""", text)):
         calls.discard("replace")
@@ -1516,10 +1644,10 @@ def code_reads_only(text):
     return calls <= READ_CALLS and not WRITE_MODE.search(text) and not bare and not held
 
 
-def code_writes(text):
+def code_writes(text, langs=()):
     """Whether code TEXT may write: a write call, a write mode, or any call off
     READ_CALLS (one test for every check that asks)."""
-    return bool(WRITES.search(text)) or not code_reads_only(text)
+    return bool(WRITES.search(text)) or not code_reads_only(text, langs)
 
 
 # Strings in code, every way the languages spell them: python's triple quotes
@@ -1641,6 +1769,30 @@ def spawn_args(text):
     return out
 
 
+def argv_strings(args, langs):
+    """The strings of ARGS, an argv in code. Python's ["git", "-C", repo, "grep", "-n"] loses
+    the folder a name holds, so -C would take the subcommand: where git cannot be read for that,
+    the name stands as {}, a folder no setting of the command can name, which counts as the main checkout."""
+    out = code_strings(args, langs=langs)
+    if out[:1] != ["git"] or git_sub(out[1:]) != GIT_UNKNOWN or not is_python(langs):
+        return out
+    m = re.search(r"""(["'])-C\1\s*,\s*(?=[A-Za-z_])(?![rbuRBU]?[fF]?[rR]?["'])""", args)
+    k = m.end() if m else len(args)
+    depth = 0
+    while m and k < len(args) and not (depth == 0 and args[k] in ",])"):  # to the end of that element
+        if args[k] in "\"'":
+            return out
+        depth += {"(": 1, "[": 1, ")": -1, "]": -1}.get(args[k], 0)
+        k += 1
+    # (every word after it is typed out: a name there is the subcommand, an option or a ref, and none of it is read)
+    typed = re.match(r"""(?:\s*,\s*(["'])(?:(?!\1)[^\\\n])*\1)+\s*,?\s*(?:$|[\])]\s*(?:[,)]|$))""", args[k:])
+    return code_strings(args[: m.end()] + '"{}"' + args[k:], langs=langs) if typed else out
+
+
+def is_python(langs):
+    return bool(langs) and all(x.startswith("python") for x in langs)
+
+
 @spotted
 def check_code(text, ctx, bases, depth=0, env=None, langs=()):
     """Another language's code (python3 -c, node -e, a heredoc for them). With a
@@ -1729,7 +1881,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
         # A keyword's value (cwd="...", input="...") is no command, nor part of one.
         args = re.sub(r"""\b\w+\s*=\s*(["'])[^"'\n]*\1""", " ", args)
         strings = code_strings(re.sub(r"\[[^\]]*\]", " ", args), langs=langs)
-        argv = " ".join(shlex.quote(x) for x in code_strings(args, langs=langs))
+        argv = " ".join(shlex.quote(x) for x in argv_strings(args, langs))
         for cmd in dict.fromkeys(x for x in strings + [argv] if x.strip()):
             analyze(cmd, ctx, depth + 1, bases, env, real=True)  # a process start runs it
     # perl's two-argument open glues its mode to the path (">>path", "+<path").
@@ -1737,7 +1889,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
         # A process start named but called some other way (x = (subprocess.Popen),
         # {"go": subprocess.Popen}, functools.partial): each string with a space,
         # and each list of strings joined, is read as a command.
-        lists = [" ".join(shlex.quote(x) for x in code_strings(m, langs=langs)) for m in re.findall(r"\[([^\]]*)\]", text)]
+        lists = [" ".join(shlex.quote(x) for x in argv_strings(m, langs)) for m in re.findall(r"\[([^\]]*)\]", text)]
         # (a command is short: an edit script's long texts are what it writes)
         for cmd in list(dict.fromkeys(x for x in [y for y in strs if re.search(r"\s", y.strip()) and len(y) < 400] + lists if x.strip()))[:200]:
             analyze(cmd, ctx, depth + 1, bases, env, real=True)
@@ -1748,7 +1900,7 @@ def check_code(text, ctx, bases, depth=0, env=None, langs=()):
     spawned = procs and any(base(x) in SPAWN_WRITERS for x in lits)
     # Refused by default: code naming a protected path does anything but read
     # it (rmSync, renameSync, Path.rename, copy, File::Copy: no list of writes).
-    if not (spawned or code_writes(text)):
+    if not (spawned or code_writes(text, langs)):
         return
     strict = not (WRITES.search(text) or spawned)
     wipes = spawned or re.search(r"rmtree|removedirs|rimraf|fs\.rm(Sync)?\(|recursive\s*:\s*true", text)
@@ -2004,11 +2156,33 @@ def shell_code(words, pi):
     return out
 
 
-def check_named_program(words, pi, ctx, env):
+# [[ where bash reads it as a keyword: first in its part, or behind other keywords alone.
+TEST_OPENS = re.compile(r"[\s;&|(]*(?:(?:if|then|elif|else|while|until|do|time|!|\{)\s+)*\[\[\s")
+
+
+def operands(segs, ctx):
+    """The ids of the SEGS whose words nothing runs: what stands behind && or || inside [[ ]]
+    (sh has no [[, and runs those words). None where a word follows a ]], or where an operand
+    holds a command's text, which a test of numbers would run."""
+    out, inside = set(), set()
+    if any("]]" in s.words[:-1] for s in segs):
+        return out
+    for s in segs:
+        if s.scope in inside:
+            if s.sep in ("&&", "||") and not any("$(" in w or "`" in w for w in s.words):
+                out.add(id(s))
+            if s.sep not in ("&&", "||") or "]]" in s.words:
+                inside.discard(s.scope)
+        elif not ctx.posix and "]]" not in s.words and s.source and TEST_OPENS.match(s.source, s.start, s.stop):
+            inside.add(s.scope)
+    return out
+
+
+def check_named_program(words, pi, ctx, env, operand=False):
     """A program word built from a variable or expansion this command does not
     fix ($x after a loop, printf -v or read; ${EDITOR:-vi}; $X"aude"): the guard
-    cannot see what runs, so it is refused."""
-    for i in {pi, effective_index(words, pi)}:
+    cannot see what runs, so it is refused. OPERAND: nothing runs WORDS (see operands)."""
+    for i in {pi, effective_index(words, pi)} if not operand else ():
         w = words[i] if i < len(words) else ""
         if "$" not in w:
             continue
@@ -2313,7 +2487,7 @@ def check_tmux(seg, pi, ctx, real=True):
     tmux on the fleet's server only where the command read that file, or nothing else
     defines t."""
     words = seg.words
-    starts = [i for i, w in enumerate(words) if base(w) == "tmux"]
+    starts = [i for i, w in enumerate(words) if base(w) == "tmux" and not (i < pi < len(words) and w.startswith("TMUX_TMPDIR="))]
     # fleet/lib.sh's t is tmux on the fleet's server; a program named by an
     # expansion ($(echo tmux), $T) may be tmux.
     if pi < len(words) and (
@@ -3976,7 +4150,7 @@ def typed_unknown(ctx, bases, ours):
     return ctx.typed and UNKNOWN_DIR in bases and not any(b != UNKNOWN_DIR and ours(b, ctx) for b in bases)
 
 
-def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
+def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None, operand=False, whole=False):
     words = s.words
     nw = len(words)
     for k, (op, t) in enumerate(s.redirs):
@@ -3986,7 +4160,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
             return deny_unknown(ctx, t, env)
         if ">" in op and (id(s), nw + k) in names:
             return deny_protected(ctx, names[(id(s), nw + k)])
-    if pi >= nw:
+    if pi >= nw or operand:
         return None
     pi = effective_index(words, pi)  # the program a wrapper runs: nice rm, timeout 9 git
     p = base(words[pi])
@@ -4058,7 +4232,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
                     *([UPDATE_MAIN] if updates_main(sub, after, ctx) else []),
                     CHANGE,
                 )
-        if not main_git_ok(sub, after) and not pull_ok and any(in_main_checkout(b, ctx) for b in bases):
+        if not main_git_ok(sub, after, whole) and not pull_ok and any(in_main_checkout(b, ctx) for b in bases):
             if typed_unknown(ctx, bases, in_main_checkout):
                 return ctx.deny("protected", f"`git {sub}` changes files {TYPED_WHERE}", FULL_REPO)
             return ctx.deny(
@@ -4108,7 +4282,7 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None):
             "can put code no PR merged in place of the installed copies.",
             INSTALL,
         )
-    if no_write(p, rest, sed_read(ctx, s, pi, env, bases) if p == "sed" else None) or (p == "xargs" and xargs_reads(words, pi)) or (p == "curl" and curl_prints(rest, ctx)):
+    if no_write(p, rest, sed_read(ctx, s, pi, env, bases) if p == "sed" else None) or (p == "xargs" and xargs_reads(words, pi)) or (p == "curl" and curl_prints(rest, ctx)) or (p in ("awk", "gawk", "mawk") and awk_reads(s, pi)):
         return None
     if p in ("git", "gh"):
         # Their checkout rule is above; their words are refs and folders, and the
@@ -4362,9 +4536,36 @@ def curl_prints(rest, ctx):
     return urls > 0
 
 
+def awk_program(s, pi):
+    """The index of the awk program typed out in S, whose awk stands at PI, or 0: only -v and -F,
+    each with one word, stand before it."""
+    i, words = pi + 1, s.words
+    while i < len(words) and re.match(r"-[vF]", words[i]):
+        i += 1 + (len(words[i]) == 2)
+    if i >= len(words) or words[i].startswith("-") or i in s.var_words | s.subst_words or any(pi < k <= i for k in s.split_words | s.glob_words):
+        return 0
+    # ("$@" is many words, and -F"$x" with an empty x takes the word after it)
+    return 0 if any("$" in w and re.search(r"[@*]|^-[vF]\$", w) for w in words[pi + 1 : i]) else i
+
+
+def awk_reads(s, pi):
+    """Whether the awk at PI of S runs no command and writes no file. It runs one by system(), a |
+    or getline alone, and a > names a file only behind print or printf: anywhere else it compares
+    (gawk's manual, Redirection)."""
+    i = awk_program(s, pi)
+    if not i:
+        return False
+    code = s.words[i].replace("||", " ")
+    return not re.search(r"system|getline|[|@]", code) and not (">" in code and "print" in code)
+
+
 def no_write(p, rest, sed=None):
     if p in NO_WRITE or rest in (["--version"], ["-V"], ["--help"], ["-h"], ["version"]):
         return True
+    if p == "crontab":
+        return rest == ["-l"]
+    if p in ("wsl", "wsl.exe"):
+        return rest[:1] in (["-l"], ["--list"]) and all(x in ("-q", "--quiet", "-v", "--verbose", "--all", "--running") for x in rest[1:])
     operands = [x for x in rest if not x.startswith("-")]
     if p == "sort":
         return not has_opt(rest, ("-o", "--output"))

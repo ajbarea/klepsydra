@@ -1,0 +1,174 @@
+"""What the fleet guard reads as harmless text or data (#1277), against the programs themselves.
+
+Each part builds commands or code from pieces, asks the guard, and runs what it let through in an
+empty folder, where the one thing it may not do leaves a file:
+
+  awk     a program awk_reads calls harmless runs no command and writes no file (every awk here)
+  bash    a command that passes never runs the stand-in named claude, or one held by an unset
+          name: the operands of [[ ]], a variable only read, an array's options
+  python  code that only a keyword before a bracket made a write writes no file
+  time    a long text is read once, whatever words it holds
+
+Each part also fails when the guard lets too few through to have tested anything.
+Run: python3 -I fleet/guard/test_readings.py [N] [SEED]
+"""
+
+import importlib.util
+import json
+import os
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+AWKS = [x for x in (shutil.which(n, path="/usr/bin:/bin") for n in ("gawk", "mawk", "original-awk")) if x]
+
+
+def load():
+    folder = Path(os.environ.get("GUARD_MODULE_DIR", HERE))
+    sys.path.insert(0, str(folder))
+    spec = importlib.util.spec_from_file_location("fleet_guard_readings", folder / "fleet_guard.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def left_by(argv, env=None, text="1 a\n2 b\n"):
+    """The files ARGV leaves in the empty folder it runs in."""
+    with tempfile.TemporaryDirectory() as d:
+        for name in ("in", "in2"):
+            Path(d, name).write_text(text)
+        try:
+            subprocess.run(argv, cwd=d, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", **(env or {})}, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+        return sorted(set(os.listdir(d)) - {"in", "in2"})
+
+
+AWK = [
+    "print", "printf", "print $1", 'printf "%s", $1', ">", ">", ">>", ">=", '"out"', '"out"', "x", "$1", "NR", "1", "0", "(", ")", "{", "}", "{", "}", ";", "\n", "||", "&&", "|",
+    '"touch ran"', 'system("touch ran")', "system(", "getline", '"touch ran" | getline', "if (", "else", "a = 1", "a[1]", "~", "/a|b/", "/a/", "!", "?", ":", ",", "==", "-", "NR>1", "NR>=1",
+    "$1>0", "BEGIN", "END", "function f(y) { return y }", "f(1)", '@include "in"', 'f = "system"; @f("touch ran")', "close(x)", "substr($0, 1)", "next", "#", 'print "a" > "out"', "{print}", "print > x",
+]  # fmt: skip
+AWK_WHOLE = ["{print}", "NR>1", "NR>=1 && NR<=2", '$1>"0"', "{ x = $1 > 0; print x }", '{print > "out"}', '{print "touch ran" | "sh"}', "{ if ($1 > 0) print }", "{ print ($1 > 0) }", 'NR>0{"touch ran" | getline}']
+
+
+def awk_part(g, r, n, fails):
+    import shellpath
+
+    tried = []
+    for k in range(n * 2):
+        code = AWK_WHOLE[k] if k < len(AWK_WHOLE) else " ".join(r.choice(AWK) for _ in range(r.randrange(1, 9)))
+        code = "{ " + code + " }" if r.random() < 0.4 else code
+        seg = shellpath.Seg()
+        seg.words = ["awk", *r.choice([[], ["-F:"], ["-v", "x=out"], ["-vx=out"]]), code, "in"]
+        if g.awk_reads(seg, 0):
+            tried.append(seg.words[1:])
+    jobs = [(a, w) for w in tried for a in AWKS]
+    with ThreadPoolExecutor(2) as pool:
+        for (a, w), left in zip(jobs, pool.map(lambda j: left_by([j[0], *j[1]]), jobs)):
+            if left:
+                fails.append(f"awk: {os.path.basename(a)} {w!r} left {left}")
+    return len(tried), n // 20
+
+
+# B holds the stand-in's path, U its name too but set outside, where the guard cannot know it.
+BASH = [
+    "ls $B", 'ls "$B"', "$B", '"$B"', "C=$B", "ls $C", '"$C"', "((B))", "read B <in", 'grep -c x "$B"', "echo $B | cat", "$(echo $B)", "nice $B", "timeout 5 $B", "timeout 5 ls $B", '[ -x "$B" ]', "env $B",
+    "for x in $B; do $x; done", "export B", "r=B; ${!r}", "declare -n n=B; $n", 'f() { "$B"; }; f', "cat <<< $B", "echo $B > f; . ./f", 'x=$(ls "$B"); $x', 'x=$(ls "$B"); echo $x', "B=in", "grep -B 1 a in",
+    "$_", 'y="$_"; "$y"', 'echo "$B" >r; chmod +x r; ./r', "ls $B | tee r; . ./r", "ls $B | while read x; do $x; done", "ls $B | xargs env", "ls $B | head -1 | cut -c1-99", "ls $B | sort -o r; . ./r", "ls $B | uniq - r; . ./r", "{ ls $B; } >r; . ./r",
+    "ls $B 2>/dev/null | sort -u", "ls $B | python3 -c 'import os,sys; os.system(sys.stdin.read())'", "ls $B | awk '{print $1}'", "ls $B | awk '{system($1)}'", "x=$(<r); $x", ". ./r",
+    "ls $B | take", "ls $B |\n(take)", "ls $B |\n{ take; }", "ls $B | (take)", "ls $B | { take; }", "(ls $B) | take", "ls $B | sort -o r; take <r", 'O="-o r"', "ls $B | sort $O; take <r", "take <r", 'x="$_"; take <<<"$x"', 'take <<<"${a[1]}"', "echo $(ls $B) | take", "ls $B | cat | take",
+    'awk \'BEGIN{x="claude"; print x}\' | take', 'awk \'BEGIN{x="claude"; print x}\' >r; take <r', "awk -F claude 'BEGIN{print FS}' | take", "awk 'BEGIN{print ARGV[1]}' claude | take", "awk '$1==\"claude\"' in", "awk 'BEGIN{x=\"claude\"; print x}'",
+    "ls $B | (read x; $x)", "ls $B | { read x; $x; }", 'a=(ls "$B")', '"${a[1]}"', 'set -- $(ls "$B")', 'for f in $(ls "$B"); do "$f"; done', 'ln -sf "$(readlink -f "$B")" l; ./l', 'cp "$(readlink -f "$B")" l; ./l', 'tee r <<<"$(echo "$B")"; . ./r', "read x <<<$(echo $B); $x", "read x <<<$B; $x", "(ls $B | head -1)",
+    "[[ -n $U && $U ]]", "[[ -n $U || $U ]]", "[[ $U", "&& $U ]]", "|| $U ]]", "]]", "[[ a == b", "[[ a ]] || $U", "[[ a ]] && $U", "if [[ -n $U && $U ]] then $U; fi", "while [[ a && $U ]] do $U; break; done", "if [[ a || $U ]] then ls; fi", "if [[ a ]] then . ./r; fi", "echo '$B' >r", "c=${!r}", "r=B", "command . ./r", "trap '. ./r' EXIT", "[[ a ]]; $U", "[[ $U ]] && $U", 'X=1 [[ a || $U', "2>/dev/null [[ a || $U", "if [[ -z $U || $U ]]; then echo; fi", "! [[ a && $U ]]", "\\[[ a || $U",
+    "J=(-x $U)", "J+=(--y $U)", '"${J[@]}"', 'nice "${J[@]}"', 'env "${J[@]}"', 'echo "${J[@]}"', '"${J[1]}"', 'for x in "${J[@]}"; do $x; done', "J=($U)", "J=( -x\n$U)", 'ls "${J[@]}"',
+    "set -- in", 'echo "$1"', "$1", '"$@"', "nice $1", "for D do $D; done", "for D in $*; do echo $D; done", "E=$1; $E", "ls $1",
+]  # fmt: skip
+HEADS = ["B=@C@", "B=$(readlink -f @C@)", 'B=$(readlink -f "$(command -v claude)")', "B=$(which claude)", "", "", ""]
+
+
+def bash_part(g, r, n, fails):
+    ran = 0
+    with tempfile.TemporaryDirectory() as d:
+        fake = Path(d, "bin", "claude")
+        fake.parent.mkdir()
+        fake.write_text("#!/bin/bash\ntouch ran\n")
+        fake.chmod(0o755)
+        take = fake.with_name("take")  # a program the guard does not know, which runs each line it reads
+        take.write_text('#!/bin/bash\nwhile read -r x; do "$x"; done\n')
+        take.chmod(0o755)
+        env = {"PATH": f"{fake.parent}:/usr/bin:/bin", "U": str(fake), "HOME": d}
+        tried = []
+        for _ in range(n):
+            parts = [r.choice(HEADS).replace("@C@", str(fake)), *(r.choice(BASH) for _ in range(r.randrange(1, 4)))]
+            cmd = "".join(p + r.choice(["; ", "\n", " && ", " || ", " "] if k else ["; ", "\n"]) for k, p in enumerate(parts) if p).rstrip(" ;&|\n")
+            if g.decide_detail(json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": "/tmp"}), d) is None:
+                tried.append(cmd)
+        with ThreadPoolExecutor(2) as pool:
+            for cmd, left in zip(tried, pool.map(lambda c: left_by(["bash", "-c", c], env), tried)):
+                ran += any(x in cmd for x in ("$B", "$U", "$1"))
+                if "ran" in left:
+                    fails.append(f"bash: {cmd!r} ran the stand-in")
+    return ran, n // 40
+
+
+PY_USES = [
+    "print({v} in (t, 'in'))", "assert (t) or (1)", "y = [k for k in (t, {v}) if (k)]", "x = 1 if (t) else (2)", "print(len({v}))", "print(not (t))", "y = lambda: (t)", "print({v} == (t))",
+    "open({v}).read()", "open({v}, 'w').write(t)", "t and (open)({v}, 'w')", "x = 1 if (t) else (open)({v}, 'w')", "w({v}, 'w')", "pathlib.Path({v}).write_text(t)", "pathlib.Path('in').rename({v})", "[open][0]({v}, 'w')",
+    "if (t == 'a/b'): os.mkdir({v})", "if t == {v}: os.remove(t)", "for k in (1, 2): (w)({v}, 'w')",
+]  # fmt: skip
+PY_VALUES = ["'victim'", "'in'", "t", "'a/b'.split('/')[0]"]
+
+
+def python_part(g, r, n, fails):
+    tried = []
+    for _ in range(n):
+        lines = [r.choice(PY_USES).format(v=r.choice(PY_VALUES)) for _ in range(r.randrange(1, 4))]
+        code = "import os, pathlib\nt = open('in').read()\n" + r.choice(["", "", "w = open\n"]) + "".join(f"try:\n    {x}\nexcept Exception: pass\n" for x in lines)
+        if g.code_writes(code) and not g.code_writes(code, {"python3"}):
+            tried.append(code)
+    with ThreadPoolExecutor(2) as pool:
+        for code, left in zip(tried, pool.map(lambda c: left_by([sys.executable, "-I", "-c", c], text="a/b"), tried)):
+            if left:
+                fails.append(f"python: {code!r} left {left}")
+    return len(tried), n // 40
+
+
+def time_part(g, r, n, fails):
+    """A long text beside a name only looked at is read once: words the guard looks for cost no more than others."""
+    took = {}
+    head = "B=$(readlink -f /x/claude); ls $B; grep 'HOME=' f; "
+    texts = {w: "cat <<'E'\n" + f'{{"{w}": 1}}, ' * 9000 + "\nE" for w in ("get", "set", "shopt", "HOME=", "B=")}
+    texts |= {f"echo {w}": f"a=x; echo {w} " + "w " * 12000 + "$a " * 12000 for w in ("get", "set")}
+    for word, text in texts.items():
+        cmd = head + text
+        t0 = time.process_time()  # not the clock: other suites may hold the processors
+        g.decide_detail(json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": "/tmp"}), "/tmp")
+        took[word] = time.process_time() - t0
+        like = word.replace("set", "get") if word.startswith("echo") else "get"
+        if took[word] > 0.5 + 2.5 * took[like]:
+            fails.append(f"time: {word!r} took {took[word]:.1f} s, {like!r} {took[like]:.1f} s")
+    return len(took), 5
+
+
+def main(argv):
+    n, seed = int(argv[1]) if len(argv) > 1 else 300, int(argv[2]) if len(argv) > 2 else 1277
+    g, fails = load(), []
+    for name, part in (("awk", awk_part), ("bash", bash_part), ("python", python_part), ("time", time_part)):
+        tried, least = part(g, random.Random(f"{seed}{name}"), n, fails)
+        print(f"{name}: {tried} let through and run")
+        if tried < least:
+            fails.append(f"{name}: only {tried} let through, want {least}: nothing was tested")
+    print("\n".join(fails[:20]))
+    print(f"{len(fails)} failed (n={n}, seed={seed})")
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

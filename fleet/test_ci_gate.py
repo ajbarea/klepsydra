@@ -1818,7 +1818,7 @@ class Harness(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
             shutil.copy(HERE / "guard/test_all.sh", t)
-            names = ("test_guard.py", "test_agent_card.py", "test_differential.py", "test_paths.py", "test_sed.py", "test_polls.py")
+            names = ("test_guard.py", "test_agent_card.py", "test_differential.py", "test_paths.py", "test_sed.py", "test_polls.py", "test_readings.py")
 
             def run(bad="", how=""):
                 for n in names:
@@ -1827,7 +1827,7 @@ class Harness(unittest.TestCase):
 
             p = run()
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-            self.assertEqual(p.stdout.count("\nran "), 15)
+            self.assertEqual(p.stdout.count("\nran "), 18)
             for n in names:
                 for how in ("sys.exit(1)", "os.kill(os.getpid(), 9)", "os.kill(os.getppid(), 9)"):
                     p = run(n, how)
