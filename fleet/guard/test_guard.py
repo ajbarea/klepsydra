@@ -4064,7 +4064,7 @@ def secret_shapes():
     key = "-----BEGIN RSA " + "PRIVATE KEY-----\nSSSSSSSS\n-----END RSA " + "PRIVATE KEY-----"
     q = "SSSSSSSS horse battery"
     return (
-        f"echo '{key}'", f"echo '{key[:41]}'", f"DB_PASSWORD='{q}' x", f'x --password "{q}"', 'TOKEN="abc"SSSSSSSS x', "git clone https://me:SSSSSSSS@h/x",
+        f"echo '{key}'", f"echo '{key[:41]}'", f"DB_PASSWORD='{q}' x", f'x --password "{q}"', 'TOKEN="abc"SSSSSSSS x', f'DB_PASSWORD=ab"{q}" x', "git clone https://me:SSSSSSSS@h/x",
         "redis-cli -u redis://:SSSSSSSS@h", "curl -u me:SSSSSSSS h", "curl --user 'me:SSSSSSSS' h", "curl -H 'X-Api-Key: SSSSSSSS' h",
         "curl -H 'Author" + "ization: SSSSSSSS' h", "curl -H 'Author" + "ization: Bearer SSSSSSSSSSSSSSSS' h", """echo '{"password": "SSSSSSSS"}'""",
         r'''echo "{\"password\": \"SSSSSSSS\"}" ''', r'''echo {\"password\":\"SSSSSSSS horse battery\"} ''', "echo 'password: SSSSSSSS'", 'echo password = "SSSSSSSS"', "x --client-secret SSSSSSSS", "echo sk_live_" + "SSSSSSSS" * 3,
@@ -4136,6 +4136,8 @@ def refusal_ids(run, home, shown, redact):
         fails.append(f"refusal log: a secret in a path is not redacted: {text[:400]}")
     if "past" in shown("A_TOKEN=" + "x" * 5000 + " past", 1000):  # the bound that holds whatever a pattern costs
         fails.append("refusal log: more than four times the text shown is read")
+    if "SSSS" in shown("A_TOKEN=" + "x" * 3977 + " ghp_" + "S" * 36, 1000):
+        fails.append("refusal log: the start of a token the cut falls in is shown")
     for harmless in ("if not auth:\n    open('fleet/cap.sh', 'w')", "for token in tokens:\n    print(token)", "T=$(date -u +%H:%M); echo $T", "PWD=/tmp/x OLDPWD=/tmp/y z", "pwd=~/x; cd $pwd", "apptainer exec --pwd /work x", "x --pwd=/a/b", "pwd=$(pwd); cd \"$pwd\"",
                      "hotpath=abc wordsn=abc sacred=abc compass=abc monkey=abc"):  # fmt: skip
         if redact(harmless) != harmless:  # a kept case is judged again: it must still read the same
@@ -4672,6 +4674,8 @@ REFUSED += [(x, "ajsoftworks/other", "launch") for x in (
     *(f"{w} a[1 <<E ]=3\nit's\nE\nclaude hi\necho '" for w in (">/dev/null if", ">/dev/null time", "a=(ls) if", "2>&1 !")),
     "a[$(echo 1 # it's\n) + 1]=3; claude hi; echo ']' # '", "a=([$(echo 1 # it's\n) + 1]=3); claude hi; echo ']' # '", "a[$'\\'' 1]=3; claude hi; : ']' #'", "a=([1 + >(claude hi)]=x)", "(( '1' << 2 < ))\nclaude hi", "(( '1' < ))\n$x\n2", "(( '1' << 2 ))\na[$(echo 1 # it's\n) + 1]=3; $x; echo ']' # '\n2",
 )]
+# A ]] with a word behind it: the guard takes no part of the call for a test's words, and no call for one that only looks.
+REFUSED += [(x, "ajsoftworks/other", "launch") for x in ("echo ]] x; [[ $a && $b ]] && echo x", "B=~/.local/bin/claude; C=$B; ls $C; echo ]] x")]
 REFUSED += [(x, "ajsoftworks/other", "malformed") for x in ("y=$(('1' + ${x ))\nclaude hi\necho })", "((1 + ${x ))\nclaude hi\necho }", "((1 + ${x ))\nclaude hi\necho }; ls")]
 REFUSED += [(x, KM, "malformed") for x in ("((1 <<E ${x ))\nE\nrm -rf fleet\necho }", 'x="$(( \'1\' + ${x ))"\nrm -rf fleet\necho "}"')]
 ALLOWED += [("[[ $line =~ ^((#|;)) ]] && ls", KM)]
@@ -5960,7 +5964,7 @@ MUTANTS = [
     ("a secret glued to a quoted part kept", 'fleet_guard.py', """|\\S)+""", """|\\S+)"""),
     ("a URL's password kept", 'fleet_guard.py', '    r"(://[^/\\s:@]*:)[^/\\s@]+(?=@)",\n', ''),
     ("curl's user and password kept", 'fleet_guard.py', r"(\s(?:-u|--user)[ =]?", r"(\s(?:--nothing)[ =]?"),
-    ('a secret in a path logged', 'fleet_guard.py', '        "path": shown(detail["path"], 400),\n', '        "path": detail["path"][:400],\n'),
+    ('a secret in a path logged', 'fleet_guard.py', 'path=told(detail["path"], values))', 'path=detail["path"])'),
     ('a refusal lost to its log', 'fleet_guard.py', '        except Exception:  # whatever it is, the refusal stands\n', '        except ZeroDivisionError:\n'),
     ("a header's cookies kept", 'fleet_guard.py', """    r"(?i)(\\bcookie:\\s*)[^\\"'\\n]+",\n""", ''),
     ("sshpass's password kept", 'fleet_guard.py', '(?:sshpass|mysql', '(?:mysql'),

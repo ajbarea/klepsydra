@@ -6386,7 +6386,7 @@ def log_refusal(home, data, kind, reason, detail, rid):
         "tool": field("tool_name")[:40],
         "command": shown(cmd, 1000),
         "cwd": shown(" ".join(detail["cwd"]), 600),
-        "path": shown(detail["path"], 400),
+        "path": detail["path"][:400],
         "matched": detail["matched"],
         "at": detail["at"],
         "reason": shown(reason, 600),
