@@ -400,6 +400,7 @@ class Ctx:
         self.sources = False  # it reads another file's functions in (fleet/lib.sh's t)
         self.once = {}  # what tracks_main and curl_prints found in the whole command
         self.text = ""  # the whole command as bash joins it: no quote, backslash or line continuation
+        self.listed = {}  # a folder -> its names, read once a call (matches)
         self.values = {}  # value_hits's answers
         self.ifs = False  # it may set IFS for more than one read: any value may be split anywhere
         self.careful = []  # the folders the command being read may stand in by the walk's careful reading
@@ -490,16 +491,13 @@ def matched_piece(command, spot, word):
 def masked_piece(command, piece, at):
     """PIECE, which stands at AT in COMMAND, on one line, with each word of it masked that the log
     would not show there: what makes a word a secret (--token, a name=) may stand before the piece."""
-    def plain(text):
-        return re.sub(r"[\"'\\]", "", text)
-
     key = command.rfind("-----BEGIN ", 0, at)
     if key >= 0 and "-----END " not in command[key:at]:
         return "<redacted>"  # (inside a key block)
     # (a piece that is not in the command as written may stand anywhere after AT)
     around = command[max(0, at - 3000) : at + len(piece) + (1000 if command.startswith(piece, at) else 9000)]
-    seen = plain(redact(around[re.match(r"\S*", around).end() if at > 3000 else 0 :]))
-    return " ".join(w if len(w) < 3 or plain(w) in seen else "<redacted>" for w in redact(piece).split())
+    seen = unquoted(redact(around[re.match(r"\S*", around).end() if at > 3000 else 0 :]))
+    return " ".join(w if len(w) < 3 or unquoted(w) in seen else "<redacted>" for w in redact(piece).split())
 
 
 def folder_name(p):
@@ -2125,7 +2123,7 @@ def shell_code(words, pi):
         j = i + 1
         while j < min(len(words), i + 17) and re.fullmatch(r"[-+][a-zA-Z]+|--", words[j]):
             j += 2 if words[j] in ("-o", "+o", "-O", "+O") else 1  # bash -c -e, -o pipefail, -O extglob
-            if words[j - 1] == "--":
+            if words[j - 1 : j] == ["--"]:  # (sh -c -o: no value follows)
                 break
         if j < len(words):
             out.add(words[j])
@@ -2169,7 +2167,7 @@ def operands(segs, ctx):
         return out
     for s in segs:
         if s.scope in inside:
-            if s.sep in ("&&", "||") and not any("$(" in w or "`" in w for w in s.words):
+            if s.sep in ("&&", "||") and not any(re.search(r"\$\(|`|\$\{[\s|]", w) for w in s.words):  # (${ cmd; } runs, from bash 5.3)
                 out.add(id(s))
             if s.sep not in ("&&", "||") or "]]" in s.words:
                 inside.discard(s.scope)
@@ -2650,8 +2648,25 @@ def _candidates(w, ctx, bases, globs):
             if ".." in x.split("/") and not p.startswith(UNKNOWN_DIR):
                 out.append(realpath(os.path.join(b, x) if b else x))  # a link before .. (the kernel's reading)
             if globs and re.search(r"[*?[]", x):
-                out += [os.path.normpath(g) for g in glob.glob(p)[:256]]
+                out += [os.path.normpath(g) for g in matches(p, ctx)[:256]]
     return out
+
+
+def matches(p, ctx):
+    """glob.glob(P), with a folder's names read once for the whole call: each [[ is a pattern
+    too, and /tmp may hold tens of thousands of names."""
+    folder, name = os.path.split(p)
+    if not folder or not glob.has_magic(name) or glob.has_magic(folder):
+        return glob.glob(p)
+    if folder not in ctx.listed:
+        try:
+            ctx.listed[folder] = os.listdir(folder)
+        except (OSError, ValueError):
+            ctx.listed[folder] = []
+    names = ctx.listed[folder]
+    if p not in ctx.listed:
+        ctx.listed[p] = [os.path.join(folder, x) for x in fnmatch.filter(names, name) if name.startswith(".") or not x.startswith(".")]
+    return ctx.listed[p]
 
 
 def realpath(p):
@@ -4283,6 +4298,8 @@ def check_protected(s, pi, ctx, names, bases, env, real=True, opened=None, opera
             INSTALL,
         )
     if no_write(p, rest, sed_read(ctx, s, pi, env, bases) if p == "sed" else None) or (p == "xargs" and xargs_reads(words, pi)) or (p == "curl" and curl_prints(rest, ctx)) or (p in ("awk", "gawk", "mawk") and awk_reads(s, pi)):
+        return None
+    if p == "wslpath" and re.fullmatch(r"\s*wslpath\s[^|&;<>(){`#\\\n]*(?:\s>\s*/dev/null)?\s*", ctx.command):  # alone: nothing else takes the path it prints
         return None
     if p in ("git", "gh"):
         # Their checkout rule is above; their words are refs and folders, and the
@@ -6164,17 +6181,29 @@ def decide_detail(payload, ctx_home=None):
     if cwd is not None and not isinstance(cwd, str):
         return bad("the hook input's cwd is not a string.")
     home = ctx_home or pwd.getpwuid(os.getuid()).pw_dir
-    ctx = Ctx(home, cwd if cwd and cwd.startswith("/") else UNKNOWN_DIR)
-    ctx.typed = bool(data.get("typed"))  # phylax's adapter says so for Antigravity's and Copilot's
+
+    def call():
+        ctx = Ctx(home, cwd if cwd and cwd.startswith("/") else UNKNOWN_DIR)
+        ctx.typed = bool(data.get("typed"))  # phylax's adapter says so for Antigravity's and Copilot's
+        return ctx
+
+    ctx = call()
     if tool in ("Bash", "Monitor"):  # Monitor runs a shell command as Bash does
         cmd = ti.get("command")
         if not isinstance(cmd, str):
             return None if tool == "Monitor" and "ws" in ti else bad(f"the {tool} call has no command string.")
         try:
+            Lexer.as_bash = Lexer.differs = False
             ctx.command = cmd
             analyze(cmd, ctx)
+            if Lexer.differs and not ctx.findings:  # the second reading adds refusals and takes none away
+                Lexer.as_bash, ctx = True, call()
+                ctx.command = cmd
+                analyze(cmd, ctx)
         except RecursionError:
             return bad("the command nests substitutions too deeply to read.", SPLIT, SCRIPT)
+        finally:
+            Lexer.as_bash = False
     elif tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
         check_file(tool, ti, ctx)
     else:
@@ -6192,6 +6221,9 @@ VALUE = rf"""(?:"(?:[^"\\]|\\.)*"|{ESCAPED}|'[^']*'|\\.|\S)+"""
 # A name that holds a secret's word. Tried once per name, from its start: free to start
 # anywhere in it, the time grows with the cube of a long name's length.
 SECRET_NAME = r"(?=[\w-]*(?:token|secret|passw(?:or)?d|(?:api|private|access)[_-]?key|auth|credential))[\w-]+"
+NAMED = r"[\"'\\]*[ \t]*[:=](?:\s*(?=[\"'])|[ \t]*)"  # what stands between a name and its value
+LOGIN = r"(\b(?:sshpass|mysql\w*)\b[^;|&\n]{0,200}?\s-p\s?)"
+USER_FLAG, USER = r"\s(?:-u|--user)[ =]?", r"(?!\+)[^\s:\"']+:"  # (date -u +%H:%M names no user)
 SECRETS = [  # patterns, compiled on the first refusal (an allowed call never needs them)
     (
         r"A[KS]IA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|glpat-[A-Za-z0-9_-]{20,}|"
@@ -6203,19 +6235,101 @@ SECRETS = [  # patterns, compiled on the first refusal (an allowed call never ne
     ),
     # The word after a scheme goes before NAME: VALUE takes the scheme for the value.
     r"(?i)(\b(?:bearer|basic|token)\s+)[A-Za-z0-9._~+/=-]{12,}",
-    rf"(?i)(?<![\w-])({SECRET_NAME}[\"'\\]*[ \t]*[:=](?:\s*(?=[\"'])|[ \t]*))" + VALUE,
+    rf"(?i)(?<![\w-])({SECRET_NAME}{NAMED})" + VALUE,
     rf"(?i)(?<![\w-])(--{SECRET_NAME}\s+)" + VALUE,
     r"(://[^/\s:@]*:)[^/\s@]+(?=@)",
     r"(?i)(\bcookie:\s*)[^\"'\n]+",
-    r"(\b(?:sshpass|mysql\w*)\b[^;|&\n]{0,200}?\s-p\s?)" + VALUE,
-    r"(\s(?:-u|--user)[ =]?[\"']?(?!\+)[^\s:\"']+:)[^\s\"']+",
+    LOGIN + VALUE,
+    rf"({USER_FLAG}[\"']?{USER})[^\s\"']+",
+]
+# The log filter's own forms of a token, letter for letter (fleet/flog.jq, and techne's log
+# schema). The installed guard stands beside no flog.jq: test_flog.py compares the two.
+LOG_TOKENS = (
+    r"sk-ant-[A-Za-z0-9_-]{16,}|(?:gh[pousr]|github_pat)_(?:[A-Za-z0-9]{16,}|[A-Za-z0-9]+_eyJ)[A-Za-z0-9_.-]*|"
+    r"x(?:ox[a-z]|app|wfp)[.-][A-Za-z0-9_.%-]{16,}|A[KS]IA[0-9A-Z]{16}"
+)
+# The names test_flog.py reads the log filter with, and more. A short word counts only as a word of its own (no
+# hotpath), and a shell's PWD and OLDPWD are folders, as is a pwd= that starts as a path or an
+# expansion does.
+SECRET_WORDS = (
+    r"token|secret|passw(?:or)?d|passphrase|passcode|auth|credential|cookie|bearer|jwt|"
+    r"(?:api|private|access|signing|encryption|master|session|ssh|account|shared)[_-]?key|connection[_-]?string|database[_-]?url|"
+    r"(?:db|smtp|mail|user|admin|root|ftp|proxy|login)[_-]?pass(?![a-z])|"
+    r"(?-i:(?<![A-Za-z])(?:pwd|otp|dsn|creds?)(?![a-z])|(?:Pwd|Otp|Dsn|Creds?)(?![a-z])|(?<![A-Z])(?:PWD|OTP|DSN|CREDS?)(?![A-Z]))"
+)
+LOG_NAME = rf"(?!(?-i:(?:OLD)?PWD)(?![\w-])|(?-i:(?:--)?pwd)[ =][\"']?(?:[~/]|\.\.?(?:/|(?!\S))|\$[\w({{]))(?=[\w-]*(?:{SECRET_WORDS}))[\w-]+"
+ANSI_VALUE = r"(?:\$'(?:[^'\\]|\\.)*'|" + VALUE[3:]  # (a $' inside quotes may close them instead: SECRETS reads it so)
+MORE_SECRETS = [  # beside SECRETS, which read the text on their own: redact masks what either finds
+    LOG_TOKENS,
+    LOGIN + ANSI_VALUE,
+    rf"(?i)(?<![\w-])({LOG_NAME}{NAMED})" + ANSI_VALUE,
+    rf"(?i)(?<![\w-])(--{LOG_NAME}\s+)(?!--\w)" + ANSI_VALUE,
+    rf"""({USER_FLAG}\$?(["']){USER})(?:\\[\s\S]|(?!\2)[^\\])+""",
 ]
 
 
-def redact(text):
-    for k, rx in enumerate(SECRETS):
-        text = re.sub(rx, "<redacted>" if k == 0 else lambda m: m.group(1) + "<redacted>", text)  # re caches the compile
-    return text
+def secret_spans(text, rules):
+    """Where RULES find a secret in TEXT: each reads what the ones before it left."""
+    spans, at = [], list(range(len(text) + 1))  # (at: where each character stood)
+    for rx in rules:
+        out, kept, end = [], [], 0
+        for m in re.finditer(rx, text):  # re caches the compile
+            a, b = m.end(1) if m.re.groups else m.start(), m.end()
+            spans.append((at[a], at[b]))
+            out += [text[end:a], "<redacted>"]
+            kept += at[end:a] + [at[a]] * len("<redacted>")
+            end = b
+        text, at = "".join(out) + text[end:], kept + at[end:]
+    return spans
+
+
+def redact(text, hidden=None):
+    """TEXT with its secrets masked; what was masked goes to the list HIDDEN."""
+    out, end = [], 0
+    for a, b in sorted(secret_spans(text, SECRETS) + secret_spans(text, MORE_SECRETS)):
+        if hidden is not None:
+            hidden.append(text[a:b])
+        if a >= end:
+            out += [text[end:a], "<redacted>"]
+        end = max(end, b)
+    return "".join(out) + text[end:]
+
+
+def unquoted(text):
+    """TEXT without its quotes and backslashes: the same words, however they are quoted."""
+    return re.sub(r"[\"'\\]", "", text)
+
+
+def masked_values(command):
+    """What is masked in COMMAND wherever it stands there, without its quotes, the longest first."""
+    hidden = []
+    seen = unquoted(redact(command[:24000], hidden))  # (the time grows with the square of the length)
+    hidden = [unquoted(x).lstrip("$(`") for x in hidden]
+    values = {y.strip() for x in hidden for y in (x, re.split(r"[;&|)]", x)[0])}  # (A=value; cmd: masked with its ;)
+    return sorted((x for x in values if len(x) > 2 and x not in seen), key=len, reverse=True)
+
+
+def own_word(x):
+    """Whether X is a word in letters that stands in this file's own text."""
+    if not x.isalpha():
+        return False
+    try:
+        with open(__file__, encoding="utf-8") as f:
+            return re.search(rf"\b{x}\b", f.read()) is not None
+    except OSError:
+        return False
+
+
+def told(text, values):
+    """TEXT as the session and the log are shown it: its secrets masked, and each of VALUES
+    (masked_values of the call). A refusal may quote a part again in quotes of its own, or name a
+    folder a variable holds, with no name beside it that tells what it is. A plain word of the
+    guard's own (git commit -m "token: the checkout") stays: the advice would lose it too."""
+    for x in values:
+        if x in text and not own_word(x):
+            ends = "" if len(x) >= 8 else r"(?:(?<!\w)|(?!\w))"  # (fleet/a$TOKEN; a shorter value may be part of a word)
+            text = re.sub(f"{ends}{re.escape(x)}{ends}", "<redacted>", text)
+    return "`".join(redact(x) for x in text.split("`"))  # (a value ends where the refusal's own quote does)
 
 
 def shown(text, n):
@@ -6250,6 +6364,13 @@ SELF_TEST = ("fleet-doctor", "claude 'fleet doctor stand-in'; pkill -f fleet-doc
 TYPED = "[text sent to a running shell]"  # what a line holds in its place; fleet-guard.sh writes the same
 
 
+def called(data):
+    """What a call is about: its command, or the file it writes."""
+    ti = data.get("tool_input")
+    ti = ti if isinstance(ti, dict) else {}
+    return str(ti.get("command") if isinstance(ti.get("command"), str) else ti.get("file_path") or ti.get("notebook_path") or "")
+
+
 def log_refusal(home, data, kind, reason, detail, rid):
     """One fleet.guard.refused line in the fleet log, with lib.sh flog's fields
     (ts, level, target, event, message, service, version, run_id), the rule, the check that refused, the
@@ -6260,9 +6381,7 @@ def log_refusal(home, data, kind, reason, detail, rid):
     Text sent to a running shell (phylax's adapter marks the call `typed`) may be a password
     for a prompt, which looks like any other word: no field that can quote it is logged."""
     data = data if isinstance(data, dict) else {}
-    ti = data.get("tool_input")
-    ti = ti if isinstance(ti, dict) else {}
-    cmd = ti.get("command") if isinstance(ti.get("command"), str) else ti.get("file_path") or ti.get("notebook_path") or ""
+    cmd = called(data)
 
     def field(k):
         return data[k][:80] if isinstance(data.get(k), str) else ""
@@ -6281,9 +6400,9 @@ def log_refusal(home, data, kind, reason, detail, rid):
         "rule": kind,
         "check": detail["check"],
         "tool": field("tool_name")[:40],
-        "command": shown(str(cmd), 1000),
+        "command": shown(cmd, 1000),
         "cwd": shown(" ".join(detail["cwd"]), 600),
-        "path": shown(detail["path"], 400),
+        "path": detail["path"][:400],
         "matched": detail["matched"],
         "at": detail["at"],
         "reason": shown(reason, 600),
@@ -6321,6 +6440,9 @@ def main(argv):
             data = json.loads(payload)
         except ValueError:
             data = {}
+        values = masked_values(called(data if isinstance(data, dict) else {}))
+        reason = told(reason, values)
+        detail.update(cwd=[told(x, values) for x in detail["cwd"]], path=told(detail["path"], values))
         rid = os.urandom(6).hex()
         try:
             log_refusal(home or pwd.getpwuid(os.getuid()).pw_dir, data, kind, reason, detail, rid)

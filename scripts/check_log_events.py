@@ -42,8 +42,8 @@ LEVELS = ("DEBUG", "INFO", "WARN", "ERROR", "CRITICAL")
 CALL = re.compile(rf"(?<![\w$./\"'-])([\"']?)({'|'.join(WRITERS)})\1(?=[ \t]|\\\n)")
 HIDDEN = re.compile(rf"(?<![\w$\"'])(\"?\$\{{?\w+\}}?\"?)[ \t]+(?:{'|'.join(LEVELS)})[ \t]")
 REDIRECT = re.compile(r"(?:\d*|&|\{\w+\})(?:<<<|>>|<<|[<>])[&|]?")
-# What can stand between that and the command's name: blanks, a continued line, X=y, >file.
-AHEAD = re.compile(r"""(?:[ \t] | \\\n | (?<![^\s;&|({!]) (?: \w+= (?:"[^"]*"|'[^']*'|[^\s()"'])* | \d*(?:>>|[<>])[ \t]*[^\s()<>&;|]+ ) (?=[ \t]) )+$""", re.X)
+# What can stand between that and the command's name: blanks, a continued line, X=y, X=$(..), >file, 2>&1.
+AHEAD = re.compile(r"""(?:[ \t] | \\\n | (?<![^\s;&|({!]) (?: \w+= (?:"[^"]*"|'[^']*'|\$\((?:[^()]|\([^()]*\))*\)|[^\s()"'])* | (?:\d*|&|\{\w+\})(?:>>|[<>])&?[ \t]*[^\s()<>&;|]+ ) (?=[ \t]) )+$""", re.X)
 # What a command can follow on its line: an operator, a keyword, or the pattern of a case.
 BEFORE = re.compile(r"(?:^|[;&|{!]|(?<!=)\(|\b(?:if|elif|while|until|then|do|else|time)|(?:^|;;|\bin)[ \t]*\(?[^\s()$;][^()$;]*\))$")
 FUNCTION = re.compile(r"^([ \t]*)(?:function[ \t]+)?(\w+)[ \t]*(?:\(\))?[ \t]*\{(.*)$", re.M)
