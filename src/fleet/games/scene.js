@@ -229,20 +229,17 @@ export function createScene(canvas, { still, marks, light, beat }) {
         const span = across(inside, middle) ?? flat; // under the shoulder the wall is nearer up there
         const wave = (px) => {
           const u = (px - span.x) / high;
-          return middle + high * (offset(l, u) + chop * 0.003 * Math.cos(Math.abs(u) * 48 - t * mix(12, 22, L.quick)));
+          return middle + high * (offset(l, u, span.w / high / 2) + chop * 0.003 * Math.cos(Math.abs(u) * 48 - t * mix(12, 22, L.quick)));
         };
-        const [start, end] = [-1, 1].map((m) => { // where it meets the wall, a little higher or lower while it rocks
-          const px = span.x + (m * span.w) / 2;
-          const there = l.lean || l.dip ? across(inside, wave(px)) : null;
-          return there ? there.x + (m * there.w) / 2 : px;
-        });
+        const ends = (l.lean || l.dip || chop) && across(inside, wave) || span; // where it meets the wall, higher or lower while it rocks
+        const [start, end] = [ends.x - ends.w / 2, ends.x + ends.w / 2];
         const skin = ACROSS_IT.map((q) => {
           const px = mix(start, end, q);
           const py = wave(px);
           const [u, v] = [(px - x) / high, (y - py) / high];
           return [px, py, high * bow(u * cos - v * sin, v * cos + u * sin)];
         });
-        const front = [[left, skin[0][1]], ...skin.map(([px, py, b]) => [px, py + b]), [right, skin.at(-1)[1]]];
+        const front = [[left, wave(left)], ...skin.map(([px, py, b]) => [px, py + b]), [right, wave(right)]]; // on behind the wall, where it is cut off
         g.lineCap = "butt";
         trace([[left, foot], ...front, [right, foot]]);
         g.fillStyle = L.color;
@@ -308,13 +305,15 @@ export function createScene(canvas, { still, marks, light, beat }) {
     g.globalAlpha = 1;
   }
 
-  /** The middle and the width of `inside` at the height `y`, or null outside it. */
+  /** The middle and the width of `inside` along the line `y`, a height or the height at each x, or null outside it. */
   function across(inside, y) {
+    const at = typeof y === "function" ? y : () => y;
+    const gaps = inside.map(([px, py]) => py - at(px)); // how far under the line each corner is
     const xs = [];
     for (let i = 0; i < inside.length; i += 1) {
-      const [ax, ay] = inside[i];
-      const [bx, by] = inside[(i + 1) % inside.length];
-      if (ay <= y !== by <= y) xs.push(ax + ((bx - ax) * (y - ay)) / (by - ay));
+      const k = (i + 1) % inside.length;
+      if (gaps[i] <= 0 === gaps[k] <= 0) continue;
+      xs.push(mix(inside[i][0], inside[k][0], gaps[i] / (gaps[i] - gaps[k])));
     }
     return xs.length < 2 ? null : { x: (Math.min(...xs) + Math.max(...xs)) / 2, w: Math.max(...xs) - Math.min(...xs) };
   }
@@ -522,8 +521,8 @@ export function createScene(canvas, { still, marks, light, beat }) {
     }
     return shells[i];
   }
-  /** All that a jar at rest shows. */
-  const looks = (j) => `${j.layers.map((l) => `${l.c}:${l.n}`)} ${j.up} ${j.paint} ${marks()} ${j.full ? shining() : 0}`;
+  /** All that a jar at rest shows: what is in it, whether it is lifted, and its symbols or its sign, which is whole by then. */
+  const looks = (j) => `${j.layers.map((l) => `${l.c}:${l.n}`)} ${j.up} ${marks()} ${j.full ? `${gold} ${shining()}` : ""}`;
   /** Jar `i` at rest, lifted to `y` or not: from its picture, made anew when what it shows has changed. */
   function drawCalm(j, i, y) {
     const key = looks(j);
@@ -844,6 +843,7 @@ export function createScene(canvas, { still, marks, light, beat }) {
     g.setTransform(dpr, 0, 0, dpr, room.x * dpr, room.y * dpr);
     if (feast >= 0) drawFeast();
     const from = new Map(line.filter((p) => p.on).map((p) => [p.from, p]));
+    const into = new Set([...from.values()].map((p) => p.to));
     const filling = new Set();
     const late = [];
     const streams = [];
@@ -854,8 +854,8 @@ export function createScene(canvas, { still, marks, light, beat }) {
       let [a, near] = [0, 0];
       j.lift += (j.up - j.lift) * (still() ? 1 : 1 - Math.exp(-dt * 22));
       const hops = feast >= 0 && !still() && feast < i * 0.05 + 0.45;
-      let moves = hops || j.chop > 0 || j.shake > 0 || j.bubbles.length > 0;
-      if (Math.abs(j.up - j.lift) > 0.004) moves = busy = true;
+      let moves = hops || into.has(i) || j.chop > 0 || j.shake > 0 || j.bubbles.length > 0;
+      if (Math.abs(j.up - j.lift) > 0.004) moves = true;
       else j.lift = j.up;
       y -= j.lift * high * 0.09;
       const p = from.get(i);
@@ -870,7 +870,6 @@ export function createScene(canvas, { still, marks, light, beat }) {
       if (j.shake > 0) {
         j.shake = Math.max(0, j.shake - dt);
         x += Math.sin(j.shake * 55) * j.shake * high * 0.08;
-        busy = true;
       }
       if (hops) y -= Math.sin(clamp((feast - i * 0.05) / 0.45) * Math.PI) * high * 0.07;
       if (feast >= 0) { // in the show most jars stand still for most of it
@@ -878,11 +877,12 @@ export function createScene(canvas, { still, marks, light, beat }) {
         if (now !== j.seen) moves = true;
         j.seen = now;
       }
-      if (sway(j, x, dt)) moves = busy = true;
+      if (sway(j, x, dt)) moves = true;
       if (j.full && j.paint < 1) {
         j.paint = still() ? 1 : Math.min(1, j.paint + dt / 0.75);
-        moves = busy = true;
+        moves = true;
       }
+      if (moves) busy = true; // the last picture is always that of a jar at rest
       if (p || moves) drawShadow(cells[i], Math.max(j.lift, near), near);
       if (p) {
         late.push({ j, x, y, a });

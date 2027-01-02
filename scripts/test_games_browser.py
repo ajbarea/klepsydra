@@ -479,7 +479,7 @@ def two_rows(t):
     t.done(page, "taps into the lower row")
 
 
-# The color in the middle of each unit, and how far the ground under a symbol is from it, in a picture drawn with no symbols.
+# Each unit whose very middle is not its liquid's color, in a picture drawn with no symbols.
 LIQUID_COLORS = """async () => {
   const [{ createScene }, { LIQUIDS }, { standing }] = await Promise.all(['scene', 'liquids', 'amphora'].map((m) => import(`/fleet/games/${m}.js`)));
   const jars = LIQUIDS.map((_, c) => [0, 3, 1, 6].map((d) => (c + d) % LIQUIDS.length));
