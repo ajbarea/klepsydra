@@ -480,6 +480,77 @@ def two_rows(t):
     t.done(page, "taps into the lower row")
 
 
+# Each unit whose very middle is not its liquid's color, in a picture drawn with no symbols.
+LIQUID_COLORS = """async () => {
+  const [{ createScene }, { LIQUIDS }, { standing }] = await Promise.all(['scene', 'liquids', 'amphora'].map((m) => import(`/fleet/games/${m}.js`)));
+  const jars = LIQUIDS.map((_, c) => [0, 3, 1, 6].map((d) => (c + d) % LIQUIDS.length));
+  const out = [];
+  for (const [w, h, dpr] of [[1500, 800, 1], [342, 520, 2]]) {
+    const canvas = Object.assign(document.createElement('canvas'), { width: w * dpr, height: h * dpr });
+    const scene = createScene(canvas, { still: () => false, marks: () => false, light: () => false, beat() {} });
+    const boxes = scene.place(jars.length, { x: 0, y: 0, w, h }, dpr);
+    scene.show({ jars, picked: -1, solved: false });
+    for (let t = 1; scene.frame(t); t += 1 / 60) if (t > 9) throw new Error('it never rests');
+    const g = canvas.getContext('2d', { willReadFrequently: true });
+    jars.forEach((jar, i) => jar.forEach((c, u) => {
+      const b = boxes[i], high = b.h / 1.08;
+      const [x, y] = [(b.x + b.w / 2) * dpr, (b.y + high * (1.04 - (standing(u) + standing(u + 1)) / 2)) * dpr];
+      const got = [...g.getImageData(x, y, 1, 1).data].slice(0, 3).map((v) => v.toString(16).padStart(2, '0')).join('');
+      if (`#${got}` !== LIQUIDS[c].color) out.push(`${w}x${h}, ${LIQUIDS[c].name} as unit ${u + 1}: #${got}`);
+    }));
+  }
+  return out;
+}"""
+
+
+def true_liquids(t):
+    """Light and shadow leave the middle of every unit in its liquid's own color, whatever lies above and under it (#1369)."""
+    page = t.play(box=LARGE)
+    wrong = page.evaluate(LIQUID_COLORS)
+    t.check(wrong == [], "the middle of each unit has its liquid's exact color, on a wide board and on a phone's", wrong)
+    t.done(page, "the liquids' colors")
+    # What the picture keeps between two frames is let go as the box is shut, and made again when it is opened.
+    made = "() => { const all = window.__canvases = [], was = document.createElement; document.createElement = function (...a) { const e = was.apply(this, a); if (a[0] === 'canvas') all.push(e); return e; }; }"
+    kept = "window.__canvases.filter((c) => !c.isConnected).reduce((n, c) => n + c.width * c.height * 4, 0) / 1e6"
+    look = "() => { const c = [...document.querySelectorAll('#box canvas')].find((c) => c.checkVisibility()); return c.toDataURL(); }"
+    page = t.page(1920, 1080, box=LARGE)
+    page.evaluate(made)
+    page.locator(POOL).click()
+    wait_until(page, "document.querySelectorAll('.box-jar').length > 0", 30)
+    page.wait_for_timeout(300)
+    page.keyboard.press("1")
+    page.wait_for_timeout(50)
+    had, left = page.evaluate(f"async () => {{ const had = {kept}; document.getElementById('box').close(); await new Promise((ok) => setTimeout(ok, 300)); return [had, {kept}]; }}")
+    t.check(had > 10 and left < had / 10, "shut while a jar is still on its way up, too", [round(had, 1), round(left, 1)])
+    t.done(page, "shut in a move")
+    page = t.page(1920, 1080, box=LARGE, reduced_motion="reduce")
+    page.evaluate(made)
+    page.locator(POOL).click()
+    wait_until(page, "document.querySelectorAll('.box-jar').length > 0", 30)
+    page.wait_for_timeout(300)
+    page.keyboard.press("1")
+    page.wait_for_timeout(300)
+    page.keyboard.press("1")
+    page.wait_for_timeout(300)
+    had, was = page.evaluate(kept), page.evaluate(look)
+    page.evaluate("document.getElementById('box').close()")
+    page.wait_for_timeout(300)
+    left = page.evaluate(kept)
+    t.check(had > 10 and left < had / 10, "shut, the box lets go of the pictures Pour keeps", [round(had, 1), round(left, 1)])
+    page.locator(POOL).click()
+    page.wait_for_timeout(600)
+    t.check(page.evaluate(look) == was, "and opened again the board looks as it did")
+    page.keyboard.press("?")
+    page.wait_for_timeout(200)
+    page.keyboard.press("Escape")
+    page.keyboard.press("1")
+    page.wait_for_timeout(300)
+    page.keyboard.press("1")
+    page.wait_for_timeout(300)
+    t.check(page.evaluate(look) == was, "as it does after the list of keys, which lies over it")
+    t.done(page, "the kept pictures")
+
+
 def both_pools(t):
     """One box behind a pool in each view: the board goes on, and the focus returns to the pool that was pressed (#1318)."""
     shown = "[...document.querySelectorAll('.still-pool')].filter((p) => p.checkVisibility()).map((p) => p.dataset.in)"
@@ -4001,7 +4072,7 @@ def in_the_app(t):
     server.shutdown()
 
 
-CASES = [first_time, first_three, close_alone, fast_hands, two_rows, both_pools, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_no_peek, escape_mouse, escape_keys, escape_touch, escape_first, escape_sizes, asked_sounds, loudness, medals, finishes, tight_ends, calendar_days, calendar_kept, calendar_before, calendar_clock, calendar_sizes, calendar_finish, finish_cut, finish_lent, finish_two, calendar_year, finish_sizes, finish_light]
+CASES = [first_time, first_three, close_alone, fast_hands, two_rows, true_liquids, both_pools, menus, keys_only, lost_board, someone_asks, every_size, no_motion, day_board, quick_changes, nothing_lost, late_boards, bad_days, in_the_app, escape_board, escape_no_peek, escape_mouse, escape_keys, escape_touch, escape_first, escape_sizes, asked_sounds, loudness, medals, finishes, tight_ends, calendar_days, calendar_kept, calendar_before, calendar_clock, calendar_sizes, calendar_finish, finish_cut, finish_lent, finish_two, calendar_year, finish_sizes, finish_light]
 
 
 def main() -> int:

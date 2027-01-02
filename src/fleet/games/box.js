@@ -160,7 +160,7 @@ export function createBox({ dialog, cast, showAsk, openKeys, served, onShown = (
   // ------------------------------------------------------------ the picture
   const loop = (t) => {
     raf = 0;
-    if (!round) return; // another game, whose board is on its way
+    if (!round || !dialog.open) return; // another game, whose board is on its way; or shut meanwhile, which let go of the pictures
     if (game.frame(t / 1000)) kick();
     if (!owed || game.busy()) return;
     const what = owed;

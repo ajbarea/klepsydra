@@ -262,6 +262,7 @@ export function createPour(box) {
     },
     busy: scene.busy,
     repaint: scene.repaint,
+    release: scene.release,
     /** Say what is owed (`owe`) and is not that the board is solved. */
     ending: atEnd,
     /** Put into the strip what stands of an unsolved board; false when there is nothing. */
