@@ -447,6 +447,23 @@ test("the top of a liquid is seen as an oval of its own color with a glint on it
   }
 });
 
+test("the top never changes its color at once: what runs out lets the one beneath show through", () => {
+  const top = (c) => `rgb(${[1, 3, 5].map((k) => Math.round((Number.parseInt(LIQUIDS[c].color.slice(k, k + 2), 16) + Number.parseInt(LIQUIDS[c].lit.slice(k, k + 2), 16)) / 2)).join()})`;
+  for (const jars of [[[2, 5], []], [[2, 5, 5], [5]], [[4, 2, 5], []]]) { // 5 leaves 2
+    const shown = [];
+    const line = [];
+    play(table(jars), [0, 1], ({ drawn }) => {
+      shown.push(Math.max(0, ...drawn.filter((d) => d.kind === "fill" && d.pts.length === 42 && d.style.replaceAll(" ", "") === top(2)).map((d) => d.alpha)));
+      line.push(Math.max(0, ...drawn.filter((d) => d.kind === "stroke" && d.pts.length === 23 && d.style === LIQUIDS[2].lit).map((d) => d.alpha)));
+    });
+    for (const seen of [shown, line]) {
+      const steps = seen.slice(1).map((v, i) => Math.abs(v - seen[i]));
+      assert.ok(Math.max(...seen) === 1 && Math.min(...seen) === 0, `${seen}`);
+      assert.ok(Math.max(...steps) < 0.4, `${Math.max(...steps)}: ${seen.filter((v) => v > 0 && v < 1)}`);
+    }
+  }
+});
+
 test("the line between two layers keeps its width and its darkness", () => {
   for (const c of ALL) {
     const at = table([[c, (c + 3) % 8], []]);

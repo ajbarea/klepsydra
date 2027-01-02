@@ -2103,4 +2103,5 @@ palette_light palette_everywhere palette_studio gauge_palette`; `scripts/test_ph
 - **Faster**: what does not change between two frames is kept as a picture (about 71 MB on a wide screen) and drawn again. `box.js` calls `game.release?.()` when the box shuts; `pour.js` does not have it yet, and gets it once #1313's part 2 is merged.
 - **Verify**: `node --test src/games-*.test.js`; `fleet heavy uv run -q --no-project --with playwright python -I scripts/test_games_browser.py --part K/4`.
 - **r1** (fresh Opus, 7e84c94f): the last picture was not always the one at rest, and a tilted jar's liquid stopped short of its wall; fixed. **r2** (fresh Opus, dadbcc1b, the fixes): clean; 3 Nits fixed, each test with a mutant it catches.
+- **Play-test** (a fresh newcomer, 51fe9649, phone and wide): no broken play. The round top of a color that ran out changed to the next color in one frame; now it lets that one show through as it thins (`THIN`).
 - **Next**: CI, then the orchestrator merges and installs it with the calendar's finish.

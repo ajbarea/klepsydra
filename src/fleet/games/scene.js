@@ -19,6 +19,8 @@ const SHADE = [[0, "#00000058"], [0.05, "#00000030"], [0.11, "#00000014"], [0.2,
 const SHEEN = [[0, "#fff0"], [0.16, "#ffffff26"], [0.42, "#fff0"], [0.6, "#0000"], [1, "#0008"]]; // raw-ok: the same light on the clay
 const GLEAM = "#fff"; // raw-ok: light on a wet or a glazed surface, in every palette
 const SHADOW = "#000"; // raw-ok: the shadow under a jar, in every palette
+/** Under this much of a unit, a liquid's top lets the one beneath it show through. */
+const THIN = 0.45;
 /** Each liquid's top, seen from above: half way from its color to its light. */
 const TOPS = LIQUIDS.map(({ color, lit }) => {
   const [a, b] = [color, lit].map((hex) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)));
@@ -219,7 +221,8 @@ export function createScene(canvas, { still, marks, light, beat }) {
     const found = [];
     let to = sum(j.layers);
     let over = null; // the liquid on top of this one
-    for (const l of j.layers.toReversed()) {
+    let bared = 0; // how much this one shows through what little is left of that
+    for (const [i, l] of j.layers.toReversed().entries()) {
       const from = to - l.n;
       const flat = l.n > 0.001 && across(inside, height(to));
       if (flat) {
@@ -244,7 +247,9 @@ export function createScene(canvas, { still, marks, light, beat }) {
         trace([[left, foot], ...front, [right, foot]]);
         g.fillStyle = L.color;
         g.fill();
-        if (!over) face(l, skin, wave, span, chop, t);
+        const under = over ? null : j.layers.at(-2 - i);
+        const thin = under ? clamp(1 - l.n / THIN) : 0;
+        if (!over) face(l, skin, wave, span, chop, t, thin && TOPS[under.c], thin);
         // Light at its top, where its skin climbs the wall: none in front of a symbol.
         const low = Math.max(...skin.map((p) => p[1] + p[2]));
         g.fillStyle = L.lit;
@@ -263,7 +268,14 @@ export function createScene(canvas, { still, marks, light, beat }) {
           g.globalAlpha = 0.3;
           g.stroke();
           g.globalAlpha = 1;
+          if (bared) {
+            g.strokeStyle = L.lit;
+            g.globalAlpha = bared;
+            g.stroke();
+            g.globalAlpha = 1;
+          }
         }
+        bared = thin;
         // One symbol a unit, in the middle of what is left of it: it sinks with the surface and fades. `thick` keeps it inside its layer in a tilted jar.
         for (let u = Math.floor(from + 0.001); u < to - 0.001; u += 1) {
           const [low, up] = [Math.max(u, from), Math.min(u + 1, to)];
@@ -277,12 +289,18 @@ export function createScene(canvas, { still, marks, light, beat }) {
     return found;
   }
 
-  /** The top of the liquid, seen from a little above: its oval, the rings where a stream lands, and a glint that slides as it rocks. */
-  function face(l, skin, wave, span, chop, t) {
+  /** The top of the liquid, seen from a little above: its oval, the rings where a stream lands, and a glint that slides as it rocks. What is left of a liquid that runs out lets the top `beneath` show through by `thin`: the color never changes at once. */
+  function face(l, skin, wave, span, chop, t, beneath, thin) {
     const L = LIQUIDS[l.c];
     trace([...skin.map(([px, py, b]) => [px, py + b]), ...skin.toReversed().map(([px, py, b]) => [px, py - b])]);
     g.fillStyle = TOPS[l.c];
     g.fill();
+    if (thin) {
+      g.fillStyle = beneath;
+      g.globalAlpha = thin;
+      g.fill();
+      g.globalAlpha = 1;
+    }
     const wide = span.w / 2;
     const deep = Math.max(...skin.map((p) => p[2]));
     if (chop > 0) {
