@@ -50,10 +50,6 @@ const spansOf = (day) => [monthOf(day), Math.floor(day / 10_000)];
  */
 const [EARNED, CUT, SEEN] = [0, 1, 2];
 const stepOf = (v) => (Number.isInteger(v?.step) && v.step >= EARNED ? Math.min(v.step, SEEN) : SEEN); // a broken one is not thrown at anybody
-/** ms that a window has a finish for itself: longer than a year's takes to its name. Which one has it (`by`) and since when (`at`) is beside the step, and changes nothing of it. */
-export const LEASE = 15_000;
-/** ms that another window than `by` still has the finish of record `v`. */
-const heldFor = (v, by) => (v?.by && v.by !== by ? Math.max(0, LEASE - Math.abs(Date.now() - v.at)) || 0 : 0);
 
 // ------------------------------------------------------------ a record
 /**
@@ -148,7 +144,7 @@ export function createDays(game, { changed = () => {}, wayTo = () => null, stora
   let known = false; // what is kept was asked for, whatever came
   let lost = false; // and the database gave nothing
   const steps = new Map(); // by month or year, how far its finish has come
-  const mine = new Map(); // and of those this page has for itself, by what mark
+  const mine = new Map(); // and of those this window has for itself, how to let them go
   const halves = new Map(); // by day, a board half played that gave its place to another; null while it is in the database
   const beside = `klepsydra.day.${game}.`;
   const waiting = `klepsydra.half.${game}.`;
@@ -183,10 +179,29 @@ export function createDays(game, { changed = () => {}, wayTo = () => null, stora
       if (!ask.result || stepOf(ask.result) < steps.get(span)) store.put({ ...ask.result, game, day: span, step: steps.get(span) });
     };
   }
+  /**
+   * Have the finish of `span` for this window alone, as a lock that ends with the page, however that ends: reloaded, closed or crashed. Where there are no
+   * locks, no other window is asked. https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API
+   */
+  const hold = (span, again) => new Promise((got) => {
+    const locks = globalThis.navigator?.locks;
+    const name = `klepsydra.finish.${game}.${span}`;
+    const has = () => new Promise((ok) => {
+      mine.set(span, ok);
+      got(true);
+    });
+    if (!locks) return void has();
+    locks.request(name, { ifAvailable: true }, (lock) => {
+      if (lock) return has();
+      got(false);
+      locks.request(name, { mode: "shared" }, () => {}).then(again, () => {}); // granted to all who wait, when it is let go
+      return null;
+    }).catch(has); // this page may have no locks
+  });
   /** Keep how far the finish of `span` has come, as a day is kept: beside the database where that refuses. */
   const keepStep = (span) => both("days", beside + span, (was) => {
     if (was !== null) raise(span, stepOf(spanIn(was)));
-    return { ...spanIn(was), step: steps.get(span) };
+    return { step: steps.get(span) };
   }, () => use("days", "readwrite", (store) => putStep(store, span, steps.get(span))));
   /** What localStorage has of a finish; null when it is broken, or nothing. */
   function spanIn(text) {
@@ -398,42 +413,28 @@ export function createDays(game, { changed = () => {}, wayTo = () => null, stora
     /** Whether the finish of `span` was ever on the screen. */
     begunWith: (span) => steps.get(span) > EARNED,
     /**
-     * Ask to have the finish of `span` for this window. Returns 0 when it has it; the ms until it may ask again when another window has it on; and null when
-     * nobody is owed it any more. It costs nothing: only what was `shown` counts.
+     * Ask to have the finish of `span` for this window, and say whether it has it: not when nobody is owed it any more, nor while another window has it on.
+     * `again` is called once that one lets it go. It costs nothing: only what was `shown` counts.
      */
-    async begin(span) {
-      const by = String(Math.random()); // a database that is slow to answer is asked twice: it knows its own
-      let ms = null;
-      const noted = () => {
-        try {
-          return spanIn(storage().getItem(beside + span));
-        } catch {
-          return null; // denied: there is nothing in it
-        }
-      };
-      const take = (v) => {
-        for (const kept of [v, noted()]) if (kept) raise(span, stepOf(kept)); // what the database once refused counts, too
-        ms = steps.get(span) === SEEN ? null : heldFor(v, by);
-        return ms === 0 ? { step: steps.get(span) ?? EARNED, by, at: Date.now() } : null;
-      };
+    async begin(span, again = () => {}) {
+      if (!(await hold(span, again))) return false;
+      let kept = null;
       try {
-        await use("days", "readwrite", (store) => {
-          const ask = store.get([game, span]);
-          ask.onsuccess = () => {
-            const ours = take(ask.result);
-            if (ours) store.put({ ...ask.result, game, day: span, ...ours });
-          };
-        });
-      } catch { // no database: what is beside it is asked, and what is here
-        try {
-          const ours = take(noted());
-          if (ours) storage().setItem(beside + span, JSON.stringify(ours));
-        } catch {
-          // Denied, or full: no other window can know of it either.
-        }
+        kept = await use("days", "readonly", (store) => store.get([game, span]));
+      } catch {
+        // No database: what is beside it is asked, and what is here.
       }
-      if (ms === 0) mine.set(span, by);
-      return ms;
+      let noted = null;
+      try {
+        noted = storage().getItem(beside + span);
+      } catch {
+        // Denied: there is none.
+      }
+      if (kept) raise(span, stepOf(kept));
+      if (noted !== null) raise(span, stepOf(spanIn(noted)));
+      if (steps.get(span) !== SEEN) return true;
+      this.release(span);
+      return false;
     },
     /** The finish of `span` is on the screen. It counts as cut short until it is `seen`; the second time it is over at once. */
     async shown(span) {
@@ -442,21 +443,10 @@ export function createDays(game, { changed = () => {}, wayTo = () => null, stora
     },
     /** Whether the finish of `span` is on here, and is owed once more if it is taken away now. */
     lent: (span) => mine.has(span) && steps.get(span) === CUT,
-    /** This window does not have the finish of `span` any more: another one, or this one later, need not wait for it. */
-    async release(span) {
-      const by = mine.get(span);
-      if (!mine.delete(span)) return;
-      try {
-        const v = spanIn(storage().getItem(beside + span));
-        if (v?.by === by) storage().setItem(beside + span, JSON.stringify({ step: v.step }));
-      } catch {
-        // Denied: there is none.
-      }
-      const free = (store) => {
-        const ask = store.get([game, span]);
-        ask.onsuccess = () => ask.result?.by === by && store.put({ ...ask.result, by: null });
-      };
-      await use("days", "readwrite", free).catch(() => {}); // with no database there is what is beside it
+    /** This window does not have the finish of `span` any more. */
+    release(span) {
+      mine.get(span)?.();
+      mine.delete(span);
     },
     /** The finish of `span` was seen, or skipped, or asked for from the shelf: it does not begin by itself again. */
     async seen(span) {

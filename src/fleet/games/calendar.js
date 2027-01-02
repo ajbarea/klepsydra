@@ -44,7 +44,6 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
   let fall = null; // the one on screen: { day, t0 }
   let held = null; // the month whose last drop waits for its finish to begin
   let on = 0; // the month whose vessel has the Tab key on the shelf
-  let waking = null; // the timer of the next look for a finish that is on elsewhere
   let comes = 0; // until when a press still belongs to what opened the calendar: a finish is about to begin
   let asking = false; // whether a finish waits for the database to say that it may begin
   let acts = 0; // counts what the player turns to
@@ -341,14 +340,10 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
     if (!again) {
       if (of >= 10_000) held = of;
       asking = true;
-      const ms = await days.begin(of); // it may take seconds: whatever the player turned to meanwhile, it begins there
+      const ours = await days.begin(of, more); // it may take seconds: whatever the player turned to meanwhile, it begins there
       asking = false;
-      if (ms !== 0 || !clear()) {
-        if (ms === 0) days.release(of);
-        else if (ms !== null) { // another window has it on: it may have ended with that one
-          clearTimeout(waking);
-          waking = setTimeout(more, ms + 50);
-        }
+      if (!ours || !clear()) {
+        if (ours) days.release(of);
         held = null;
         if (!page.hidden && !one.hidden) paint();
         return;
@@ -377,6 +372,7 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
       onHome: () => page.classList.add("is-home"),
       done() {
         days.seen(of);
+        days.release(of);
         acts += 1;
         const now = acts;
         quiet();
@@ -504,7 +500,6 @@ export function createCalendar({ el, button, say, still, sound, beat, cast, days
     scroll.close(true);
     cancelAnimationFrame(raf);
     clearTimeout(clock);
-    clearTimeout(waking);
     fall = null;
   }
   /** Pick the day to begin with, in this month: a solved today is seen where it was won, and the other months are one tap away. */
