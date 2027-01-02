@@ -44,6 +44,12 @@ fleet_guard_positional "$usage" 0 "${@:1:2}"
 refuse() { err "$1"; flog ERROR "launch refused: $1" event=fleet.launch.refused name="$name"; exit 2; }
 name=$1 txt=$2
 shift 2
+stopped_out() { # the fleet is stopped: nothing starts
+  stop_refuses "launch of $name refused" || return 0
+  echo "launch refused: the fleet is stopped since $STOPPED_AT, by $STOPPED_BY" # logcheck: ignore[stderr-for-errors] # the result line callers read
+  exit 2
+}
+stopped_out
 # A face's name launches the orchestrator wearing that face: under any
 # other name he would run as a worker (worker slice, settings and a worker face).
 case ${name,,} in
@@ -270,6 +276,8 @@ took() { printf '%s' "$((SECONDS - began))"; }
 # appeared; each launch then waits on its own session in parallel.
 exec 8>>"$FLEET_STATE/.launch.lock"
 flock -w 120 8 || { flog ERROR "launch held: another launch kept the lock for 2 min" event=fleet.launch.held name="$name"; exit 1; }
+# Asked again under the lock: fleet stop --all writes its file, then takes this lock once.
+stopped_out
 before=$(fleet_panes | sort)
 # Every fleet launch opens behind the window in view. Its caller brings
 # a replacement forward only where AJ was watching the window it replaces

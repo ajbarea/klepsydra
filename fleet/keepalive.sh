@@ -570,6 +570,8 @@ needs_you() { # add TEXT [MARK] | drop [MARK]: MARK names the line (MARK, the id
 # rewrites Copilot's gauge reading every 10 minutes, so a busy or quiet fleet
 # never leaves the strip on an old one (#849). room_on reuses this read.
 accounts
+# Stopped on purpose (fleet stop --all): nobody to nudge or bring back until fleet start.
+if fleet_stopped; then save "stopped: $STOPPED_SAID"; exit 0; fi
 if (( $(num quiet_until) > now )); then
   # While a line about him stands he is looked at in a quiet too, so it stays true.
   if [[ -n ${S[orch_told]:-} ]]; then

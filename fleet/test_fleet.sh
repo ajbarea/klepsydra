@@ -3136,6 +3136,16 @@ check "#533: the same pane id on another tmux server is not the agent's" "$(doct
 jq -c 'del(.tmux.socket)' "$wfile" >"$wfile.t" && mv "$wfile.t" "$wfile"
 check "#379: idle past FLEET_BROWSER_IDLE_MIN warns" \
   "$(FLEET_BROWSER_IDLE_MIN=5 doctor | grep -c '^warn MCP browsers: pid 4301 (session dddddddd, idle 5 min, past 5 min)')" "1"
+# #1343: --list's last column says a window waits for the user (its session's mark).
+cat >"$work/bwait.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '4301\t4300\t4242\t2400\t/x/mcp-chrome-aa\t%s\n' "$BWAIT"
+EOF
+bwait() { BWAIT=$1 FLEET_BROWSER_SCRIPT="$work/bwait.sh" doctor | grep 'MCP browsers'; }
+check "#1343: marked and idle: no warning, and the line says so" "$(bwait waiting)" \
+  "ok   MCP browsers: pid 4301 (session dddddddd, idle 40 min, waiting for the user)"
+check "#1343: not marked: idle still warns" "$(bwait - | grep -o '^warn .*past 30 min)')" \
+  "warn MCP browsers: pid 4301 (session dddddddd, idle 40 min, past 30 min)"
 bproc 4310 1 chrome /opt/google/chrome/chrome "--user-data-dir=$bc/mcp-chrome-bb" --remote-debugging-pipe
 check "#379: one whose MCP server is gone warns" \
   "$(doctor | grep -c '^warn MCP browsers: pid 4301 (session dddddddd, idle 5 min); pid 4310 (no session, idle ?, its MCP server is gone)')" "1"
@@ -3502,11 +3512,11 @@ printf 'old copy\n' >"$inst/state/launch.sh"
 printf 'old hook\n' >"$inst/claude/klepsydra-fleet.sh"
 ln -s "$here/agora.py" "$inst/state/agora.py"
 ln -s "$here/digest.py" "$inst/state/digest.py"
-for v in TRACEPARENT FLEET_RUN_ID KLEPSYDRA_AGENT KLEPSYDRA_SESSION KLEPSYDRA_SUCCEEDS KERYX_VOICE; do t set-environment -g "$v" x; done
+for v in TRACEPARENT FLEET_RUN_ID CLAUDECODE KLEPSYDRA_AGENT KLEPSYDRA_SESSION KLEPSYDRA_SUCCEEDS KLEPSYDRA_HEADLESS KERYX_VOICE; do t set-environment -g "$v" x; done
 PATH="$HOME/.claude/rm-guard/test:$PATH:/usr/bin" FLEET_STATE="$inst/state" FLEET_UNITS="$inst/units" FLEET_BIN="$inst/bin" FLEET_HOOK_DIR="$inst/claude" \
   bash "$here/install.sh" --force >/dev/null 2>&1
 check "#884: install takes a trace and an agent's names out of a running server's environment" \
-  "$(t show-environment -g 2>/dev/null | grep -cE '^(TRACEPARENT|FLEET_RUN_ID|KLEPSYDRA_(AGENT|SESSION|SUCCEEDS)|KERYX_VOICE)=')" "0"
+  "$(t show-environment -g 2>/dev/null | grep -cE '^(TRACEPARENT|FLEET_RUN_ID|CLAUDECODE|KLEPSYDRA_(AGENT|SESSION|SUCCEEDS|HEADLESS)|KERYX_VOICE)=')" "0"
 # A home with three Nodes: the newest has no claude, so its services stay on the one before.
 nh=$inst/nh nv=.nvm/versions/node
 mkdir -p "$nh/$nv"/{v24.2.0,v24.10.0,v24.11.0,v26.0.0}/bin "$nh/.local/bin"
@@ -3626,7 +3636,7 @@ check "#244 nit: an install with nothing changed copies and archives nothing" \
   "$(FLEET_LOG="$work/instlog/same.log" hinst) $(( $(find "$inst/state/archive" -type f | wc -l) - before )) $(cat "$work/instlog/same.log" 2>/dev/null | grep -c 'installed a copy')" "0 0 0"
 mkdir -p "$work/dryfail" && cp -R "$here" "$work/dryfail/fleet"
 check "#244 nit: a dry run that meets an error writes no log, and says it on stderr" \
-  "$(FLEET_STATE="$inst/dl" FLEET_HOOK_DIR="$inst/dc" bash "$work/dryfail/fleet/install.sh" --dry-run --hooks --force 2>&1 >/dev/null | grep -c "ERROR a copy's source is missing") $(find "$inst/dl" "$inst/dc" -mindepth 1 2>/dev/null | wc -l)" "${#HOOK_COPIES[@]} 0"
+  "$(FLEET_STATE="$inst/dl" FLEET_HOOK_DIR="$inst/dc" bash "$work/dryfail/fleet/install.sh" --dry-run --hooks --force 2>&1 >/dev/null | grep -c "ERROR a copy's source is missing") sources missing, $(find "$inst/dl" "$inst/dc" -mindepth 1 2>/dev/null | wc -l) files written" "$(printf '%s\n' "${HOOK_COPIES[@]}" | grep -vc '^fleet/') sources missing, 0 files written" # the copy has fleet/ alone, so its own files are there
 rm -rf -- "${work:?}/dryfail" "${inst:?}/dl" "${inst:?}/dc"
 check "each script is linked from the checkout" "$(readlink "$inst/state/resume-at-reset.sh")" "$here/resume-at-reset.sh"
 check "#317: brief-tail.md is linked into the state folder too" "$(readlink "$inst/state/brief-tail.md")" "$here/brief-tail.md"

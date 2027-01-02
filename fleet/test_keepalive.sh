@@ -54,6 +54,7 @@ M = [
     ("working: a headless job is no worker", '*"headless.sh --run "* | *"/delegate.sh "*)', '*"/delegate.sh "*)'),
     ("working: any process naming delegate.sh is a worker", '| *"/delegate.sh "*)', '| *"delegate.sh"*)'),
     ("off: the pause ignored", 'if [[ -e $OFF_F ]]; then save "paused"; exit 0; fi', ":"),
+    ("stopped: he is nudged and brought back", 'if fleet_stopped; then save "stopped', 'if false; then save "stopped'),
     ("span: every span logged", "  if (( end - since > SPAN_S )); then", "  if true; then"),
     ("limited: a limited send counts as a nudge", "  limited)", "  limited-never)"),
     ("room: a window at the edge counts as room", "room: (.five_hour_room > $thr and", "room: (.five_hour_room >= $thr and"),
@@ -172,7 +173,7 @@ M = [
     ("room: nothing parsed read as spent", "if [[ -z $ACC || -z $ENG ]]; then ROOM=unread", "if [[ -z $ACC ]]; then ROOM=unread"),
 ]
 # A fourth element names the file mutated (lib.sh's shared predicates); else keepalive.sh.
-FILES = ("keepalive.sh", "lib.sh", "flog.jq", "cap.sh", "recover.sh", "doctor.sh", "ci_watch.py", "fleet_version.py", "applog.py", "tests/isolate.sh", "tests/isolate.py", "tests/box.py", "test_keepalive.sh")
+FILES = ("keepalive.sh", "lib.sh", "flog.jq", "cap.sh", "recover.sh", "doctor.sh", "ci_watch.py", "fleet_version.py", "applog.py", "stopped.sh", "stopped.py", "tests/isolate.sh", "tests/isolate.py", "tests/box.py", "test_keepalive.sh")
 src = {f: open(os.path.join(here, f), encoding="utf-8").read() for f in FILES}
 M = [m if len(m) == 4 else (*m, "keepalive.sh") for m in M]
 bad = [(name, f, src[f].count(a)) for name, a, _, f in M if src[f].count(a) != 1]
@@ -1240,6 +1241,14 @@ check "an unknown word: usage, exit 2" "$(ka $T0 bogus >/dev/null; echo $?)" "2"
 fresh; check "--help: usage on stdout, exit 0, nothing changed (#617)" "$(ka $T0 --help | head -1 | cut -c1-22) $? $(test -e "$FLEET_STATE/keepalive.state" && echo state || echo none)" "usage: fleet keepalive 0 none"
 check "on --help changes nothing either" "$(ka $T0 on --help >/dev/null; echo $?) $(test -e "$FLEET_STATE/keepalive.state" && echo state || echo none)" "0 none"
 check "--bogus: exit 2, naming it, nothing changed" "$(ka $T0 --bogus | grep -c -- '--bogus') $(ka $T0 --bogus >/dev/null 2>&1; echo $?) $(test -e "$FLEET_STATE/keepalive.state" && echo state || echo none)" "1 2 none"
+
+echo "fleet stop --all: nobody is nudged or brought back until fleet start"
+fresh; printf '1\tAJ\tnight\n' >"$FLEET_STATE/stopped"; ka $T0 >/dev/null
+check "stopped: no nudge" "$(sent) $(has "$(state last_result)" "stopped: the fleet is stopped since")" "0 yes"
+gone; ka $((T0 + 600)) >/dev/null
+check "stopped, and he is gone: no recover" "$(recovered)" "0"
+rm -f "$FLEET_STATE/stopped"; ka $((T0 + 1200)) >/dev/null
+check "after fleet start he is brought back" "$(recovered)" "1"
 
 echo "fleet doctor's line"
 fresh; ka $T0 >/dev/null

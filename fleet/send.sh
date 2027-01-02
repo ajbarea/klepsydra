@@ -20,7 +20,7 @@
 # that cannot go in by then is kept in outbox/ and delivered later (kept_flush).
 # Prints sent, queued (delivered into Claude Code's queue), kept (the fleet delivers it
 # later: do not send it again), limited, waiting (a
-# worker parked under the worker cap with no slot free), not-pasted (the box held
+# worker parked under the worker cap with no slot free), stopped (fleet stop --all), not-pasted (the box held
 # text, the paste never showed, or another send held the pane past FLEET_SEND_WAIT),
 # mixed (pasted beside text typed meanwhile: left unsent), held (still in the box
 # after three Enters, or a dialog or AJ's typing took its place), retasked (with
@@ -90,6 +90,11 @@ elif (( $# > 2 )); then
   fleet_guard_positional "$usage" 0 "$1" "$2"
 fi
 (( $# >= 2 || (task && $# == 1) )) || { err "$usage"; exit 2; }
+# A message wakes an agent. A kept one stays kept, and a report stays in fleet inbox.
+if stop_refuses "message not sent"; then
+  echo stopped # logcheck: ignore[stderr-for-errors] # the result line callers read; err has it on stderr
+  exit 1
+fi
 target=$1
 shift
 [[ $target =~ ^%[0-9]+$ || $again == 1 ]] || orch_target "$target" || { err "a pane is %N, or orchestrator: $target"; exit 2; }

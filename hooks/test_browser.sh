@@ -86,7 +86,7 @@ tree
 out=$(bash "$script" --list | sort -n)
 check "lists the MCP browsers' main processes only" "$(cut -f1 <<<"$out" | paste -sd,)" "300,500,501,710"
 check "this session's: its node server, its claude, idle since the profile's last write" "$(grep '^300' <<<"$out")" \
-  "$(printf '300\t202\t100\t2700\t%s' "$cache/mcp-chrome-c35bcf5")"
+  "$(printf '300\t202\t100\t2700\t%s\t-' "$cache/mcp-chrome-c35bcf5")"
 check "an @playwright/mcp/cli.js server is a server" "$(grep '^710' <<<"$out" | cut -f2,3,4)" "$(printf '702\t700\t60')"
 check "an orphan has no server nor claude; a profile gone reads idle -" "$(grep '^500' <<<"$out" | cut -f2-4)" "$(printf -- '-\t-\t-')"
 check "AJ's Chrome, Edge, a .. path, a look-alike argument or folder: never listed" "$(grep -cE '^40[0-8]' <<<"$out")" "0"
@@ -468,6 +468,17 @@ closes() { # the window marked closes, by browser_close, by hand or by its limit
   stop $S1 | head -1 | sent_back
 }
 check "waiting: the mark is the window's: another is asked about" "$(closes)" "$back"
+# --list's last column (#1343): whether the window waits for the user, for the doctor.
+listed() { bash "$script" --list | sort -n | cut -f1,6 | tr '\t\n' ': '; }
+check "list: no mark: not waiting" "$(fresh; listed)" "300:- 500:- 501:- 710:- "
+check "list: a marked window waits; another session's does not" "$(fresh; waiting $S1 >/dev/null; listed)" "300:waiting 500:- 501:- 710:- "
+check "list: a mark for another window (the marked one closed, a new one opened)" \
+  "$(fresh; waiting $S1 >/dev/null; rm -rf -- "${P:?}/300"; proc 303 202 chrome /opt/google/chrome/chrome "--user-data-dir=$cache/mcp-chrome-c35bcf5"; listed)" "303:- 500:- 501:- 710:- "
+check "list: a mark a day old no longer counts" \
+  "$(fresh; waiting $S1 >/dev/null; KLEPSYDRA_NOW=$((NOW + 86399)) listed; KLEPSYDRA_NOW=$((NOW + 86400)) listed)" "300:waiting 500:- 501:- 710:- 300:- 500:- 501:- 710:- "
+check "list: a mark from after this clock's now does not count" "$(fresh; waiting $S1 >/dev/null; KLEPSYDRA_NOW=$((NOW - 1)) listed)" "300:- 500:- 501:- 710:- "
+check "list: a limit with a leading 0 is not octal: the day holds" "$(fresh; waiting $S1 >/dev/null; KLEPSYDRA_BROWSER_WAIT_MAX_S=086400 listed)" "300:waiting 500:- 501:- 710:- "
+check "list: the session's next prompt ends it" "$(fresh; waiting $S1 >/dev/null; asked_at $((NOW + 10)); listed)" "300:- 500:- 501:- 710:- "
 two() { # a second server's window beside the first
   fresh
   proc 210 100 node node "$H/n/node_modules/.bin/playwright-mcp" --user-data-dir "$H/.cache/ms-playwright/mcp-rit-profile"
@@ -529,6 +540,14 @@ stranger() { fresh; waiting $S1 700 | tail -1; }
 hmutant "any session can mark" 's/^  run_by "\$pid" || .*$/  :/' stranger "rc=0"
 gone() { fresh; rm -rf -- "${P:?}/300"; stop $S1 | head -1 | sent_back; }
 hmutant "a window that is gone is asked for" 's/^    \[\[ -n \$how \]\] \&\& (( seen < 512 )) \&\& return 1$/    [[ $how != all ]] || { windows=(1:1:x); return 0; }/' gone "$back"
+marked_list() { fresh; waiting $S1 >/dev/null; listed; }
+other_window() { marked_list >/dev/null; rm -rf -- "${P:?}/300"; proc 303 202 chrome /opt/google/chrome/chrome "--user-data-dir=$cache/mcp-chrome-c35bcf5"; listed; }
+old_mark() { marked_list >/dev/null; KLEPSYDRA_NOW=$((NOW + 86400)) listed; }
+new_prompt() { marked_list >/dev/null; asked_at $((NOW + 10)); listed; }
+hmutant "list: the column is never set" 's/^      marked "\$pid:\$start:\${dir##\*\/}" && wait=waiting$/      :/' marked_list "300:- 500:- 501:- 710:- "
+hmutant "list: a mark is for any window" 's/^    \[\[ " \${held\[\*\]:1} " == \*" \$1 "\* \]\] || continue$/    :/' other_window "303:waiting 500:waiting 501:waiting 710:waiting "
+hmutant "list: a mark never grows old" 's/^    (( at <= n \&\& n - at < WAIT_MAX_S )) || continue$/    :/' old_mark "300:waiting 500:- 501:- 710:- "
+hmutant "list: a newer prompt does not end it" 's/ \&\& (( asked <= at )) \&\& return 0$/ \&\& return 0/' new_prompt "300:waiting 500:- 501:- 710:- "
 unset KLEPSYDRA_DIR KLEPSYDRA_STATE
 
 # Mutation checks: each guard that keeps AJ's own browsers out, removed in a

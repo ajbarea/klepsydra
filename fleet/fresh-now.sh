@@ -11,6 +11,7 @@ FLEET_TARGET=fleet::fresh-now
 here=$(dirname "$(readlink -f "$0")")
 # shellcheck source=fleet/lib.sh
 . "$here/lib.sh"
+! stop_refuses "no fresh sessions" || exit 1
 in_place() { # p, name, brief, sid and account as the loop read them
   local txt new_sid got _
   if ! idle_empty "$(screen "$p")"; then

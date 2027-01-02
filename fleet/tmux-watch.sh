@@ -36,6 +36,12 @@ interop() { fleet_interop || { why=$INTEROP_WHY; return 1; }; }
 # minute, until TRIES tries.
 run_recover() { # PID
   local tries=0 out rc why=""
+  # Stopped on purpose: what ended stays ended, and no later minute tries it either.
+  if fleet_stopped; then
+    rm -f -- "$PENDING"
+    flog INFO "no fleet recover after the tmux crash: the fleet is stopped" event=fleet.tmux.recover_stopped pid="$1" since="$STOPPED_AT"
+    return 0
+  fi
   [[ -s $PENDING ]] && read -r _ tries <"$PENDING"
   tries=$(( ${tries:-0} + 1 ))
   printf '%s %s\n' "$1" "$tries" >"$PENDING.$$" && mv -f -- "$PENDING.$$" "$PENDING"

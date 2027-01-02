@@ -485,7 +485,7 @@ check "other socket: exit 0" "$rc" "0"
 check "other socket: a plain tab" "$(head -1 "$WT_LOG")" \
   "-w fleet new-tab wsl.exe -d Test -e bash $self tab $socket2 =hand"
 detach_all; : >"$WT_LOG"
-mkdir -p "$work/a b"; cp "$launch" "$work/a b/launch.sh"
+mkdir -p "$work/a b"; cp "$launch" "$work/a b/launch.sh"; cp "$here/../fleet/stopped.sh" "$work/a b/klepsydra-stopped.sh"
 bash "$work/a b/launch.sh" jump "$socket" "$first" "$fpid" "$fstart" >/dev/null 2>&1
 check "#1268: a launcher at a path wt.exe could split: the tab runs tmux itself" "$(head -1 "$WT_LOG")" \
   "-w fleet new-tab --title klepsydra sessions --suppressApplicationTitle wsl.exe -d Test -e tmux -S $socket attach -t =fleet"

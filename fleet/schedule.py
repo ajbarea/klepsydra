@@ -36,6 +36,9 @@ from collections.abc import Iterator
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.append(str(HERE))  # -I leaves it out
+from stopped import stopped  # noqa: E402
+
 STATE = Path(
     os.environ.get("FLEET_STATE") or Path.home() / ".local/state/fleet-orchestrator"
 )
@@ -460,9 +463,12 @@ def cmd_tick(_: argparse.Namespace) -> int:
             return 0
         # Decided under the tick lock, which a move of the orchestrator holds throughout:
         # the pane read here is the one on record once any move has finished.
-        due_rotation = rotation_hold(t)
-        pane = None if due_rotation else orchestrator_pane()
-        if due_rotation:
+        halted = stopped()  # fleet stop --all: the jobs are kept, and go after fleet start
+        due_rotation = not halted and rotation_hold(t)
+        pane = None if halted or due_rotation else orchestrator_pane()
+        if halted:
+            result = "stopped"
+        elif due_rotation:
             result = "rotating"
         elif pane is None:
             result = "no-orchestrator"

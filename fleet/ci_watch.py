@@ -31,6 +31,7 @@ what it has triaged is saved as soon as it is, so a restart triages no finished
 red twice.
 """
 
+import contextlib
 import datetime as dt
 import email.utils
 import http.client
@@ -51,6 +52,7 @@ from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parent))  # -I leaves it out; last, as this folder has a trace.py too
 import applog  # noqa: E402
 from fleet_version import fleet_version  # noqa: E402
+from stopped import stopped  # noqa: E402
 
 API = "https://api.github.com"
 RED = ("failure", "timed_out", "startup_failure")
@@ -474,6 +476,7 @@ def report_script() -> Path | None:
 # often, for at most WAIT_MAX_S; then it is a failed triage.
 RETRIAGE_S = 600
 WAIT_MAX_S = 86400
+TRIAGE_S = 900  # one triage's time limit
 
 
 def triage_accounts() -> list[str | None]:
@@ -555,6 +558,30 @@ def triage(user: str, repo: str, run_id: int) -> dict:
             "state": "unavailable",
             "why": "techne's ci-audit report mode is not installed",
         }
+    # On record before the stop file is asked, so fleet stop --all sees the triage or the triage sees the file.
+    mark = STATE / "ci" / f"triaging-{repo}-{run_id}"
+    started = Path("/proc/self/stat").read_text().rsplit(") ", 1)[1].split()[19]
+    try:
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text(f"{os.getpid()} {started}\n")
+        return run_triage(user, repo, run_id, script)
+    except OSError as e:
+        # No room or no right to write there: not triaged, as its report could not be kept either.
+        return halted() or {"state": "failed", "why": f"{type(e).__name__}: {e}"[:300]}
+    finally:
+        with contextlib.suppress(OSError):
+            mark.unlink(missing_ok=True)
+
+
+def halted() -> dict | None:
+    """What a triage answers while fleet stop --all holds: looked at again once fleet start ended it."""
+    if not (said := stopped()):
+        return None
+    now = int(time.time())
+    return {"state": "waiting", "why": said[:300], "at": now, "since": now}
+
+
+def run_triage(user: str, repo: str, run_id: int, script: Path) -> dict:
     out = STATE / "ci" / f"{repo}-{run_id}"
     tried = []
     others = []  # failures on an account after another met its limit
@@ -565,22 +592,29 @@ def triage(user: str, repo: str, run_id: int) -> dict:
         else:
             env.pop("CLAUDE_CONFIG_DIR", None)
         account = account_name(folder)
+        if held := halted():
+            return held
         # A reply left from the last try must not stand for this one; a linked
         # folder is left for report.sh to refuse.
         if not out.is_symlink():
             (out / "claude.json").unlink(missing_ok=True)
         try:
             got = subprocess.run(
-                ["bash", str(script), f"{user}/{repo}", str(run_id), str(out)],
+                # timeout ends its whole process group, so the claude in it goes too, while the mark still stands.
+                ["timeout", "-k", "10", str(TRIAGE_S), "bash", str(script), f"{user}/{repo}", str(run_id), str(out)],
                 capture_output=True,
                 text=True,
-                timeout=900,
+                timeout=TRIAGE_S + 30,
                 env=env,
             )
+            if got.returncode and (held := halted()):  # the stop ended it: no fault of the triage
+                return held
             if got.returncode and limited(out):
                 tried.append(account)
                 continue
-            if got.returncode:
+            if got.returncode in (124, 137):
+                why = f"no report within {TRIAGE_S} s"
+            elif got.returncode:
                 why = (got.stderr.strip().splitlines() or ["exit"])[-1][:300]
             else:
                 r = json.loads((out / "report.json").read_text())
@@ -1086,11 +1120,13 @@ def retriage(user: str, repo: str, run_id: int, k: dict, save_known) -> None:
     held = k.get("triage", {})
     if held.get("state") != "waiting" or time.time() - held.get("at", 0) < RETRIAGE_S:
         return
+    if stopped():
+        return
     since = held.get("since", held.get("at", time.time()))
     if time.time() - since >= WAIT_MAX_S:
         k["triage"] = {
             "state": "failed",
-            "why": "no account had room to triage it for a day",
+            "why": "not triaged for a day: no account had room, or the fleet was stopped",
         }
     else:
         k["triage"] = triage(user, repo, run_id)

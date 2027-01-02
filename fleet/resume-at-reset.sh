@@ -1556,9 +1556,10 @@ pass() {
   panes=$(fleet_panes)
   # Highest priority first: a worker that spills to the other account
   # takes its slot before a lower one does.
+  # Stopped (fleet stop --all), asked before each pane: none is typed into, resumed or moved.
   # shellcheck disable=SC2086 # one pane id a word
-  for p in $(by_priority $panes); do one "$p"; done
-  FLEET_SEND_WAIT=5 kept_flush
+  for p in $(by_priority $panes); do fleet_stopped && break; one "$p"; done
+  fleet_stopped || FLEET_SEND_WAIT=5 kept_flush
   reap_browsers
   doctor_after_switch
   save_state

@@ -16,6 +16,7 @@ here=$(dirname "$(readlink -f "$0")")
 . "$here/lib.sh"
 (( $# == 4 )) || { err "usage: relaunch-fresh.sh PANE NAME BRIEF HINT"; exit 2; }
 p=$1 name=$2 brief=$3 hint=$4
+! stop_refuses "relaunch of $name refused" || exit 1
 wait_s=${RELAUNCH_WAIT_S:-120}
 sid=$(reg_field "$p" 4)
 if ! pane_runs "$p" "$sid"; then
