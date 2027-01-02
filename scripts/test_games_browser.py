@@ -2184,6 +2184,7 @@ def calendar_finish(t):
     reopen(page)
     t.check(not fest(page)["on"], "the next time the calendar opens, it does not play again")
     page.get_by_role("button", name="The year").click()
+    page.clock.pause_at("2027-03-02T13:00:00")  # from here on no time passes but what is asked for, however busy the machine
     page.get_by_role("button", name="See it again: February").click()
     t.check(wait_until(page, SHOWS, 5), "from the shelf it is seen again")
 
@@ -2196,6 +2197,7 @@ def calendar_finish(t):
     page.mouse.click(spot["x"] + spot["width"] / 2, spot["y"] + spot["height"] / 2)
     got = fest(page)
     t.check(not got["on"] and got["year"] == "2027", "a press skips it, and does not also open what comes up under it", got)
+    page.clock.run_for(100)
     for press in ("a", "Escape", "Enter", " "):
         page.get_by_role("button", name="See it again: February").click()
         wait_until(page, SHOWS, 5)
@@ -2238,15 +2240,14 @@ def calendar_finish(t):
     other.goto(f"http://{t.addr}/")
     wait_until(other, "document.querySelectorAll('.card').length > 0", 15)
     other.evaluate("document.querySelector('[data-view=\"day\"]').click()")
-    for p in (page, other):
-        p.evaluate("window.__seen = 0; setInterval(() => { window.__seen ||= Number(Boolean(document.querySelector('.box-fest')?.checkVisibility())); }, 20)")
+    page.evaluate("window.__seen = 0; setInterval(() => { window.__seen ||= Number(Boolean(document.querySelector('.box-fest')?.checkVisibility())); }, 20)")
     other.locator(POOL).click()
+    t.check(wait_until(other, SHOWS, 10), "two windows: the one that looks first has the finish", fest(other))
     page.keyboard.press("Enter")
-    for p in (page, other):
-        wait_until(p, "document.querySelector('.box-days')?.checkVisibility()", 10)
-        p.wait_for_timeout(800)
-        p.clock.run_for(100)
-    t.check(sorted(p.evaluate("window.__seen") for p in (page, other)) == [0, 1], "two windows: one of them has the finish", [p.evaluate("window.__seen") for p in (page, other)])
+    calm = wait_until(page, "document.querySelector('.box-days')?.checkVisibility()", 10)
+    page.wait_for_timeout(1500)
+    page.clock.run_for(100)
+    t.check(calm and not page.evaluate("window.__seen") and days(page)["count"] == "28 of 28", "and the other, where it was solved, does not play it too", fest(page))
     t.done(page, "two windows, one finish")
 
     # Full before there was a finish: nothing is thrown at the player, and the shelf has it.
@@ -2340,7 +2341,7 @@ def calendar_year(t):
         t.check(scroll.is_visible() and len(page.evaluate(NOTE)) > 200 and fest(page)["focus"] == "Roll it up", f"{way_in}: a scroll comes out, and the keys are with it", fest(page)["focus"])
         read = page.evaluate("document.getElementById(document.querySelector('.box-scroll').getAttribute('aria-describedby')).textContent")
         t.check(len(read) > 200 and page.evaluate("document.querySelector('.box-shelf').inert"), f"{way_in}: a screen reader reads all of it, and nothing of the shelf behind it", len(read))
-        page.keyboard.press("PageUp")
+        page.keyboard.press("PageDown")
         page.keyboard.press("Tab")
         t.check(fest(page)["focus"] == "Roll it up" and fest(page)["year"] == "2026", f"{way_in}: no key goes past it", fest(page))
         page.keyboard.press("Escape") if way_in == "key" else page.mouse.click(8, 500)
@@ -2413,7 +2414,7 @@ def finish_sizes(t):
         plain = []
         for m in range(12):  # each month is known by its own vessel, and by what is painted on it
             page.locator(f"[data-of='{202601 + m}']").click()
-            page.wait_for_timeout(50)
+            page.wait_for_timeout(400)  # the first moments of it take no press
             plain.append(round(page.evaluate(PAINTED, m), 4))
             page.keyboard.press("Enter")
         t.check(min(plain) > 0.001, f"every month's finish shows what is painted on its vessel, over all that runs down it, at {sizes[0]}", plain)
@@ -2483,6 +2484,7 @@ def finish_light(t):
         page.keyboard.press("PageUp")
         for name, secs, song, beats in (("See it brim: December", 8.5, "line", ["krotala", "drum", "line", "drum", "drum", "drum", "organ"]), ("See them pour: 2026", 17.3, "song", ["song", *["drum"] * 4, "krotala", *["drum"] * 4])):
             page.evaluate("window.__heard.length = 0")
+            page.clock.pause_at(f"2027-01-15T{'13' if song == 'line' else '14'}:00:00")  # a busy machine would else see it faster than it is
             page.get_by_role("button", name=name).click()
             seen = []
             for _ in range(round(secs * 20) - 1):
