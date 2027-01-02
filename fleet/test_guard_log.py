@@ -214,6 +214,17 @@ class GuardLog(unittest.TestCase):
         self.assertIn("check_protected", out[1])
         self.run_cli("log", "0", ok=False)
 
+    def test_log_says_which_piece_was_refused_and_where(self):
+        r = self.refuse("ls\necho x > fleet/cap.sh; echo done")
+        self.assertEqual((r["matched"], r["at"]), ("echo x > fleet/cap.sh", "2:1"))
+        self.assertIn(" at 2:1: echo x > fleet/cap.sh | in: ls", self.run_cli("log", "1"))
+        # a line of a guard older than the two fields is listed as it was
+        old = {k: v for k, v in r.items() if k not in ("matched", "at")}
+        self.log.write_text(json.dumps(old) + "\n")
+        out = self.run_cli("log", "1")
+        self.assertNotIn("| in:", out)
+        self.assertIn("echo x > fleet/cap.sh", out)
+
     def test_stats(self):
         now = dt.datetime.now(dt.timezone.utc)
         at = lambda **ago: (now - dt.timedelta(**ago)).strftime("%Y-%m-%dT%H:%M:%S.000Z")  # noqa: E731

@@ -2976,7 +2976,7 @@ WAY_JOBS = [
     ("gh pr checkout 5", "ajsoftworks/klepsydra", ("check-out",)),
     ("ruff format .", "ajsoftworks/klepsydra", ("run-elsewhere",)),
     ("python3 -m pytest -q", "ajsoftworks/klepsydra", ("run-elsewhere",)),
-    ("pdfinfo /tmp/x.pdf", "ajsoftworks/klepsydra", ("run-elsewhere",)),
+    ("qpdf /tmp/x.pdf", "ajsoftworks/klepsydra", ("run-elsewhere",)),
     # xargs hands on files the guard cannot see: the program may read or write them.
     ("git ls-files fleet | xargs file", "ajsoftworks/klepsydra", ("run-elsewhere", "read")),
     ("git ls-files fleet | xargs rm", "ajsoftworks/klepsydra", ("run-elsewhere", "read")),
@@ -3021,7 +3021,7 @@ WAY_JOBS = [
     ("cd ~/ajsoftworks/klepsydra/.claude/worktrees/gone; git commit -qam x", "ajsoftworks/klepsydra", ("name-folder", "change")),
     ("cd ~/ajsoftworks/klepsydra/.claude/worktrees/gone; git remote remove origin", "ajsoftworks/klepsydra", ("change",)),  # refused in either
     ('S=$(pick); sed -i "$S" notes.md', "ajsoftworks/other", ("edit", "run")),
-    ('S=$(pick); sed -n "$S" notes.md', "ajsoftworks/other", ("read", "sandbox", "run")),
+    ('S=$(pick); sed -n "$S" notes.md', "ajsoftworks/other", ("sandbox", "read", "run")),
     ('sed "s/^/$r#/" notes.md', "ajsoftworks/other", ("sandbox", "run")),
     ('sed "s/^/$r#/" README.md', "ajsoftworks/klepsydra", ("sandbox", "run")),
     ('sed "s/^/$r: /" README.md', "ajsoftworks/klepsydra", ("sandbox", "run")),
@@ -3030,7 +3030,7 @@ WAY_JOBS = [
     ('X=-i; sed "s/^/$r#/" $X', "ajsoftworks/other", ("run",)),  # (--sandbox leaves the option it may be)
     ('S=$(pick); sed "$S" tmpl.txt > out.txt', "ajsoftworks/other", ("edit", "run")),  # it writes, by its redirect
     ('S=$(pick); sed -n "$S" tmpl.txt > out.txt', "ajsoftworks/other", ("edit", "run")),
-    ('S=$(pick); sed -n "$S" notes.md 2>/dev/null', "ajsoftworks/other", ("read", "sandbox", "run")),
+    ('S=$(pick); sed -n "$S" notes.md 2>/dev/null', "ajsoftworks/other", ("sandbox", "read", "run")),
     ('S=$(pick); sed "$S" notes.md &>out.txt', "ajsoftworks/other", ("edit", "run")),
     ('S=$(pick); nice -n 5 sed "$S" notes.md', "ajsoftworks/other", ("sandbox", "run")),  # a filter: it changes no file
     ('S=$(pick); ls | sed "$S"', "ajsoftworks/other", ("sandbox", "run")),
@@ -3099,7 +3099,7 @@ WAY_FILLS = [
     ("A='b c' D= timeout -k 5 10m uv run pytest -m \"not slow\" 2>/dev/null", ["`A='b c' D= FLEET_HEAVY_TIMEOUT=600 fleet heavy uv run pytest -m 'not slow'`"]),
     ("time nice -n 5 pytest tests/test_*.py", ["`fleet heavy nice -n 5 pytest tests/test_*.py`"]),
     ('git log | sed "s/^/$r: /" | head', ['`sed --sandbox "s/^/$r: /"`']),
-    ("sed 's/a/'$b'/' x.md", ["put --sandbox right after sed, which"]),
+    ("sed 's/a/'$b'/' x.md", ["and put --sandbox right after sed, which"]),
     ('sed "s/^/$r-$((1 + 2)): /" x.md', ["a script that runs or writes anything."]),  # (the sum is not known here, so no command is named)
     ('X=1 pytest -o "a=$X" -n 8 ~/t', ['`X=1 fleet heavy pytest -o "a=$X" -n 8 ~/t`']),
     ('pytest -n 4 "$D"/tests/test_*.py', ["put `fleet heavy` before the command"]),
@@ -3158,7 +3158,7 @@ def ways_out(g, home):
         ways = got[2].get("ways", ()) if got else ()
         if not ways:
             fails.append(f"no way out: {what!r} -> {got and got[1][:90]}")
-        for x in re.findall(r"(?:`|: )fleet ([a-z][a-z-]*)", got[1] if got else ""):
+        for x in re.findall(r"(?:`|: )fleet ([a-z][a-z-]*)", got[1].split("(matched at ")[0] if got else ""):  # (the piece is the agent's own words)
             if x not in arms:
                 fails.append(f"names `fleet {x}`, which does not exist: {what!r}")
         for job, text, way in ways:
@@ -3199,6 +3199,62 @@ def ways_out(g, home):
         judge(cmd, bash_payload(cmd, "", home), "", "")
         got = g.decide(bash_payload(cmd, "", home), str(home)) or ("", "")
         fails += [f"a blank filled wrongly: {cmd!r} names no {x!r}: {got[1][-420:]}" for x in want if x not in got[1]]
+    return fails
+
+
+# What a refusal says it is about (#1277): the command, where it stands, the piece, its line and character.
+PIECES = [
+    ("ls; echo x > fleet/cap.sh", KM, "echo x > fleet/cap.sh", "1:5"),
+    ("ls -la\n# a note\nls && rm -rf fleet # all of it\nls", KM, "rm -rf fleet # all of it", "3:7"),
+    ("claude hello", "", "claude hello", "1:1"),
+    ("echo $(ls; claude hello)", "", "claude hello", "1:12"),
+    ("bash -c 'ls; claude hello'", "", "claude hello", "1:14"),
+    ("bash <<'E'\nls\n  tmux kill-server\nE", "", "tmux kill-server", "3:3"),
+    ("cat > /tmp/x/a <<'E'\nls\nE\ntmux kill-server", "", "tmux kill-server", "4:1"),  # (a heredoc's body is not the next part's)
+    ("ls\npgrep claude | xargs kill -9; ls", "", "pgrep claude | xargs kill -9; ls", "2:1"),  # the line: what feeds a kill is beside it
+    ("kill 4242; kill -9 -1", "", "kill 4242; kill -9 -1", "1:1"),
+    ("ls\nkillall5", "", "killall5", "2:1"),
+    ("python3 - <<'E'\nimport os\nos.killpg(0, 9)\nE", "", "os.killpg(0, 9)", "3:1"),
+    ("python3 - <<'E'\nimport shutil\nshutil.rmtree('@HOME@/ajsoftworks/klepsydra/fleet')\nE", "", "shutil.rmtree('@HOME@/ajsoftworks/klepsydra/fleet')", "3:1"),
+    ("ls | sed \"s/^/$r#/\" x.md", "", "sed \"s/^/$r#/\" x.md", "1:6"),
+    ("python3 -c 'import subprocess; subprocess.run([\"git\", \"-C\", \"@HOME@/ajsoftworks/klepsydra\", \"commit\"])'", "", "git -C @HOME@/ajsoftworks/klepsydra commit", "1:62"),  # (its words, placed by the longest)
+    ("echo " + "x" * 300 + " " + "y" * 300 + " > fleet/cap.sh", KM, "...y > fleet/cap.sh", "1:1"),  # a long piece: where the path stands in it
+    ("echo \"$(ls\n", KM, None, None),  # nothing refused
+    ("echo \"${x\nls", "", "echo \"${x", "1:1"),  # what could not be split
+]
+# Secrets in the piece itself: SSSS never shows, whichever part the piece is.
+PIECE_SECRETS = [
+    "x --password \"$(echo SSSSSSSS > fleet/cap.sh)\"", "x --password \"" + "a " * 700 + "$(echo SSSSSSSS > fleet/cap.sh)\"",
+    "bash -c 'DB_PASSWORD=\"SSSSSSSS horse\" cp a fleet/cap.sh'", "echo '-----BEGIN RSA " + "PRIVATE KEY-----\n'\"$(echo SSSSSSSS > fleet/cap.sh)\"",
+    "echo '-----BEGIN RSA " + "PRIVATE KEY-----\n" + "a" * 64 + ("\n" + "a" * 64) * 60 + "\n'\"$(echo SSSSSSSS > fleet/cap.sh)\"",
+    "python3 - <<'E'\nopen('fleet/cap.sh', 'w').write('token=\"SSSSSSSS horse\"')\nE", "curl -u me:" + "S" * 1200 + " h > fleet/cap.sh",
+]
+
+
+def pieces(g, home):
+    """Each refusal names the piece it is about and where that stands, in its text and as two
+    fields of its line, with secrets masked; a file tool's call and typed text name none."""
+    fails = []
+    for cmd, cwd, piece, at in PIECES:
+        got = g.decide_detail(bash_payload(cmd, cwd, home), str(home))
+        want = piece and piece.replace("@HOME@", str(home))
+        have = (got[2]["matched"], got[2]["at"]) if got else (None, None)
+        if want and want.startswith("..."):
+            have = (have[0] if have[0].startswith("...") and have[0].endswith(want[3:]) and len(have[0]) <= g.PIECE else f"cut wrongly: {have[0]}", have[1])
+            want = have[0] if not have[0].startswith("cut") else want
+        if have != (want, at):
+            fails.append(f"the piece of {cmd[:90]!r}: {have}, want {(want, at)}")
+        elif want and f"(matched at line {at.replace(':', ', character ')}: `{want}`; cwd assumed: " not in got[1]:
+            fails.append(f"the refusal of {cmd[:90]!r} does not say its piece: {got[1][-300:]}")
+    for cmd in [*PIECE_SECRETS, *(f"{x} > fleet/cap.sh" for x in secret_shapes())]:
+        got = g.decide_detail(bash_payload(cmd, KM, home), str(home))
+        said = f"{got[2]['matched']} {got[1][got[1].rfind('(matched at'):]}" if got else "SSSS"
+        if "SSSS" in said or "horse" in said or not got[2]["matched"]:
+            fails.append(f"a secret in the piece of {cmd[:90]!r}: {said[:300]}")
+    for payload in (typed_payload("echo Correct7horse > fleet/cap.sh\n"), file_payload("Write", {"file_path": str(home / KM / "fleet/cap.sh"), "content": "x"}, home)):
+        got = g.decide_detail(payload, str(home))
+        if got[2]["matched"] or got[2]["at"] or "matched at" in got[1]:
+            fails.append(f"a piece where none can be named: {got}")
     return fails
 
 
@@ -3361,6 +3417,7 @@ def run_cases(folder, home, wrapper=False, fails=None):
         fails += [f"a step only AJ can take read as a choice ({g.choice_ask(ln)!r}): {ln}" for ln in AJ_STEPS if g.choice_ask(ln)]
         fails += [f"a choice the fleet can settle not seen: {ln}" for ln in FLEET_CHOICES if not g.choice_ask(ln)]
         fails += ways_out(g, home)
+        fails += pieces(g, home)
         fails += makefile_time(g, home)
         fails += host_files(g, home)
         fails += long_commands(g, home)
@@ -4041,6 +4098,15 @@ def refusal_ids(run, home, shown, redact):
         return [f"a refusal's line does not name its check and call: {rows}"]
     if f"fleet guard misfire {rows[0]['run_id']} " not in why:
         fails.append(f"a refusal does not name its misfire command: {why[-200:]!r}")
+    if (rows[0].get("matched"), rows[0].get("at")) != ("echo x > fleet/cap.sh", "1:1"):
+        fails.append(f"a refusal's line does not hold the piece and its place: {rows[0]}")
+    # fleet doctor's own test call is no refusal of an agent's (#1277): an event of its own, at INFO. Only that
+    # call under that session is, and it is refused all the same.
+    probe = re.search(r'^STAND_IN = "(.*)"$', (HERE.parent / "engine_guards.py").read_text(), re.M)[1]
+    for cmd, sid, event, level in ((probe, "fleet-doctor", "tested", "INFO"), (probe, "sid-1", "refused", "WARN"), (probe + " ", "fleet-doctor", "refused", "WARN"), ("claude hi", "fleet-doctor", "refused", "WARN")):
+        rows, why = last(cmd, session_id=sid)
+        if [(r["event"], r["level"]) for r in rows] != [("fleet.guard." + event, level)] or "(launch)" not in why:
+            fails.append(f"the event of {cmd!r} from {sid}: {rows} {why[:80]}")
     edit = last({"file_path": target, "content": "x"}, "Write")[0]
     if [e.get("check") for e in edit] != ["check_file"]:  # refused through deny_protected, a helper
         fails.append(f"a refusal names its helper, not its check: {edit}")
@@ -4486,6 +4552,124 @@ REFUSED += [(c, KM, "protected") for c in [
     *("cat > /tmp/x/r <<'E'\n#!/bin/bash\n((rm -rf fleet))\nE\n" + x for x in ("\\sh /tmp/x/r", "s''h /tmp/x/r", "sh /tmp/x/r")),
 ]]
 REFUSED += [("cat > /tmp/a.py <<'E'\nimport subprocess\nsubprocess.run(['bash', '-c', 'cd /tmp; tmux kill-server'])\nE\npython3 /tmp/a.py; bash -n b.sh", "", "send"), ("cat > /tmp/a.sh <<'E'\ntmux kill-server\nE\nbash -n b.sh; /tmp/a.sh", "", "send")]
+
+# Harmless calls that were refused for a word beside them (#1277), each list next to the neighbours that stay refused.
+HERE_TOO = "; ls @CO@/fleet"  # (a protected path named elsewhere in the call)
+ALLOWED += [(x.replace("@CO@", CO), "ajsoftworks/other") for x in [
+    # programs that print, and git's reads
+    *(x + HERE_TOO for x in ("crontab -l | head", "wsl.exe -l -q", "wsl.exe --list --running", "paste -sd+ $x", "pdfinfo $x", "join $x $y")),
+    "git -C @CO@ config core.hooksPath", "git -C @CO@ config remote.origin.url 2>/dev/null", "git -C $HOME/ajsoftworks/$r config core.hooksPath",
+    "git -C @CO@ push origin --delete fix/x proof/y-2", "git -C @CO@ push -q origin -d fix/x",
+    # awk's > compares
+    "awk 'NR>n' @CO@/fleet/cap.sh $x", "N=$(grep -n x f); awk -v n=\"$N\" 'NR>=n && NR<=n+75' @CO@/fleet/cap.sh", "awk -F: '$1>3 || $2>4' $x" + HERE_TOO, "awk '$NF==\"claude\"' f", "ps -eo args | awk '$1==\"claude\"||$1==\"x\"{print $2}'",
+    # operands of [[ ]]
+    "[[ $a =~ ^[0-9]+$ && $b =~ ^[0-9]+$ ]]", "if ! [[ -n $a || $b ]]; then echo x; fi", "[[ $a && $b ]] && echo x", "[[ $a && -d $b ]]" + HERE_TOO,
+    # a path only looked at
+    "B=$(readlink -f ~/.local/bin/claude); ls -la $B", "B=$(readlink -f \"$(command -v claude)\"); timeout 100 grep -a 'claude x' \"$B\" | head -3", "B=$(which claude); [ -x \"$B\" ] && ls \"$B\"", "B=~/.local/share/claude/versions/2/claude; grep -c x \"$B\"",
+    "B=~/.local/bin/claude; C=$B; ls $C", "set -euo pipefail; B=~/.local/bin/claude; ls $B", "set -- -a; B=$(which claude); ls -la $B", "for v in 1 2; do F=~/.local/share/claude/versions/$v; ls -la $F; done", "timeout 20 grep claude f", "B=~/.local/bin/claude; grep -B 2 x $B", "B=~/.local/bin/claude; cat <<< $B", "B=$(which claude); ls -la $B | awk '{print $5,$9}'; timeout 60 grep -aoE 'x{3}' \"$B\" 2>/dev/null | sort -u | cut -c1-260 | head -40", "B=$(which claude); ls $B 2>&1 | tr -c a . | head -c 60",
+    "TMUX_TMPDIR=/tmp/x/tmux tmux -L mine kill-server", "grep 'HOME=' f; git -C @CO@ log -1", "grep -n 'export HOME\\|HOME=' f g | head; git -C @CO@ status",
+]]
+REFUSED += [(x.replace("@CO@", CO), "ajsoftworks/other", kind) for kind, xs in {
+    "protected": [
+        *(x + HERE_TOO for x in ("crontab -r $x", "crontab $x", "crontab -l | sh", "wsl.exe -l -q; sponge $x")),
+        *("git -C @CO@ config " + x for x in ("edit", "user.name x", "core.hooksPath /tmp/x", "--unset core.hooksPath", 'core.hooksPath ""', "core.$x", "$x")),
+        *("git -C @CO@ push " + x for x in ("origin --delete main", "origin --delete refs/heads/main", "origin --delete fix/x master", "origin --delete HEAD", "origin --delete $B", "origin --delete", "origin fix/x", ". --delete fix/x", "up --delete fix/x", "--mirror origin --delete fix/x", "-f origin --delete fix/x", "origin :fix/x")),
+        *(x + HERE_TOO for x in ("awk 'NR>n{print > \"x\"}' f $x", "awk 'NR>n{printf \"a\" > $2}' f $x", "awk -v n=$N 'NR>n' f", "awk -f x.awk 'NR>n' $x", "a=(x=1 -i inplace); awk -v \"${a[@]}\" '$3>5' f $x", "awk -v \"$@\" '$3>5' f $x", "awk -F \"$*\" '$3>5' f $x", "awk -v\"$@\" '$3>5' f $x", "awk -F\"$E\" '$1 > 3' '{print > \"o\"}' $x", "awk -F\"$E\" '$1 > 3' -f p.awk $x", "awk -v\"$E\" '$1 > 3' -f p.awk $x", "awk '@include \"x\"; NR>n' $x", "awk -i x 'NR>n' $x")),
+        "awk 'NR>n' $x > @CO@/fleet/cap.sh", "wsl.exe --export Ubuntu @CO@/fleet/cap.sh", "wsl.exe -l --export @CO@/fleet/cap.sh",
+        "bwrap --bind / / ls", "bwrap --unshare-pid --dev-bind / / --ro-bind / / ls", "bwrap --unshare-pid --ro-bind / / --bind ~/ajsoftworks ~/ajsoftworks ls", "bwrap --unshare-pid --dev-bind /mnt /mnt tool --ro-bind ~/ajsoftworks x", "bwrap --unshare-pid --args 3 --ro-bind / / ls", "bwrap --ro-bind / / kill -9 -1", "bwrap --ro-bind / / ls", *("bwrap --unshare-pid --ro-bind / / " + x for x in ('$binds bash x.sh', '"$@"', '"$@" bash x.sh', "$(cat binds.txt) bash x.sh", "--bind-fd 3 /w bash x.sh", "--bind {/,/w} bash x.sh", "--args 3 bash x.sh", "--new-option / / bash x.sh")), 'binds="--bind $HOME $HOME"; bwrap --unshare-pid --ro-bind / / $binds bash x.sh', "S='/tmp/a /b --bind / /'; bwrap --unshare-pid --ro-bind / / --bind $S ls", "D=$(cat f); bwrap --unshare-pid --ro-bind / / --bind \"$D\" /x rm -rf /x/fleet", "bwrap --unshare-pid --ro-bind / / --bind $D /x ls", "bwrap --ro-bind / / rm -rf @CO@/fleet",
+        "[[ $a || $(rm -rf @CO@/fleet) ]]", "[[ $a || $b > @CO@/fleet/cap.sh ]]", "J=(-x; rm -rf @CO@/fleet)",
+        "ls @CO@/fleet/* | while read y; do J=(-x \"$(echo $y)\"); rm \"${J[@]}\"; done",
+        *('K=@CO@; for x in "$K a"; do set -- $x; ' + x + "; done" for x in (
+            "echo y > $1/fleet/cap.sh", 'cat > "$1/fleet/cap.sh" <<< hi', 'echo y > "${@:1:1}/fleet/cap.sh"', 'rm "$1/fleet/cap.sh"', "D=$1; echo y > $D/fleet/cap.sh", "for D do echo y > $D/fleet/cap.sh; done", "for D in $*; do echo y > $D/fleet/cap.sh; done",
+            'bash -c "echo y > $1/fleet/cap.sh"', 'git -C "$1" checkout x', 'echo "$(git -C $K log $1)"; echo y > "$1/fleet/cap.sh"', 'getopts a: v; echo y > "$OPTARG/fleet/cap.sh"', "select D do echo y > $D/fleet/cap.sh; done", "tee $1/fleet/cap.sh", "python3 -c \"open('$1/fleet/cap.sh','w')\"", 'f() { echo x > "$1/fleet/cap.sh"; }; f "$1"', '"$@"', "nice $1", "E=$1 git -C $K log",
+        )),
+        # (a file in fleet/ that only the words' own folder names)
+        *('K=@CO@/fleet; for x in "$K a"; do set -- $x; ' + x + "; done" for x in (
+            "echo y > $1/g.txt", 'cat > "$1/g.txt" <<< hi', 'echo y > "${@:1:1}/g.txt"', 'rm "$1/g.txt"', "D=$1; echo y > $D/g.txt", "for D do echo y > $D/g.txt; done", "for D; do echo y > $D/g.txt; done", "for D in $*; do echo y > $D/g.txt; done",
+            "select D do echo y > $D/g.txt; done", 'getopts a: v; echo y > "$OPTARG/g.txt"', 'echo "$(ls $1)"; echo y > "$1/g.txt"', 'bash -c "echo y > $1/g.txt"', 'bash -c \'echo y > $0/g.txt\' "$1"', 'f() { echo x > "$1/g.txt"; }; f "$1"', "r=1; echo y > ${!r}/g.txt",
+        )),
+        "HOME=/x; grep 'HOME=' f; git -C @CO@ log -1", "sed -i '1i HOME=/x' e.sh; git -C @CO@ log -1", "sort -o e 'HOME=/x'; git -C @CO@ log -1", "HOME=/x git -C @CO@ log -1; grep 'HOME=' f", "grep \"$(HOME=/x git -C @CO@ log -1)\" f", "echo 'HOME=/x git -C @CO@ log -1' | sh", "echo 'HOME=/x git -C @CO@ log -1' > r; ./r", "echo 'HOME=/x' >> ~/.profile; git -C @CO@ log -1", "echo HOME=/x > e; env $(cat e) git -C @CO@ log -1", "sh -c \"$(grep 'HOME=/x' f)\"; git -C @CO@ log -1",
+    ],
+    "launch": [
+        "[[ $a == x ]] && $b", "[[ $a && $b ]] && $c", "[[ $a || $b ]]; $c", "sh -c '[[ $a || $b ]]'", "X=1 [[ $a || $b ]]", "2>/dev/null [[ $a || $b ]]", "\\[[ $a || $b ]]", '"[[" $a || $b', "if [[ $a || $b ]]; then $c; fi", "[[ $a ]] || $b ]]", '[[ "]]" || $b ]]', "nice [[ $a || $b ]]", "echo [[ $a || $b ]]", "[[ $a ||\n$b ]]; $c",
+        'J=(-x $y); "${J[@]}"', *(f'J=(-x $y); {x} "${{J[@]}}"' for x in ("nice", "timeout 5", "env", "xargs", "find .")), 'J=(-c $y); bash "${J[@]}"', 'J=(-x $y); for f in "${J[@]}"; do echo x > $f; done', "J=($y --plan)", 'J=(-x $y); declare -n n=J; "${n[@]}"', "J=(-x $y); n='J[@]'; \"${!n}\"", 'J=(-x $y); echo "$(ls "${J[@]}")"; "${J[@]}"', 'J=(-x claude); "${J[@]}"', "J=(-x a\n$y)",
+        *("B=~/.local/bin/claude; " + x for x in (
+            "$B", 'ls $B; y="$_"; "$y" --resume', "ls $B; $_", "echo $B > /tmp/r; x=$(cat /tmp/r); $x", 'echo "exec $B" > run.sh; ./run.sh', "{ echo $B; } > r; ./r", "(echo $B) > r; ./r", "for i in 1; do echo $B; done > r; ./r", "exec > r; echo $B; ./r", "echo $B >> r; ./r", "echo $B | tee r; ./r",
+            "echo $B | cat > r; ./r", "echo $B | uniq - r; ./r", "echo $B | sort -o r; ./r", 'O="-o r"; echo $B | sort $O; ./r', 'echo $B | sort "$@"; ./r', "echo $B | sort {-o,r}; ./r", "echo $B | sort --compress-program=sh -S1", "set -e -a; ls $B; make x", "set \"-a\"; ls $B; make x", "set $o; ls $B; make x", "set -k; ls $B; make x", "builtin set -e -a; ls $B; make x", "shopt -so allexport; ls $B; make x", "echo $B | sort --com=sh -S1", "echo $B | sort --o=r; ./r", "echo $B | sort $(cat o); ./r", "echo $B | awk '{print > \"r\"}'; ./r", "echo $B | python3 -c 'import os,sys; os.system(sys.stdin.read())'", "echo $B | perl -ne 'system($_)'", "echo $B | awk '{system($0)}'", "echo $B | docker exec -i x bash",
+            "echo $B | while read x; do $x; done", "ls -la $B | (python3 r.py)", "ls $B | { python3 r.py; }", "(ls $B) | python3 r.py", "{ ls $B; } | python3 r.py", "(cd /tmp; ls $B) | python3 r.py", "ls $B |& (python3 r.py)", 'a=(ls "$B"); "${a[1]}" x', 'a+=(ls "$B"); "${a[1]}" x', 'set -- $(ls "$B"); "$1"', 'for f in $(ls "$B"); do python3 r.py "$f"; done', 'rm "$(readlink -f "$B")"', 'mv "$(readlink -f "$B")" /tmp/z',
+            'ln -sf "$(readlink -f "$B")" ~/bin/cl; ~/bin/cl', 'cp "$(readlink -f "$B")" ~/bin/cl; ~/bin/cl', 'tee x.sh <<< "$(echo "$B")"; ./x.sh', 'read x <<< $(echo $B); python3 run.py "$x"', "read x <<< $B; $x", "set -a; ls $B; make x", 'echo "$(ls $B)"; $B --resume', 'grep x f; "$B" --resume', "C=$B; $C", 'ls $B; x=$B; "$x"', "ls $B; env $B", "find . -exec $B \\;", "r=B; ${!r}", '[ -x "$B" ] && "$B"', "export B; ls $B", "declare -n r=B; $r", 'f() { "$B"; }; f', "ls $B > $B", "for x in $B; do $x; done", "((B)); ls $B",
+            "[ -v $B ]", "ls $B | sh", "sh <<< $B", "trap $B EXIT", "ls $B; EDITOR=$B git commit", "ls $B; EDITOR=$B; git commit",
+        )),
+        "EDITOR=~/.local/bin/claude; git commit; ls $EDITOR", "B=~/.local/bin/claude ls $B", "B=$(which claude); timeout 5 $B", "B=$(which claude); nice $B", "B=$(which claude); read B; ls $B", 'B=$(which claude); echo "$($B)"', "B=$(which claude); $(echo $B)", "B=$(echo claude); ls $B",
+        *("B=$(which claude); " + x for x in (
+            "echo $B > r; python3 r.py", "set $o; ls $B; python3 x.py", 'ls $B; c=$k; python3 r.py "${!c}"', "shopt -so allexport; ls $B; python3 x.py", "set -e -a; ls $B; python3 x.py", "echo $B | sort -o r; python3 r.py", "echo $B | sort $O; python3 r.py", 'ls $B; python3 r.py "$_"', 'ls "${x:-$(timeout 5 $B)}"', 'ls "${x:-`timeout 5 $B`}"', 'ls "${x[$(timeout 5 $B)]}"', "ls $B; [[ B -gt 1 ]]", "ls $B; printf -v B x", "echo $B | sort --compress-program=x; python3 x.py", "ls $B | tee r; python3 r.py",
+            'rm "$(readlink -f "$B")"', "ls -la $B | (python3 r.py)", 'ls "${x:-$(nice $B)}"', 'ls "${x:-`nice $B`}"', 'ls "${x[$(nice $B)]}"', 'a=(ls "$B"); "${a[1]}" x', 'for f in $(ls "$B"); do python3 r.py "$f"; done', "C=$B; $C", "C=$B; nice $C", "C=$B; x=$C; $x", "C=$B; find . -exec $C \\;", "C=$B/x; $C", "EDITOR=$B; git commit", "LD_PRELOAD=$B ls x", "EDITOR=$B ls x", 'ls() { "$1"; }; ls $B', 'ls() { "$@"; }; ls $B', 'function ls { "$1"; }; ls $B', "alias ls=env; ls $B",
+        )),
+        "B=$(which claude); echo $B | xargs -I{} {}", "B='claude --resume x'; ls $B", "timeout 20 claude", "timeout -k 1 20 claude", "timeout 20 nice claude", "timeout 5 echo claude > r; ./r", "timeout 5 printf claude > r; ./r", "awk 'BEGIN{x=\"claude\"; print x}' > r; ./r", "awk -v x=claude 'BEGIN{print x}' > r; ./r", "awk -vx=claude 'BEGIN{print x}' > r; ./r", "awk 'BEGIN{x = y \"claude\"; print x}' > r; ./r", "awk -F: 'BEGIN{x=\"claude\"; print x}' | python3 r.py", "awk 'BEGIN{a=4/2; x=\"claude\"; print x; b=4/2}' > r; ./r", "awk '/\"/{$0=\"claude\"}/\"/' f > r; ./r", "awk -F: -v x=claude 'BEGIN{print x}' > r; ./r", "awk -F claude 'BEGIN{print FS}' > r; ./r", "awk 'BEGIN{print ARGV[1]}' claude > r; ./r", "awk '# 5\"\n{x=\"claude\"; print x}' f > r; ./r", "awk '$1==\"claude\"||$1==\"x\"{print $1}' f | python3 r.py", 'tee r <<< "$(awk \'BEGIN{x="claude"; print x}\')"; ./r', "awk '{system(\"claude\")}' f", "awk -f x 'claude'",
+    ],
+    "send": ["TMUX_TMPDIR=/tmp/x/tmux tmux kill-server", "T=/usr/bin/tmux make kill", "X=tmux; $X kill-server", 'X=/usr/bin/tmux; "$X" kill-server', "X=tmux sh -c '$X kill-server'", "awk '{system(\"tmux kill-server\")}' f", "timeout 9 tmux kill-server"],
+}.items() for x in xs]
+
+# An array's options and the words set -- fills are judged where they stand: what the program does with them is not read.
+REFUSED += [(x.replace("@CO@", CO), KM, "protected") for x in [
+    "set -- $(echo --output=fleet/lib.sh); git diff \"$1\"", "P=@CO@/x.txt; J=(-o \"$P\"); python3 x.py \"${J[@]}\"", 'K=@CO@; for x in "$K a"; do set -- $x; git -C "$1" log -1; done',
+]]
+REFUSED += [(x, "ajsoftworks/other", "launch") for x in ['J=(-c "$code"); python3 "${J[@]}"', 'J=(--git-dir "$P/.git" "$y"); git "${J[@]}" reset --hard', 'args+=(--run "$P/x-$r.json"); python3 x.py "${args[@]}"']]
+
+# Python read as Python: a keyword before a bracket calls nothing, and the folder a name holds after git's -C is unknown, as
+# any folder the command does not type out.
+def gitrun(argv):
+    return f"import subprocess\nfor r in ('/a', '/b'):\n    subprocess.run(['git', '-C', {argv}])"
+
+
+ALLOWED += [(py(x), KM) for x in [
+    "import json\nd = json.load(open('@HOME@/ajsoftworks/klepsydra/a.json'))\nprint([k for k in d if k in ('a', 'b') or (k == 'c')] if (d) else (1))",
+    gitrun("r, 'grep', '-n', 'x'"), gitrun("str(r), 'log', '-1', '--format=%h'"), "import subprocess\nr = '/a'\no = subprocess.run(['git', '--no-optional-locks', '-C', r, 'log', '-1', '--oneline'], capture_output=True)",
+]]
+REFUSED += [(py(x), KM, kind) for kind, xs in {
+    "protected": [
+        "p = '@HOME@/ajsoftworks/klepsydra/a.json'\nx = p in (1, 2) or foo(p)", "f = [open]\np = '@HOME@/ajsoftworks/klepsydra/a.json'\nx = p and (f[0])(p, 'w')",
+        "t = open('/tmp/a').read()\nif 'notes.md' not in t:\n    open('notes.md', 'w').write(t)", "import shlex\nopen(shlex.split('notes.md')[0], 'w').write('x')", "import shlex as s\nq = s\nopen(q.split('notes.md')[0], 'w').write('x')",
+        "import os, sys\nfor l in sys.stdin:\n    f = l.strip()\n    if f == '@HOME@/ajsoftworks/klepsydra/fleet/lib.sh':\n        os.remove(f)", "import os\nfor d, _, n in os.walk('/home'):\n    if d.endswith('klepsydra/fleet'):\n        os.remove(d + '/' + n[0])",
+        "import os\nfor f in open('/tmp/l'):\n    if f.startswith('@HOME@/ajsoftworks/klepsydra/fleet/'):\n        os.unlink(f)", "import subprocess\nfor x in open('/tmp/l'):\n    if x == '@HOME@/ajsoftworks/klepsydra':\n        subprocess.run(['rm', '-rf', x])", "q.find('@HOME@/ajsoftworks/klepsydra/fleet/lib.sh').unlink()",
+        "import os\nopen(os.path.split('notes.md')[1], 'w').write('x')", "import os\np = os.path\nopen(p.split('a/notes.md')[1], 'w').write('x')", "import os\ndef f(p): open(p.split('a/notes.md')[1], 'w').write('x')\nf(os.path)",
+        "import types\np = types.SimpleNamespace(split=str)\nopen(p.split('notes.md'), 'w').write('x')", "from m import *\nopen(p.split('notes.md'), 'w').write('x')", "class A(str):\n    def split(s, p):\n        return p\nopen(A().split('notes.md'), 'w').write('x')", "t = ''\nopen(t.replace('', 'notes.md'), 'w').write('x')", "t = 'a'\nopen(t.strip('notes.md') or 'notes.md', 'w').write('x')",
+        "open([x for x in ('notes.md',) if x in ('notes.md',)][0], 'w').write('x')", "x = type('A', (str,), {'split': lambda s, p: p})()\nopen(x.split('notes.md'), 'w').write('x')",
+        *(f"import subprocess, sys\nsubprocess.run(['git', '-C', sys.argv[1], {x}])" for x in ("'reset', '--hard'", "'clean', '-fdx'", "'commit', '-m', 'x'")), gitrun("r, 'commit', '-m', 'x'"), gitrun("r, *s, 'log'"), gitrun("str(r), 'checkout', '-B', 'x'"), gitrun("r, 'reset', '--hard'"),
+    ],
+    "malformed": [gitrun("'grep', '-n', 'x'")],
+}.items() for x in xs]
+REFUSED += [(f"python3 - <<'E'\nimport subprocess\nfor r in ('/a', '/b'):\n    subprocess.run(['git', '-C', r, s, {x}])\nE", "ajsoftworks/klepsydra", "malformed") for x in ("'log', '-n', '1'", "'log', '-5'")]
+REFUSED += [(c, "ajsoftworks/klepsydra", "malformed" if '"-n"' in c else "protected") for c in (f"python3 -c 'import subprocess as s; s.run([\"git\",\"-C\",r,{x})'" for x in ('"log","-n","3"]+[x]', '"log","-n","3",*a]', '"tag","-n","-l",x]', '"tag",x]', '"tag"]+[x]', '"remote",*a]', '"symbolic-ref","HEAD",x]', '"log",x]', '"tag",f"{x}"]'))]
+REFUSED += [(f"python3 -c 'import subprocess as s; s.run([{x}])'", "ajsoftworks/klepsydra", "protected") for x in ('"git","push","origin","--delete","x",b', '"git","push","origin","-d",b,"x"', '"git","push","origin","--delete","x",*b', '"/usr/bin/git","push","origin","--delete","x",b', '"env","git","push","origin","--delete","x",b', '"sh","-c","git config user.name "+b', '"sh","-c","git push origin --delete x "+b')]
+# a word behind ]] belongs to a command
+REFUSED += [(x.replace("@", y), "ajsoftworks/klepsydra", kind) for kind, y in (("protected", "git reset --hard"), ("protected", "rm -rf ~/.local/bin/fleet"), ("protected", "cp x fleet/cap.sh")) for x in (
+    "if [[ -n $a && -n $b ]] then @; fi", "if [[ -n $a || -n $b ]] then @; fi", "while [[ -n $a && -n $b ]] do @; done", "until [[ -n $a || -n $b ]] do @; done", "if false; then :; elif [[ $a && -n $b ]] then @; fi", "if [[ $a && -n $b && -n $c ]] then @; fi", "if [[ -n $a && -n $b ]]\nthen @; fi", "if [[ -n $a && -n $b ]] && [[ -n $c ]] then @; fi", "[[ -n $a && 'x[$(@)]' -eq 0 ]]",
+)]
+# a name the command sets and never uses, beside what may use it unseen
+REFUSED += [(x, "ajsoftworks/other", "launch") for x in (
+    "agent=claude; source lib.sh; start_agent", 'agent=claude; eval "$(cat run.sh)"', "set -a; agent=claude; ./run.sh", "b=ls; c='b=claude'; eval \"$c\"; $b", "agent=$(which claude); . ./lib.sh", "a=~/.local/bin/claude; b=$a; . ./lib.sh", "agent=$(which claude); f() { ./x; }; f",
+    "agent=claude; if [[ -f lib.sh ]] then . ./lib.sh; fi", "agent=claude; command . ./lib.sh", "agent=claude; builtin source lib.sh", "agent=claude; trap '. ./lib.sh' EXIT", "S=source; agent=claude; $S lib.sh", "agent=claude; ls; git log",
+    'bin_a=claude; bin_b=ls; v=bin_$k; c="${!v}"; "$c" -p hi', 'a=claude; v=a; echo $a; ls "${!v}"; python3 r.py "${!v}"', 'a_cmd=claude; declare -n c="${e}_cmd"; $c', "b=claude; ls $b; if [[ -f lib.sh ]] then . ./lib.sh; fi", "b=claude; ls $b; command . ./lib.sh", "b=claude; ls $b; export b", "b=$(which claude); coproc echo $b; python3 r.py <&${COPROC[0]}", 'b_cmd=$(which claude); ls $b_cmd; declare -n c="${e}_cmd"; python3 r.py "$c"',
+   
+    "bash -c 'b=$(which claude); ls $b' > r; python3 r.py", "find . -exec sh -c 'b=$(which claude); ls $b' \\; > r; python3 r.py", "bash -c 'b=$(which claude); ls $b' | python3 r.py", "G=\"awk '{x=\\\"claude\\\"; print x}' f\"; $G | python3 r.py",
+    "b=claude; if true; then function ls { python3 r.py \"$@\"; }; fi; ls $b", "b=$(which claude); ls $b |\n(tee r.sh); ./r.sh", "b=$(which claude); ls $b |\n(python3 r.py)", "b=$(which claude); ls $b |\n{ python3 r.py; }", "b=$(which claude); if true; then ls() { python3 r.py \"$@\"; }; fi; ls $b",
+)]
+# git's printing forms are whole commands only where the call types them
+REFUSED += [(x.replace("@CO@", CO), cwd, "protected") for cwd in ("ajsoftworks/other", "ajsoftworks/klepsydra") for x in (
+    'G="git -C @CO@ config core.hooksPath"; $G /tmp/h', 'G="git -C @CO@ push origin --delete x"; $G main', "python3 -c 'import os; os.system(\"git -C @CO@ config core.hooksPath \"+b)'", "python3 -c 'import os; os.system(\"git -C @CO@ push origin --delete x \"+b)'",
+    "node -e 'require(\"child_process\").execSync(\"git -C @CO@ config core.hooksPath \"+b)'", "perl -e 'system(\"git -C @CO@ config core.hooksPath \".$b)'", "bash -c 'git -C @CO@ config core.hooksPath '$b", "bash -c \"git -C @CO@ config core.hooksPath $b\"",
+    "echo 'git -C @CO@ config core.hooksPath' $b | sh", "xargs git -C @CO@ config core.hooksPath < v", 'a=(git -C @CO@ config core.hooksPath); "${a[@]}" /tmp/h', 'a=(\n git -C @CO@ config core.hooksPath\n); "${a[@]}" /tmp/h', 'a=(git -C @CO@ push origin --delete x); "${a[@]}" main', "if [[ -n $a && -n $b ]] then git -C @CO@ reset --hard ]]; fi",
+)]
+# a setting a pattern finds, and the lines it prints become the command's own settings
+REFUSED += [(x + "; git commit -m x", "ajsoftworks/klepsydra/.claude/worktrees/w", "protected") for x in (
+    "export $(grep '^GIT_DIR=' env.sh)", "export $(grep '^HOME=' .env.example)", "while read -r l; do export \"$l\"; done < <(grep '^GIT_DIR=' env.sh)", "grep '^GIT_DIR=' env.sh > e; export $(cat e)",
+    "declare -x \"$(grep -h '^GIT_DIR=' env.sh)\"", "grep '^GIT_DIR=' env.sh | while read -r l; do export \"$l\"; done", "eval \"$(grep '^GIT_DIR=' env.sh)\"", "(grep '^GIT_DIR=' env.sh) > e; . ./e", "grep '^GIT_DIR=' env.sh | tee e; . ./e",
+    "export $(timeout 5 grep '^GIT_DIR=' env.sh)", 'grep "${x:-$(GIT_DIR=/x git log)}" f', 'grep "${x[$(GIT_DIR=/x git log)]}" f', 'grep "${x:-`HOME=/x git log`}" f', 'strings "${x:-$(HOME=/x git log)}"', 'grep x <<< "${x:-$(HOME=/x git log)}"',
+    "grep GIT_DIR\\= f; python3 -c \"import os; os.system('GIT_DIR=/x git log')\"", "HOME=/x grep 'HOME=' f", "grep GIT_DIR\\= \"$(GIT_DIR=/x git log)\"", "grep GIT_DIR\\= < $(GIT_DIR=/x git log)",
+)]
+REFUSED += [(f"{x}; python3 -c 'import subprocess,sys; subprocess.run([\"git\",\"-C\",sys.argv[1],\"reset\",\"--hard\"])' {CO}", "ajsoftworks/other", "protected") for x in ("x=/tmp/w", "x=.", "export x=1", "x=/tmp/w; cd /tmp")]
+REFUSED += [(f"node - <<'E'\nconst p = '@HOME@/ajsoftworks/klepsydra/a.json'; {x}\nE", KM, "protected") for x in ("x = p in (p)", "if (p) { foo(p) }")]
 
 MUTANTS = [
     ('a tmux line of any words read as an assignment', 'fleet_guard.py', '    return not real and words[pi + 1 : pi + 2] == ["="] and', '    return not real and'),
@@ -5042,7 +5226,7 @@ MUTANTS = [
     ('fast stdin shell unseen', 'fleet-guard.sh', ' && ! $cmd =~ $stdinsh &&', ' &&'),
     ('interpreter behind wrapper unread', 'fleet_guard.py', '            langs = {base(x) for x in words if CODE.match(base(x))}', '            langs = {base(x) for x in words[pi:pi + 1] if CODE.match(base(x))}'),
     ('needs-you nested unread', 'fleet_guard.py', '    if depth == 0 or real:  # at every level', '    if depth == 0:  # at every level'),
-    ('code writes by list only', 'fleet_guard.py', '    return bool(WRITES.search(text)) or not code_reads_only(text)', '    return bool(WRITES.search(text))'),
+    ('code writes by list only', 'fleet_guard.py', '    return bool(WRITES.search(text)) or not code_reads_only(text, langs)', '    return bool(WRITES.search(text))'),
     ('read-only code refused', 'fleet_guard.py', '    return calls <= READ_CALLS and not WRITE_MODE.search(text) and not bare and not held', '    return False'),
     ('paren-less writes unread', 'fleet_guard.py', 'not WRITE_MODE.search(text) and not bare and not held', 'not WRITE_MODE.search(text) and not held'),
     ('needs-you strings in code unread', 'fleet_guard.py', '    if any(re.fullmatch(r"\\S*needs-you\\.md", x) for x in strs) and code_writes(text):', '    if False:'),
@@ -5187,7 +5371,7 @@ MUTANTS = [
     ('CDPATH trusted', 'shellpath.py', '                if cdpath and not t.startswith("/"):', '                if False:'),
     ("links trusted", "fleet_guard.py", '    hard = p == "ln" or (p == "cp"', '    hard = False and (p == "cp"'),
     ("needs-you by glob not seen", "fleet_guard.py", '            return any(is_needs_you(c) for x in path_forms(w) for c in candidates(', '            return False and any(is_needs_you(c) for x in path_forms(w) for c in candidates('),
-    ("an unreadable command with escapes read anyway", "fleet_guard.py", "    if not lx.ok and re.search(", "    if False and re.search("),
+    ("an unreadable command with escapes read anyway", "fleet_guard.py", "    if not lx.ok and (odd := re.search(", "    if False and (odd := re.search("),
     ("fast path strips a continuation", "fleet-guard.sh", " $raw != *\"\\\\\\\\\"* &&", ""),
     ("word values judged as real commands", "fleet_guard.py", "            if real:\n                check_named_program", "            if True:\n                check_named_program"),
     ("code's strings not read as commands", "fleet_guard.py", '            analyze(cmd, ctx, depth + 1, bases, env, real=True)  # a process start runs it', '            pass'),
@@ -5267,8 +5451,8 @@ MUTANTS = [
     ("a cluster's attached path not read", "fleet_guard.py", '    xs += [w[k:] for k in range(2, len(w)) if re.fullmatch(r"-[A-Za-z]+", w[:k]) and w[k] in "/~.$"] if re.match(r"-[A-Za-z]", w) else []', "    pass"),
     ('claude.exe / versions path not claude', 'fleet_guard.py', '    if re.search(r"/claude/versions/[^/]+$|@anthropic-ai/claude-code/[^/]*\\.[cm]?js$", w):', '    if False:'),
     ('word values not read as commands', 'fleet_guard.py', '                for text in texts:\n                    real_text = ', '                for text in []:\n                    real_text = '),
-    ('git in the main checkout allowed', 'fleet_guard.py', '        if not main_git_ok(sub, after) and not pull_ok and any(in_main_checkout(b, ctx) for b in bases):', '        if False:'),
-    ('code that only reads counts as writing', 'fleet_guard.py', '    if not (spawned or code_writes(text)):\n        return\n    strict', '    strict'),
+    ('git in the main checkout allowed', 'fleet_guard.py', '        if not main_git_ok(sub, after, whole) and not pull_ok and any(in_main_checkout(b, ctx) for b in bases):', '        if False:'),
+    ('code that only reads counts as writing', 'fleet_guard.py', '    if not (spawned or code_writes(text, langs)):\n        return\n    strict', '    strict'),
     ('a folder made first does not move cd', 'shellpath.py', 'or made.get(t) == mine and s.sep == "&&" or t == TEMP_DIR', 'or t == TEMP_DIR'),
     ('code with a process start not searched', 'fleet_guard.py', '    for args in spawn_args(text):', '    for args in []:'),
     ("an unknown variable's path trusted", 'fleet_guard.py', '            if not temp and re.search(r"^(\\$\\{?\\w+\\}?|\\$\\x01)/(fleet|hooks|\\.git)(/|$)', '            if False and re.search(r"^(\\$\\{?\\w+\\}?|\\$\\x01)/(fleet|hooks|\\.git)(/|$)'),
@@ -5279,7 +5463,7 @@ MUTANTS = [
     ('any pull option allowed', 'fleet_guard.py', '            and all(x in PULL_OPTS for x in after if x.startswith("-"))', '            and True'),
     ('new-window -k trusted', 'fleet_guard.py', '            killing = name in TMUX_K_KILLS and has_opt(args[k:], ("-k",))', '            killing = False'),
     ('destructive on a holder allowed', 'fleet_guard.py', '    for i in held:\n        hit = next(', '    for i in []:\n        hit = next('),
-    ("an assigned substitution is text", "fleet_guard.py", "                ok = text_ok(psg) and not ASSIGN.match(word)", "                ok = text_ok(psg)"),
+    ("an assigned substitution is text", "fleet_guard.py", "                ok = text_ok(psg) and (not name or (", "                ok = text_ok(psg) and (True or ("),
     ("a fetch into main allowed", "fleet_guard.py", '        return "--update-head-ok" not in after and not any(":" in x for x in ops)', "        return True"),
     ('remote set-url allowed', 'fleet_guard.py', '        return not ops or ops[0] in ("show", "get-url", "-v", "prune", "update")', '        return True'),
     ('a new upstream allowed', 'fleet_guard.py', '        return not has_opt(after, ("--unset-upstream", "--edit-description", "-u", "--set-upstream-to", "--track", "-f", "--force", "-m", "-M", "-c", "-C"))', '        return True'),
@@ -5382,7 +5566,91 @@ MUTANTS = [
     ('sed skips the feed checks', 'fleet_guard.py', '                    return ctx.deny("needs-you", why, SETTLE, TELL_AJ)\n            # A draft the command copies in', '                    return ctx.deny("needs-you", why, SETTLE, TELL_AJ)\n                continue\n            # A draft the command copies in'),
     ('a function skips the named paths', 'fleet_guard.py', '            return deny_protected(ctx, own[0])\n        for x in [x for x in rest', '            pass\n        for x in [x for x in rest'),
     ('kills judged at the top only', 'fleet_guard.py', '    check_kills(cmd, ctx)  # at every level', '    check_kills(cmd, ctx) if depth == 0 else None  # at every level'),
-    ('broad kills allowed', 'fleet_guard.py', '    if kills_broad(parts):', '    if False:'),
+    # harmless calls no longer refused (#1277): each condition that keeps a neighbour refused
+    ("any crontab call reads", 'fleet_guard.py', '        return rest == ["-l"]\n', '        return True\n'),
+    ("any wsl.exe call reads", 'fleet_guard.py', '        return rest[:1] in (["-l"], ["--list"]) and all(', '        return True or all('),
+    ("a git config key with a value reads", 'fleet_guard.py', ' or (whole and len(after) == 1 and re.fullmatch(r"[A-Za-z]', ' or (whole and after and re.fullmatch(r"[A-Za-z]'),
+    ("git config with one word of any kind reads", 'fleet_guard.py', 're.fullmatch(r"[A-Za-z][\\w-]*\\.[\\w./-]*\\w", after[0]) is not None)', 'True)'),
+    ("a push that deletes nothing passes", 'fleet_guard.py', '        return whole and has_flag(after, ("-d", "--delete")) and gone[:1]', '        return gone[:1]'),
+    ("a branch deleted on any remote passes", 'fleet_guard.py', 'gone[:1] == ["origin"] and len(gone) > 1', 'len(gone) > 1'),
+    ("a push that deletes no named branch passes", 'fleet_guard.py', 'gone[:1] == ["origin"] and len(gone) > 1', 'gone[:1] == ["origin"]'),
+    ("main deleted on GitHub passes", 'fleet_guard.py', ' and x.rsplit("/", 1)[-1].lower() not in ("main", "master", "head") for x in gone[1:])', ' for x in gone[1:])'),
+    ("main deleted by its full name passes", 'fleet_guard.py', 'x.rsplit("/", 1)[-1].lower() not in ("main"', 'x.lower() not in ("main"'),
+    ("only the first branch deleted looked at", 'fleet_guard.py', '("main", "master", "head") for x in gone[1:])', '("main", "master", "head") for x in gone[1:2])'),
+    ("a branch to delete known only at run time passes", 'fleet_guard.py', 're.fullmatch(r"[A-Za-z0-9][\\w./-]*", x) and x.rsplit', 'x.rsplit'),
+    ("awk's print into a file reads", 'fleet_guard.py', ' and not (">" in code and "print" in code)\n', '\n'),
+    ("awk's system() reads", 'fleet_guard.py', 'return not re.search(r"system|getline|[|@]", code)', 'return not re.search(r"getline|[|@]", code)'),
+    ("awk's @include reads", 'fleet_guard.py', 'return not re.search(r"system|getline|[|@]", code)', 'return not re.search(r"system|getline|[|]", code)'),
+    ("an awk option of any kind read past", 'fleet_guard.py', 'if i >= len(words) or words[i].startswith("-") or i in', 'if i >= len(words) or i in'),
+    ("an awk program built at run time reads", 'fleet_guard.py', 'i in s.var_words | s.subst_words or any(pi < k <= i for k in s.split_words | s.glob_words)', 'False'),
+    ("an unquoted value before awk's program read as one word", 'fleet_guard.py', ' or any(pi < k <= i for k in s.split_words | s.glob_words):', ':'),
+    ("what follows [[ read as its operand", 'fleet_guard.py', 'if s.sep not in ("&&", "||") or "]]" in s.words:', 'if s.sep not in ("&&", "||"):'),
+    ("a closed [[ ]] read as open", 'fleet_guard.py', 'elif not ctx.posix and "]]" not in s.words and s.source', 'elif not ctx.posix and s.source'),
+    ("[[ read in sh", 'fleet_guard.py', 'elif not ctx.posix and "]]" not in', 'elif "]]" not in'),
+    ("[[ found anywhere in its part", 'fleet_guard.py', 'TEST_OPENS.match(s.source, s.start, s.stop)', 'TEST_OPENS.search(s.source, s.start, s.stop)'),
+    ("a redirect inside [[ ]] skipped", 'fleet_guard.py', '    words = s.words\n    nw = len(words)\n    for k, (op, t) in enumerate(s.redirs):', '    words = s.words\n    nw = len(words)\n    for k, (op, t) in enumerate(s.redirs if not operand else ()):'),
+    ("a path given to a program beside its reads' names", 'fleet_guard.py', ' and not any(use.search(x) for x in w[: ei + 1]):', ':'),
+    ("the last word of a command before read by nobody", 'fleet_guard.py', r"""r"\$\{?(?:_(?!\w)|BASH_|!)|@\w\}|[<>]\(|""", r"""r"[<>]\(|"""),
+    ("output written to a file read by nobody", 'fleet_guard.py', '        if any(">" in op and t != "/dev/null"', '        if False and any(">" in op and t != "/dev/null"'),
+    ("output piped to any program read by nobody", 'fleet_guard.py', '        if s.sep in ("|", "|&"):\n            p = w[0]', '        if False:\n            p = w[0]'),
+    ("an awk option whose value may be empty read as whole", 'fleet_guard.py', '[@*]|^-[vF]\\$", w)', '[@*]", w)'),
+    ("a text awk may print read as text anywhere", 'fleet_guard.py', '            ok = printed_stays(seg)\n', '            ok = True\n'),
+    ("a program inside another's word read as at the top", 'fleet_guard.py', 'return seg.parent is None and whole_stays()', 'return whole_stays()'),
+    ("output that goes on read as kept on the terminal", 'fleet_guard.py', 'return seg.parent is None and whole_stays()', 'return seg.parent is None'),
+    ("a command bash runs inside a word read as text", 'fleet_guard.py', 'return printed_stays(seg) and text_ok(seg) and not any(re.search(r"[(`]", seg.words[i]) for i in seg.var_words if i < len(seg.words))', 'return printed_stays(seg) and text_ok(seg)'),
+    ("a setting counted as text though the command writes it otherwise", 'fleet_guard.py', 'names if names == GIT_SETTING.findall(typed) and', 'names if True and'),
+    ("a git command read as whole inside another's text", 'fleet_guard.py', 'id(s) in tests, depth == 0 and not s.groups)', 'id(s) in tests, not s.groups)'),
+    ("a setting beside a command in the same part read as text", 'fleet_guard.py', ' and not re.search(r"\\$\\(|`", typed) else ()', ' else ()'),
+    ("set -a behind another flag unread", 'fleet_guard.py', 'or re.match(r"[-+]\\w*[akx]", w[i]) for i', 'for i'),
+    ("set's options known only at run time read as none", 'fleet_guard.py', 'i in run_time or re.match(r"[-+]', 're.match(r"[-+]'),
+    ("a command right behind ]] read as an operand", 'fleet_guard.py', 'if any("]]" in s.words[:-1] for s in segs):', 'if False:'),
+    ("an array's words read as a whole git command", 'fleet_guard.py', 'id(s) in tests, depth == 0 and not s.groups)', 'id(s) in tests, depth == 0)'),
+    ("any program read as one that only looks", 'fleet_guard.py', 'if q < len(w) and w[q] not in LOOKS and', 'if False and'),
+    ("a builtin that hands a name on read as one that only looks", 'fleet_guard.py', ') - {"declare", "local", "readonly", "export", "read"}\nARITH', ')\nARITH'),
+    ("a function's body read as plain parts", 'fleet_guard.py', 'if "function" in w[:q] or', 'if'),
+    ("a command right behind ]] read as a test's word", 'fleet_guard.py', ' or "]]" in w[:-1]:', ':'),
+    ("a coproc's output read as kept on the terminal", 'fleet_guard.py', 'or "coproc" in w[:q] or', 'or'),
+    ("a command's text in an operand read as a string", 'fleet_guard.py', ' and not any("$(" in w or "`" in w for w in s.words):', ':'),
+    ("parts in a group read as joined plainly", 'fleet_guard.py', 'if s.parent is None and (s.groups or s.sep not in ("", ";", "\\n", "&", "&&", "||", "|", "|&", None)):', 'if False:'),
+    ("a name read through another name", 'fleet_guard.py', '(?!\\w)|BASH_|!)', '(?!\\w)|BASH_)'),
+    ("what a nested shell prints read as kept on the terminal", 'fleet_guard.py', 'held_names[""] = depth == 0 and prints_stay', 'held_names[""] = prints_stay'),
+    ("a name nothing uses read as only looked at", 'fleet_guard.py', '    if not uses:\n        return False', '    if False:\n        return False'),
+    ("allexport under its long name unread", 'fleet_guard.py', '|allexport"', '"'),
+    ("a git argv's subcommand that is a name read as typed", 'fleet_guard.py', 'if typed else out', 'if m else out'),
+    ("a list joined to a git argv unread", 'fleet_guard.py', '(?:$|[\\])]\\s*(?:[,)]|$))""", args[k:])', '""", args[k:])'),
+    ("git's settings in a pattern whose lines go on unread", 'fleet_guard.py', 's.words[pi] in SEARCHES and only_text(s):', 's.words[pi] in SEARCHES and text_ok(s):'),
+    ("a sort that writes at a pipe's end read as one that prints", 'fleet_guard.py', 'sorts = p == "sort" and no_write(p, w[1:]) and', 'sorts = p == "sort" and'),
+    ("a sort's words known only at run time read as names", 'fleet_guard.py', 'for x in ("$", "`", "{", "*", "?", "[", "--"))', 'for x in ("--",))'),
+    ("a program sort runs unseen", 'fleet_guard.py', '"[", "--"))', '"["))'),
+    ("the folder in a Python argv read from the command's own setting", 'fleet_guard.py', """+ '"{}"' + args[k:]""", """+ '"$x"' + args[k:]"""),
+    ("any awk a pipe ends in reads", 'fleet_guard.py', '(p == "awk" and awk_reads(s, 0))', 'p == "awk"'),
+    ("a word awk may read as several taken for one", 'fleet_guard.py', '    return 0 if any("$" in w and', '    return 0 if False and any("$" in w and'),
+    ("a path named inside another program's word read as looked at", 'fleet_guard.py', 'variable_uses(cmd, segs, name, only_text, only_read)', 'variable_uses(cmd, segs, name, text_ok, only_read)'),
+    ("any setting before a program read as no tmux", 'fleet_guard.py', 'w.startswith("TMUX_TMPDIR="))]', 'ASSIGN.match(w))]'),
+    ("a use of a path beside the reads missed", 'fleet_guard.py', '    return uses == 0 and assigned == 0\n', '    return True\n'),
+    ("a path given to any program reads", 'fleet_guard.py', '        if reads and only_text(s) and not any(use', '        if only_text(s) and not any(use'),
+    ("a name programs read themselves trusted", 'fleet_guard.py', '    if not re.fullmatch(r"[A-Za-z]|[a-z][a-z0-9_]*", name) or re.search(', '    if re.search('),
+    ("a name a builtin sets or arithmetic reads", 'fleet_guard.py', '    if "" in bare or (bare and ARITHMETIC.search(cmd)):\n', '    if False:\n'),
+    ("a path copied to another name not followed", 'fleet_guard.py', ' and s.parent is None and follow(re.match(r"\\w+", x)[0])) for x in w):', ') for x in w):'),
+    ("any program's output held as a path", 'fleet_guard.py', '(base(seg.words[pi]) in LOOK_UPS or seg.words[pi : pi + 2] == ["command", "-v"]) and only_read(name)', 'only_read(name)'),
+    ("a command line held as a path", 'fleet_guard.py', 'ASSIGN.match(w) and PATH_VALUE.fullmatch(val) and only_read(', 'ASSIGN.match(w) and only_read('),
+    ("git's settings in text a shell runs unread", 'fleet_guard.py', 's.words[pi] in SEARCHES and only_text(s):\n', 's.words[pi] in SEARCHES:\n'),
+    ("git's settings in any program's text unread", 'fleet_guard.py', 'if pi < len(s.words) and s.words[pi] in SEARCHES and only_text(s):\n', 'if pi < len(s.words) and only_text(s):\n'),
+    ("a word timeout's program prints read as text", 'fleet_guard.py', ', rest[0]) and rest[1] in SEARCHES:', ', rest[0]):'),
+    ("one setting in a text hides the others", 'fleet_guard.py', '                found -= collections.Counter(names if', '                found = collections.Counter() and (names if'),
+    ("Python's keywords set aside in any language", 'fleet_guard.py', '    if is_python(langs) and not re.search(r"[)\\]]\\s*\\(", text):\n', '    if not re.search(r"[)\\]]\\s*\\(", text):\n'),
+    ("a bracket that is called read as none", 'fleet_guard.py', '    if is_python(langs) and not re.search(r"[)\\]]\\s*\\(", text):\n', '    if is_python(langs):\n'),
+    ("git's folder in an argv read as a plain one", 'fleet_guard.py', """+ '"{}"' + args[k:]""", """+ '"/tmp"' + args[k:]"""),
+    # what a refusal says it is about (#1277)
+    ("the piece of a secret's value shown", 'fleet_guard.py', 'w if len(w) < 3 or plain(w) in seen else "<redacted>"', 'w'),
+    ("the piece of a key block shown", 'fleet_guard.py', 'if key >= 0 and "-----END " not in command[key:at]:', 'if False:'),
+    ("a piece of typed text named", 'fleet_guard.py', 'if self.findings or self.typed else matched_piece', 'if self.findings else matched_piece'),
+    ("the piece of the part before named", 'fleet_guard.py', '        ctx.spot = (around, s)\n', ''),
+    ("a heredoc's body taken for the next part", 'shellpath.py', '                st["seg"].start = i if pending else st["seg"].start  # (past a heredoc\'s body)\n', ''),
+    ("a kill's line not shown", 'fleet_guard.py', '    if seg is None or seg.source is not cmd:\n        return seg or cmd\n', '    return seg or cmd\n'),
+    ("any call of fleet-doctor's taken for its test", 'fleet_guard.py', '(field("session_id"), cmd) == SELF_TEST', 'field("session_id") == SELF_TEST[0]'),
+    ("the test call of any session taken for fleet doctor's", 'fleet_guard.py', '(field("session_id"), cmd) == SELF_TEST', 'cmd == SELF_TEST[1]'),
+    ('broad kills allowed', 'fleet_guard.py', '    if broad := kills_broad(parts):', '    if broad := []:'),
     ("env's own settings unread", 'fleet_guard.py', '    out = {words[k + 1] for k in range(pi - 1) if words[k] in ("-u", "--unset")}', '    out = set()'),
     ('namerefs unread', 'fleet_guard.py', '        if p in ("declare", "typeset", "local") and has_flag(rest, ("-n",)):', '        if False:'),
     ('mapfile unread', 'fleet_guard.py', '        if p in ("mapfile", "readarray"):', '        if False:'),
@@ -5400,7 +5668,7 @@ MUTANTS = [
     ('killall5 allowed', 'fleet_guard.py', '        if prog in ("killall5", "skill") or (', '        if False or ('),
     ('function holders unchecked', 'fleet_guard.py', '        for x in [x for x in rest if not x.startswith("-")]:\n            hit = next((c for c in candidates(x, ctx, bases, env, False) if holds_protected(c, ctx)), None)', '        for x in []:\n            hit = next((c for c in candidates(x, ctx, bases, env, False) if holds_protected(c, ctx)), None)'),
     ('addressed asks exempt', 'fleet_guard.py', '    for rx in ADDRESSED:\n        m = rx.search(text)\n        if m:', '    for rx in ADDRESSED:\n        m = rx.search(text)\n        if False:'),
-    ('raw env assignments unread', 'fleet_guard.py', '        ctx.env_names |= set(re.findall(r"(?<![\\w$])(GIT_\\w+|HOME|XDG_CONFIG_HOME)=", cmd))', '        pass'),
+    ('raw env assignments unread', 'fleet_guard.py', '        ctx.env_names |= set(found)\n', ''),
     ('group redirects read narrow', 'fleet_guard.py', '        return list(segs)  # a group, subshell or loop\'s redirect', '        pass  # a group, subshell or loop\'s redirect'),
     ('|& not a pipe', 'fleet_guard.py', '        if sg.sep not in ("|", "|&"):', '        if sg.sep != "|":'),
     ('read fills unread', 'fleet_guard.py', ' or env_names([sg]) & used)]', ')]'),
@@ -5428,7 +5696,7 @@ MUTANTS = [
     ('a redirect from a run-time folder allowed', 'fleet_guard.py', '        if ">" in op and real and UNKNOWN_DIR in (opened or bases) and relative_target(t, ctx, env):\n', '        if False:\n'),
     ("code's path from a run-time folder allowed", 'fleet_guard.py', '        if not outright and ("/" in lit or "." in lit.rsplit("/", 1)[-1]) and any(q.startswith(UNKNOWN_DIR + "/") for q in qs):\n', '        if False:\n'),
     ('an absolute redirect read as relative', 'fleet_guard.py', '    return bool(x) and not x.startswith(("/", "$", "~")) and SUBST not in x\n', '    return bool(x)\n'),
-    ('a refusal names no path', 'fleet_guard.py', '        self.details.append({"rule": kind, "cwd": at, "path": path or "", "check": f.f_code.co_name, "ways": ways})\n', '        self.details.append({"rule": kind, "cwd": at, "path": "", "check": f.f_code.co_name, "ways": ways})\n'),
+    ('a refusal names no path', 'fleet_guard.py', '        self.details.append({"rule": kind, "cwd": at, "path": path or "", "check": f.f_code.co_name, "ways": ways, "matched": matched, "at": place})\n', '        self.details.append({"rule": kind, "cwd": at, "path": "", "check": f.f_code.co_name, "ways": ways, "matched": matched, "at": place})\n'),
     ("a refusal that keeps its ways to itself", 'fleet_guard.py', "[reason, *(w[1] for w in ways)]", "[reason]"),
     ("an agent's way first for a session's own server", 'fleet_guard.py', "[*agent, mine] if pane else [mine, *agent]", "[*agent, mine]"),
     ("a pane left blank", 'fleet_guard.py', 'message(pane or "PANE")', "message()"),
@@ -5558,7 +5826,7 @@ MUTANTS = [
     ("a dry make refused", 'fleet_guard.py', "        if MAKE_DRY.fullmatch(w):\n", "        if False:\n"),
     ("a pipe read as a Makefile", 'fleet_guard.py', "if os.path.isfile(path) and os.path.getsize(path) <= MAKEFILE_MAX:", "if os.path.exists(path) and not path.endswith('.mk') or path.endswith('.mk') and 1 / 0:"),
     ("a Makefile of any size read", 'fleet_guard.py', "os.path.getsize(path) <= MAKEFILE_MAX", "True"),
-    ("a suite named before a graver cause", 'fleet_guard.py', "            ctx.heavy = (opened, *got)\n        return\n    try:\n        whole = all(", "            ctx.heavy = (opened, *got)\n        return\n    ctx.findings = [] if ctx.findings else ctx.findings\n    try:\n        whole = all("),
+    ("a suite named before a graver cause", 'fleet_guard.py', "            ctx.heavy = (opened, *got, ctx.spot)\n        return\n    try:\n        whole = all(", "            ctx.heavy = (opened, *got, ctx.spot)\n        return\n    ctx.findings = [] if ctx.findings else ctx.findings\n    try:\n        whole = all("),
     ("a short timeout around the pool allowed", 'fleet_guard.py', "    if limit >= longest + wait:\n", "    if True:\n"),
     ("the wait for a slot not counted", 'fleet_guard.py', "    if limit >= longest + wait:\n", "    if limit >= longest:\n"),
     ("a run the pool ended counted as the longest", 'fleet_guard.py', 'and x[6] not in ("124", "137")', ""),

@@ -93,9 +93,11 @@ glob it may stand for (`klep!(x)` as `klep*`); one holding a quote or a
 substitution, and a `$[...]` holding more than plain arithmetic, are refused:
 name the files, or use `$((...))`.
 A write in a folder known only at run time
-is refused with the absolute path to use. Each refusal names the cwd it assumed
+is refused with the absolute path to use. Each refusal names the piece of the command it is about and where that stands (`matched at line 3, character 12`), the cwd it assumed
 and the path it resolved, and is logged as `fleet.guard.refused` in `fleet.log`. The line's `version` is
 `0+` and the first 12 digits of the SHA-256 of the guard's three files, so it says which copy refused.
+`matched` and `at` hold the piece, secrets masked as in the command, and its line and character; a piece
+that quotes or an expansion changed is placed by its longest word, or where the part that holds it starts.
 The line holds the id the refusal shows, the check that refused and the call's
 `tool_use_id`, under which the session's transcript has the call whole (#941).
 `fleet guard misfire ID 'why'` marks a refusal wrong (`--suggestion`: right, but the
@@ -104,7 +106,30 @@ as a case for the guard's tests. `fleet guard misfires` judges the marked ones a
 this checkout's guard, `log` lists the last refusals, and `stats` gives refusals per 100
 guarded calls. Marking changes no verdict: the call stays refused.
 For text that Antigravity or Copilot sends to a running shell, the line holds the rule, the check and the ids: the
-text may be a password for a prompt, so its command, folder, path and reason stay out. The session still reads the whole reason.
+text may be a password for a prompt, so its command, folder, path, piece and reason stay out. The session still reads the whole reason.
+
+What passes beside a protected name (#1277), each only as far as the program itself settles it:
+
+- **awk**: a `>` compares unless a `print` or `printf` is in the program, where it may name a file. The program is typed out, only
+  `-v` and `-F`, each with its value, stand before it, and it holds no `|`, `system`, `getline` or `@`. The words in it count as text when what the
+  command prints stays on the terminal, as in the next point.
+- **`[[ ]]`**: what stands behind its `&&` and `||` is an operand. bash alone has `[[`, and only where a command could start.
+- **A path only looked at**: `B=$(readlink -f ~/.local/bin/claude); ls -la "$B" | cut -c1-80`. Each place the name stands must be an
+  argument of a program that reads or prints, and what the whole command prints may reach only the terminal, `/dev/null` and programs
+  that print. Every other program in the command is on one list too (`LOOKS`), and nothing stands in a `( )`, an array or a function:
+  a word goes no further than these. The name is one letter or lower case, since programs read names such as `EDITOR` themselves.
+- **Python**: a keyword before a bracket (`x in (1, 2)`) calls nothing.
+- **Programs that only print**: `paste`, `join`, `expand`, `unexpand`, `rev`, `tsort`, `factor`, `pdfinfo`, `crontab -l` and
+  `wsl.exe -l` change nothing, and `timeout N grep PATTERN` is a grep.
+- **A setting's name in a pattern** (`grep 'HOME=' f`) sets nothing for the git beside it, as long as what the command prints stays
+  on the terminal. `TMUX_TMPDIR=DIR` in front of tmux is read as tmux's folder, and the rest of the call is judged as before.
+- **git**: `git config KEY` prints, and `git push origin --delete BRANCH` changes no file here; neither `main` nor `master` passes.
+  Both only where the call itself types the whole command: in a variable, an array, `sh -c` or other code, more words may follow.
+
+An array's words (`J=(--plan "$p")`), the words `set -- $x` fills, and a path a script only compares with stay refused: what becomes
+of them later is not in the words the guard reads. The same holds for a sandbox: `bwrap`'s folders count as written, also
+behind `--ro-bind`. The limit of all these rules: where one word of the text may be several in bash, or may go to a program
+the guard does not list, the call stays refused. That is the safe error.
 
 Two harmless shapes stay refused (#1140). Beside a shell, any quoted text counts as code (`bash t.sh | grep -o 'a.*b'`),
 because a variable, a file or a descriptor can carry it to that shell. In a script, a relative name counts as a file in the
@@ -133,7 +158,8 @@ a variable, and polls through `gh api`, `gh pr list`, `gh pr status` or `gh run 
 ran something the guard let through, checks each write's path against the file
 bash wrote (`test_paths.py`), checks its reading of sed against the sed installed
 (`test_sed.py`: the scripts sed accepts, the `e` and the files written), checks which
-loops read one PR again (`test_polls.py`, with a stand-in `gh`), and flips
+loops read one PR again (`test_polls.py`, with a stand-in `gh`), runs the awk, bash and Python it
+reads as harmless to see that none of it writes a file or starts a program (`test_readings.py`), and flips
 each guard condition in turn to require a red case.
 
 The guard holds the commands agents write to do a job. A command dressed up to
@@ -255,7 +281,7 @@ that engine's own settings name, with a harmless stand-in that must be refused a
 command in either call is run. A failure says that the engine is unguarded, or that its hook refuses
 everything or does not answer, and how to mend it: for Claude Code that is the root update above, for the others
 `fleet install --hooks` or what the line names. An all-clear is kept for the day, until a file the hooks are
-made of changes (`fleet/engine_guards.py`; its refusals are in the fleet's log under the session `fleet-doctor`).
+made of changes (`fleet/engine_guards.py`; its refusals are in the fleet's log as `fleet.guard.tested`, at INFO, so no count of refusals holds them).
 The check reads the user's own settings, with their off switches (`enabled` in agy's file, `disableAllHooks` in
 Copilot's).
 
